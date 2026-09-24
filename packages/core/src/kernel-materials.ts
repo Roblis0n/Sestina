@@ -1,0 +1,613 @@
+import { Worker } from "node:worker_threads";
+import { createRequire } from "node:module";
+import { randomBytes, createHash } from "node:crypto";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  mkdirSync,
+  writeFileSync,
+  linkSync,
+  unlinkSync,
+  realpathSync,
+  openSync,
+  closeSync,
+  fsyncSync,
+} from "node:fs";
+import {
+  backupDatabase,
+  migration026,
+  withTransaction,
+  type StorageDatabase,
+} from "@sestina/storage";
+import {
+  KernelFault,
+  kernelRecord,
+  kernelText,
+  kernelHash,
+  parseManagedMaterial,
+  parseMaterialLocator,
+  parseResearchArtifact,
+  type ManagedMaterial,
+  type MaterialFragment,
+  type ResearchArtifact,
+} from "@sestina/research";
+import { requireKernelValue } from "./kernel-effects.js";
+import type { ParsedMaterial } from "./material-parser.js";
+
+const FILE_LIMIT = 32 * 1024 * 1024,
+  OUTPUT_LIMIT = 2 * 1024 * 1024;
+const intakeQueues = new Map<string, Promise<unknown>>();
+export class MaterialFault extends KernelFault {
+  constructor(readonly reasons: readonly string[]) {
+    super("invalid_record");
+  }
+}
+export interface MaterialCandidate {
+  readonly id: string;
+  readonly projectId: string;
+  readonly material: ManagedMaterial;
+  readonly createdAt: string;
+}
+function parseCandidate(input: unknown): MaterialCandidate {
+  const c = kernelRecord(input, ["id", "projectId", "material", "createdAt"]);
+  kernelText(c.id, 80);
+  kernelText(c.projectId, 160);
+  kernelText(c.createdAt, 64);
+  const material = parseManagedMaterial(c.material);
+  if (c.id !== material.candidateId) throw new KernelFault("corrupt_state");
+  return { id: c.id, projectId: c.projectId, createdAt: c.createdAt, material };
+}
+function digestBytes(bytes: Uint8Array) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+function fault(reason: string): never {
+  throw new MaterialFault([reason]);
+}
+function safeChild(root: string, ...parts: string[]) {
+  let current = root;
+  for (const part of parts) {
+    if (!/^[a-zA-Z0-9_.-]+$/.test(part) || part === "." || part === "..")
+      fault("material_path_invalid");
+    current = join(current, part);
+    if (existsSync(current) && lstatSync(current).isSymbolicLink())
+      fault("material_path_invalid");
+  }
+  return current;
+}
+function durableNew(path: string, bytes: Uint8Array) {
+  const fd = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(fd, bytes);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+function parseInWorker(
+  name: string,
+  bytes: Uint8Array,
+): Promise<ParsedMaterial> {
+  const source =
+    typeof __dirname === "undefined"
+      ? fileURLToPath(new URL("./material-parser.ts", import.meta.url))
+      : join(__dirname, "material-parser.ts");
+  const path = existsSync(source)
+    ? source
+    : join(
+        typeof __dirname === "undefined"
+          ? dirname(fileURLToPath(import.meta.url))
+          : __dirname,
+        "material-parser-worker.cjs",
+      );
+  return new Promise((resolve, reject) => {
+    const resources = (process as NodeJS.Process & { resourcesPath?: string })
+      .resourcesPath;
+    const nativeRequireBase =
+      resources && existsSync(join(resources, "native", "node_modules"))
+        ? join(resources, "native", "resolver.cjs")
+        : path;
+    const standardFontDataUrl = path.endsWith(".ts")
+      ? join(
+          dirname(createRequire(path).resolve("pdfjs-dist/package.json")),
+          "standard_fonts",
+        ) + "/"
+      : join(dirname(path), "standard_fonts") + "/";
+    const worker = new Worker(path, {
+      workerData: { name, bytes, nativeRequireBase, standardFontDataUrl },
+      resourceLimits: {
+        maxOldGenerationSizeMb: 256,
+        maxYoungGenerationSizeMb: 32,
+        stackSizeMb: 4,
+      },
+      execArgv: path.endsWith(".ts") ? ["--experimental-strip-types"] : [],
+    });
+    let done = false;
+    const finish = (
+      result?: ParsedMaterial,
+      reason = "material_parser_failed",
+    ) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      void worker.terminate();
+      if (result) resolve(result);
+      else reject(new MaterialFault([reason]));
+    };
+    const timer = setTimeout(() => {
+      finish(undefined, "material_parse_timeout");
+    }, 15000);
+    worker.once("message", (value: unknown) => {
+      try {
+        const reply = kernelRecord(value, ["ok", "result", "code"]);
+        if (reply.ok !== true) {
+          finish(
+            undefined,
+            typeof reply.code === "string"
+              ? reply.code
+              : "material_parser_failed",
+          );
+          return;
+        }
+        const result = kernelRecord(reply.result, [
+          "text",
+          "fragments",
+          "parser",
+          "encoding",
+          "availability",
+          "gaps",
+        ]);
+        if (
+          typeof result.text !== "string" ||
+          !Array.isArray(result.fragments) ||
+          result.fragments.length > 20000 ||
+          !Array.isArray(result.gaps)
+        )
+          throw new KernelFault("invalid_record");
+        for (const item of result.fragments) {
+          const f = kernelRecord(item, ["id", "locator"]);
+          kernelText(f.id, 80);
+          if (parseMaterialLocator(f.locator).end > result.text.length)
+            throw new KernelFault("invalid_record");
+        }
+        finish(result as unknown as ParsedMaterial);
+      } catch {
+        finish();
+      }
+    });
+    worker.once("error", () => {
+      finish();
+    });
+    worker.once("exit", () => {
+      if (!done) finish();
+    });
+  });
+}
+/** One database and one user authority. This service only prepares local candidates. */
+export class KernelMaterials {
+  readonly root: string;
+  constructor(
+    readonly db: StorageDatabase,
+    readonly projectId: string,
+    readonly faultInjection?: (
+      point: "blob_published" | "candidate_saved",
+    ) => void,
+  ) {
+    this.root = realpathSync(dirname(db.path));
+  }
+  async ensureSchema() {
+    if (
+      this.db.get(
+        "SELECT name FROM sqlite_schema WHERE name='research_material_candidates'",
+      )
+    )
+      return;
+    const backup = await backupDatabase(this.db, {
+      backupDirectory: join(this.root, "backups"),
+      dataRoot: this.root,
+    });
+    withTransaction(this.db, () => {
+      this.db.withKernelWrite("migration", () => {
+        if (
+          this.db.get(
+            "SELECT name FROM sqlite_schema WHERE name='research_material_candidates'",
+          )
+        )
+          return;
+        const row = this.db.get<{ v: number }>(
+          "SELECT max(version) v FROM migrations WHERE status='completed'",
+        );
+        if (row?.v !== 25) throw new KernelFault("future_schema");
+        migration026.up(this.db);
+        this.db.run(
+          "INSERT INTO migrations(version,name,status,runtime_version,backup_path,backup_hash,started_at,finished_at) VALUES(26,?,'completed','agent-cycle-1',?,?,?,?)",
+          migration026.name,
+          backup.path,
+          backup.hash,
+          Date.now(),
+          Date.now(),
+        );
+        this.db.run(
+          "INSERT INTO research_copy_inventory(copy_id,project_id,copy_kind,location_token,source_revision,content_hash,status,created_at,data) VALUES(?,?,'managed_backup',?,0,?,'retained',datetime('now'),?)",
+          "material-schema-" + backup.hash,
+          this.projectId,
+          "backups/" + basename(backup.path),
+          backup.hash,
+          JSON.stringify({ schema: 25, purpose: "pre_material_migration" }),
+        );
+      });
+    });
+  }
+  private directory(...parts: string[]) {
+    const path = safeChild(this.root, "materials", ...parts);
+    mkdirSync(path, { recursive: true });
+    return safeChild(this.root, "materials", ...parts);
+  }
+  blob(digest: string, size: number): Buffer {
+    if (
+      !/^[a-f0-9]{64}$/.test(digest) ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      size > FILE_LIMIT
+    )
+      fault("material_path_invalid");
+    const path = safeChild(this.root, "materials", "blobs", digest);
+    if (
+      !existsSync(path) ||
+      !lstatSync(path).isFile() ||
+      lstatSync(path).size !== size
+    )
+      fault("material_blob_missing");
+    const bytes = readFileSync(path);
+    if (digestBytes(bytes) !== digest) fault("material_blob_changed");
+    return bytes;
+  }
+  private publish(bytes: Uint8Array) {
+    const digest = digestBytes(bytes),
+      directory = this.directory("blobs");
+    const target = safeChild(directory, digest);
+    if (!existsSync(target)) {
+      const temporary = safeChild(
+        this.directory("staging"),
+        randomBytes(16).toString("hex"),
+      );
+      durableNew(temporary, bytes);
+      try {
+        try {
+          linkSync(temporary, target);
+        } catch (error) {
+          if (!(
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "EEXIST"
+          ))
+            throw error;
+        }
+      } finally {
+        unlinkSync(temporary);
+      }
+    }
+    this.blob(digest, bytes.byteLength);
+    this.faultInjection?.("blob_published");
+    return { digest, bytes: bytes.byteLength };
+  }
+  async intake(
+    input: unknown,
+    trustedBytes?: Uint8Array,
+  ): Promise<MaterialCandidate> {
+    const immutable = structuredClone(input),
+      bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
+    const previous = intakeQueues.get(this.root) ?? Promise.resolve();
+    const pending = previous
+      .catch(() => undefined)
+      .then(() => this.prepare(immutable, bytes));
+    intakeQueues.set(this.root, pending);
+    try {
+      return await pending;
+    } finally {
+      if (intakeQueues.get(this.root) === pending)
+        intakeQueues.delete(this.root);
+    }
+  }
+  private async prepare(
+    input: unknown,
+    trustedBytes?: Uint8Array,
+  ): Promise<MaterialCandidate> {
+    const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url"]);
+    kernelText(v.requestId, 160);
+    kernelText(v.name, 200);
+    if (
+      /[\\/]/.test(v.name) ||
+      Array.from(v.name).some((c) => c.charCodeAt(0) < 32) ||
+      !["text", "url", "copy"].includes(String(v.mode))
+    )
+      fault("material_path_invalid");
+    if (
+      v.mode === "copy"
+        ? !trustedBytes || v.text !== undefined || v.url !== undefined
+        : trustedBytes !== undefined
+    )
+      fault("material_path_invalid");
+    let bytes: Uint8Array, parsed: ParsedMaterial | undefined;
+    if (v.mode === "url") {
+      kernelText(v.url, 2048);
+      if (v.text !== undefined) fault("material_invalid_format");
+      let url: URL;
+      try {
+        url = new URL(v.url);
+      } catch {
+        return fault("material_invalid_format");
+      }
+      if (
+        !["http:", "https:"].includes(url.protocol) ||
+        url.username ||
+        url.password
+      )
+        fault("material_invalid_format");
+      bytes = Buffer.from(v.url);
+      parsed = {
+        text: "",
+        fragments: [],
+        parser: "sestina-url-registration/1",
+        encoding: "utf-8",
+        availability: "metadata_only",
+        gaps: [
+          "External source registered only. Full text has not been retrieved; no network request was made.",
+        ],
+      };
+    } else {
+      if (v.mode === "text") {
+        if (
+          typeof v.text !== "string" ||
+          v.text.length > FILE_LIMIT ||
+          v.url !== undefined
+        )
+          fault("material_too_large");
+        bytes = Buffer.from(v.text);
+      } else bytes = requireKernelValue(trustedBytes);
+      if (bytes.byteLength > FILE_LIMIT) fault("material_too_large");
+      // Copy the selected input once; no external path survives into a candidate.
+    }
+    await this.ensureSchema();
+    const inputHash = kernelHash({
+      name: v.name,
+      mode: v.mode,
+      digest: digestBytes(bytes),
+      url: v.url ?? null,
+    });
+    const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
+      "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
+      this.projectId,
+      v.requestId,
+    );
+    if (prior) {
+      if (prior.input_hash !== inputHash)
+        throw new KernelFault("idempotency_conflict");
+      return this.candidate(prior.candidate_id);
+    }
+    if (v.mode !== "url")
+      parsed = await parseInWorker(v.name, new Uint8Array(bytes));
+    if (Buffer.byteLength(requireKernelValue(parsed).text) > OUTPUT_LIMIT)
+      fault("material_output_limit");
+    const intentPath = safeChild(
+      this.directory("publications"),
+      kernelHash({ projectId: this.projectId, requestId: v.requestId }) +
+        ".json",
+    );
+    const id = "mat_" + randomBytes(16).toString("hex");
+    const original = { digest: digestBytes(bytes), bytes: bytes.byteLength },
+      textBytes = Buffer.from(requireKernelValue(parsed).text),
+      indexBytes = Buffer.from(
+        JSON.stringify(requireKernelValue(parsed).fragments),
+      );
+    if (indexBytes.length > OUTPUT_LIMIT) fault("material_output_limit");
+    const material = parseManagedMaterial({
+      schemaVersion: "1.0.0",
+      candidateId: id,
+      name: v.name,
+      mode: v.mode,
+      ...(v.mode === "url" ? { sourceUrl: v.url } : {}),
+      original,
+      parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
+      index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },
+      parser: requireKernelValue(parsed).parser,
+      encoding: requireKernelValue(parsed).encoding,
+      offsetConvention: "utf-16-code-units-end-exclusive",
+      availability: requireKernelValue(parsed).availability,
+      gaps: requireKernelValue(parsed).gaps,
+      privacyVersion: 1,
+    });
+    let candidate: MaterialCandidate = {
+      id,
+      projectId: this.projectId,
+      material,
+      createdAt: new Date().toISOString(),
+    };
+    if (existsSync(intentPath)) {
+      const intent = kernelRecord(
+        JSON.parse(readFileSync(intentPath, "utf8")) as unknown,
+        ["inputHash", "candidate"],
+      );
+      const persisted = parseCandidate(intent.candidate);
+      if (
+        intent.inputHash !== inputHash ||
+        persisted.projectId !== this.projectId
+      )
+        throw new KernelFault("idempotency_conflict");
+      candidate = persisted;
+      if (
+        kernelHash({ ...candidate.material, candidateId: id }) !==
+        kernelHash(material)
+      )
+        fault("material_parser_changed");
+    } else
+      durableNew(
+        intentPath,
+        Buffer.from(JSON.stringify({ inputHash, candidate })),
+      );
+    this.publish(bytes);
+    this.publish(textBytes);
+    this.publish(indexBytes);
+    withTransaction(this.db, () => {
+      this.db.withKernelWrite("workflow", () => {
+        this.db.run(
+          "INSERT INTO research_material_candidates(candidate_id,project_id,request_id,input_hash,status,data) VALUES(?,?,?,?,'pending',?)",
+          candidate.id,
+          this.projectId,
+          v.requestId,
+          inputHash,
+          JSON.stringify(candidate),
+        );
+        this.faultInjection?.("candidate_saved");
+      });
+    });
+    return candidate;
+  }
+  candidate(id: string, requirePending = false): MaterialCandidate {
+    if (!/^mat_[a-f0-9]{32}$/.test(id)) fault("material_path_invalid");
+    const row = this.db.get<{ data: string; status: string }>(
+      "SELECT data,status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
+      this.projectId,
+      id,
+    );
+    if (!row || row.status === "forgotten") fault("material_unavailable");
+    if (requirePending && row.status !== "pending")
+      throw new KernelFault("idempotency_conflict");
+    const c = parseCandidate(JSON.parse(row.data) as unknown);
+    if (c.id !== id || c.projectId !== this.projectId)
+      throw new KernelFault("corrupt_state");
+    const m = parseManagedMaterial(c.material);
+    for (const ref of [m.original, m.parsed, m.index])
+      this.blob(ref.digest, ref.bytes);
+    return c;
+  }
+  adopt(id: string, artifactId: string, revisionId: string) {
+    this.candidate(id, true);
+    const result = this.db.run(
+      "UPDATE research_material_candidates SET status='adopted',artifact_id=?,revision_id=? WHERE project_id=? AND candidate_id=? AND status='pending'",
+      artifactId,
+      revisionId,
+      this.projectId,
+      id,
+    );
+    if (Number(result.changes) !== 1)
+      throw new KernelFault("idempotency_conflict");
+  }
+  list() {
+    const artifacts: ResearchArtifact[] = this.db
+      .all<{ data: string }>(
+        "SELECT data FROM research_artifacts WHERE project_id=? ORDER BY created_at,artifact_id",
+        this.projectId,
+      )
+      .map((row) => {
+        const result = parseResearchArtifact(JSON.parse(row.data));
+        if (!result.ok) throw new KernelFault("corrupt_state");
+        return result.value;
+      });
+    const exists = this.db.get(
+      "SELECT name FROM sqlite_schema WHERE name='research_material_candidates'",
+    );
+    const candidates = exists
+      ? this.db
+          .all<{ candidate_id: string }>(
+            "SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND status='pending' ORDER BY rowid",
+            this.projectId,
+          )
+          .map((row) => this.candidate(row.candidate_id))
+      : [];
+    return { artifacts, candidates };
+  }
+  read(input: unknown) {
+    const v = kernelRecord(input, [
+      "artifactId",
+      "revisionId",
+      "candidateId",
+      "fragmentId",
+    ]);
+    let m: ManagedMaterial,
+      newerRevisionId: string | null = null;
+    if (v.candidateId !== undefined) {
+      if (v.artifactId !== undefined || v.revisionId !== undefined)
+        throw new KernelFault("invalid_record");
+      kernelText(v.candidateId, 80);
+      m = this.candidate(v.candidateId).material;
+    } else {
+      kernelText(v.artifactId, 160);
+      kernelText(v.revisionId, 160);
+      const artifact = this.list().artifacts.find((a) => a.id === v.artifactId),
+        revision = artifact?.revisions.find((r) => r.id === v.revisionId);
+      if (!artifact || !revision?.managedMaterial || artifact.tombstone)
+        return fault("material_unavailable");
+      m = revision.managedMaterial;
+      this.candidate(m.candidateId);
+      if (artifact.activeRevisionId !== revision.id)
+        newerRevisionId = artifact.activeRevisionId ?? null;
+    }
+    const text = this.blob(m.parsed.digest, m.parsed.bytes).toString("utf8");
+    const fragments = JSON.parse(
+      this.blob(m.index.digest, m.index.bytes).toString("utf8"),
+    ) as MaterialFragment[];
+    if (!Array.isArray(fragments) || fragments.length > 20000)
+      throw new KernelFault("corrupt_state");
+    for (const f of fragments) {
+      kernelRecord(f, ["id", "locator"]);
+      kernelText(f.id, 80);
+      const locator = parseMaterialLocator(f.locator);
+      if (locator.end > text.length) throw new KernelFault("corrupt_state");
+    }
+    const fragment =
+      v.fragmentId === undefined
+        ? undefined
+        : fragments.find((f) => f.id === v.fragmentId);
+    if (v.fragmentId !== undefined && !fragment)
+      fault("material_locator_invalid");
+    return {
+      material: m,
+      text: fragment
+        ? text.slice(fragment.locator.start, fragment.locator.end)
+        : text,
+      fragments,
+      newerRevisionId,
+      ...(fragment &&
+      v.artifactId &&
+      ["parsed", "partial"].includes(m.availability)
+        ? {
+            sourceRef: {
+              schemaVersion: "1.0.0" as const,
+              projectId: this.projectId,
+              artifactId: v.artifactId,
+              revisionId: v.revisionId,
+              digest: m.parsed.digest,
+              originalDigest: m.original.digest,
+              fragmentId: fragment.id,
+              locator: fragment.locator,
+              availability: m.availability as "parsed" | "partial",
+              permissionVersion: m.privacyVersion,
+            },
+          }
+        : {}),
+    };
+  }
+  export(input: unknown) {
+    const v = kernelRecord(input, ["artifactId", "revisionId", "part"]);
+    if (!["original", "parsed", "index"].includes(String(v.part)))
+      throw new KernelFault("invalid_record");
+    const source = this.read({
+      artifactId: v.artifactId,
+      revisionId: v.revisionId,
+    });
+    const part = v.part as "original" | "parsed" | "index",
+      ref = source.material[part];
+    return {
+      name:
+        part === "original"
+          ? source.material.name
+          : source.material.name +
+            (part === "parsed" ? ".parsed.txt" : ".sources.json"),
+      digest: ref.digest,
+      bytes: this.blob(ref.digest, ref.bytes),
+    };
+  }
+}

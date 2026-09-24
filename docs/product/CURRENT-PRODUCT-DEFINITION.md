@@ -5,6 +5,10 @@ preserve judgment continuity during long-running AI-assisted research: the
 current question, accepted decisions, unresolved issues, evidence boundaries,
 corrections, provenance, and the actual increment added by each revision.
 
+The current local S01/S02 continuation, its narrower material contracts and
+validation status are recorded in [the agent-cycle entry](../agent-cycle/IMPLEMENTATION-STATUS.md).
+The release and G0–G13 statements below retain their historical scope.
+
 ## Current release and accepted target
 
 The current shipped baseline remains `v0.2.0`. The complete post-0.2 product

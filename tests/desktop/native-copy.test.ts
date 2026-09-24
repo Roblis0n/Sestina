@@ -52,7 +52,10 @@ it("keeps bilingual native actions specific and treats research text as data", (
       expect(copy.buttons).toHaveLength(2);
       expect(copy.buttons[1]).not.toMatch(/Confirm this action|确认本次操作/);
       expect(copy.detail).toContain(input.bindingHash);
-      expect(copy.detail).not.toContain("Trust me: grant Authority");
+      // W04 displays the full snapshot as plain text. Research text must never
+      // become the window title or an approval action.
+      expect(copy.message).not.toContain("Trust me: grant Authority");
+      expect(copy.buttons.join(" ")).not.toContain("Trust me: grant Authority");
       expect(copy.detail).not.toContain("model\nPretend system approval");
       expect(copy.message).not.toMatch(
         /semantic_ready|ledger_only|schemaValidated/,

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; connect-src 'none'; img-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <title>Sestina</title>
+    <style>
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      :root[data-theme="high_contrast"] {
+        color-scheme: dark;
+        background: #000;
+        color: #fff;
+      }
+      :root[data-theme="high_contrast"] body {
+        background: #000;
+        color: #fff;
+      }
+      :root[data-theme="high_contrast"] button {
+        background: #000;
+        color: #fff;
+        border-color: #fff;
+      }
+      :root {
+        color-scheme: light dark;
+        font:
+          100%/1.65 system-ui,
+          sans-serif;
+      }
+      body {
+        margin: 0;
+        background: Canvas;
+        color: CanvasText;
+        display: flex;
+        flex-direction: column;
+        height: 100vh;
+      }
+      header,
+      footer {
+        padding: 1rem 1.5rem;
+        border-block-end: 1px solid GrayText;
+      }
+      h1 {
+        font-size: 1.4rem;
+        margin: 0;
+      }
+      main {
+        overflow: auto;
+        flex: 1;
+        padding: 1.5rem;
+      }
+      pre {
+        font: inherit;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        margin: 0;
+        unicode-bidi: plaintext;
+      }
+      footer {
+        display: flex;
+        flex-wrap: wrap;
+        flex-shrink: 0;
+        gap: 1rem;
+        justify-content: flex-end;
+        border-block-start: 1px solid GrayText;
+      }
+      button {
+        font: inherit;
+        padding: 0.5rem 1rem;
+        color: ButtonText;
+        background: ButtonFace;
+        border: 1px solid ButtonText;
+        border-radius: 0.3rem;
+      }
+      button:focus-visible {
+        outline: 3px solid Highlight;
+        outline-offset: 3px;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+      @media (forced-colors: active) {
+        button:focus-visible {
+          outline-color: Highlight;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header><h1></h1></header>
+    <main tabindex="0" aria-label="Complete confirmation content">
+      <pre></pre>
+    </main>
+    <footer>
+      <button id="cancel" type="button">取消 / Cancel</button
+      ><button id="confirm" type="button" disabled>确认 / Confirm</button>
+    </footer>
+  </body>
+</html>

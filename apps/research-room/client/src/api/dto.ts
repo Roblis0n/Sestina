@@ -579,6 +579,7 @@ export interface AnalyzedReviewDto {
 }
 
 export interface ProviderSaveInput {
+  readonly expectedGeneration?: number;
   readonly providerId: string;
   readonly baseUrl: string;
   readonly model: string;

@@ -149,17 +149,17 @@ void app.whenReady().then(async () => {
         () => legacy,
       );
       const migrated = await migration.run();
-      assert.equal(migrated.providers[0]?.status, "complete");
+      assert.equal(migrated.providers[0]?.status, "credentials_need_input");
       assert.equal(
         await secrets.get("sestina.provider.api-key"),
-        "synthetic-migration-credential",
+        undefined,
       );
       assert.equal(
         await legacy.get(OPENAI_COMPATIBLE_API_KEY_REF),
         "synthetic-migration-credential",
       );
       assert.equal(migrated.preferences.language, "en");
-      assert.equal((await migration.run()).providers[0]?.status, "complete");
+      assert.equal((await migration.run()).providers[0]?.status, "credentials_need_input");
       assert.ok(
         !(await readFile(join(target, "provider.json"), "utf8")).includes(
           "synthetic-migration-credential",

@@ -31,6 +31,7 @@ export const KERNEL_CANONICAL_TABLES = [
   "research_privacy_redactions",
 ] as const;
 export const KERNEL_WORKFLOW_TABLES = [
+  "research_material_candidates",
   "research_reviews",
   "research_provider_attempts",
   "research_review_corrections",

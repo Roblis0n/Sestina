@@ -1,3 +1,5 @@
+import { materialCopyRefs, copyMaterialClosure, verifyMaterialClosure, verifyMaterialCopy } from "./material-copies.js";
+import type { MaterialBlob } from "@sestina/research";
 import { createHash, randomBytes } from "node:crypto";
 import {
   copyFile,
@@ -53,7 +55,7 @@ const RESTORE_FILES = [
   `${DATABASE_FILE}-shm`,
   BRIEF_FILE,
 ] as const;
-const MAX_MANIFEST_BYTES = 64 * 1024;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_BRIEF_BYTES = 4 * 1024 * 1024;
 const MAX_DATABASE_BYTES = 16 * 1024 * 1024 * 1024;
 const MANAGED_ID = /^(?:bkp|pre|upg)_\d{8}T\d{9}Z_[0-9a-f]{12}$/;
@@ -225,6 +227,7 @@ export interface ExecutedProjectStateRestore extends ProjectStateRestoreResult {
 }
 
 interface BundleManifest {
+  readonly materialFiles?: readonly MaterialBlob[];
   readonly schemaVersion: typeof MANIFEST_SCHEMA_VERSION;
   readonly backupId: string;
   readonly kind: "manual" | "pre_restore" | "pre_upgrade";
@@ -325,6 +328,7 @@ function bindingHash(
     | "database"
     | "brief"
     | "kernelIdentity"
+    | "materialFiles"
   >,
 ): string {
   return sha256(
@@ -335,6 +339,7 @@ function bindingHash(
       databaseSha256: input.database.sha256,
       briefSha256: input.brief.sha256,
       ...(input.kernelIdentity ? { kernelIdentity: input.kernelIdentity } : {}),
+      ...(input.materialFiles ? { materialFiles: input.materialFiles } : {}),
     }),
   );
 }
@@ -344,7 +349,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     !isRecord(value) ||
     !sameKeys(
       value,
-      value.databaseSchemaVersion === 25
+      value.databaseSchemaVersion === 26 ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
         ? [...MANIFEST_KEYS, "kernelIdentity"]
         : MANIFEST_KEYS,
     )
@@ -384,10 +389,10 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     Number(value.databaseSchemaVersion) <
       SESTINA_RELEASE_CONTRACT.supportedSchemaMinimum ||
     (Number(value.databaseSchemaVersion) > SCHEMA_VERSION &&
-      value.databaseSchemaVersion !== 25)
+      ![25, 26].includes(Number(value.databaseSchemaVersion)))
   )
     fail("state_conflict");
-  if (value.databaseSchemaVersion === 25) {
+  if ([25, 26].includes(Number(value.databaseSchemaVersion))) {
     const identity = value.kernelIdentity;
     if (
       !isRecord(identity) ||
@@ -416,6 +421,9 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
   if (!isHash(brief.sha256) || !isSafeSize(brief.sizeBytes, MAX_BRIEF_BYTES))
     fail("state_conflict");
   if (!isHash(value.bindingHash)) fail("state_conflict");
+  if (value.databaseSchemaVersion === 26) {
+    if (!Array.isArray(value.materialFiles) || value.materialFiles.length > 4096 || value.materialFiles.some(b => !isRecord(b) || !sameKeys(b,["digest","bytes"]) || !isHash(b.digest) || !isSafeSize(b.bytes,33554432)) || new Set(value.materialFiles.map((b:unknown)=>isRecord(b)?b.digest:undefined)).size !== value.materialFiles.length) fail("state_conflict");
+  }
   const manifest = value as unknown as BundleManifest;
   if (bindingHash(manifest) !== manifest.bindingHash) fail("state_conflict");
   return manifest;
@@ -521,7 +529,7 @@ async function validateDatabaseBriefBinding(
   briefText: string,
   manifest: BundleManifest,
 ): Promise<void> {
-  if (manifest.databaseSchemaVersion === 25) {
+  if ([25, 26].includes(manifest.databaseSchemaVersion)) {
     const binding = await kernelBackupBinding(databasePath, briefText);
     if (
       binding.projectId !== manifest.projectId ||
@@ -530,6 +538,10 @@ async function validateDatabaseBriefBinding(
       kernelHash(binding.kernelIdentity) !== kernelHash(manifest.kernelIdentity)
     )
       fail("state_conflict");
+    if (manifest.materialFiles) {
+      const materialDb = await openDatabase({path: databasePath,readOnly:true,immutable:true,migrate:false});
+      try { if (kernelHash(materialCopyRefs(materialDb)) !== kernelHash(manifest.materialFiles)) fail("state_conflict"); } finally { materialDb.close(); }
+    }
     return;
   }
   const validationRoot = await mkdtemp(
@@ -644,6 +656,7 @@ async function validateBundle(
   const directory = await assertManagedDirectory(paths.manualRoot, backupId);
   const entries = (await readdir(directory)).sort();
   const expected = [
+    ...(entries.includes("materials") ? ["materials"] : []),
     BRIEF_FILE,
     BRIEF_HASH_FILE,
     DATABASE_FILE,
@@ -673,6 +686,8 @@ async function validateBundle(
     fail("state_conflict");
   }
   const manifest = parseManifest(parsed, backupId);
+  if (entries.includes("materials") && !manifest.materialFiles?.length) fail("state_conflict");
+  if (manifest.materialFiles) verifyMaterialClosure(directory, manifest.materialFiles);
   const databaseHash = await hashFile(databasePath).catch(() =>
     fail("state_conflict"),
   );
@@ -781,7 +796,7 @@ async function buildBundle(
     const bindingDatabase = join(bindingRoot, DATABASE_FILE);
     await copyFile(databasePath, bindingDatabase);
     const kernelBinding =
-      backup.version === 25
+      [25, 26].includes(backup.version)
         ? await kernelBackupBinding(
             bindingDatabase,
             briefBuffer.toString("utf8"),
@@ -827,7 +842,14 @@ async function buildBundle(
       if (opened?.ok) opened.value.close();
       await rm(bindingRoot, { recursive: true, force: true });
     }
+    let materialFiles: MaterialBlob[] | undefined;
+    if (backup.version === 26) {
+      const materialDb = await openDatabase({path: databasePath, readOnly:true, immutable:true, migrate:false});
+      try { materialFiles = materialCopyRefs(materialDb); } finally { materialDb.close(); }
+      copyMaterialClosure(paths.dataRoot, temporaryDirectory, materialFiles);
+    }
     const manifestBase = {
+      ...(materialFiles ? { materialFiles } : {}),
       schemaVersion: MANIFEST_SCHEMA_VERSION,
       backupId,
       kind,
@@ -961,7 +983,7 @@ async function inspectCurrent(
     schemaDatabase?.close();
     if (
       kernelRecovery &&
-      schemaVersion === 25 &&
+      [25, 26].includes(schemaVersion ?? 0) &&
       snapshot.briefText !== undefined
     ) {
       const binding = await kernelBackupBinding(
@@ -969,15 +991,20 @@ async function inspectCurrent(
         snapshot.briefText,
         false,
       );
+      let materialIntact=true;
+      const materialDb=await openDatabase({path:snapshot.databasePath,readOnly:true,immutable:true,migrate:false});
+      try {for(const ref of materialCopyRefs(materialDb))verifyMaterialCopy(paths.dataRoot,ref);}
+      catch {materialIntact=false;}
+      finally {materialDb.close();}
       return {
-        currentState: "healthy",
+        currentState: materialIntact ? "healthy" : "recovery_required",
         databaseIntegrity: "ok",
         currentBriefBinding: "matched",
         projectId: binding.projectId,
         schema: {
           status: "recognized",
-          version: 25,
-          supportedVersion: 25,
+          version: schemaVersion??26,
+          supportedVersion: 26,
           supportedMinimum: 25,
         },
       };
@@ -1108,7 +1135,7 @@ export async function inspectProjectRecovery(
         currentBriefBinding: "unavailable",
         schema: {
           status: "unavailable",
-          supportedVersion: options.kernelRecovery ? 25 : SCHEMA_VERSION,
+          supportedVersion: options.kernelRecovery ? 26 : SCHEMA_VERSION,
           supportedMinimum: 16,
         },
         restoreAvailable: false,
@@ -1266,7 +1293,7 @@ async function assertKernelRecoveryTarget(
 ): Promise<void> {
   if (
     !bundle.manifest.kernelIdentity ||
-    bundle.manifest.databaseSchemaVersion !== 25
+    ![25, 26].includes(bundle.manifest.databaseSchemaVersion)
   )
     fail("state_conflict");
   const snapshot = await snapshotCurrentToTemporary(paths);
@@ -1324,7 +1351,7 @@ async function assertKernelRecoveryTarget(
   }
 }
 
-async function preserveForensic(paths: ProjectPaths): Promise<string> {
+async function preserveForensic(paths: ProjectPaths, verifiedProjectId?: string): Promise<string> {
   const forensicId = timestampId("forensic");
   if (!FORENSIC_ID.test(forensicId)) fail("infrastructure_failure");
   await mkdir(paths.forensicRoot, { recursive: true });
@@ -1363,7 +1390,7 @@ async function preserveForensic(paths: ProjectPaths): Promise<string> {
     if (files.length === 0) fail("infrastructure_failure");
     await writeFile(
       join(temporary, MANIFEST_FILE),
-      `${JSON.stringify({ schemaVersion: MANIFEST_SCHEMA_VERSION, forensicId, kind: "forensic_pre_restore", createdAt: new Date().toISOString(), files }, null, 2)}\n`,
+      `${JSON.stringify({ schemaVersion: MANIFEST_SCHEMA_VERSION, forensicId, kind: "forensic_pre_restore", createdAt: new Date().toISOString(), ...(verifiedProjectId ? { projectId: verifiedProjectId } : {}), files }, null, 2)}\n`,
       { encoding: "utf8", flag: "wx" },
     );
     await rename(temporary, destination);
@@ -1451,7 +1478,7 @@ export async function restoreProjectState(
       preRestoreBackupId = (await buildBundle(paths, "pre_restore")).manifest
         .backupId;
     } else {
-      preRestoreBackupId = await preserveForensic(paths);
+      preRestoreBackupId = await preserveForensic(paths, current.projectId);
       forensicCopyPreserved = true;
     }
 
@@ -1506,6 +1533,7 @@ export async function restoreProjectState(
       }
     }
 
+    if (locked.manifest.materialFiles) copyMaterialClosure(locked.directory, paths.dataRoot, locked.manifest.materialFiles);
     for (const source of [
       paths.databasePath,
       `${paths.databasePath}-wal`,

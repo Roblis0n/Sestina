@@ -25,7 +25,11 @@
     "@sestina/review": "workspace:*",
     "@sestina/schema": "workspace:*",
     "@sestina/secrets": "workspace:*",
-    "@sestina/storage": "workspace:*"
+    "@sestina/storage": "workspace:*",
+    "csv-parse": "6.1.0",
+    "fflate": "0.8.3",
+    "pdfjs-dist": "5.4.296",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "typescript": "^5.8.0",

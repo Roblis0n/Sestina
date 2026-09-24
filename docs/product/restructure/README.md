@@ -10,6 +10,13 @@ decision_owner: user
 
 # Accepted post-0.2 product restructure authority
 
+2026-09-24 applicability update: the authorized S01/S02 development cycle is
+tracked in [the single continuation entry](../../agent-cycle/IMPLEMENTATION-STATUS.md).
+Its versioned addendum adopts ADR-003's two material effects and migration 026.
+The accepted plan files and G0–G13 evidence below remain frozen historical
+records; their outstanding release/signing gates do not precede this local cycle.
+
+
 This directory is the current product and implementation-design authority for
 work after Sestina `v0.2.0`. On 2026-09-01, the user accepted the complete
 18-file restructure plan as one indivisible target, including decision D-10:

@@ -94,6 +94,18 @@ export class KernelApplicationApi implements KernelApplicationPort {
     }
     return this.open({ projectPath: body.projectPath });
   }
+  /** Native main passes selected bytes, never a renderer-controlled disk path. */
+  exportSelectedMaterial(input:unknown,expectedSession:number) {
+    if(!this.#kernel || this.#maintaining || expectedSession!==this.#epoch)throw new KernelApplicationFault("authority_required",["project_session_changed"]);
+    return this.#kernel.exportMaterial(input,this.#capability);
+  }
+  async intakeSelectedMaterial(input: unknown, bytes: Uint8Array, expectedSession: number) {
+    const kernel = this.#kernel;
+    if (!kernel || this.#readOnly || this.#maintaining || expectedSession !== this.#epoch) throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    const result = await kernel.intakeMaterial(input, this.#capability, bytes);
+    if (kernel !== this.#kernel || expectedSession !== this.#epoch) throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    return result;
+  }
   async maintenance(input: unknown) {
     const body = kernelRecord(input, [
       "projectPath",
@@ -232,7 +244,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       return {
         projectId: this.#kernel.projectId,
         sessionGeneration: this.#epoch,
-        schema: 25,
+        schema: this.#kernel.schemaVersion,
         mode: "persistent_review",
         automaticSend: false,
         readOnly: this.#readOnly,
@@ -334,6 +346,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       this.#readOnly &&
       ![
         "workspace",
+        "materials",
+        "material_source",
+        "preview_forget_material",
         "read",
         "brief",
         "relationships",
@@ -360,6 +375,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
       revoke_host_bridge: [],
       import_envelope: ["envelope"],
       memory: [],
+      materials: [],
+      material_source: ["input"],
+      intake_material: ["input"],
+      preview_forget_material: ["objectRef"],
+      forget_material: ["commandId", "expectedRevision", "input"],
       privacy_status: [],
       privacy_copy_preview: [],
       privacy_cleanup: ["planHash", "resume", "confirmed", "copyAction"],
@@ -437,6 +457,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
     )
       throw new KernelFault("authority_required");
     const cap = this.#capability;
+    if (action === "materials") return k.materials(cap);
+    if (action === "material_source") return k.readMaterialSource(body.input, cap);
+    if (action === "intake_material") return k.intakeMaterial(body.input, cap);
+    if (action === "preview_forget_material") { const ref=kernelRecord(body.objectRef,["id"]);kernelText(ref.id,160);return k.previewForgetMaterial(ref.id,cap); }
+    if (action === "forget_material") { kernelText(body.commandId,160);kernelInteger(body.expectedRevision);return k.forgetMaterial(body.commandId,body.expectedRevision,body.input,cap); }
     if (action === "workspace") return k.workspace(body.query, cap);
     if (action === "legacy_detail") {
       kernelText(body.sourceKind, 80);

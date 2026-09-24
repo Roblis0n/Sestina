@@ -1,6 +1,7 @@
 import {
   KernelFault,
   KERNEL_CANONICAL_CHANGES,
+  KERNEL_EFFECT_KINDS,
   KERNEL_TERMINAL_STATES,
   freezeKernel,
   kernelCanonicalJson,
@@ -62,8 +63,10 @@ const allowedChanges: Readonly<
   create_or_resolve_issue: ["issue"],
   patch_brief: ["brief"],
   formal_direction_change: ["brief"],
+  register_material: ["artifact", "revision"],
+  append_revision: ["artifact", "revision"],
   memory_governance_change: ["memory"],
-  privacy_redaction: ["memory"],
+  privacy_redaction: ["memory", "artifact"],
   episode_change: ["episode", "snapshot"],
   compensation: [
     "brief",
@@ -115,7 +118,7 @@ function validateCommand(c: KernelCanonicalCommand) {
   } else {
     kernelId(c.reviewId, "rrvw_");
     kernelInteger(c.expectedReviewVersion);
-    if (!KERNEL_CANONICAL_CHANGES.slice(0, 7).includes(c.effectKind))
+    if (![...KERNEL_EFFECT_KINDS, "record_only_outcome"].includes(c.effectKind))
       throw new KernelFault("invalid_record");
   }
   if (
@@ -354,6 +357,12 @@ export function createKernelUnitOfWork(
             ))
               validateKernelChain(db, other.project_id);
             const revision = before.head.revision + 1;
+            for (const ref of changed.filter(r => r.kind === "artifact" && command.effectKind === "privacy_redaction")) {
+              const artifact = objectState.objects.find(o=>o.kind==="artifact"&&o.id===ref.id);
+              if (!artifact?.data.tombstone) throw new KernelFault("invalid_record");
+              db.run("UPDATE research_material_candidates SET status='forgotten' WHERE project_id=? AND artifact_id=?",command.projectId,ref.id);
+              db.run("INSERT INTO research_privacy_redactions(redaction_id,project_id,object_kind,object_id,source_revision,created_at,data) VALUES(?,?,'artifact',?,?,?,?)",`rapc_${kernelHash({commandId:command.authorityCommandId,objectId:ref.id}).slice(0,26).toUpperCase()}`,command.projectId,ref.id,revision,command.createdAt,kernelCanonicalJson({schemaVersion:"2.0.0",kind:"user_forget_tombstone",objectId:ref.id,bodyAvailable:false,backupCopyCoverage:"requires_inventory_review"}));
+            }
             for (const ref of changed.filter((r) => r.kind === "memory")) {
               const memory = objectState.objects.find(
                 (o) => o.kind === "memory" && o.id === ref.id,

@@ -31,6 +31,16 @@ export async function buildDesktopCompanion(
       await copyFile(join(from, namePart), to);
     }
   }
+  // PDF.js's declared Node dependency provides its real DOM geometry types.
+  // Text extraction does not render canvases. Ship the pinned public package
+  // and only the requested target binary, outside ASAR like the secret adapters.
+  const core=createRequire(join(root,"packages/core/package.json"));
+  const pdf=createRequire(core.resolve("pdfjs-dist/legacy/build/pdf.mjs"));
+  const canvas=dirname(pdf.resolve("@napi-rs/canvas"));
+  await files("@napi-rs/canvas",canvas,(await readdir(canvas)).filter(n=>n.endsWith(".js")||n==="package.json"||/^LICENSE/.test(n)));
+  const canvasTarget=`@napi-rs/canvas-${platform}-${arch}${platform==="win32"?"-msvc":platform==="linux"?"-gnu":""}`;
+  const canvasBinary=dirname(createRequire(join(canvas,"package.json")).resolve(`${canvasTarget}/package.json`));
+  await files(canvasTarget,canvasBinary,(await readdir(canvasBinary)).filter(n=>n.endsWith(".node")||n==="package.json"||/^LICENSE/.test(n)));
   if (platform === "win32") {
     const source = dirname(secrets.resolve("@primno/dpapi/package.json"));
     await files("@primno/dpapi", source, [

@@ -1,4 +1,5 @@
 import type { ResearchSource } from "../authority/source.js";
+import { parseManagedMaterial, type ManagedMaterial } from "./managed-material.js";
 import { parseResearchSource, validateUtcTimestamp } from "../authority/source.js";
 import type { Clock } from "../clock.js";
 import { cloneFrozen, isRecord, readClock } from "../domain-validation.js";
@@ -21,6 +22,7 @@ export interface ArtifactRevision {
   readonly parentRevisionId?: string;
   readonly content: ContentReference;
   readonly inlineContent?: string;
+  readonly managedMaterial?: ManagedMaterial;
   readonly source: ResearchSource;
   readonly createdAt: string;
 }
@@ -62,6 +64,13 @@ export function parseArtifactRevision(
   }
   const content = parseContentReference(input.content);
   if (!content.ok) return content;
+  let managedMaterial: ManagedMaterial | undefined;
+  try {
+    if (input.managedMaterial !== undefined) {
+      managedMaterial = parseManagedMaterial(input.managedMaterial);
+      if (content.value.storage !== "project_file" || content.value.contentHash !== managedMaterial.parsed.digest || content.value.byteLength !== managedMaterial.parsed.bytes || content.value.relativePath !== `materials/blobs/${managedMaterial.parsed.digest}`) return err(researchError("invalid_revision"));
+    }
+  } catch { return err(researchError("invalid_revision")); }
   if (content.value.storage === "inline") {
     if (typeof input.inlineContent !== "string") {
       return err(researchError("invalid_revision"));
@@ -91,6 +100,7 @@ export function parseArtifactRevision(
       artifactId: artifactId.value.id,
       ...(parentRevisionId ? { parentRevisionId } : {}),
       content: content.value,
+      ...(managedMaterial ? { managedMaterial } : {}),
       ...(typeof input.inlineContent === "string"
         ? { inlineContent: input.inlineContent }
         : {}),

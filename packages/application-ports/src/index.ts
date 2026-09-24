@@ -14,6 +14,11 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "materials",
+  "material_source",
+  "intake_material",
+  "preview_forget_material",
+  "forget_material",
   "workspace",
   "rebuild_views",
   "legacy_detail",

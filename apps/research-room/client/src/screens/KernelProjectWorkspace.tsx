@@ -1,4 +1,5 @@
 import { KernelMemoryDrawer } from "../components/product/KernelMemoryDrawer.js";
+import { KernelMaterialsPanel } from "../components/product/KernelMaterialsPanel.js";
 import { KernelNewReview } from "../components/product/KernelNewReview.js";
 import { KernelResultDetail } from "../components/product/KernelResultDetail.js";
 import { KernelStartCenter } from "./KernelStartCenter.js";
@@ -460,6 +461,15 @@ export function KernelProjectWorkspace({
             <Button
               variant="quiet"
               onClick={() => {
+                navigate("/project/materials");
+              }}
+              aria-pressed={route.page === "materials"}
+            >
+              {en ? "Materials and sources" : "材料与来源"}
+            </Button>
+            <Button
+              variant="quiet"
+              onClick={() => {
                 guard(
                   () =>
                     void run(async () => {
@@ -488,7 +498,16 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {readOnly && route.page === "new" ? (
+            {route.page === "materials" ? (
+              <KernelMaterialsPanel
+                key={projectId}
+                projectId={projectId}
+                search={url.search}
+                en={en}
+                readOnly={readOnly}
+                onReview={openReview}
+              />
+            ) : readOnly && route.page === "new" ? (
               <section>
                 <h1>{en ? "Read-only project" : "只读项目"}</h1>
                 <p>
@@ -1134,20 +1153,22 @@ export function KernelProjectWorkspace({
         returnFocusRef={focusReturn}
       >
         <div className="brief-actions">
-          <Button
-            variant="primary"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                await leave?.save?.();
-                const proceed = leave?.proceed;
-                setLeave(undefined);
-                proceed?.();
-              })
-            }
-          >
-            {en ? "Save draft and leave" : "保存草稿并离开"}
-          </Button>
+          {leave?.save ? (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  await leave.save?.();
+                  const proceed = leave.proceed;
+                  setLeave(undefined);
+                  proceed();
+                })
+              }
+            >
+              {en ? "Save draft and leave" : "保存草稿并离开"}
+            </Button>
+          ) : null}
           <Button
             disabled={busy}
             onClick={() => {

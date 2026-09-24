@@ -137,6 +137,20 @@ function createValidPackage(
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("check-repository-shape positive fixtures", () => {
+  it("keeps local reference snapshots outside the product scan, but checks tracked references and untracked product source", () => {
+    const check = (trackedReference: boolean, badProduct: boolean) => runShapeCheck("local-reference", root => {
+      createValidPackage(root,"packages/foo","@sestina/foo","export const value=1;\n");
+      writeFileSync(join(root,".gitignore"),"/pilot-private/\n/pilot-dist/\n");
+      mkdirSync(join(root,"ZCode-main"));
+      writeFileSync(join(root,"ZCode-main","sample.ts"),"untrusted snapshot\0");
+      expect(spawnSync("git",["init","-q",root],{windowsHide:true}).status).toBe(0);
+      if(trackedReference) expect(spawnSync("git",["-C",root,"add","--","ZCode-main/sample.ts"],{windowsHide:true}).status).toBe(0);
+      if(badProduct) writeFileSync(join(root,"packages/foo/src/bad.ts"),"bad product\0");
+    });
+    expect(check(false,false).exitCode).toBe(0);
+    expect(check(true,false).stderr).toContain("ZCode-main/sample.ts contains a NUL byte");
+    expect(check(false,true).stderr).toContain("packages/foo/src/bad.ts contains a NUL byte");
+  });
   it("accepts a binary wheel archive while still rejecting NUL in product source", () => {
     const check = (withInvalidSource: boolean) =>
       runShapeCheck("wheel-boundary", (root) => {

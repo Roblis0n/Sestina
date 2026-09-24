@@ -44,7 +44,7 @@ it("a key that cannot be read back must not publish a usable Provider configurat
   ).rejects.toThrow();
   expect(await target.read()).toBeUndefined();
 });
-it("migration preserves its source, renews generation, retries key failure and does not resurrect deleted settings", async () => {
+it("legacy migration preserves its source, never guesses key ownership and does not resurrect deleted settings", async () => {
   const source = store(),
     target = store();
   const original: OpenAICompatibleProviderConfig = {
@@ -86,7 +86,8 @@ it("migration preserves its source, renews generation, retries key failure and d
   expect((await target.read())?.generation).toBe(13);
   expect(await source.read()).toEqual(original);
   failed = false;
-  expect((await migrateProviderConfiguration(options)).status).toBe("complete");
+  expect((await migrateProviderConfiguration(options)).status).toBe("credentials_need_input");
+  expect(saved).toBeUndefined();
   expect((await migrateProviderConfiguration(options)).generation).toBe(13);
   expect(JSON.stringify(record)).not.toContain("synthetic-private-value");
   await target.delete();

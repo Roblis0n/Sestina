@@ -1,4 +1,6 @@
 import { requireLocalValue } from "../../api/kernel-dto.js";
+import { commitWithReceipt } from "../../api/commit-recovery.js";
+import { desktop } from "../../api/desktop.js";
 import { KernelCorrectionHistory } from "./KernelCorrectionHistory.js";
 import { KernelMemoryDrawer } from "./KernelMemoryDrawer.js";
 import { useEffect, useRef, useState } from "react";
@@ -72,6 +74,7 @@ export function KernelReviewPanel({
   const [error, setError] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [receipt, setReceipt] = useState<LocalJson>();
+  const [commitUnknown, setCommitUnknown] = useState(false);
   const [draftInputsChanged, setDraftInputsChanged] = useState(false);
   const [attemptPending, setAttemptPending] = useState(false);
   const [memoryCandidates, setMemoryCandidates] = useState<
@@ -122,10 +125,13 @@ export function KernelReviewPanel({
     generation.current++;
     buffer.current = new DraftBuffer();
     setReceipt(undefined);
+    setCommitUnknown(false);
     setBody(undefined);
     setConfirmed(false);
+    const epoch = generation.current;
     void load()
       .then((v) => {
+        if (epoch !== generation.current) return;
         const payload = v.review.effectDraft?.payload;
         if (
           payload &&
@@ -136,6 +142,7 @@ export function KernelReviewPanel({
           setKind(payload.kind);
       })
       .catch(() => {
+        if (epoch !== generation.current) return;
         setError(en ? "Could not load this review." : "未能读取这条审议。");
       });
     return () => {
@@ -218,14 +225,39 @@ export function KernelReviewPanel({
   }, []);
   const run = async (action: () => Promise<void>) => {
     if (running.current) return;
+    const epoch = generation.current;
+    let completed = false;
     running.current = true;
     setBusy(true);
     setError("");
     try {
       await action();
+      completed = true;
+      if (epoch !== generation.current) return;
       await load();
       onChanged();
     } catch (failure) {
+      if (epoch !== generation.current) return;
+      if (completed) {
+        setError(
+          en
+            ? "The operation was saved. The view could not refresh. Reload or look up the saved receipt; do not submit again."
+            : "操作已保存，但视图刷新失败。请重新读取或查询保存回执，不要重复提交。",
+        );
+        return;
+      }
+      if (
+        failure instanceof Error &&
+        failure.message === "commit_result_unknown"
+      ) {
+        setCommitUnknown(true);
+        setError(
+          en
+            ? "The save result is unknown. Use Find saved result to recover the existing operation before submitting anything again."
+            : "暂时无法确认保存结果。请使用“查询保存结果”恢复这次操作，查明前不能再次提交。",
+        );
+        return;
+      }
       const codes =
         failure instanceof ResearchRoomApiError
           ? [failure.code, ...failure.reasons]
@@ -248,22 +280,34 @@ export function KernelReviewPanel({
                 ? "The provider configuration changed. No new connection was opened. Prepare and confirm the current send content again."
                 : "评估服务配置已变化，本次未建立网络连接。请重新准备并确认当前发送内容。"
               : codes.some((code) =>
-                    ["stale_revision", "stale_object"].includes(code),
+                    [
+                      "authority_required",
+                      "confirmation_stale",
+                      "confirmation_expired",
+                    ].includes(code),
                   )
                 ? en
-                  ? "The project or target object changed. Your draft is kept. Compare current versions and confirm a new preview."
-                  : "项目或目标对象已变化，草稿已保留。请比较当前版本，并重新确认新预览。"
-                : en
-                  ? "The action did not complete. Your work is kept. Recheck the current version or look up the saved result."
-                  : "操作未完成，已保留你的工作。请核对当前版本，或查询已保存的结果。",
+                  ? "This confirmation no longer matches the current change. Your draft is kept. Check the actual changes and confirm again."
+                  : "这次确认与当前修改不再匹配，草稿已保留。请核对实际修改并重新确认。"
+                : codes.some((code) =>
+                      ["stale_revision", "stale_object"].includes(code),
+                    )
+                  ? en
+                    ? "The project or target object changed. Your draft is kept. Compare current versions and confirm a new preview."
+                    : "项目或目标对象已变化，草稿已保留。请比较当前版本，并重新确认新预览。"
+                  : en
+                    ? "The action did not complete. Your work is kept. Recheck the current version or look up the saved result."
+                    : "操作未完成，已保留你的工作。请核对当前版本，或查询已保存的结果。",
       );
       await load().catch(() => {
         setView(undefined);
       });
     } finally {
       running.current = false;
-      setBusy(false);
-      setConfirmed(false);
+      if (epoch === generation.current) {
+        setBusy(false);
+        setConfirmed(false);
+      }
     }
   };
   if (!view)
@@ -414,6 +458,8 @@ export function KernelReviewPanel({
             }}
           >
             {[
+              ["register_material", "登记材料", "Register material"],
+              ["append_revision", "追加材料版本", "Append material revision"],
               ["record_only", "仅记录处置", "Record a disposition"],
               ["create_decision", "保存决定", "Save a decision"],
               ["add_evidence", "保存证据", "Save evidence"],
@@ -892,7 +938,13 @@ export function KernelReviewPanel({
           <summary>
             {en ? "Choose the research change" : "选择研究变更"}
           </summary>
-          {kind === "patch_brief" || kind === "formal_direction_change" ? (
+          {["register_material", "append_revision"].includes(kind) ? (
+            <p>
+              {en
+                ? "This review uses a saved material candidate. To change its contents, add a new candidate from Materials and sources."
+                : "本条审议使用已保存的材料候选。如需修改内容，请从“材料与来源”添加新候选。"}
+            </p>
+          ) : kind === "patch_brief" || kind === "formal_direction_change" ? (
             <p>
               {en
                 ? "Use the Research Brief form to prepare this change."
@@ -1048,33 +1100,55 @@ export function KernelReviewPanel({
               ? "Later corrections use a new review and a new revision."
               : "后续纠正通过新的审议和修订完成。"}
           </p>
-          {next.includes("commit") && !stale ? (
+          {next.includes("commit") && !stale && !receipt && !commitUnknown ? (
             <>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={confirmed}
-                  onChange={(e) => {
-                    setConfirmed(e.target.checked);
-                  }}
-                />
-                {en
-                  ? "I confirm the changes shown above."
-                  : "我确认以上具体修改。"}
-              </label>
+              {!desktop() ? (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={confirmed}
+                    onChange={(e) => {
+                      setConfirmed(e.target.checked);
+                    }}
+                  />
+                  {en
+                    ? "I confirm the changes shown above."
+                    : "我确认以上具体修改。"}
+                </label>
+              ) : (
+                <p>
+                  {en
+                    ? "A separate trusted window will show the exact changes for your confirmation."
+                    : "独立可信窗口将展示实际修改，供你确认。"}
+                </p>
+              )}
               <Button
                 variant="primary"
-                disabled={busy || !confirmed}
+                disabled={busy || (!desktop() && !confirmed)}
                 onClick={() =>
                   void run(async () => {
                     setReceipt(
-                      await command("commit", {
-                        previewHash: requireLocalValue(r.effectDraft)
-                          .previewHash,
-                        authorityCommandId: requireLocalValue(r.effectDraft)
-                          .authorityCommandId,
-                        confirmed: true,
-                      }),
+                      await commitWithReceipt(
+                        () =>
+                          command("commit", {
+                            previewHash: requireLocalValue(r.effectDraft)
+                              .previewHash,
+                            authorityCommandId: requireLocalValue(r.effectDraft)
+                              .authorityCommandId,
+                            confirmed: true,
+                          }),
+                        () =>
+                          researchRoomApi.kernel(
+                            projectId,
+                            "lookup",
+                            {
+                              authorityCommandId: requireLocalValue(
+                                r.effectDraft,
+                              ).authorityCommandId,
+                            },
+                            decodeLocalJson,
+                          ),
+                      ),
                     );
                   })
                 }
@@ -1097,6 +1171,7 @@ export function KernelReviewPanel({
                   decodeLocalJson,
                 );
                 setReceipt(found);
+                setCommitUnknown(false);
                 if (found === null)
                   setError(
                     en

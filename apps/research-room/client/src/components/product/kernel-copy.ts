@@ -1,6 +1,10 @@
 import type { LocalJson } from "../../api/kernel-dto.js";
 
 const terms: Record<string, [string, string]> = {
+  register_material: ["登记材料与初始版本", "Register material and first revision"],
+  append_revision: ["追加材料版本", "Append material revision"],
+  managedMaterial: ["受管材料身份与解析范围", "Managed material identity and parsing scope"],
+  sourceRef: ["绑定的来源与位置", "Bound source and location"],
   review: ["审议", "Review"],
   receipt: ["凭证", "Receipt"],
   episode: ["修订章节", "Episode"],

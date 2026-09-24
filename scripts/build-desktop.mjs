@@ -1,6 +1,6 @@
 import { build } from "esbuild";
 import { createRequire } from "node:module";
-import { mkdir, readdir, writeFile, readFile } from "node:fs/promises";
+import { mkdir, readdir, writeFile, readFile, cp } from "node:fs/promises";
 import { join, resolve, dirname, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildDesktopCompanion } from "./lib/desktop-companion.mjs";
@@ -62,6 +62,8 @@ const runtime = await build({
   entryPoints: {
     main: join(app, "src/main.ts"),
     preload: join(app, "src/preload.ts"),
+    "trusted-preview-preload": join(app, "src/trusted-preview-preload.ts"),
+    "material-parser-worker": join(root, "packages/core/src/material-parser.ts"),
   },
   outdir: out,
   outExtension: { ".js": ".cjs" },
@@ -74,6 +76,18 @@ const runtime = await build({
   supported: { "dynamic-import": false },
   external: ["electron", "@primno/dpapi", "@napi-rs/keyring"],
   plugins: [
+    {
+      name: "pdf-node-worker-module-location",
+      setup(context) {
+        context.onLoad({filter: /pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/}, async args => ({
+          // PDF.js uses createRequire(import.meta.url) for its declared Node
+          // dependency. Preserve that public loader's location in this CJS
+          // bundle, including Electron's separately shipped native resources.
+          contents: (await readFile(args.path,"utf8")).replaceAll("import.meta.url", "(process.getBuiltinModule('node:worker_threads').workerData?.nativeRequireBase ?? __filename)"),
+          loader:"js",resolveDir:dirname(args.path),
+        }));
+      },
+    },
     {
       name: "desktop-core-secret-adapter",
       setup(context) {
@@ -98,6 +112,9 @@ const runtime = await build({
   sourcemap: false,
   metafile: true,
 });
+await writeFile(join(out, "trusted-preview.html"), await readFile(join(app, "src/trusted-preview.html")));
+const parserRequire=createRequire(join(root,"packages/core/package.json"));
+await cp(join(dirname(parserRequire.resolve("pdfjs-dist/package.json")),"standard_fonts"),join(out,"standard_fonts"),{recursive:true});
 const emittedInputs = [
   ...new Set(
     Object.values(runtime.metafile.outputs).flatMap((output) =>

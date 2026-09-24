@@ -658,9 +658,21 @@ const BINARY_EXTENSIONS = new Set([
 ]);
 
 let nulErrors = 0;
+// Explicit local design-reference inputs are not Sestina product files. Keep
+// checking every tracked file there, and every other untracked product file.
+// Failure to inspect the Git index fails closed; non-Git fixtures scan all files.
+const localReferenceRoots = ["ZCode-main", "minimax-code-main", "pi-main"];
+let trackedReferences;
+if (existsSync(resolve(ROOT, ".git"))) {
+  const tracked = spawnSync("git", ["-C", ROOT, "ls-files", "-z", "--", ...localReferenceRoots], {encoding:"utf8",windowsHide:true});
+  if (tracked.status !== 0) err("Unable to verify local reference input boundaries");
+  else trackedReferences = new Set(tracked.stdout.split("\0").filter(Boolean));
+}
 // Git classifies a file as binary when a NUL appears within the first 8000
 // bytes; scan that window only, mirroring git's own heuristic.
 for (const fileRel of walkFiles(".")) {
+  const repositoryPath = fileRel.slice(2);
+  if (trackedReferences && localReferenceRoots.some(root=>repositoryPath.startsWith(root+"/")) && !trackedReferences.has(repositoryPath)) continue;
   // Root release artifacts are generated, ignored binaries. Check 10 still
   // walks release manifests explicitly so template variables cannot escape.
   if (fileRel.startsWith("./release/")) continue;

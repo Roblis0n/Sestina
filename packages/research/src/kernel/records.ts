@@ -240,6 +240,8 @@ export const KERNEL_EFFECT_KINDS = [
   "create_or_resolve_issue",
   "patch_brief",
   "formal_direction_change",
+  "register_material",
+  "append_revision",
 ] as const;
 export type KernelEffectKind = (typeof KERNEL_EFFECT_KINDS)[number];
 export const KERNEL_CANONICAL_CHANGES = [
@@ -550,8 +552,8 @@ export function parseKernelAssessment(value: unknown): KernelAssessment {
     if ([e.assessmentId, e.reviewId, e.manifestId, e.providerIdentity, e.receivedAt, e.authorityClass, e.canMutateAuthority].some((x) => x !== undefined)) {
       kernelId(e.assessmentId, "rpat_"); kernelId(e.reviewId, "rrvw_"); kernelId(e.manifestId, "rman_"); kernelTime(e.receivedAt);
       if (e.authorityClass !== "model_proposed_assessment" || e.canMutateAuthority !== false) throw new KernelFault("invalid_record");
-      const provider = kernelRecord(e.providerIdentity, ["id", "family", "model", "origin", "locality", "configGeneration", "serializerVersion"]);
-      for (const key of ["id", "family", "model", "origin", "serializerVersion"]) kernelText(provider[key]); kernelInteger(provider.configGeneration);
+      const provider = kernelRecord(e.providerIdentity, ["id", "family", "model", "origin", "locality", "configGeneration", "serializerVersion", "bindingVersion", "endpoint", "credentialBinding", "maxOutputTokens", "timeoutMs"]);
+      for (const key of ["id", "family", "model", "origin", "serializerVersion"]) kernelText(provider[key]); kernelInteger(provider.configGeneration); validateProviderBinding(provider);
       if (!["local", "external"].includes(String(provider.locality))) throw new KernelFault("invalid_record");
     }
     if (e.assessment !== undefined) parseStructuredProviderAssessment(e.assessment);
@@ -657,6 +659,19 @@ export function parseKernelCoverageScope(value: unknown): KernelCoverageScope {
   if (scope.targetKinds.some(kind => typeof kind !== "string" || !["artifact", "decision", "evidence", "issue", "brief"].includes(kind)) || new Set(scope.targetKinds).size !== scope.targetKinds.length) throw new KernelFault("invalid_record");
   return freezeKernel(scope as unknown as KernelCoverageScope);
 }
+/** Optional only for immutable historical manifests. New adapters emit v2. */
+function validateProviderBinding(p: Record<string, unknown>): void {
+  if (p.bindingVersion === undefined) {
+    if ([p.endpoint, p.credentialBinding, p.maxOutputTokens, p.timeoutMs].some(x => x !== undefined)) throw new KernelFault("invalid_record");
+    return;
+  }
+  if (p.bindingVersion !== "2.0.0") throw new KernelFault("invalid_record");
+  kernelText(p.endpoint, 2048); kernelText(p.credentialBinding, 64);
+  kernelInteger(p.maxOutputTokens); kernelInteger(p.timeoutMs);
+  if (p.maxOutputTokens > 16384 || p.timeoutMs < 100 || p.timeoutMs > 120000 || !/^(?:none|[a-f0-9]{32})$/.test(p.credentialBinding)) throw new KernelFault("invalid_record");
+  let endpoint: URL; try { endpoint = new URL(p.endpoint); } catch { throw new KernelFault("invalid_record"); }
+  if (endpoint.origin !== p.origin || endpoint.username || endpoint.password || endpoint.search || endpoint.hash || !endpoint.pathname.endsWith("/chat/completions")) throw new KernelFault("invalid_record");
+}
 export interface KernelManifest {
   readonly bodyRedaction?: { readonly redactionId: string; readonly originalRecordHash: string };
   readonly schemaVersion: "2.0.0";
@@ -675,6 +690,11 @@ export interface KernelManifest {
     readonly origin: string;
     readonly configGeneration: number;
     readonly serializerVersion: string;
+    readonly bindingVersion?: "2.0.0";
+    readonly endpoint?: string;
+    readonly credentialBinding?: string;
+    readonly maxOutputTokens?: number;
+    readonly timeoutMs?: number;
   } | null;
   readonly exactRequestBody: string | null;
   readonly exactRequestHash: string | null;
@@ -774,6 +794,7 @@ export function parseKernelManifest(value: unknown): KernelManifest {
       "origin",
       "configGeneration",
       "serializerVersion",
+      "bindingVersion", "endpoint", "credentialBinding", "maxOutputTokens", "timeoutMs",
     ]);
     kernelText(p.id, 128);
     kernelText(p.model, 256);
@@ -783,6 +804,7 @@ export function parseKernelManifest(value: unknown): KernelManifest {
     kernelInteger(p.configGeneration);
     kernelText(p.serializerVersion, 32);
     kernelText(p.origin, 2048);
+    validateProviderBinding(p);
     let u: URL;
     try {
       u = new URL(p.origin);
@@ -1030,7 +1052,7 @@ export function parseKernelReceipt(value: unknown): KernelReceipt {
     for (const key of ["assessmentRequested", "request_binding_valid", "response_schema_valid", "quoted_span_integrity_valid", "provider_assessment_available", "networkUsed"]) if (typeof facts[key] !== "boolean") throw new KernelFault("invalid_record");
     if (!["available", "not_requested", "failed", "timeout", "invalid_response", "cancelled", "uncertain"].includes(String(facts.availability))) throw new KernelFault("invalid_record");
     if (facts.exactRequestHash !== null) kernelSha(facts.exactRequestHash);
-    if (facts.providerIdentity !== null) { const provider = kernelRecord(facts.providerIdentity, ["id", "family", "model", "origin", "locality", "configGeneration", "serializerVersion"]); for (const key of ["id", "family", "model", "origin", "serializerVersion"]) kernelText(provider[key]); kernelInteger(provider.configGeneration); }
+    if (facts.providerIdentity !== null) { const provider = kernelRecord(facts.providerIdentity, ["id", "family", "model", "origin", "locality", "configGeneration", "serializerVersion", "bindingVersion", "endpoint", "credentialBinding", "maxOutputTokens", "timeoutMs"]); for (const key of ["id", "family", "model", "origin", "serializerVersion"]) kernelText(provider[key]); kernelInteger(provider.configGeneration); validateProviderBinding(provider); }
   }
   if (
     v.reviewId === null &&

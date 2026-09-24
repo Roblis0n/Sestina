@@ -1,4 +1,5 @@
 import { parseResearchSource, type ResearchSource } from "../authority/source.js";
+import { parseMaterialSourceRef, type MaterialSourceRef } from "../artifact/managed-material.js";
 import { cloneFrozen, isNonBlankString, isRecord } from "../domain-validation.js";
 import { researchError } from "../errors.js";
 import { parseEntityVersion, type EntityVersion } from "../identity/entity-version.js";
@@ -13,6 +14,7 @@ export const INFERENCE_CAPACITIES = ["background_only", "descriptive", "interpre
 export type InferenceCapacity = (typeof INFERENCE_CAPACITIES)[number];
 
 export interface ArgumentEvidence {
+  readonly sourceRef?: MaterialSourceRef;
   readonly id: string; readonly projectId: string; readonly kind: EvidenceKind; readonly summary: string;
   readonly state: EvidenceState; readonly inferenceCapacity: InferenceCapacity;
   readonly artifactId?: string; readonly revisionId?: string; readonly contentVersionHash?: string;
@@ -36,6 +38,8 @@ export function parseArgumentEvidence(input: unknown): ResearchResult<ArgumentEv
     provenance = { citation: p.citation.trim(), ...(p.locator === undefined ? {} : { locator: p.locator.trim() }) };
   }
   if (!id.ok || !project.ok || !source.ok || !version.ok || (input.kind === "artifact_span" && (artifactId === undefined || revisionId === undefined || contentVersionHash === undefined))) return err(researchError("invalid_argument_evidence"));
-  return ok(cloneFrozen({ id: id.value.id, projectId: project.value.id, kind: input.kind as EvidenceKind, summary: input.summary.trim(), state: input.state as EvidenceState, inferenceCapacity: input.inferenceCapacity as InferenceCapacity, ...(artifactId ? { artifactId, revisionId, ...(contentVersionHash ? { contentVersionHash } : {}) } : {}), ...(provenance ? { provenance } : {}), source: source.value, version: version.value }));
+  let sourceRef: MaterialSourceRef | undefined;
+  try { if (input.sourceRef !== undefined) { sourceRef = parseMaterialSourceRef(input.sourceRef); if (sourceRef.projectId !== project.value.id || sourceRef.artifactId !== artifactId || sourceRef.revisionId !== revisionId || sourceRef.digest !== contentVersionHash) return err(researchError("invalid_argument_evidence")); } } catch { return err(researchError("invalid_argument_evidence")); }
+  return ok(cloneFrozen({ ...(sourceRef ? { sourceRef } : {}), id: id.value.id, projectId: project.value.id, kind: input.kind as EvidenceKind, summary: input.summary.trim(), state: input.state as EvidenceState, inferenceCapacity: input.inferenceCapacity as InferenceCapacity, ...(artifactId ? { artifactId, revisionId, ...(contentVersionHash ? { contentVersionHash } : {}) } : {}), ...(provenance ? { provenance } : {}), source: source.value, version: version.value }));
 }
 export const parseEvidence = parseArgumentEvidence;

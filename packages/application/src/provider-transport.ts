@@ -81,6 +81,7 @@ export async function resolveProviderEndpoint(
 export function createPinnedProviderFetch(
   locality: "local" | "external",
   beforeWrite?: () => Promise<void>,
+  dispatch?: (write: () => void) => Promise<void>,
 ): typeof fetch {
   return async (input: string | URL | Request, init: RequestInit = {}) => {
     if (
@@ -171,10 +172,11 @@ export function createPinnedProviderFetch(
               // Nothing is queued for the socket before the Kernel rechecks current inputs.
               await beforeWrite?.();
               init.signal?.throwIfAborted();
-              req.end(init.body as string);
-            })().catch(() => {
+              const write = () => { init.signal?.throwIfAborted(); req.end(init.body as string); };
+              if (dispatch) await dispatch(write); else write();
+            })().catch((error: unknown) => {
               req.destroy();
-              fail("provider_configuration_changed");
+              fail(error instanceof Error && "code" in error && ["configuration_changed", "credential_binding_mismatch"].includes(String(error.code)) ? String(error.code) : "provider_configuration_changed");
             });
           },
         );

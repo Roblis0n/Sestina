@@ -5,6 +5,7 @@ export interface KernelRoute {
     | "review"
     | "project"
     | "brief"
+    | "materials"
     | "history"
     | "search"
     | "settings"
@@ -46,6 +47,7 @@ export function parseKernelRoute(path: string, search = ""): KernelRoute {
     };
   }
   if (path === "/project/today") return { page: "today" };
+  if (path === "/project/materials") return { page: "materials" };
   if (path === "/project/reviews/new") return { page: "new" };
   if (
     parts[1] === "reviews" &&

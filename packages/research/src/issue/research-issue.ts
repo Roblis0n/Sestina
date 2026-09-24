@@ -1,4 +1,5 @@
 import { validateResearchActor, type ResearchActor } from "../authority/actor.js";
+import { parseMaterialSourceRef, type MaterialSourceRef } from "../artifact/managed-material.js";
 import { parseResearchSource, validateUtcTimestamp, type ResearchSource } from "../authority/source.js";
 import type { ScopeTarget } from "../brief/scope-rule.js";
 import { parseScopeRule } from "../brief/scope-rule.js";
@@ -16,6 +17,7 @@ import { evaluateIssueReopenReasons, parseIssueResolutionContext, type IssueReop
 import { parseIssueStatus, parseIssueTransition, type IssueStatus, type IssueTransition } from "./issue-transition.js";
 
 export interface ResearchIssueInput {
+  readonly sourceRef?: MaterialSourceRef;
   readonly projectId: string; readonly kind: IssueKind; readonly target: ScopeTarget;
   readonly violatedCriterion: string; readonly rationaleConcepts: readonly string[]; readonly summary: string;
   readonly sourceArtifactId: string; readonly sourceRevisionId: string; readonly sourceRevisionContentHash: string;
@@ -51,6 +53,8 @@ export function parseResearchIssue(input: unknown): ResearchResult<ResearchIssue
   const fingerprint = createIssueFingerprint({ kind: kind.value, target: target.value.target, violatedCriterion: input.violatedCriterion, rationaleConcepts: concepts.value, sourceArtifactId: sourceArtifactId.value.id, lineageRootRevisionId: lineageRootRevisionId.value.id });
   if (!fingerprint.ok || fingerprint.value !== input.fingerprint) return err(researchError("invalid_issue_fingerprint"));
   const source = parseResearchSource(input.source); if (!source.ok) return source;
+  let sourceRef: MaterialSourceRef | undefined;
+  try { if (input.sourceRef !== undefined) { sourceRef = parseMaterialSourceRef(input.sourceRef); if (sourceRef.projectId !== projectId.value.id || sourceRef.artifactId !== sourceArtifactId.value.id || sourceRef.revisionId !== sourceRevisionId.value.id || sourceRef.digest !== input.sourceRevisionContentHash) return err(researchError("invalid_research_issue")); } } catch { return err(researchError("invalid_research_issue")); }
   const status = parseIssueStatus(input.status); if (!status.ok) return status;
   const version = parseEntityVersion(input.version); if (!version.ok) return version;
   const createdAt = validateUtcTimestamp(input.createdAt); if (!createdAt.ok) return createdAt;
@@ -72,7 +76,7 @@ export function parseResearchIssue(input: unknown): ResearchResult<ResearchIssue
   for (const value of input.reopenHistory) { if (!isRecord(value) || !Array.isArray(value.reasons) || value.reasons.length === 0 || value.reasons.some((reason) => !isNonBlankString(reason))) return err(researchError("invalid_research_issue")); const reopenSource = parseResearchSource(value.source); if (!reopenSource.ok) return reopenSource; const reopenedAt = validateUtcTimestamp(value.reopenedAt); if (!reopenedAt.ok) return reopenedAt; reopenHistory.push({ reasons: value.reasons.map((reason) => String(reason)), source: reopenSource.value, reopenedAt: reopenedAt.value }); }
   const resolutionRequired = ["resolved", "suppressed", "reopened"].includes(status.value) || (["waived", "disputed"].includes(status.value) && reopenHistory.length > 0);
   if (resolutionRequired !== (resolution !== undefined)) return err(researchError("invalid_research_issue"));
-  return ok(cloneFrozen({ id: id.value.id, projectId: projectId.value.id, kind: kind.value, target: target.value.target, violatedCriterion: input.violatedCriterion.trim(), rationaleConcepts: concepts.value, summary: input.summary.trim(), sourceArtifactId: sourceArtifactId.value.id, sourceRevisionId: sourceRevisionId.value.id, sourceRevisionContentHash: input.sourceRevisionContentHash, lineageRootRevisionId: lineageRootRevisionId.value.id, source: source.value, fingerprint: fingerprint.value, status: status.value, transitions, version: version.value, createdAt: createdAt.value, updatedAt: updatedAt.value, ...(resolution ? { resolution } : {}), reopenHistory }));
+  return ok(cloneFrozen({ id: id.value.id, projectId: projectId.value.id, kind: kind.value, target: target.value.target, violatedCriterion: input.violatedCriterion.trim(), rationaleConcepts: concepts.value, summary: input.summary.trim(), sourceArtifactId: sourceArtifactId.value.id, sourceRevisionId: sourceRevisionId.value.id, sourceRevisionContentHash: input.sourceRevisionContentHash, lineageRootRevisionId: lineageRootRevisionId.value.id, source: source.value, ...(sourceRef ? { sourceRef } : {}), fingerprint: fingerprint.value, status: status.value, transitions, version: version.value, createdAt: createdAt.value, updatedAt: updatedAt.value, ...(resolution ? { resolution } : {}), reopenHistory }));
 }
 
 export function createResearchIssue(input: ResearchIssueInput, ports: { readonly clock: Clock; readonly idFactory: IdFactory }): ResearchResult<ResearchIssue> {

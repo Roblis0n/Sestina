@@ -1,0 +1,111 @@
+import { decodeLocalJson } from "./kernel-dto.js";
+
+export interface MaterialDto {
+  candidateId: string;
+  name: string;
+  mode: "copy" | "text" | "url";
+  sourceUrl?: string;
+  original: { digest: string; bytes: number };
+  parsed: { digest: string; bytes: number };
+  index: { digest: string; bytes: number };
+  parser: string;
+  availability: string;
+  gaps: string[];
+  encoding: string;
+  offsetConvention: string;
+  privacyVersion: number;
+}
+export interface CandidateDto {
+  id: string;
+  projectId: string;
+  material: MaterialDto;
+  createdAt: string;
+}
+export interface MaterialArtifactDto {
+  id: string;
+  title: string;
+  version: number;
+  activeRevisionId?: string;
+  tombstone?: unknown;
+  revisions: {
+    id: string;
+    parentRevisionId?: string;
+    content: { contentHash: string };
+    managedMaterial?: MaterialDto;
+  }[];
+}
+export interface MaterialListDto {
+  artifacts: MaterialArtifactDto[];
+  candidates: CandidateDto[];
+}
+export interface MaterialSourceDto {
+  material: MaterialDto;
+  text: string;
+  fragments: { id: string; locator: Record<string, string | number> }[];
+  sourceRef?: Record<string, unknown>;
+  newerRevisionId: string | null;
+}
+function record(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw Error("invalid_material_projection");
+  return input as Record<string, unknown>;
+}
+function material(input: unknown) {
+  const m = record(input);
+  if (
+    typeof m.name !== "string" ||
+    typeof m.parser !== "string" ||
+    !Array.isArray(m.gaps) ||
+    m.gaps.some((g) => typeof g !== "string")
+  )
+    throw Error("invalid_material_projection");
+  for (const key of ["original", "parsed", "index"]) {
+    const blob = record(m[key]);
+    if (typeof blob.digest !== "string" || typeof blob.bytes !== "number")
+      throw Error("invalid_material_projection");
+  }
+  return m;
+}
+export function decodeMaterials(input: unknown): MaterialListDto {
+  decodeLocalJson(input);
+  const value = record(input);
+  if (!Array.isArray(value.artifacts) || !Array.isArray(value.candidates))
+    throw Error("invalid_material_projection");
+  for (const raw of value.artifacts) {
+    const a = record(raw);
+    if (
+      typeof a.id !== "string" ||
+      typeof a.title !== "string" ||
+      !Array.isArray(a.revisions)
+    )
+      throw Error("invalid_material_projection");
+    for (const rawRevision of a.revisions) {
+      const r = record(rawRevision);
+      if (
+        typeof r.id !== "string" ||
+        typeof record(r.content).contentHash !== "string"
+      )
+        throw Error("invalid_material_projection");
+      if (r.managedMaterial !== undefined) material(r.managedMaterial);
+    }
+  }
+  for (const raw of value.candidates) {
+    const c = record(raw);
+    if (typeof c.id !== "string") throw Error("invalid_material_projection");
+    material(c.material);
+  }
+  return value as unknown as MaterialListDto;
+}
+export function decodeMaterialSource(input: unknown): MaterialSourceDto {
+  decodeLocalJson(input);
+  const value = record(input);
+  material(value.material);
+  if (typeof value.text !== "string" || !Array.isArray(value.fragments))
+    throw Error("invalid_material_projection");
+  for (const raw of value.fragments) {
+    const f = record(raw);
+    if (typeof f.id !== "string") throw Error("invalid_material_projection");
+    record(f.locator);
+  }
+  return value as unknown as MaterialSourceDto;
+}

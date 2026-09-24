@@ -6,6 +6,12 @@ and `docs/product/CURRENT-PRODUCT-DEFINITION.md`.
 
 ## Current target authority
 
+The authorized 2026-09-24 S01/S02 agent-cycle implementation follows
+`docs/agent-cycle/IMPLEMENTATION-STATUS.md` and the accepted 2026-09-22 plan
+package. It supersedes old execution-order restrictions only within that scope.
+Frozen G0–G13 evidence remains historical; missing release/platform acceptance
+does not block this local development cycle.
+
 For all post-`v0.2.0` product or implementation work, read
 `docs/product/restructure/README.md` and the complete accepted plan set it
 indexes. That authority supersedes older target direction where the two

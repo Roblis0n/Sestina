@@ -93,6 +93,7 @@ export function ProviderDialog({
     try {
       const tokens = maxOutputTokens.trim();
       await onSave({
+        ...(status?.config ? { expectedGeneration: status.config.generation } : {}),
         providerId,
         model,
         baseUrl,
@@ -242,7 +243,7 @@ export function ProviderDialog({
               id={`${idPrefix}-max-tokens`}
               type="number"
               min={1}
-              max={65536}
+              max={16384}
               value={maxOutputTokens}
               onChange={(event) => {
                 setMaxOutputTokens(event.target.value);

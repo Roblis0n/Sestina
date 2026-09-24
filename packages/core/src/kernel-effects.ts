@@ -14,6 +14,12 @@ import {
   resolveResearchIssue,
   parseResearchIssue,
   parseResearchBrief,
+  parseResearchArtifact,
+  parseArtifactRevision,
+  addArtifactRevision,
+  type ResearchArtifact,
+  type ArtifactRevision,
+  type ManagedMaterial,
   createBriefChangeProposal,
   createResearchBrief,
   confirmBriefChangeProposal,
@@ -40,6 +46,8 @@ import {
 } from "@sestina/research";
 import { type KernelSnapshot } from "@sestina/research-store";
 export type CanonicalEffectPayload =
+  | { kind: "register_material"; candidateId: string; reason: string }
+  | { kind: "append_revision"; candidateId: string; artifactId: string; expectedCurrentRevision: string; reason: string }
   | {
       kind: "record_only";
       outcome:
@@ -142,6 +150,8 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
   const kind = (input as Record<string, unknown>).kind;
   const common = ["kind", "reason"];
   const fields: Record<KernelEffectKind, readonly string[]> = {
+    register_material: ["candidateId"],
+    append_revision: ["candidateId", "artifactId", "expectedCurrentRevision"],
     record_only: ["outcome"],
     create_decision: [
       "mode",
@@ -178,6 +188,11 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
     ...fields[kind as KernelEffectKind],
   ]);
   kernelText(v.reason);
+  if (kind === "register_material" || kind === "append_revision") {
+    kernelText(v.candidateId, 80);
+    if (!/^mat_[a-f0-9]{32}$/.test(v.candidateId)) throw new KernelFault("invalid_record");
+    if (kind === "append_revision") { kernelText(v.artifactId, 160); kernelText(v.expectedCurrentRevision, 160); }
+  }
   if (
     kind === "record_only" &&
     !["rejected", "deferred", "reference_only", "assessment_disputed"].includes(
@@ -256,6 +271,7 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
         "sourceArtifactId",
         "sourceRevisionId",
         "sourceRevisionContentHash",
+        "sourceRef",
         "lineageRootRevisionId",
       ]);
       const target = kernelRecord(issue.target, [
@@ -384,6 +400,7 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
       "artifactId",
       "revisionId",
       "contentVersionHash",
+      "sourceRef",
       "provenance",
     ]);
     kernelText(evidence.summary, 8192);
@@ -431,6 +448,8 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
   return freezeKernel(v as unknown as CanonicalEffectPayload);
 }
 type Mutation =
+  | { kind: "artifact"; before: ResearchArtifact | null; after: ResearchArtifact }
+  | { kind: "revision"; before: null; after: ArtifactRevision }
   | {
       kind: "decision";
       before: ResearchDecision | null;
@@ -467,6 +486,8 @@ export function buildCanonicalEffect(input: {
   actor: ResearchActor;
   at: string;
   allocatedIds: readonly string[];
+  material?: ManagedMaterial;
+  verifySource?: (ref: unknown) => void;
 }) {
   const { payload: p, snapshot, actor, at, allocatedIds } = input;
   const projectId = snapshot.head.projectId,
@@ -496,7 +517,23 @@ export function buildCanonicalEffect(input: {
       versions.push({ kind, id, version: object.version });
     return object;
   };
-  if (p.kind === "create_decision") {
+  if (p.kind === "register_material" || p.kind === "append_revision") {
+    const material = requireKernelValue(input.material);
+    if (material.candidateId !== p.candidateId) throw new KernelFault("relation_mismatch");
+    const before = p.kind === "append_revision" ? unwrapKernelDomain(parseResearchArtifact(bind("artifact", p.artifactId).data)) : null;
+    if (p.kind === "append_revision" && (before?.activeRevisionId !== p.expectedCurrentRevision || before.tombstone)) throw new KernelFault("stale_object");
+    const revision = unwrapKernelDomain(parseArtifactRevision({
+      id: idFor("rrev_"), projectId, artifactId: before?.id ?? idFor("rart_"),
+      ...(before ? { parentRevisionId: before.activeRevisionId } : {}),
+      content: { storage: "project_file", mediaType: "text/plain", relativePath: `materials/blobs/${material.parsed.digest}`, contentHash: material.parsed.digest, byteLength: material.parsed.bytes },
+      managedMaterial: material, source, createdAt: at,
+    }));
+    const after = before ? unwrapKernelDomain(addArtifactRevision(before, revision, before.version)) : unwrapKernelDomain(parseResearchArtifact({
+      id: revision.artifactId, projectId, kind: "research_note", title: material.name, source, version: 1, createdAt: at,
+      activeRevisionId: revision.id, branchHeads: [revision.id], revisions: [revision],
+    }));
+    mutations.push({ kind: "artifact", before, after }, { kind: "revision", before: null, after: revision });
+  } else if (p.kind === "create_decision") {
     if (p.mode === "create") {
       const brief = unwrapKernelDomain(parseResearchBrief(get("brief").data));
       bind("brief", brief.id);
@@ -598,6 +635,7 @@ export function buildCanonicalEffect(input: {
         "revision",
         requireKernelValue(after.revisionId),
       ).data;
+      if (revision.managedMaterial || after.sourceRef) { if (!after.sourceRef || !input.verifySource) throw new KernelFault("relation_mismatch"); input.verifySource(after.sourceRef); }
       if (
         revision.artifactId !== after.artifactId ||
         (
@@ -676,6 +714,7 @@ export function buildCanonicalEffect(input: {
         "sourceRevisionId",
         "sourceRevisionContentHash",
         "lineageRootRevisionId",
+        "sourceRef",
       ]);
       const revision = bind("revision", p.issue.sourceRevisionId).data;
       bind("artifact", p.issue.sourceArtifactId);
@@ -695,6 +734,7 @@ export function buildCanonicalEffect(input: {
         ).contentHash !== p.issue.sourceRevisionContentHash
       )
         throw new KernelFault("relation_mismatch");
+      if (revision.managedMaterial || p.issue.sourceRef) { if (!p.issue.sourceRef || !input.verifySource) throw new KernelFault("relation_mismatch"); input.verifySource(p.issue.sourceRef); }
       const after = unwrapKernelDomain(
         createResearchIssue(
           { ...p.issue, projectId, source },
@@ -850,7 +890,7 @@ export function buildCanonicalEffect(input: {
         : m.kind === "mechanism_evidence_link"
           ? `${m.after.mechanismLinkId}:${m.after.evidenceId}`
           : m.after.id;
-    return { kind: m.kind, id, version: m.after.version };
+    return { kind: m.kind, id, version: m.kind === "revision" ? 1 : m.after.version };
   }
   for (const m of mutations) {
     const ref = mutationRef(m);
@@ -876,7 +916,12 @@ export function buildCanonicalEffect(input: {
       .map((o) => ({ kind: o.kind, id: o.id, version: o.version })),
     apply(repos: ResearchRepositories) {
       for (const m of mutations) {
-        if (m.kind === "decision")
+        if (m.kind === "artifact") {
+          if (!m.before) unwrapKernelDomain(repos.artifacts.create(m.after));
+          // Appending a revision atomically advances its aggregate through the existing repository.
+        } else if (m.kind === "revision") {
+          if (p.kind === "append_revision") unwrapKernelDomain(repos.revisions.append(m.after));
+        } else if (m.kind === "decision")
           unwrapKernelDomain(
             m.before
               ? repos.decisions.appendTransition(m.after, m.before.version)

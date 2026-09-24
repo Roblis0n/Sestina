@@ -3,14 +3,18 @@ import { SestinaError, SestinaErrorCode } from "@sestina/schema";
 import type { StorageDatabase } from "./connection.js";
 import shapes from "./migrations/kernel-legacy-shapes.json" with { type: "json" };
 import target from "./migrations/kernel-target-shape.json" with { type: "json" };
+import { MATERIAL_CANDIDATE_SQL } from "./material-schema.js";
 
 export function verifyKernelTargetShape(db: StorageDatabase): void {
-  const rows = db.all(
+  const rows = db.all<{type:string;name:string;tbl_name:string;sql:string|null}>(
     "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name",
   );
+  const materialRows = rows.filter(r => r.tbl_name === "research_material_candidates");
+  if (materialRows.length && (materialRows.length !== 3 || materialRows.some(r => r.type === "table" ? r.name !== "research_material_candidates" || r.sql !== MATERIAL_CANDIDATE_SQL : r.type !== "index" || !["sqlite_autoindex_research_material_candidates_1", "sqlite_autoindex_research_material_candidates_2"].includes(r.name) || r.sql !== null)))
+    throw new SestinaError(SestinaErrorCode.database_corrupt, "Unrecognized material schema structure");
   if (
     target.schema !== 25 ||
-    createHash("sha256").update(JSON.stringify(rows)).digest("hex") !==
+    createHash("sha256").update(JSON.stringify(rows.filter(r => r.tbl_name !== "research_material_candidates"))).digest("hex") !==
       target.sha256
   )
     throw new SestinaError(

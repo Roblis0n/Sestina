@@ -1,3 +1,4 @@
+import { DraftRevision } from "../../api/draft-buffer.js";
 import { requireLocalValue } from "../../api/kernel-dto.js";
 import { KernelMemoryDrawer } from "./KernelMemoryDrawer.js";
 import { useEffect, useRef, useState } from "react";
@@ -106,7 +107,10 @@ function initial(v: BriefViewDto): BriefFieldsDto {
   f.progressive.objectReferences ??= structuredClone(v.objectVersions ?? []);
   return structuredClone(f);
 }
-export function ProjectBriefPanel({
+export function ProjectBriefPanel(props: Parameters<typeof ProjectBriefEditor>[0]) {
+  return <ProjectBriefEditor key={`${props.projectId}:${props.candidate?.id ?? ""}:${props.historyVersionId ?? ""}`} {...props} />;
+}
+function ProjectBriefEditor({
   projectId,
   language,
   onReview,
@@ -138,17 +142,18 @@ export function ProjectBriefPanel({
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<KernelReviewDto>();
   const [draftDirty, setDraftDirty] = useState(false);
-  const edits = useRef(0),
-    savedEdits = useRef(0),
+  const revision = useRef(new DraftRevision()),
+    active = useRef(true),
     saveCurrent = useRef<() => Promise<void>>(() =>
       Promise.reject(new Error("editor_not_ready")),
     );
   useEffect(() => {
+    active.current = true;
     const unload = (event: BeforeUnloadEvent) => {
-      if (edits.current !== savedEdits.current) event.preventDefault();
+      if (revision.current.dirty) event.preventDefault();
     };
     const navigate = (event: Event) => {
-      if (edits.current === savedEdits.current) return;
+      if (!revision.current.dirty) return;
       event.preventDefault();
       const detail = (
         event as CustomEvent<{
@@ -158,17 +163,19 @@ export function ProjectBriefPanel({
       ).detail;
       detail.save = async () => {
         await saveCurrent.current();
-        if (edits.current !== savedEdits.current)
+        if (revision.current.dirty)
           throw new Error("unsaved_draft");
       };
       detail.discard = () => {
-        savedEdits.current = edits.current;
+        revision.current.discard();
         setDraftDirty(false);
       };
     };
     window.addEventListener("beforeunload", unload);
     window.addEventListener("sestina-before-navigate", navigate);
     return () => {
+      active.current = false;
+      revision.current.reset();
       window.removeEventListener("beforeunload", unload);
       window.removeEventListener("sestina-before-navigate", navigate);
     };
@@ -197,6 +204,7 @@ export function ProjectBriefPanel({
       {},
       decodeBriefView,
     );
+    if (!active.current) throw new Error("session_changed");
     if (historyVersionId) {
       const historical = v.brief?.versions.find(
         (version) => version.id === historyVersionId,
@@ -209,6 +217,7 @@ export function ProjectBriefPanel({
   useEffect(() => {
     void load()
       .then((v) => {
+        if (!active.current || revision.current.dirty) return;
         const payload = candidate?.effectDraft?.payload as unknown as
           | {
               kind: string;
@@ -260,6 +269,9 @@ export function ProjectBriefPanel({
         );
       });
   }, [projectId, candidate?.id]);
+  const isActive = () => active.current;
+  const markEdit = () => { revision.current.edit(); setDraftDirty(true); };
+  const mutateFields: typeof setFields = update => { markEdit(); setFields(update); };
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;
     setBusy(true);
@@ -300,7 +312,7 @@ export function ProjectBriefPanel({
   const p = requireLocalValue(fields.progressive);
   const change = (key: string, value: unknown) => {
     setDraftDirty(true);
-    setFields((old) => {
+    mutateFields((old) => {
       const next = structuredClone(requireLocalValue(old));
       const pg = requireLocalValue(next.progressive);
       if (key in pg && key !== "sections") Object.assign(pg, { [key]: value });
@@ -320,7 +332,7 @@ export function ProjectBriefPanel({
   };
   const stateChange = (key: string, status: string) => {
     setDraftDirty(true);
-    setFields((old) => {
+    mutateFields((old) => {
       const next = structuredClone(requireLocalValue(old)),
         pg = requireLocalValue(next.progressive);
       if (status !== "provided") {
@@ -342,7 +354,7 @@ export function ProjectBriefPanel({
     });
   };
   const rememberRef = (ref: ObjectReferenceDto) => {
-    setFields((old) => {
+    mutateFields((old) => {
       const next = structuredClone(requireLocalValue(old));
       requireLocalValue(next.progressive).objectReferences = [
         ...(requireLocalValue(next.progressive).objectReferences ?? []).filter(
@@ -578,7 +590,8 @@ export function ProjectBriefPanel({
     );
   };
   async function saveDraft() {
-    const submittedEdit = edits.current;
+    const submitted = revision.current.capture({ fields, reason, direction, newQuestion });
+    // React values captured by this invocation stay fixed across all awaits.
     if (!fields || !view) return;
     if (!fields.projectQuestion.trim() && !fields.currentTask.trim()) {
       setError(
@@ -668,6 +681,7 @@ export function ProjectBriefPanel({
       },
       decodeReview,
     );
+    if (!isActive()) return;
     setDraft(r);
     const changes = Object.fromEntries(
       Object.keys(empty())
@@ -705,9 +719,10 @@ export function ProjectBriefPanel({
       { reviewId: r.id, expectedVersion: r.version, payload },
       decodeReview,
     );
+    if (!isActive()) return;
     setDraft(r);
-    savedEdits.current = submittedEdit;
-    setDraftDirty(edits.current !== submittedEdit);
+    revision.current.saved(submitted);
+    setDraftDirty(revision.current.dirty);
     setNotice(
       en
         ? "Draft saved. Review the changes before confirming."
@@ -747,7 +762,7 @@ export function ProjectBriefPanel({
             onClick={() =>
               void run(async () => {
                 const v = await load();
-                if (!editing) setFields(initial(v));
+                if (!revision.current.dirty) setFields(initial(v));
               })
             }
           >
@@ -823,10 +838,6 @@ export function ProjectBriefPanel({
       {editing || !view.active ? (
         <div
           className="brief-form"
-          onChange={() => {
-            edits.current++;
-            setDraftDirty(true);
-          }}
         >
           {Object.keys(labels).map((key) => {
             const s = p.sections[key] ?? { status: "not_provided" };
@@ -880,7 +891,7 @@ export function ProjectBriefPanel({
                       <textarea
                         value={s.publicReason}
                         onChange={(e) => {
-                          setFields((old) => ({
+                          mutateFields((old) => ({
                             ...requireLocalValue(old),
                             progressive: {
                               ...requireLocalValue(
@@ -1302,7 +1313,7 @@ export function ProjectBriefPanel({
                   type="checkbox"
                   checked={direction}
                   onChange={(e) => {
-                    setDirection(e.target.checked);
+                    markEdit(); setDirection(e.target.checked);
                     setDraft(undefined);
                   }}
                 />
@@ -1314,7 +1325,7 @@ export function ProjectBriefPanel({
                   <textarea
                     value={newQuestion}
                     onChange={(e) => {
-                      setNewQuestion(e.target.value);
+                      markEdit(); setNewQuestion(e.target.value);
                       setDraft(undefined);
                     }}
                   />
@@ -1327,7 +1338,7 @@ export function ProjectBriefPanel({
             <textarea
               value={reason}
               onChange={(e) => {
-                setReason(e.target.value);
+                markEdit(); setReason(e.target.value);
               }}
             />
           </label>
@@ -1342,6 +1353,8 @@ export function ProjectBriefPanel({
             <Button
               disabled={busy}
               onClick={() => {
+                revision.current.discard();
+                setDraftDirty(false);
                 setFields(initial(view));
                 setEditing(false);
                 setDraft(undefined);
@@ -1482,7 +1495,7 @@ export function ProjectBriefPanel({
                     "stale_revision",
                     "Compare the current version again",
                   );
-                setFields((old) => {
+                mutateFields((old) => {
                   const updated = structuredClone(requireLocalValue(old));
                   for (const row of conflict) {
                     const value =

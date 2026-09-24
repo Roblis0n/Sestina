@@ -22,6 +22,45 @@ archives, plus one source-only runtime dependency used by the CLI.
 The package names and versions below are fixed by `pnpm-lock.yaml`. A target
 archive contains only the native secret-storage packages for that target.
 
+## Agent-cycle material parser additions (local development)
+
+The S01/S02 build additionally bundles PDF.js (`pdfjs-dist` 5.4.296,
+Apache-2.0), fflate 0.8.3 (MIT), saxes 6.0.0 (ISC), xmlchars 2.2.0 (MIT),
+and csv-parse 6.1.0 (MIT). The lockfile fixes PDF.js's Node dependency
+`@napi-rs/canvas` and the matching platform package at 0.1.100 (MIT).
+That public dependency supplies PDF.js's geometry types; Sestina uses only
+text extraction and does not run document scripts or render canvases.
+PDF.js standard fonts and their complete `LICENSE_FOXIT` and
+`LICENSE_LIBERATION` accompany the parser's `standard_fonts` directory.
+
+MIT notices, under the complete MIT terms reproduced below:
+
+- fflate: Copyright (c) 2026 Arjun Barrett.
+- xmlchars: Copyright Louis-Dominique Dubeau and contributors to xmlchars.
+- csv-parse: Copyright (c) 2010 Adaltas.
+- @napi-rs/canvas: Copyright (c) 2020 lynweklm@gmail.com
+  ([versioned license](https://github.com/Brooooooklyn/canvas/blob/v0.1.100/LICENSE)).
+
+PDF.js: Copyright Mozilla Foundation; the complete Apache-2.0 terms are in
+the root LICENSE. Bundling preserves upstream license comments.
+
+### saxes 6.0.0 — ISC
+
+[Versioned upstream license](https://github.com/lddubeau/saxes/blob/v6.0.0/LICENSE)
+identifies both notices: Copyright (c) Contributors; Copyright (c) Isaac Z.
+Schlueter and Contributors (the inherited sax implementation).
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
 ## Component inventory
 
 | Component | Version | License | Distribution role |

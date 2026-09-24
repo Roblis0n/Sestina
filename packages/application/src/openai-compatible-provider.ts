@@ -26,11 +26,17 @@ export function createKernelOpenAICompatibleProvider(
   fetchImplementation?: typeof fetch,
 ): KernelProvider {
   return Object.freeze({
+    dispatchReporting: true,
     identity: Object.freeze({
       id: snapshot.config.providerId,
       family: "openai_compatible",
       model: snapshot.config.model,
       origin: new URL(snapshot.config.baseUrl).origin,
+      endpoint: `${snapshot.config.baseUrl}/chat/completions`,
+      credentialBinding: snapshot.config.credentialBinding ?? "none",
+      bindingVersion: "2.0.0",
+      maxOutputTokens: snapshot.config.maxOutputTokens ?? 1024,
+      timeoutMs: snapshot.config.timeoutMs,
       locality: snapshot.config.locality,
       configGeneration: snapshot.config.generation,
       serializerVersion: "1.0.0",
@@ -41,6 +47,7 @@ export function createKernelOpenAICompatibleProvider(
       body: string,
       signal: AbortSignal,
       beforeWrite?: () => Promise<void>,
+      onDispatched?: () => void,
     ) {
       if (signal.aborted)
         throw new OpenAICompatibleProviderError("provider_aborted");
@@ -48,11 +55,7 @@ export function createKernelOpenAICompatibleProvider(
         throw new OpenAICompatibleProviderError("provider_invalid_request");
       const endpoint = `${snapshot.config.baseUrl}/chat/completions`;
       assertProviderEndpoint(endpoint, snapshot.config.locality);
-      if (fetchImplementation) await beforeWrite?.();
-      const response = await (
-        fetchImplementation ??
-        createPinnedProviderFetch(snapshot.config.locality, beforeWrite)
-      )(endpoint, {
+      const init: RequestInit = {
         method: "POST",
         body,
         signal,
@@ -64,7 +67,21 @@ export function createKernelOpenAICompatibleProvider(
             ? {}
             : { authorization: `Bearer ${snapshot.apiKey}` }),
         },
-      });
+      };
+      let pending: Promise<Response>;
+      const dispatch = async (write: () => void) => {
+        const publish = () => { write(); onDispatched?.(); };
+        if (snapshot.dispatch) await snapshot.dispatch(publish); else publish();
+      };
+      if (fetchImplementation) {
+        await beforeWrite?.();
+        let dispatched: Promise<Response> | undefined;
+        const write = () => { signal.throwIfAborted(); dispatched = fetchImplementation(endpoint, init); };
+        await dispatch(write);
+        if (!dispatched) throw new OpenAICompatibleProviderError("provider_invalid_request");
+        pending = dispatched;
+      } else pending = createPinnedProviderFetch(snapshot.config.locality, beforeWrite, dispatch)(endpoint, init);
+      const response = await pending;
       if (!response.ok) {
         await response.body?.cancel();
         throw new OpenAICompatibleProviderError("provider_http_error");

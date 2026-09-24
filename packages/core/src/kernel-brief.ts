@@ -124,6 +124,8 @@ export function briefCoverage(
   kernelText(suggestion, 65536);
   const required: Record<KernelEffectKind, readonly BriefSection[]> = {
     record_only: [],
+    register_material: [],
+    append_revision: [],
     create_decision: [
       "projectQuestion",
       "currentTask",

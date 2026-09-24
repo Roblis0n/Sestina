@@ -56,7 +56,7 @@ function runNode(label, args) {
   if (args[0] === vitest && process.env.SESTINA_VERIFICATION_OUTPUT) {
     const output = resolve(process.env.SESTINA_VERIFICATION_OUTPUT);
     mkdirSync(output, { recursive: true });
-    const file = args.includes("--project")
+    const file = args.includes("tests/agent-cycle/vitest.config.ts") ? "agent-cycle.json" : args.includes("--project")
       ? "public-unit.json"
       : "foundation.json";
     args = [
@@ -145,6 +145,7 @@ run("public-preview, resilience, privacy, and authority tests", vitest, [
   "apps/research-room/test/ri53-api.test.ts",
   "apps/research-room/test/ri53-responsive-chrome.test.ts",
   "tests/repository/public-preview-contract.test.ts",
+  "tests/repository/shape-fixtures.test.ts",
   "tests/repository/release-archive.test.ts",
   "tests/repository/release-artifact-contract.test.ts",
   "tests/repository/release-verifier-negative.test.ts",
@@ -162,6 +163,7 @@ run(
   "G0 frozen contracts",
   resolve(root, "scripts/verify-post-0.2-contracts.mjs"),
 );
+run("Agent cycle production-entry regressions", vitest, ["run", "--config", "tests/agent-cycle/vitest.config.ts"]);
 run(
   "Pinned legacy source and recipe provenance",
   resolve(root, "scripts/verify-post-0.2-toolchain.mjs"),
@@ -223,7 +225,7 @@ process.stdout.write(
 );
 if (process.env.SESTINA_VERIFICATION_OUTPUT) {
   const directory = resolve(process.env.SESTINA_VERIFICATION_OUTPUT);
-  const reports = ["public-unit.json", "foundation.json"].map((path) => ({
+  const reports = ["public-unit.json", "foundation.json", "agent-cycle.json"].map((path) => ({
     path,
     sha256: fileSha256(resolve(directory, path)),
     count: assertExecutedTests(

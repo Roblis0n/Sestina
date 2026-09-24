@@ -14,6 +14,8 @@ export const DESKTOP_METHODS = [
   "settingsMigration",
   "integration",
   "pickDirectory",
+  "pickMaterial",
+  "exportMaterial",
   "open",
   "createProject",
   "closeProject",

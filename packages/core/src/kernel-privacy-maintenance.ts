@@ -15,6 +15,7 @@ import {
   kernelRecord,
   kernelText,
   kernelInteger,
+  parseManagedMaterial,
 } from "@sestina/research";
 
 export interface CopyFile {
@@ -99,6 +100,46 @@ export async function inspectKernelPrivacyCopies(
     root = await realpath(dirname(db.path));
   const files: CopyFile[] = [],
     blocked: string[] = [];
+  if (db.get("SELECT name FROM sqlite_schema WHERE name='research_material_candidates'")) {
+    const rows = db.all<{status:string;data:string}>("SELECT status,data FROM research_material_candidates WHERE project_id=?", projectId);
+    const active = new Set(rows.filter(r=>r.status!=="forgotten").flatMap(r=>{const m=parseManagedMaterial(kernelRecord(JSON.parse(r.data) as unknown,["id","projectId","material","createdAt"]).material);return [m.original.digest,m.parsed.digest,m.index.digest];}));
+    const forgotten = new Set(rows.filter(r=>r.status==="forgotten").flatMap(r=>{const m=parseManagedMaterial(kernelRecord(JSON.parse(r.data) as unknown,["id","projectId","material","createdAt"]).material);return [m.original.digest,m.parsed.digest,m.index.digest];}));
+    for (const digest of forgotten) if (!active.has(digest)) {
+      const token = `materials/blobs/${digest}`;
+      try { const path=await safeFile(root,token); if(await hashFile(path)!==digest) throw new KernelFault("corrupt_state");files.push({locationToken:token,contentHash:digest}); }
+      catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")blocked.push(token);}
+    }
+    // Publication journals identify only files produced by this project. Unknown
+    // files and pending candidates are never treated as disposable cache.
+    const publications = join(root,"materials","publications");
+    let journals: string[] = [];
+    try { if ((await lstat(publications)).isSymbolicLink()) throw new KernelFault("relation_mismatch"); journals = await readdir(publications); }
+    catch(e) { if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e; }
+    for(const name of journals) {
+      const token = `materials/publications/${name}`;
+      try {
+        if(!/^[a-f0-9]{64}\.json$/.test(name)) { blocked.push(token); continue; }
+        const path=await safeFile(root,token);
+        if((await lstat(path)).size>262144)throw new KernelFault("invalid_record");
+        const intent=kernelRecord(JSON.parse(await readFile(path,"utf8")) as unknown,["inputHash","candidate"]);
+        const candidate=kernelRecord(intent.candidate,["id","projectId","material","createdAt"]);
+        if(candidate.projectId!==projectId)throw new KernelFault("relation_mismatch");
+        const material=parseManagedMaterial(candidate.material);
+        const row=db.get<{status:string}>("SELECT status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",projectId,material.candidateId);
+        if(row && row.status!=="forgotten")continue;
+        files.push({locationToken:token,contentHash:await hashFile(path)});
+        for(const ref of [material.original,material.parsed,material.index])if(!active.has(ref.digest)) {
+          const blobToken=`materials/blobs/${ref.digest}`;
+          try {const blob=await safeFile(root,blobToken);if((await lstat(blob)).size!==ref.bytes||await hashFile(blob)!==ref.digest)throw new KernelFault("corrupt_state");if(!files.some(f=>f.locationToken===blobToken))files.push({locationToken:blobToken,contentHash:ref.digest});}
+          catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")blocked.push(blobToken);}
+        }
+      }catch{blocked.push(token);}
+    }
+  }
+  for (const copy of db.all<{location_token:string;content_hash:string}>("SELECT location_token,content_hash FROM research_copy_inventory WHERE project_id=? AND copy_kind='managed_backup' AND copy_id LIKE 'material-schema-%'",projectId)) {
+    try { const path=await safeFile(root,copy.location_token);if(await hashFile(path)!==copy.content_hash)throw new KernelFault("corrupt_state");files.push({locationToken:copy.location_token,contentHash:copy.content_hash});const sidecar=copy.location_token+".sha256";files.push({locationToken:sidecar,contentHash:await hashFile(await safeFile(root,sidecar))}); }
+    catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")blocked.push(copy.location_token);}
+  }
   for (const run of db.all<{ run_id: string }>(
     "SELECT run_id FROM research_migration_runs WHERE project_id=?",
     projectId,
@@ -129,9 +170,27 @@ export async function inspectKernelPrivacyCopies(
         const entries = await directoryFiles(root, join(base, id));
         if (entries.length === 0) continue;
         const manifestFile = await safeFile(root, `${token}/manifest.json`);
-        if ((await lstat(manifestFile)).size > 65_536)
+        if ((await lstat(manifestFile)).size > 1_048_576)
           throw new KernelFault("invalid_record");
-        const manifest = JSON.parse(await readFile(manifestFile, "utf8")) as {
+        const rawManifest: unknown = JSON.parse(await readFile(manifestFile, "utf8"));
+        if (area === "forensic") {
+          const manifest = kernelRecord(rawManifest, ["schemaVersion", "forensicId", "kind", "createdAt", "projectId", "files"]);
+          if (manifest.schemaVersion !== "1.0.0" || manifest.kind !== "forensic_pre_restore" || manifest.projectId !== projectId || manifest.forensicId !== id || !/^forensic_\d{8}T\d{9}Z_[0-9a-f]{12}$/.test(id) || !Array.isArray(manifest.files) || manifest.files.length < 1 || manifest.files.length > 4) throw new KernelFault("relation_mismatch");
+          const names = new Set<string>();
+          for (const value of manifest.files) {
+            const file = kernelRecord(value, ["name", "sha256", "sizeBytes"]);
+            kernelText(file.name, 100); kernelText(file.sha256, 64); kernelInteger(file.sizeBytes, 0);
+            const name = file.name, digest = file.sha256;
+            if (!["state.sqlite", "state.sqlite-wal", "state.sqlite-shm", "research-brief.yaml"].includes(name) || names.has(name) || !/^[a-f0-9]{64}$/.test(digest)) throw new KernelFault("relation_mismatch");
+            names.add(name);
+            const path = await safeFile(root, `${token}/${name}`);
+            if ((await lstat(path)).size !== file.sizeBytes || await hashFile(path) !== digest) throw new KernelFault("corrupt_state");
+          }
+          if (!names.has("state.sqlite") || entries.length !== names.size + 1) throw new KernelFault("relation_mismatch");
+          files.push(...entries);
+          continue;
+        }
+        const manifest = rawManifest as {
           projectId: string;
           backupId: string;
         };
@@ -240,7 +299,7 @@ export async function cleanupKernelPrivacyCopies(
       plan.files.length > 10_000 ||
       plan.files.some(
         (file) =>
-          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
+          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v25[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
             file.locationToken,
           ),
       )

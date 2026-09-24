@@ -1,4 +1,17 @@
 /** Local editing state only; neither authority nor crash recovery. */
+export class DraftRevision {
+  revision = 0;
+  savedRevision = 0;
+  epoch = 0;
+  get dirty() { return this.revision !== this.savedRevision; }
+  edit() { this.revision++; }
+  capture<T>(value: T) { return { epoch: this.epoch, revision: this.revision, value: structuredClone(value) }; }
+  saved(snapshot: { epoch: number; revision: number }) {
+    if (snapshot.epoch === this.epoch) this.savedRevision = Math.max(this.savedRevision, snapshot.revision);
+  }
+  reset() { this.epoch++; this.revision = 0; this.savedRevision = 0; }
+  discard() { this.savedRevision = this.revision; }
+}
 export class DraftBuffer {
   text = "";
   baseText = "";

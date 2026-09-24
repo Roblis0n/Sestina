@@ -9,13 +9,14 @@ import {
   shell,
   session,
 } from "electron";
-import { readFile, realpath, lstat, mkdir, chmod } from "node:fs/promises";
+import { readFile, realpath, lstat, mkdir, chmod, open, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join, resolve, extname, dirname, basename, relative } from "node:path";
 import { spawn } from "node:child_process";
 import {
   KernelApplicationApi,
   TrustedKernelCommands,
+  safeApplicationError,
   ProviderConfigurationService,
   createFileProviderConfigStore,
   createKernelOpenAICompatibleProvider,
@@ -36,7 +37,7 @@ import {
 } from "./preferences.js";
 import { LegacySettingsMigration } from "./legacy-settings.js";
 import { withSessionSecrets } from "./session-secrets.js";
-import { confirmationCopy } from "./native-copy.js";
+import { showTrustedPreview } from "./trusted-preview.js";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
 // research renderer cannot configure this installed module search location.
@@ -150,17 +151,7 @@ async function start() {
     },
   });
   Menu.setApplicationMenu(null);
-  const trusted = new TrustedKernelCommands(api, async (detail) => {
-    const result = await dialog.showMessageBox(window, {
-      type: "question",
-      title: "Sestina",
-      ...confirmationCopy(detail, language),
-      defaultId: 0,
-      cancelId: 0,
-      noLink: true,
-    });
-    return result.response === 1;
-  });
+  const trusted = new TrustedKernelCommands(api, async detail => showTrustedPreview(window, detail, language, (await preferences.read()).appearance.theme));
   let navigation = 0,
     allowClose = false;
   let activeProjectPath: string | undefined;
@@ -370,13 +361,7 @@ async function start() {
           throw new Error("session_changed");
         return { ok: true, value };
       } catch (error) {
-        const code =
-          error && typeof error === "object" && "code" in error
-            ? String(error.code)
-            : error instanceof Error && /^[a-z_]+$/.test(error.message)
-              ? error.message
-              : "operation_failed";
-        return { ok: false, error: { code, reasons: [] } };
+        return { ok: false, error: safeApplicationError(error) };
       }
     });
   };
@@ -428,6 +413,44 @@ async function start() {
       return { path, cancelled: false };
     },
     kernelStatus: () => api.status(),
+    pickMaterial: async (body) => {
+      const before = api.status();
+      if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
+      const picked = await dialog.showOpenDialog(window, { title: language === "en" ? "Add research material" : "添加研究材料", properties: ["openFile"], filters: [{ name: language === "en" ? "Research materials" : "研究材料", extensions: ["txt", "md", "markdown", "pdf", "docx", "csv", "jsonl"] }] });
+      if (picked.canceled || !picked.filePaths[0]) return { cancelled: true };
+      if (api.status().sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
+      const selected = picked.filePaths[0], stat = await lstat(selected);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 33554432) throw Error("file_too_large");
+      const handle=await open(selected,"r");
+      const bounded=Buffer.alloc(stat.size+1);
+      let size=0;
+      try {while(size<bounded.length){const next=await handle.read(bounded,size,bounded.length-size,size);if(!next.bytesRead)break;size+=next.bytesRead;}}
+      finally{await handle.close();}
+      if (size !== stat.size) throw Error("source_changed");
+      const bytes=bounded.subarray(0,size);
+      const after = await lstat(selected);
+      if (after.size !== stat.size || after.mtimeMs !== stat.mtimeMs || after.ino !== stat.ino) throw Error("source_changed");
+      return { cancelled: false, candidate: await api.intakeSelectedMaterial({ requestId: body.requestId, name: basename(selected), mode: "copy" }, bytes, before.sessionGeneration) };
+    },
+    exportMaterial: async body => {
+      const before=api.status();
+      if(!before.projectId||body.projectId!==before.projectId||body.sessionGeneration!==before.sessionGeneration)throw Error("session_changed");
+      const input={artifactId:body.artifactId,revisionId:body.revisionId,part:body.part};
+      const prepared=api.exportSelectedMaterial(input,before.sessionGeneration);
+      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Export a material copy — external copies require your care":"导出材料副本——外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
+      if(selected.canceled||!selected.filePath)return {cancelled:true};
+      const current=api.exportSelectedMaterial(input,before.sessionGeneration);
+      if(current.digest!==prepared.digest)throw Error("source_changed");
+      const directory=await realpath(dirname(selected.filePath));
+      const dataRoot=activeProjectPath?await realpath(join(activeProjectPath,".sestina")):undefined;
+      if(!dataRoot||directory===dataRoot||relative(dataRoot,directory).split(/[\\/]/)[0]!==".." && !relative(dataRoot,directory).includes(":"))throw Error("permission_denied");
+      const target=join(directory,basename(selected.filePath));
+      const existing=await lstat(target).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;return undefined;});
+      if(existing?.isSymbolicLink()||existing&&!existing.isFile())throw Error("permission_denied");
+      if(api.exportSelectedMaterial(input,before.sessionGeneration).digest!==prepared.digest)throw Error("source_changed");
+      await writeFile(target,current.bytes,{mode:0o600});
+      return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
+    },
     open: async (body) => {
       if (updater.busy || api.maintaining)
         throw Error("maintenance_in_progress");
@@ -532,8 +555,7 @@ async function start() {
       if (typeof config.baseUrl !== "string")
         throw new Error("invalid_payload");
       if (
-        config.baseUrl.startsWith("https:") &&
-        !(await service.status()).secretConfigured
+        await service.requiresCredential(config as unknown as SaveOpenAICompatibleProviderInput)
       ) {
         if (!(await secrets.health()).available) {
           const result = await dialog.showMessageBox(window, {
@@ -779,6 +801,8 @@ async function start() {
         repairBrief: ["projectPath", "confirmed"],
         providerStatus: ["second"],
         providerSave: ["second", "input"],
+        pickMaterial: ["projectId", "sessionGeneration", "requestId"],
+        exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
         providerDeleteConfig: ["second"],
         providerDeleteSecret: ["second"],
       };

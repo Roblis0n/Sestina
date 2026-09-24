@@ -59,6 +59,11 @@ export function KernelResultDetail({
             </div>
           ))}
       </dl>
+      {!isReceipt && typeof record(data.sourceRef ?? null).artifactId === "string" ? <section>
+        <h3>{en ? "Bound source" : "绑定来源"}</h3>
+        <p>{en ? "This reference keeps its original material version, even when a newer version exists." : "这条引用保留原始材料版本，不随新版材料移动。"}</p>
+        <Button onClick={() => { const ref=record(data.sourceRef ?? null); onNavigate(`/project/materials?artifact=${encodeURIComponent(scalar(ref.artifactId))}&revision=${encodeURIComponent(scalar(ref.revisionId))}&fragment=${encodeURIComponent(scalar(ref.fragmentId))}`); }}>{en ? "Read the cited version and passage" : "阅读引用版本与片段"}</Button>
+      </section> : null}
       {isReceipt ? (
         <>
           <p>

@@ -5,9 +5,15 @@ const object = (value: unknown): Record<string, unknown> =>
     : {};
 const quotedField = (value: unknown) =>
   JSON.stringify(typeof value === "string" ? value : "");
+const stringValue = (v:unknown, fallback="") => typeof v === "string" ? v : fallback;
+export const trustedText = (value:string) => Array.from(value,character=>{
+  const code=character.codePointAt(0)??0;
+  return (code<32 && ![9,10,13].includes(code)) || code===127 || (code>=0x200b && code<=0x200f) || (code>=0x202a && code<=0x202e) || (code>=0x2060 && code<=0x206f) || code===0xfeff ? `[U+${code.toString(16).toUpperCase().padStart(4,"0")}]` : character;
+}).join("");
 export function confirmationCopy(input: TrustedConfirmation, language: string) {
   const en = language === "en";
   const labels: Record<string, readonly [string, string, string, string]> = {
+    forget_material: ["忘记这份材料的所有版本？", "Forget all versions of this material?", "忘记材料", "Forget material"],
     commit: [
       "保存这次研究决定？",
       "Save this research decision?",
@@ -69,6 +75,8 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
       add_evidence: ["添加证据", "Add evidence"],
       formal_direction_change: ["调整研究方向", "Change research direction"],
       record_only: ["仅记录本次处理结果", "Record this outcome only"],
+      register_material: ["登记材料与初始版本", "Register material and first revision"],
+      append_revision: ["追加不可变版本", "Append immutable revision"],
     };
     const effect = object(review.effectDraft);
     const kind = String(effect.effectKind ?? object(effect.payload).kind);
@@ -82,10 +90,24 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
         ? "This saves your decision. It does not establish that a research claim is true."
         : "这会保存你的决定，不表示研究主张已得到证实。",
     );
+    if (Array.isArray(saved.sources)) for (const source of saved.sources) {
+      const content=object(source), material=object(content.material), ref=object(content.sourceRef);
+      detail.push((en ? "Material / cited passage: " : "材料／引用片段：")+stringValue(material.name));
+      detail.push((en ? "Source: " : "来源：")+stringValue(material.sourceUrl,en?"Managed local copy; original unchanged":"受管本地副本；原件未改变"));
+      if(ref.revisionId)detail.push((en?"Bound version: ":"绑定版本：")+stringValue(ref.revisionId)+"\n"+JSON.stringify(ref.locator));
+      if(Array.isArray(material.gaps)&&material.gaps.length)detail.push((en?"Unparsed scope and limitations":"未解析范围与限制")+"\n"+material.gaps.join("\n"));
+      detail.push((en?"Complete readable content":"完整可读正文")+"\n"+stringValue(content.text,en?"No readable full text has been obtained.":"尚未取得可读全文。"));
+    }
+    detail.push((en ? "Actual content and scope" : "实际正文与作用范围") + "\n" + JSON.stringify(effect.payload, null, 2));
+    detail.push((en ? "Before / after; related sources and versions" : "变更前后；关联来源与版本") + "\n" + JSON.stringify(effect.preview, null, 2));
+  } else if (input.action === "forget_material") {
+    detail.push(en ? "This blocks source reading for every version. User-written research records and version identities remain. Use Privacy & network to clean up the listed managed files and backups; your external original stays untouched." : "这会停止读取该材料的所有版本。用户撰写的研究记录和版本身份保留。请在隐私与网络中清理列出的受管文件和备份；外部原件不受影响。");
+    detail.push(JSON.stringify(saved,null,2));
   } else if (input.action === "start_attempt") {
     detail.push(
-      (en ? "Destination: " : "发送目标：") + quotedField(provider.origin),
+      (en ? "Destination: " : "发送目标：") + quotedField(provider.endpoint ?? provider.origin),
       (en ? "Model: " : "模型：") + quotedField(provider.model),
+      (en ? "Credential binding (not the key): " : "凭证绑定版本（不是密钥）：") + quotedField(provider.credentialBinding),
       (en
         ? "Exact request size (UTF-8 bytes): "
         : "精确请求大小（UTF-8 字节）：") + String(manifest.exactRequestBytes),
@@ -99,6 +121,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
       (en ? "Request hash: " : "请求核对标识：") +
         String(manifest.exactRequestHash),
     );
+    detail.push((en ? "Exact request (plain text)" : "精确请求（纯文本）") + "\n" + String(manifest.exactRequestBody));
   } else if (input.action === "privacy_cleanup") {
     const plan = object(saved.plan);
     if (Array.isArray(plan.files)) detail.push((en ? "Managed files: " : "受管文件数量：") + String(plan.files.length));
@@ -135,9 +158,10 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
   detail.push(
     (en ? "Confirmation binding: " : "本次确认标识：") + input.bindingHash,
   );
+  if (!["commit", "start_attempt"].includes(input.action)) detail.push(JSON.stringify(saved, null, 2));
   return {
     message: label[en ? 1 : 0],
-    detail: detail.join("\n\n"),
+    detail: trustedText(detail.join("\n\n")),
     buttons: [en ? "Cancel" : "取消", label[en ? 3 : 2]],
   };
 }

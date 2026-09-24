@@ -61,11 +61,11 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
         window.sestinaDesktop!.methods.settingsMigration({ action: "migrate" }),
       );
       expect(migration.ok).toBe(true);
-      expect((migration.value as any).providers[0].status).toBe("complete");
+      expect((migration.value as any).providers[0].status).toBe("credentials_need_input");
       const status = await page.evaluate(() =>
         window.sestinaDesktop!.methods.providerStatus(),
       );
-      expect(status.ok && (status.value as any).secretConfigured).toBe(true);
+      expect(status.ok && (status.value as any).secretConfigured).toBe(false);
       expect(
         await readFile(join(root, "profile", "provider.json"), "utf8"),
       ).not.toContain("synthetic-installed-migration-key");
@@ -197,19 +197,17 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
         reason: "Synthetic",
       },
     });
-    await electron.evaluate(({ dialog }) => {
-      dialog.showMessageBox = async () => ({
-        response: 0,
-        checkboxChecked: false,
-      });
-    });
-    const rejected = await command("commit", {
+    const confirmationWindow = electron.waitForEvent("window");
+    const pendingCommit = command("commit", {
       reviewId: draft.value.id,
       expectedVersion: prepared.value.version,
       previewHash: prepared.value.effectDraft.previewHash,
       authorityCommandId: prepared.value.effectDraft.authorityCommandId,
       confirmed: true,
     });
+    const confirmation = await confirmationWindow;
+    await confirmation.locator("#cancel").click();
+    const rejected = await pendingCommit;
     expect(rejected.error.code).toBe("confirmation_declined");
     await invoke("closeProject");
     expect(
@@ -239,6 +237,9 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
       prepared.value.effectDraft.previewHash,
     );
     // A renderer assertion must not authorize file repair, even on a valid selected folder.
+    await electron.evaluate(({ dialog }) => {
+      dialog.showMessageBox = async () => ({ response: 0, checkboxChecked: false });
+    });
     expect(
       (await invoke("repairBrief", { projectPath, confirmed: true })).error
         ?.code,
@@ -328,18 +329,17 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
         },
       });
       expect(prepared.ok).toBe(true);
-      await electron.evaluate(({ dialog }) => {
-        dialog.showMessageBox = async () => ({
-          response: 1,
-          checkboxChecked: false,
-        });
-      });
-      const saved = await command("commit", {
+      const saveWindow = electron.waitForEvent("window");
+      const savePending = command("commit", {
         reviewId: review.value.id,
         expectedVersion: prepared.value.version,
         previewHash: prepared.value.effectDraft.previewHash,
         authorityCommandId: prepared.value.effectDraft.authorityCommandId,
       });
+      const trustedSave = await saveWindow;
+      await trustedSave.waitForFunction(() => !(document.querySelector("#confirm") as HTMLButtonElement).disabled);
+      await trustedSave.locator("#confirm").click();
+      const saved = await savePending;
       expect(saved.ok).toBe(true);
       expect(
         (await client.callTool({ name: "get_research_context", arguments: {} }))

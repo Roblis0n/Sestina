@@ -148,3 +148,4 @@ export type {
 export { createKernelProject } from "./kernel-project-create.js";
 export { projectKernelWorkspace, projectWorkspaceReview } from "./kernel-workspace.js";
 export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
+export type { MaterialCandidate } from "./kernel-materials.js";

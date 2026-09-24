@@ -1,4 +1,5 @@
 import { channel } from "node:diagnostics_channel";
+import { KernelMaterials } from "./kernel-materials.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
@@ -16,6 +17,7 @@ import {
   parseStructuredProviderAssessment,
   parseReviewDraftEnvelope,
   parseResearchArtifact,
+  parseMaterialSourceRef,
   type KernelReview,
   type KernelJson,
   type KernelManifest,
@@ -82,6 +84,7 @@ import {
 const canonicalDuration = channel("sestina.kernel.canonical-duration");
 
 export interface KernelProvider {
+  readonly dispatchReporting?: true;
   readonly identity: NonNullable<KernelManifest["provider"]>;
   readonly maxOutputTokens: number;
   readonly timeoutMs?: number;
@@ -90,6 +93,7 @@ export interface KernelProvider {
     body: string,
     signal: AbortSignal,
     beforeWrite?: () => Promise<void>,
+    onDispatched?: () => void,
   ): Promise<string>;
 }
 export interface KernelApplicationOptions {
@@ -104,6 +108,7 @@ export interface KernelApplicationOptions {
   readonly clock?: Clock;
   readonly faultInjection?: KernelUnitOfWorkOptions["faultInjection"];
   readonly workflowFaultInjection?: (point: "assessment_saved") => void;
+  readonly materialFaultInjection?: (point: "blob_published" | "candidate_saved") => void;
 }
 export class KernelApplicationFault extends KernelFault {
   constructor(
@@ -302,6 +307,46 @@ export class ResearchDeliberationKernel {
   }
   private now() {
     return this.#clock.now().toISOString();
+  }
+  private materialStore() { return new KernelMaterials(this.database, this.projectId, this.options.materialFaultInjection); }
+  get schemaVersion() { return requireKernelValue(this.database.get<{v:number}>("SELECT max(version) v FROM migrations WHERE status='completed'")).v; }
+  private verifyMaterialSource(input: unknown) {
+    const ref = parseMaterialSourceRef(input);
+    if (ref.projectId !== this.projectId) throw new KernelFault("relation_mismatch");
+    const actual = this.materialStore().read({ artifactId: ref.artifactId, revisionId: ref.revisionId, fragmentId: ref.fragmentId }).sourceRef;
+    if (!actual || kernelHash(actual) !== kernelHash(ref)) throw new KernelFault("relation_mismatch");
+  }
+  async intakeMaterial(input: unknown, capability: unknown, trustedBytes?: Uint8Array) {
+    this.user(capability);
+    if (this.options.readOnly) throw new KernelFault("authority_required");
+    const result = await this.materialStore().intake(input, trustedBytes);
+    this.user(capability);
+    return result;
+  }
+  materials(capability: unknown) { this.user(capability); return this.materialStore().list(); }
+  readMaterialSource(input: unknown, capability: unknown) { this.user(capability); return this.materialStore().read(input); }
+  exportMaterial(input:unknown, capability:unknown) {this.user(capability);return this.materialStore().export(input);}
+  previewForgetMaterial(artifactId: string, capability: unknown) {
+    this.user(capability);
+    const snapshot = readKernelSnapshot(this.database, this.projectId);
+    const record = snapshot.state.objects.find(o => o.kind === "artifact" && o.id === artifactId);
+    const parsed = parseResearchArtifact(record?.data);
+    if (!parsed.ok || parsed.value.tombstone || !parsed.value.revisions.some(r => r.managedMaterial)) throw new KernelFault("invalid_record");
+    return { artifact: parsed.value, projectRevision: snapshot.head.revision, retained: "Research history, version identities and user-written Issues remain; source bytes become unavailable. Managed copies require explicit cleanup." };
+  }
+  forgetMaterial(commandId: string, expectedRevision: number, input: unknown, capability: unknown) {
+    const actor = this.user(capability), v = kernelRecord(input, ["artifactId", "expectedVersion", "reason"]);
+    kernelText(commandId, 160); kernelText(v.artifactId, 160); kernelInteger(v.expectedVersion); kernelInteger(expectedRevision); kernelText(v.reason, 4096);
+    const previewHash = kernelHash({ input: v, expectedRevision });
+    const prior = value(this.#uow.lookupCommand(this.projectId, commandId));
+    if (prior) { if (prior.previewHash !== previewHash) throw new KernelFault("idempotency_conflict"); return prior; }
+    const preview = this.previewForgetMaterial(v.artifactId, capability), before = preview.artifact;
+    if (preview.projectRevision !== expectedRevision || before.version !== v.expectedVersion) throw new KernelFault("stale_object");
+    const at = this.now(), after = parseResearchArtifact({ ...before, version: before.version + 1, tombstone: { source: { actor, authority: "user_recorded", recordedAt: at }, tombstonedAt: at } });
+    if (!after.ok) throw new KernelFault("invalid_record");
+    return value(this.#uow.commitCanonical({ projectId: this.projectId, authorityCommandId: commandId, reviewId: null, expectedReviewVersion: null, expectedProjectStateRevision: expectedRevision, effectId: this.#ids.create("rpev_"), effectKind: "privacy_redaction", previewHash, objectVersions: [{kind:"artifact",id:before.id,version:before.version}], actor, authorityCapability: capability, publicReason: v.reason, receiptId:this.#ids.create("rrcp_"), eventId:this.#ids.create("rpev_"),createdAt:at }, repos => {
+      const result = repos.artifacts.compareAndSwap(after.value,before.version); if (!result.ok) throw new KernelFault("invalid_record");
+    }));
   }
   private user(capability: unknown): Extract<
     ResearchActor,
@@ -1427,7 +1472,7 @@ export class ResearchDeliberationKernel {
           },
           a.version,
         );
-        repos.manifests.compareAndSwap(
+        if (!provider.dispatchReporting) repos.manifests.compareAndSwap(
           {
             ...m,
             status: "sent",
@@ -1444,6 +1489,7 @@ export class ResearchDeliberationKernel {
       throw new KernelApplicationFault("stale_revision", prepared.reasons);
     const { attempt, manifest } = prepared;
     if (!provider) throw new KernelFault("corrupt_state");
+    let dispatched = !provider.dispatchReporting;
     const controller = new AbortController();
     this.#active.set(attempt.id, controller);
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1484,6 +1530,13 @@ export class ResearchDeliberationKernel {
             )
               throw new KernelFault("stale_revision");
           },
+          () => {
+            dispatched = true;
+            value(this.#uow.workflow(repos => {
+              const current = requireKernelValue(repos.manifests.getById(this.projectId, manifest.id));
+              if (current.status === "confirmed") repos.manifests.compareAndSwap({ ...current, status: "sent", version: current.version + 1, updatedAt: this.now() }, current.version);
+            }));
+          },
         ),
         aborted,
       ]);
@@ -1519,8 +1572,8 @@ export class ResearchDeliberationKernel {
       return this.finishAttempt(
         attempt,
         null,
-        known ? code : "provider_result_uncertain",
-        !known,
+        !dispatched ? "provider_not_sent" : known ? code : "provider_result_uncertain",
+        dispatched && !known,
       );
     } finally {
       if (timer) clearTimeout(timer);
@@ -1706,6 +1759,8 @@ export class ResearchDeliberationKernel {
           this.#ids.create("rdec_"),
           this.#ids.create("revd_"),
           this.#ids.create("riss_"),
+          this.#ids.create("rart_"),
+          this.#ids.create("rrev_"),
           ...Array.from({ length: 98 }, () => this.#ids.create("rbrf_")),
         ];
         const at = this.now(),
@@ -1715,6 +1770,8 @@ export class ResearchDeliberationKernel {
             actor,
             at,
             allocatedIds,
+            verifySource: ref => { this.verifyMaterialSource(ref); },
+            ...(["register_material", "append_revision"].includes(parsed.kind) ? { material: this.materialStore().candidate((parsed as {candidateId:string}).candidateId, true).material } : {}),
           });
         const affected =
           parsed.kind === "formal_direction_change"
@@ -1849,6 +1906,8 @@ export class ResearchDeliberationKernel {
           actor,
           at: requireKernelValue(d.preparedAt),
           allocatedIds: requireKernelValue(d.allocatedIds),
+          verifySource: ref => { this.verifyMaterialSource(ref); },
+          ...(["register_material", "append_revision"].includes(p.kind) ? { material: this.materialStore().candidate((p as {candidateId:string}).candidateId, true).material } : {}),
         });
         const preview = d.preview as {
           objects: unknown;
@@ -1916,6 +1975,11 @@ export class ResearchDeliberationKernel {
             );
         }
         built.apply(repos);
+        if (p.kind === "register_material" || p.kind === "append_revision") {
+          const revision = built.mutations.find(m => m.kind === "revision");
+          if (!revision) throw new KernelFault("corrupt_state");
+          this.materialStore().adopt(p.candidateId, revision.after.artifactId, revision.after.id);
+        }
         for (const mutation of built.mutations)
           if (mutation.kind === "brief") {
             if (!mutation.before) {

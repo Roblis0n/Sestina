@@ -16,6 +16,9 @@ import {
   type KernelReview,
   parseResearchBrief,
   parseResearchDecision,
+  parseManagedMaterial,
+  kernelRecord,
+  kernelText,
   type ResearchBriefVersion,
 } from "@sestina/research";
 import {
@@ -23,6 +26,7 @@ import {
   withReadSnapshot,
   KERNEL_MIGRATIONS,
   KERNEL_SCHEMA_VERSION,
+  migration026,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -542,17 +546,18 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      journal.length !== KERNEL_SCHEMA_VERSION ||
+      ![KERNEL_SCHEMA_VERSION, 26].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
           r.status !== "completed" ||
-          r.name !== KERNEL_MIGRATIONS[i]?.name,
+          r.name !== [...KERNEL_MIGRATIONS, migration026][i]?.name,
       )
     )
       throw new KernelFault(
-        journal.some((r) => r.version > 25) ? "future_schema" : "corrupt_state",
+        journal.some((r) => r.version > 26) ? "future_schema" : "corrupt_state",
       );
+    if ((journal.length === 26) !== Boolean(db.get<{name:string}>("SELECT name FROM sqlite_schema WHERE type='table' AND name='research_material_candidates'"))) throw new KernelFault("corrupt_state");
     if (
       db.pragma("integrity_check") !== "ok" ||
       db.all("PRAGMA foreign_key_check").length
@@ -565,6 +570,20 @@ export function validateKernelDatabase(
       throw new KernelFault("corrupt_state");
     validateKernelChain(db, projectId);
     validateKernelRelations(db, projectId);
+    if(journal.length === 26) {
+      for(const row of db.all<{candidate_id:string;project_id:string;request_id:string;input_hash:string;status:string;artifact_id:string|null;revision_id:string|null;data:string}>("SELECT * FROM research_material_candidates")) {
+        const candidate=kernelRecord(decodeKernelJson(row.data),["id","projectId","material","createdAt"]);
+        const material=parseManagedMaterial(candidate.material);
+        kernelText(candidate.createdAt,64);kernelText(row.request_id,160);
+        if(candidate.id!==row.candidate_id || candidate.projectId!==row.project_id || material.candidateId!==row.candidate_id || !/^[a-f0-9]{64}$/.test(row.input_hash))throw new KernelFault("corrupt_state");
+        if(row.status==="pending") { if(row.artifact_id!==null||row.revision_id!==null)throw new KernelFault("corrupt_state"); }
+        else {
+          const revision=db.get<{data:string}>("SELECT data FROM artifact_revisions WHERE project_id=? AND artifact_id=? AND revision_id=?",row.project_id,row.artifact_id,row.revision_id);
+          const artifact=db.get<{data:string}>("SELECT data FROM research_artifacts WHERE project_id=? AND artifact_id=?",row.project_id,row.artifact_id);
+          if(!revision||!artifact||kernelHash((decodeKernelJson(revision.data) as {managedMaterial?:unknown}).managedMaterial)!==kernelHash(material)||Boolean((decodeKernelJson(artifact.data) as {tombstone?:unknown}).tombstone)!==(row.status==="forgotten"))throw new KernelFault("corrupt_state");
+        }
+      }
+    }
     for (const [table, parser] of [
       ["research_reviews", parseKernelReview],
       ["research_provider_attempts", parseKernelAttempt],

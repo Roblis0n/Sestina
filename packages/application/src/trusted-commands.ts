@@ -11,6 +11,7 @@ const sensitive = new Set([
   "commit",
   "start_attempt",
   "govern_memory",
+  "forget_material",
   "privacy_cleanup",
   "enable_host_bridge",
 ]);
@@ -54,6 +55,10 @@ export class TrustedKernelCommands {
         projectId: body.projectId,
         sessionGeneration: body.sessionGeneration,
       };
+      if (body.action === "forget_material") {
+        const input = body.input as {artifactId?:unknown}|undefined;
+        return { input, material: await this.api.execute({...base,action:"preview_forget_material",objectRef:{id:input?.artifactId}},true) };
+      }
       if (body.action === "commit" || body.action === "start_attempt") {
         const read = await this.api.execute(
           { ...base, action: "read", reviewId: body.reviewId },
@@ -63,7 +68,15 @@ export class TrustedKernelCommands {
           { ...base, action: "manifest", reviewId: body.reviewId },
           true,
         );
-        return { read, manifest };
+        const sources: unknown[] = [];
+        if (body.action === "commit" && read && typeof read === "object" && "review" in read) {
+          const r = read.review as {effectDraft?: {payload?: Record<string, unknown>}};
+          const p = r.effectDraft?.payload;
+          if (p?.kind === "register_material" || p?.kind === "append_revision") sources.push(await this.api.execute({ ...base, action: "material_source", input: { candidateId: p.candidateId } }, true));
+          const ref = (p?.issue as {sourceRef?: Record<string, unknown>} | undefined)?.sourceRef ?? (p?.evidence as {sourceRef?: Record<string, unknown>} | undefined)?.sourceRef;
+          if (ref) sources.push(await this.api.execute({ ...base, action: "material_source", input: { artifactId: ref.artifactId, revisionId: ref.revisionId, fragmentId: ref.fragmentId } }, true));
+        }
+        return { read, manifest, sources };
       }
       if (body.action === "privacy_cleanup")
         return {

@@ -1,0 +1,127 @@
+const codes = new Set([
+  "invalid_record",
+  "corrupt_state",
+  "future_schema",
+  "stale_revision",
+  "stale_object",
+  "idempotency_conflict",
+  "authority_required",
+  "legacy_readonly",
+  "illegal_transition",
+  "relation_mismatch",
+  "storage_unavailable",
+  "commit_uncertain",
+  "already_resolved",
+  "invalid_provider_config",
+  "provider_config_corrupt",
+  "provider_key_required",
+  "secure_storage_unavailable",
+  "configuration_changed",
+  "credential_binding_mismatch",
+  "provider_configuration_busy",
+  "confirmation_declined",
+  "confirmation_expired",
+  "confirmation_stale",
+  "confirmation_in_progress",
+  "session_changed",
+  "invalid_payload",
+  "invalid_sender",
+  "request_too_large",
+  "directory_selection_required",
+  "native_credential_entry_required",
+  "native_credential_entry_unavailable",
+  "operation_failed",
+  "source_missing",
+  "source_changed",
+  "source_parse_incomplete",
+  "file_too_large",
+  "permission_denied",
+  "project_busy",
+]);
+const reasonsAllowed = new Set([
+  "material_too_large",
+  "material_output_limit",
+  "material_page_limit",
+  "material_archive_limit",
+  "material_encoding_unsupported",
+  "material_format_unsupported",
+  "material_parser_failed",
+  "material_parse_timeout",
+  "material_invalid_format",
+  "material_path_invalid",
+  "material_blob_missing",
+  "material_blob_changed",
+  "material_unavailable",
+  "material_locator_invalid",
+  "material_parser_changed",
+  "provider_not_sent",
+  "project_session_changed",
+  "project_read_only",
+  "configuration_changed",
+  "credential_binding_mismatch",
+  "second_opinion_not_configured",
+  "second_opinion_same_runtime",
+  "provider_unavailable",
+  "provider_generation_changed",
+  "context_projection_changed",
+  "project_state_changed",
+  "review_version_changed",
+  "manifest_changed",
+  "source_missing",
+  "source_changed",
+  "source_parse_incomplete",
+  "memory_changed",
+  "privacy_changed",
+  "provider_timeout",
+  "provider_aborted",
+  "provider_http_error",
+  "provider_invalid_response",
+  "provider_result_uncertain",
+]);
+/** IPC never transports native exception messages, stacks, paths or arbitrary
+ * reason strings. A diagnostic ID identifies this observation, not a receipt. */
+export function safeApplicationError(error: unknown) {
+  const value =
+    error && typeof error === "object"
+      ? (error as Record<string, unknown>)
+      : {};
+  const candidate =
+    typeof value.code === "string"
+      ? value.code
+      : error instanceof Error
+        ? error.message
+        : "";
+  const code = codes.has(candidate) ? candidate : "operation_failed";
+  const reasons = Array.isArray(value.reasons)
+    ? value.reasons.filter(
+        (x): x is string => typeof x === "string" && reasonsAllowed.has(x),
+      )
+    : [];
+  const recoveryAction = reasons.includes("second_opinion_not_configured")
+    ? "configure_second_opinion"
+    : reasons.includes("second_opinion_same_runtime")
+      ? "choose_distinct_provider"
+      : code === "commit_uncertain"
+        ? "lookup_saved_result"
+        : ["provider_key_required", "credential_binding_mismatch"].includes(
+              code,
+            )
+          ? "enter_bound_credential"
+          : code === "provider_configuration_busy"
+            ? "close_other_settings_or_recover_lock"
+            : [
+                  "configuration_changed",
+                  "confirmation_stale",
+                  "stale_revision",
+                  "stale_object",
+                ].includes(code)
+              ? "prepare_current_preview"
+              : "inspect_and_retry";
+  return {
+    code,
+    reasons,
+    retryability: code === "commit_uncertain" ? "unknown" : "user_decision",
+    runState: code === "commit_uncertain" ? "unknown" : "stopped",
+    recoveryAction,
+  };
+}
