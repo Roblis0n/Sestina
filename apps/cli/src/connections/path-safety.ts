@@ -73,7 +73,7 @@ export async function resolveConnectionPaths(projectOption: string | undefined, 
     metadataPath: join(skillRoot, "agents", "openai.yaml"),
     backupRoot: join(projectRoot, ".sestina", "backups", "host-connections", "codex"),
   };
-  for (const target of [paths.configPath, paths.skillPath, paths.metadataPath, paths.backupRoot]) {
+  for (const target of [paths.configPath, paths.skillPath, paths.metadataPath, join(paths.skillRoot,"scripts","candidate.mjs"), paths.backupRoot]) {
     if (!(await existingPrefixesContained(projectRoot, target))) {
       return { ok: false, error: { code: "state_conflict" } };
     }
@@ -82,12 +82,12 @@ export async function resolveConnectionPaths(projectOption: string | undefined, 
 }
 
 export async function revalidateConnectionTargets(paths: ConnectionPaths): Promise<boolean> {
-  for (const target of [paths.configPath, paths.skillPath, paths.metadataPath, paths.backupRoot]) {
+  for (const target of [paths.configPath, paths.skillPath, paths.metadataPath, join(paths.skillRoot,"scripts","candidate.mjs"), paths.backupRoot]) {
     if (!(await existingPrefixesContained(paths.projectRoot, target))) return false;
   }
   return true;
 }
 
 export function parentDirectoriesForSkillCleanup(paths: ConnectionPaths): readonly string[] {
-  return [dirname(paths.metadataPath), paths.skillRoot];
+  return [join(paths.skillRoot,"scripts"), dirname(paths.metadataPath), paths.skillRoot];
 }

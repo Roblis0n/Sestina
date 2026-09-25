@@ -1,0 +1,315 @@
+import { kernelRecord, kernelText, kernelTime, kernelSha } from "./records.js";
+import {
+  AGENT_SCHEMA,
+  AGENT_ATTEMPT_STATES,
+  AGENT_TASK_STATES,
+  agentId,
+  agentInt,
+  agentFail,
+} from "./agent.js";
+import { parseMaterialSourceRef } from "../artifact/managed-material.js";
+/** Persist only public transcript fields, never provider-specific reasoning blocks. */
+export function parsePublicAgentMessages(input: unknown): unknown[] {
+  if (!Array.isArray(input) || input.length > 512) agentFail("invalid_record");
+  for (const value of input) {
+    const m = kernelRecord(value, [
+      "role",
+      "content",
+      "timestamp",
+      "toolsAdded",
+      "toolsRemoved",
+      "api",
+      "provider",
+      "model",
+      "usage",
+      "stopReason",
+      "errorMessage",
+      "toolCallId",
+      "toolName",
+      "isError",
+      "details",
+    ]);
+    if (!["system", "user", "assistant", "toolResult"].includes(String(m.role)))
+      agentFail("adapter_protocol_error");
+    agentInt(m.timestamp, Number.MAX_SAFE_INTEGER);
+    if (typeof m.content === "string") kernelText(m.content, 262144, true);
+    else {
+      if (!Array.isArray(m.content) || m.content.length > 64)
+        agentFail("adapter_protocol_error");
+      for (const raw of m.content) {
+        const block = kernelRecord(raw, [
+          "type",
+          "text",
+          "id",
+          "name",
+          "arguments",
+        ]);
+        if (block.type === "text") kernelText(block.text, 262144, true);
+        else if (block.type === "toolCall" && m.role === "assistant") {
+          agentId(block.id);
+          agentId(block.name);
+          if (
+            !block.arguments ||
+            typeof block.arguments !== "object" ||
+            Array.isArray(block.arguments)
+          )
+            agentFail("adapter_protocol_error");
+        } else agentFail("hidden_reasoning_rejected");
+      }
+    }
+    if (m.role === "toolResult") {
+      agentId(m.toolCallId);
+      agentId(m.toolName);
+      if (typeof m.isError !== "boolean" || m.details !== undefined)
+        agentFail("adapter_protocol_error");
+    }
+  }
+  return input;
+}
+export interface AgentRecord {
+  schemaVersion: typeof AGENT_SCHEMA;
+  id: string;
+  projectId: string;
+  runId: string;
+  runEpoch: number;
+  goalRevision: number;
+  grantRevision: number;
+  createdAt: string;
+  actorKind: "user" | "runtime" | "host";
+  kind:
+    | "task"
+    | "attempt"
+    | "event"
+    | "message"
+    | "candidate"
+    | "reservation"
+    | "checkpoint"
+    | "direction"
+    | "usage"
+    | "host";
+  payload: Record<string, unknown>;
+}
+const fields: Record<AgentRecord["kind"], readonly string[]> = {
+  task: ["state", "purpose", "expectedOutput", "attemptRefs"],
+  attempt: [
+    "requestId",
+    "type",
+    "inputHash",
+    "input",
+    "state",
+    "result",
+    "sources",
+    "errorCode",
+    "sideEffectObservation",
+    "adapterVersion",
+    "stale",
+  ],
+  event: ["type", "operationId", "code", "stale"],
+  message: [
+    "messageId",
+    "senderId",
+    "recipientId",
+    "kind",
+    "body",
+    "sourceRefs",
+    "status",
+    "executed",
+    "inputHash",
+  ],
+  candidate: [
+    "name",
+    "digest",
+    "bytes",
+    "sources",
+    "status",
+    "reviewId",
+    "opinion",
+    "inputHash",
+  ],
+  reservation: [
+    "attemptId",
+    "requests",
+    "tools",
+    "outputTokens",
+    "candidateBytes",
+    "state",
+  ],
+  checkpoint: ["messages", "sources", "lastAttemptId"],
+  direction: [
+    "fromGoalRevision",
+    "goal",
+    "scopeHash",
+    "actorId",
+    "parentGrantRevision",
+    "inputHash",
+  ],
+  usage: [
+    "attemptId",
+    "hostSessionId",
+    "windowId",
+    "sequence",
+    "mode",
+    "tokens",
+    "inputHash",
+  ],
+  host: ["hostSessionId", "expiresAt", "scopeHash", "bundleId"],
+};
+export function parseAgentRecord(input: unknown): AgentRecord {
+  const v = kernelRecord(input, [
+    "schemaVersion",
+    "id",
+    "projectId",
+    "runId",
+    "runEpoch",
+    "goalRevision",
+    "grantRevision",
+    "createdAt",
+    "actorKind",
+    "kind",
+    "payload",
+  ]);
+  if (v.schemaVersion !== AGENT_SCHEMA) agentFail("unsupported_schema");
+  for (const k of ["id", "projectId", "runId"]) agentId(v[k]);
+  for (const k of ["runEpoch", "goalRevision", "grantRevision"]) agentInt(v[k]);
+  kernelTime(v.createdAt);
+  if (
+    !["user", "runtime", "host"].includes(String(v.actorKind)) ||
+    typeof v.kind !== "string" ||
+    !Object.hasOwn(fields, v.kind)
+  )
+    return agentFail("invalid_record");
+  const kind = v.kind as AgentRecord["kind"],
+    p = kernelRecord(v.payload, fields[kind]);
+  if (Object.keys(p).length !== fields[kind].length)
+    agentFail("invalid_record");
+  if (kind === "attempt") {
+    agentId(p.requestId);
+    kernelSha(p.inputHash);
+    agentId(p.adapterVersion);
+    if (
+      !["provider", "tool", "host"].includes(String(p.type)) ||
+      !AGENT_ATTEMPT_STATES.includes(
+        p.state as (typeof AGENT_ATTEMPT_STATES)[number],
+      ) ||
+      typeof p.stale !== "boolean"
+    )
+      agentFail("invalid_record");
+    if (p.errorCode !== null) agentId(p.errorCode);
+    if (
+      !["none", "not_sent", "dispatched", "observed", "unknown"].includes(
+        String(p.sideEffectObservation),
+      )
+    )
+      agentFail("invalid_record");
+    if (p.type === "provider" && p.input !== null) {
+      const input = kernelRecord(p.input, [
+        "body",
+        "identity",
+        "authorization",
+        "transcript",
+      ]);
+      kernelText(input.body, 1048576);
+      if (input.authorization !== "grant_authorized")
+        agentFail("invalid_record");
+      if (input.transcript !== undefined)
+        parsePublicAgentMessages(input.transcript);
+    }
+    if (p.type === "provider" && p.result !== null)
+      parsePublicAgentMessages([p.result]);
+  } else if (kind === "task") {
+    if (
+      !AGENT_TASK_STATES.includes(
+        p.state as (typeof AGENT_TASK_STATES)[number],
+      ) ||
+      !Array.isArray(p.attemptRefs)
+    )
+      agentFail("invalid_record");
+    kernelText(p.purpose, 8192);
+    kernelText(p.expectedOutput, 512);
+  } else if (kind === "event") {
+    agentId(p.type);
+    if (p.operationId !== null) agentId(p.operationId);
+    if (p.code !== null) agentId(p.code);
+    if (typeof p.stale !== "boolean") agentFail("invalid_record");
+  } else if (kind === "reservation") {
+    agentId(p.attemptId);
+    for (const k of ["requests", "tools", "outputTokens", "candidateBytes"])
+      agentInt(p[k]);
+    if (
+      !["reserved", "consumed", "unknown", "released"].includes(String(p.state))
+    )
+      agentFail("invalid_record");
+  } else if (kind === "candidate") {
+    kernelSha(p.digest);
+    kernelSha(p.inputHash);
+    agentInt(p.bytes, 33554432);
+    kernelText(p.name, 128);
+    if (
+      !/^[a-zA-Z0-9\u3400-\u9fff _-]+\.(md|py|txt)$/.test(p.name) ||
+      !["published", "indexed", "forgotten", "unavailable"].includes(
+        String(p.status),
+      )
+    )
+      agentFail("invalid_record");
+    if (p.reviewId !== null) agentId(p.reviewId);
+  } else if (kind === "message") {
+    for (const k of ["messageId", "senderId", "recipientId"]) agentId(p[k]);
+    kernelSha(p.inputHash);
+    kernelText(p.body, 65536);
+    if (
+      ![
+        "user_direction",
+        "assignment",
+        "question",
+        "evidence",
+        "critique",
+        "progress",
+        "result",
+        "escalation",
+      ].includes(String(p.kind)) ||
+      ![
+        "drafted",
+        "persisted",
+        "delivered",
+        "acknowledged",
+        "superseded",
+        "undeliverable",
+      ].includes(String(p.status)) ||
+      typeof p.executed !== "boolean"
+    )
+      agentFail("invalid_record");
+  } else if (kind === "usage") {
+    for (const k of ["attemptId", "hostSessionId", "windowId"]) agentId(p[k]);
+    kernelSha(p.inputHash);
+    agentInt(p.sequence);
+    if (!["delta", "cumulative"].includes(String(p.mode)))
+      agentFail("invalid_record");
+    if (p.tokens !== null) agentInt(p.tokens);
+  } else if (kind === "direction") {
+    agentInt(p.fromGoalRevision);
+    agentInt(p.parentGrantRevision);
+    kernelText(p.goal, 8192);
+    kernelSha(p.scopeHash);
+    kernelSha(p.inputHash);
+    agentId(p.actorId);
+  } else if (kind === "host") {
+    agentId(p.hostSessionId);
+    kernelTime(p.expiresAt);
+    kernelSha(p.scopeHash);
+    agentId(p.bundleId);
+  } else {
+    parsePublicAgentMessages(p.messages);
+    if (p.lastAttemptId !== null) agentId(p.lastAttemptId);
+  }
+  for (const k of ["sources", "sourceRefs"])
+    if (k in p) {
+      if (!Array.isArray(p[k]) || (p[k] as unknown[]).length > 20000)
+        agentFail("invalid_record");
+      for (const ref of p[k] as unknown[])
+        if (parseMaterialSourceRef(ref).projectId !== v.projectId)
+          agentFail("relation_mismatch");
+    }
+  if (Buffer.byteLength(JSON.stringify(v)) > 2_097_152)
+    agentFail("output_limit_exceeded");
+  return v as unknown as AgentRecord;
+}

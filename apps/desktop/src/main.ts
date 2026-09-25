@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import {
   KernelApplicationApi,
   TrustedKernelCommands,
+  createManagedAgentTransport,
   safeApplicationError,
   ProviderConfigurationService,
   createFileProviderConfigStore,
@@ -123,6 +124,7 @@ async function start() {
       : undefined;
   };
   const api = new KernelApplicationApi({
+    agentTransport: createManagedAgentTransport(getProvider(0)),
     exclusiveLease: true,
     provider: () => loadProvider(0),
     secondOpinionProvider: () => loadProvider(1),
@@ -448,6 +450,25 @@ async function start() {
       const existing=await lstat(target).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;return undefined;});
       if(existing?.isSymbolicLink()||existing&&!existing.isFile())throw Error("permission_denied");
       if(api.exportSelectedMaterial(input,before.sessionGeneration).digest!==prepared.digest)throw Error("source_changed");
+      await writeFile(target,current.bytes,{mode:0o600});
+      return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
+    },
+    exportAgentCandidate: async body => {
+      const before=api.status();
+      if(!before.projectId||body.projectId!==before.projectId||body.sessionGeneration!==before.sessionGeneration)throw Error("session_changed");
+      const input={runId:body.runId,candidateId:body.candidateId};
+      const prepared=api.exportAgentCandidate(input,before.sessionGeneration);
+      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Export candidate — scripts have not been run; manage external copies":"导出候选——脚本未运行，外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
+      if(selected.canceled||!selected.filePath)return {cancelled:true};
+      const current=api.exportAgentCandidate(input,before.sessionGeneration);
+      if(current.digest!==prepared.digest)throw Error("source_changed");
+      const directory=await realpath(dirname(selected.filePath));
+      const dataRoot=activeProjectPath?await realpath(join(activeProjectPath,".sestina")):undefined;
+      if(!dataRoot||directory===dataRoot||relative(dataRoot,directory).split(/[\\/]/)[0]!==".." && !relative(dataRoot,directory).includes(":"))throw Error("permission_denied");
+      const target=join(directory,basename(selected.filePath));
+      const existing=await lstat(target).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;return undefined;});
+      if(existing?.isSymbolicLink()||existing&&!existing.isFile())throw Error("permission_denied");
+      if(api.exportAgentCandidate(input,before.sessionGeneration).digest!==prepared.digest)throw Error("source_changed");
       await writeFile(target,current.bytes,{mode:0o600});
       return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
     },
@@ -802,6 +823,7 @@ async function start() {
         providerStatus: ["second"],
         providerSave: ["second", "input"],
         pickMaterial: ["projectId", "sessionGeneration", "requestId"],
+        exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
         providerDeleteConfig: ["second"],
         providerDeleteSecret: ["second"],

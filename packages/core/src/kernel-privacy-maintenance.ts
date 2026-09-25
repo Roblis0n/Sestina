@@ -16,6 +16,7 @@ import {
   kernelText,
   kernelInteger,
   parseManagedMaterial,
+  parseAgentRecord,
 } from "@sestina/research";
 
 export interface CopyFile {
@@ -104,6 +105,10 @@ export async function inspectKernelPrivacyCopies(
     const rows = db.all<{status:string;data:string}>("SELECT status,data FROM research_material_candidates WHERE project_id=?", projectId);
     const active = new Set(rows.filter(r=>r.status!=="forgotten").flatMap(r=>{const m=parseManagedMaterial(kernelRecord(JSON.parse(r.data) as unknown,["id","projectId","material","createdAt"]).material);return [m.original.digest,m.parsed.digest,m.index.digest];}));
     const forgotten = new Set(rows.filter(r=>r.status==="forgotten").flatMap(r=>{const m=parseManagedMaterial(kernelRecord(JSON.parse(r.data) as unknown,["id","projectId","material","createdAt"]).material);return [m.original.digest,m.parsed.digest,m.index.digest];}));
+    if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_records'"))for(const row of db.all<{data:string}>("SELECT data FROM research_agent_records WHERE kind='candidate' AND run_id IN (SELECT run_id FROM research_agent_runs WHERE project_id=?)",projectId)) {
+      const record=parseAgentRecord(JSON.parse(row.data));
+      (record.payload.status==="forgotten"?forgotten:active).add(String(record.payload.digest));
+    }
     for (const digest of forgotten) if (!active.has(digest)) {
       const token = `materials/blobs/${digest}`;
       try { const path=await safeFile(root,token); if(await hashFile(path)!==digest) throw new KernelFault("corrupt_state");files.push({locationToken:token,contentHash:digest}); }
@@ -136,7 +141,7 @@ export async function inspectKernelPrivacyCopies(
       }catch{blocked.push(token);}
     }
   }
-  for (const copy of db.all<{location_token:string;content_hash:string}>("SELECT location_token,content_hash FROM research_copy_inventory WHERE project_id=? AND copy_kind='managed_backup' AND copy_id LIKE 'material-schema-%'",projectId)) {
+  for (const copy of db.all<{location_token:string;content_hash:string}>("SELECT location_token,content_hash FROM research_copy_inventory WHERE project_id=? AND copy_kind='managed_backup' AND (copy_id LIKE 'material-schema-%' OR copy_id LIKE 'agent-schema-%')",projectId)) {
     try { const path=await safeFile(root,copy.location_token);if(await hashFile(path)!==copy.content_hash)throw new KernelFault("corrupt_state");files.push({locationToken:copy.location_token,contentHash:copy.content_hash});const sidecar=copy.location_token+".sha256";files.push({locationToken:sidecar,contentHash:await hashFile(await safeFile(root,sidecar))}); }
     catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")blocked.push(copy.location_token);}
   }
@@ -299,7 +304,7 @@ export async function cleanupKernelPrivacyCopies(
       plan.files.length > 10_000 ||
       plan.files.some(
         (file) =>
-          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v25[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
+          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
             file.locationToken,
           ),
       )

@@ -27,6 +27,8 @@ import {
   KERNEL_MIGRATIONS,
   KERNEL_SCHEMA_VERSION,
   migration026,
+  migration027,
+  migration028,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -38,6 +40,7 @@ import {
 } from "./state.js";
 import { validateKernelRelations } from "./repositories.js";
 import { validateLegacyRedaction } from "./privacy.js";
+import { RunRepository } from "./run-repository.js";
 
 function required<T>(item: T | undefined): T {
   if (item === undefined) throw new KernelFault("corrupt_state");
@@ -546,18 +549,18 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
           r.status !== "completed" ||
-          r.name !== [...KERNEL_MIGRATIONS, migration026][i]?.name,
+          r.name !== [...KERNEL_MIGRATIONS, migration026, migration027, migration028][i]?.name,
       )
     )
       throw new KernelFault(
-        journal.some((r) => r.version > 26) ? "future_schema" : "corrupt_state",
+        journal.some((r) => r.version > 28) ? "future_schema" : "corrupt_state",
       );
-    if ((journal.length === 26) !== Boolean(db.get<{name:string}>("SELECT name FROM sqlite_schema WHERE type='table' AND name='research_material_candidates'"))) throw new KernelFault("corrupt_state");
+    for (const [version,table] of [[26,"research_material_candidates"],[27,"research_agent_runs"],[27,"research_agent_grants"],[28,"research_agent_records"]] as const) if ((journal.length >= version) !== (db.get("SELECT name FROM sqlite_schema WHERE type='table' AND name=?",table) !== undefined)) throw new KernelFault("corrupt_state");
     if (
       db.pragma("integrity_check") !== "ok" ||
       db.all("PRAGMA foreign_key_check").length
@@ -570,7 +573,14 @@ export function validateKernelDatabase(
       throw new KernelFault("corrupt_state");
     validateKernelChain(db, projectId);
     validateKernelRelations(db, projectId);
-    if(journal.length === 26) {
+    if(journal.length>=27) {
+      const runs=new RunRepository(db,projectId);
+      for(const run of runs.list()) {
+        if(run.grantRevision)runs.grant(run.id,run.grantRevision);
+        if(journal.length>=28)runs.records(run.id);
+      }
+    }
+    if(journal.length >= 26) {
       for(const row of db.all<{candidate_id:string;project_id:string;request_id:string;input_hash:string;status:string;artifact_id:string|null;revision_id:string|null;data:string}>("SELECT * FROM research_material_candidates")) {
         const candidate=kernelRecord(decodeKernelJson(row.data),["id","projectId","material","createdAt"]);
         const material=parseManagedMaterial(candidate.material);

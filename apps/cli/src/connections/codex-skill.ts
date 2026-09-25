@@ -11,6 +11,7 @@ export const CODEX_SKILL_RELATIVE_ROOT = ".agents/skills/sestina-research-integr
 export const CODEX_SKILL_RELATIVE_FILES = Object.freeze([
   `${CODEX_SKILL_RELATIVE_ROOT}/SKILL.md`,
   `${CODEX_SKILL_RELATIVE_ROOT}/agents/openai.yaml`,
+  `${CODEX_SKILL_RELATIVE_ROOT}/scripts/candidate.mjs`,
 ] as const);
 
 export type CodexSkillStatus = "not_configured" | "configured" | "drifted" | "conflict";
@@ -42,7 +43,7 @@ export async function inspectCodexSkill(projectRoot: string): Promise<{ readonly
   if (rootKind !== "directory") return { status: "conflict", ownership: "foreign" };
   const rootNames = await names(root);
   if (rootNames === undefined) return { status: "conflict", ownership: "foreign" };
-  if (rootNames.some((name) => name !== "SKILL.md" && name !== "agents")) return { status: "conflict", ownership: "foreign" };
+  if (rootNames.some((name) => name !== "SKILL.md" && name !== "agents" && name !== "scripts")) return { status: "conflict", ownership: "foreign" };
 
   const agentsPath = join(root, "agents");
   const agentsKind = await pathKind(agentsPath);
@@ -52,6 +53,9 @@ export async function inspectCodexSkill(projectRoot: string): Promise<{ readonly
     if (agentNames === undefined || agentNames.some((name) => name !== "openai.yaml")) return { status: "conflict", ownership: "foreign" };
   }
 
+  const scriptsPath=join(root,"scripts"),scriptsKind=await pathKind(scriptsPath);
+  if(scriptsKind!=="missing"&&scriptsKind!=="directory")return {status:"conflict",ownership:"foreign"};
+  if(scriptsKind==="directory"){const files=await names(scriptsPath);if(!files||files.some(n=>n!=="candidate.mjs"))return {status:"conflict",ownership:"foreign"};}
   const expected = SESTINA_SKILL_GENERATED_FILES as Readonly<Record<string, string>>;
   const actual = new Map<string, string>();
   let missingOrDrifted = false;
@@ -70,7 +74,9 @@ export async function inspectCodexSkill(projectRoot: string): Promise<{ readonly
   const skill = actual.get("SKILL.md");
   const metadata = actual.get("agents/openai.yaml");
   if (skill !== undefined && metadata !== undefined) {
-    const hash = bundleHash(skill, metadata);
+    const priorHash=bundleHash(skill,metadata);
+    const helper=actual.get("scripts/candidate.mjs");
+    const hash=helper===undefined?priorHash:createHash("sha256").update(skill).update("\0").update(metadata).update("\0").update(helper).digest("hex");
     if (hash === SESTINA_SKILL_BUNDLE_HASH) return { status: "configured", ownership: "current" };
     if (SESTINA_SKILL_KNOWN_BUNDLE_HASHES.includes(hash)) return { status: "drifted", ownership: "known_previous" };
   }

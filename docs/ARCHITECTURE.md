@@ -3,6 +3,24 @@
 Sestina separates research authority from presentation, persistence, model
 execution, and host integration.
 
+The current local agent-cycle increment is recorded in
+[the sole agent-cycle handoff](agent-cycle/IMPLEMENTATION-STATUS.md). S03/S04
+adds one managed Pi execution loop, TaskGrant and run records to the same project
+database (lazy migrations 027/028 after materials 026). `KernelRuns` owns grant,
+lease/fencing, budget reservation, observation, settlement and recovery rules.
+Its SQLite writer can change run/candidate records only. Research effects still
+require the existing user Review and canonical UnitOfWork.
+
+Application ToolBroker registers four narrow tools; RequestBroker injects the
+only transport into the Pi 0.87.0 loop. The vendored MIT loop preserves upstream
+behavior and uses pinned public types; the public package root was rejected for
+production runtime import because it retains unrelated harness tools. Build
+checks reject emitted harness, default provider and telemetry dependencies.
+No arbitrary code backend is enabled. External handoff extends HostDraftBridge
+with versioned task-bound context/proposal envelopes and explicit draft-only
+permission; public MCP remains read-only. Real external Host lifecycle adapters
+are the S05 entry, not evidence from the embedded Pi implementation.
+
 The layers and legacy flows below describe the shipped `v0.2.0` preview.
 The separate schema-25 and desktop sections describe the implemented internal
 candidate. It has not replaced the public preview. Remaining acceptance and

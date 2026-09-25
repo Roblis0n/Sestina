@@ -16,6 +16,7 @@ import {
   kernelHash,
   kernelRecord,
   type MaterialBlob,
+  parseAgentRecord,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 
@@ -42,6 +43,15 @@ export function materialCopyRefs(db: StorageDatabase): MaterialBlob[] {
       if (refs.has(blob.digest) && refs.get(blob.digest)?.bytes !== blob.bytes)
         throw new KernelFault("corrupt_state");
       refs.set(blob.digest, blob);
+    }
+  }
+  if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_records'")) {
+    for(const row of db.all<{data:string}>("SELECT data FROM research_agent_records WHERE kind='candidate'")) {
+      const candidate=parseAgentRecord(JSON.parse(row.data));
+      if(candidate.payload.status!=="indexed"&&candidate.payload.status!=="published")continue;
+      const digest=String(candidate.payload.digest),bytes=Number(candidate.payload.bytes);
+      if(refs.has(digest)&&refs.get(digest)?.bytes!==bytes)throw new KernelFault("corrupt_state");
+      refs.set(digest,{digest,bytes});
     }
   }
   const result = [...refs.values()].sort((a, b) =>

@@ -1,0 +1,405 @@
+import {
+  kernelRecord,
+  kernelText,
+  kernelInteger,
+  kernelHash,
+  kernelTime,
+  kernelSha,
+} from "./records.js";
+
+export const AGENT_SCHEMA = "1.0.0" as const;
+export const AGENT_TOOLS = [
+  "read_source",
+  "source_statistics",
+  "save_candidate",
+  "submit_opinion",
+] as const;
+export const AGENT_DEFAULT_BUDGET = Object.freeze({
+  requests: 12,
+  tools: 60,
+  outputTokens: 4096,
+  candidateBytes: 2_097_152,
+  concurrency: 1,
+});
+export type AgentToolName = (typeof AGENT_TOOLS)[number];
+export const AGENT_TOOL_LIMITS = Object.freeze({
+  version: "1.0.0",
+  readChunkCharacters: 6000,
+  sourceRefs: 128,
+  candidateTextCharacters: 2097152,
+  candidateNamePattern: "^[a-zA-Z0-9\\u3400-\\u9fff _-]+\\.(md|py|txt)$",
+});
+export function parseAgentCandidateInput(input: unknown) {
+  const v = kernelRecord(input, ["name", "text", "rootHandle", "opinion"]);
+  kernelText(v.name, 128);
+  kernelText(v.text, AGENT_TOOL_LIMITS.candidateTextCharacters);
+  agentId(v.rootHandle);
+  if (!new RegExp(AGENT_TOOL_LIMITS.candidateNamePattern).test(v.name))
+    agentFail("permission_denied");
+  if (v.opinion !== null) {
+    const o = kernelRecord(v.opinion, ["verdict", "publicReason"]);
+    if (
+      !["supported", "not_supported", "insufficient"].includes(
+        String(o.verdict),
+      )
+    )
+      agentFail("invalid_record");
+    kernelText(o.publicReason, 8192);
+  }
+  return v as {
+    name: string;
+    text: string;
+    rootHandle: string;
+    opinion: null | { verdict: string; publicReason: string };
+  };
+}
+export interface AgentBudget {
+  requests: number;
+  tools: number;
+  outputTokens: number;
+  candidateBytes: number;
+  concurrency: number;
+}
+export interface AgentMaterialScope {
+  artifactId: string;
+  revisionId: string;
+  fragmentIds: string[];
+  contentHash: string;
+  permissionVersion: number;
+  outbound: boolean;
+}
+export interface AgentProviderIdentity {
+  endpoint: string;
+  model: string;
+  configGeneration: number;
+  credentialBinding: string;
+  locality: "local" | "external";
+  maxOutputTokens: number;
+  timeoutMs: number;
+}
+export interface AgentScope {
+  toolLimits: typeof AGENT_TOOL_LIMITS;
+  materials: AgentMaterialScope[];
+  tools: AgentToolName[];
+  provider: AgentProviderIdentity;
+  candidateRootHandle: string;
+  budget: AgentBudget;
+  validUntil: string;
+}
+export interface TaskGrant {
+  schemaVersion: typeof AGENT_SCHEMA;
+  id: string;
+  projectId: string;
+  runId: string;
+  revision: number;
+  goalRevision: number;
+  authorizationMode: "delegated_task";
+  scope: AgentScope;
+  revocationEpoch: number;
+  approvedBy: string;
+  approvalReceiptRef: string;
+  rootApprovalReceipt: string;
+  createdAt: string;
+  derivedFromGrantRevision: number | null;
+  directionReceiptRef: string | null;
+  scopeDelta: string | null;
+}
+export const AGENT_RUN_STATES = [
+  "draft",
+  "ready",
+  "running",
+  "pause_requested",
+  "paused",
+  "awaiting_user",
+  "cancel_requested",
+  "cancelled",
+  "completed",
+  "failed",
+  "uncertain",
+] as const;
+export type AgentRunStatus = (typeof AGENT_RUN_STATES)[number];
+export const AGENT_TASK_STATES = [
+  "queued",
+  "blocked_dependency",
+  "running",
+  "awaiting_user",
+  "completed",
+  "failed",
+  "cancelled",
+  "superseded",
+] as const;
+export const AGENT_ATTEMPT_STATES = [
+  "prepared",
+  "dispatch_intent_saved",
+  "sent",
+  "response_received",
+  "settled",
+  "failed_before_send",
+  "unknown_after_dispatch",
+  "cancel_requested",
+] as const;
+export interface AgentRun {
+  schemaVersion: typeof AGENT_SCHEMA;
+  id: string;
+  projectId: string;
+  requestId: string;
+  inputHash: string;
+  projectSessionId: string;
+  goal: string;
+  goalRevision: number;
+  revision: number;
+  runEpoch: number;
+  grantRevision: number;
+  revocationEpoch: number;
+  mode: "delegated_task";
+  status: AgentRunStatus;
+  scope: AgentScope;
+  activeCoordinatorId: string | null;
+  leaseUntil: number;
+  createdAt: string;
+  updatedAt: string;
+  checkpointRef: string | null;
+  lastError: string | null;
+  forgotten: boolean;
+}
+export interface AgentFence {
+  runId: string;
+  runEpoch: number;
+  goalRevision: number;
+  grantRevision: number;
+  coordinatorId: string;
+}
+export class AgentFault extends Error {
+  constructor(readonly code: string) {
+    super(code);
+    this.name = "AgentFault";
+  }
+}
+export function agentFail(code: string): never {
+  throw new AgentFault(code);
+}
+export function agentId(v: unknown): asserts v is string {
+  kernelText(v, 160);
+  if (!/^[a-zA-Z0-9_.:-]+$/.test(v)) agentFail("invalid_record");
+}
+export function agentInt(v: unknown, max = 1_000_000_000): asserts v is number {
+  kernelInteger(v, 0);
+  if (v > max) agentFail("invalid_record");
+}
+export function agentStrings(v: unknown, max = 128): string[] {
+  if (!Array.isArray(v) || v.length > max) return agentFail("invalid_record");
+  v.forEach(agentId);
+  if (new Set(v).size !== v.length) return agentFail("invalid_record");
+  return v as string[];
+}
+export function parseAgentProvider(input: unknown): AgentProviderIdentity {
+  const v = kernelRecord(input, [
+    "endpoint",
+    "model",
+    "configGeneration",
+    "credentialBinding",
+    "locality",
+    "maxOutputTokens",
+    "timeoutMs",
+  ]);
+  kernelText(v.endpoint, 2048);
+  kernelText(v.model, 256);
+  agentId(v.credentialBinding);
+  agentInt(v.configGeneration);
+  agentInt(v.maxOutputTokens, 16384);
+  agentInt(v.timeoutMs, 300000);
+  const url = new URL(v.endpoint);
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.hash ||
+    url.search ||
+    !url.pathname.endsWith("/chat/completions") ||
+    url.href !== v.endpoint ||
+    !["local", "external"].includes(String(v.locality)) ||
+    v.maxOutputTokens < 1 ||
+    v.timeoutMs < 1
+  )
+    agentFail("invalid_record");
+  return v as unknown as AgentProviderIdentity;
+}
+export function parseAgentScope(input: unknown): AgentScope {
+  const v = kernelRecord(input, [
+    "materials",
+    "tools",
+    "toolLimits",
+    "provider",
+    "candidateRootHandle",
+    "budget",
+    "validUntil",
+  ]);
+  if (kernelHash(v.toolLimits) !== kernelHash(AGENT_TOOL_LIMITS))
+    agentFail("permission_denied");
+  if (!Array.isArray(v.materials) || v.materials.length > 64)
+    return agentFail("invalid_record");
+  const materials = v.materials.map((input) => {
+    const m = kernelRecord(input, [
+      "artifactId",
+      "revisionId",
+      "fragmentIds",
+      "contentHash",
+      "permissionVersion",
+      "outbound",
+    ]);
+    agentId(m.artifactId);
+    agentId(m.revisionId);
+    kernelSha(m.contentHash);
+    agentInt(m.permissionVersion);
+    agentStrings(m.fragmentIds, 20000);
+    if (typeof m.outbound !== "boolean" || !(m.fragmentIds as string[]).length)
+      agentFail("invalid_record");
+    return m as unknown as AgentMaterialScope;
+  });
+  if (new Set(materials.map((m) => m.revisionId)).size !== materials.length)
+    agentFail("invalid_record");
+  const tools = agentStrings(v.tools);
+  if (tools.some((t) => !AGENT_TOOLS.includes(t as AgentToolName)))
+    agentFail("permission_denied");
+  const b = kernelRecord(v.budget, Object.keys(AGENT_DEFAULT_BUDGET));
+  agentInt(b.requests, 1000);
+  agentInt(b.tools, 10000);
+  agentInt(b.outputTokens, 16384);
+  agentInt(b.candidateBytes, 33554432);
+  if (
+    b.concurrency !== 1 ||
+    Object.values(b).some((n) => typeof n !== "number" || n < 1)
+  )
+    agentFail("invalid_record");
+  agentId(v.candidateRootHandle);
+  kernelTime(v.validUntil);
+  const provider = parseAgentProvider(v.provider);
+  if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
+  return {
+    materials,
+    tools: tools as AgentToolName[],
+    toolLimits: AGENT_TOOL_LIMITS,
+    provider,
+    candidateRootHandle: v.candidateRootHandle,
+    budget: b as unknown as AgentBudget,
+    validUntil: v.validUntil,
+  };
+}
+/** Subset is structural; an agent's assertion of approval has no bearing on it. */
+export function isAgentScopeSubset(
+  child: AgentScope,
+  parent: AgentScope,
+): boolean {
+  return (
+    kernelHash(child.provider) === kernelHash(parent.provider) &&
+    kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
+    child.candidateRootHandle === parent.candidateRootHandle &&
+    Date.parse(child.validUntil) <= Date.parse(parent.validUntil) &&
+    child.tools.every((t) => parent.tools.includes(t)) &&
+    (Object.keys(parent.budget) as (keyof AgentBudget)[]).every(
+      (k) => child.budget[k] <= parent.budget[k],
+    ) &&
+    child.materials.every((m) =>
+      parent.materials.some(
+        (p) =>
+          p.artifactId === m.artifactId &&
+          p.revisionId === m.revisionId &&
+          p.contentHash === m.contentHash &&
+          p.permissionVersion === m.permissionVersion &&
+          (!m.outbound || p.outbound) &&
+          m.fragmentIds.every((f) => p.fragmentIds.includes(f)),
+      ),
+    )
+  );
+}
+export function parseTaskGrant(input: unknown): TaskGrant {
+  const v = kernelRecord(input, [
+    "schemaVersion",
+    "id",
+    "projectId",
+    "runId",
+    "revision",
+    "goalRevision",
+    "authorizationMode",
+    "scope",
+    "revocationEpoch",
+    "approvedBy",
+    "approvalReceiptRef",
+    "rootApprovalReceipt",
+    "createdAt",
+    "derivedFromGrantRevision",
+    "directionReceiptRef",
+    "scopeDelta",
+  ]);
+  if (v.schemaVersion !== AGENT_SCHEMA) agentFail("unsupported_schema");
+  if (v.authorizationMode !== "delegated_task") agentFail("permission_denied");
+  for (const k of [
+    "id",
+    "projectId",
+    "runId",
+    "approvedBy",
+    "approvalReceiptRef",
+    "rootApprovalReceipt",
+  ])
+    agentId(v[k]);
+  for (const k of ["revision", "goalRevision", "revocationEpoch"])
+    agentInt(v[k]);
+  parseAgentScope(v.scope);
+  kernelTime(v.createdAt);
+  if (v.derivedFromGrantRevision !== null) agentInt(v.derivedFromGrantRevision);
+  if (v.directionReceiptRef !== null) agentId(v.directionReceiptRef);
+  if (v.scopeDelta !== null) kernelSha(v.scopeDelta);
+  return v as unknown as TaskGrant;
+}
+export function parseAgentRun(input: unknown): AgentRun {
+  const v = kernelRecord(input, [
+    "schemaVersion",
+    "id",
+    "projectId",
+    "requestId",
+    "inputHash",
+    "projectSessionId",
+    "goal",
+    "goalRevision",
+    "revision",
+    "runEpoch",
+    "grantRevision",
+    "revocationEpoch",
+    "mode",
+    "status",
+    "scope",
+    "activeCoordinatorId",
+    "leaseUntil",
+    "createdAt",
+    "updatedAt",
+    "checkpointRef",
+    "lastError",
+    "forgotten",
+  ]);
+  if (v.schemaVersion !== AGENT_SCHEMA) agentFail("unsupported_schema");
+  for (const k of ["id", "projectId", "requestId", "projectSessionId"])
+    agentId(v[k]);
+  for (const k of [
+    "goalRevision",
+    "revision",
+    "runEpoch",
+    "grantRevision",
+    "revocationEpoch",
+    "leaseUntil",
+  ])
+    agentInt(v[k], Number.MAX_SAFE_INTEGER);
+  kernelSha(v.inputHash);
+  kernelText(v.goal, 8192);
+  kernelTime(v.createdAt);
+  kernelTime(v.updatedAt);
+  parseAgentScope(v.scope);
+  if (
+    v.mode !== "delegated_task" ||
+    !AGENT_RUN_STATES.includes(v.status as AgentRunStatus) ||
+    typeof v.forgotten !== "boolean"
+  )
+    agentFail("invalid_record");
+  for (const k of ["activeCoordinatorId", "checkpointRef", "lastError"])
+    if (v[k] !== null) agentId(v[k]);
+  return v as unknown as AgentRun;
+}

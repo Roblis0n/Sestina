@@ -1,5 +1,55 @@
 # 下一研发周期接续入口
 
+## 当前完成：S03/S04；下一入口：S05/W12–W14（2026-09-25）
+
+本次用户授权在 S01/S02 成果上连续实施 W08 → W09 → W10 → W11，覆盖旧文档的“S03 未授权”和“每阶段停止”。唯一工作树仍为本仓库；从 `7460bc8d1f81aef3a2d76aa4ab416a7c7b2b1151` 新建 `codex/agent-cycle-s03-s04`，未回退成果。原 `progressive-brief.test.ts` 无内容差异的状态标记和未跟踪资料保持原状。本节是当前事实，下文 S01/S02 记录为历史证据。
+
+验收结论：**S03/W08–W09、S04/W10–W11 均通过本轮本地研发验收**。可运行功能、故障恢复、真实 Electron 界面、Windows 开发构建和最终 companion 交接已验证；`pnpm verify:public` 完整通过。实现保存在 `codex/agent-cycle-s03-s04` 的本地提交中；验证针对该提交的实现内容，历史安全检查检查提交前的209个既有提交。准确停止点为 **S05/W12–W14**，未实施真实外部 Host 专用适配、多 Agent 或机会池。
+
+### 产品与接口
+
+- **W08 / S03**：Research Room 新增“研究任务”。用户选择材料版本、输入目标、查看工具参数限制、接收方、完整 Grant、资源与有效期；真正的原生可信窗口取消不生成许可，批准才可执行。`strict_request` 继续原 assessment Manifest 语义；新工具协议明确为 `delegated_task`。TaskGrant 绑定项目/运行/目标/权限版本、材料版本与片段/外发范围、固定工具参数限制、完整 Provider/凭证非秘密绑定、受管候选句柄、总资源和期限。模型文字、候选包、Host 消息没有授权效力。
+- **W09 / S03**：生产 `PiRuntimeAdapter` 驱动真正 Pi 循环，经 ToolBroker 实际读取来源页、确定性统计、保存候选、提交核查意见。无任意 fs/shell/fetch/数据库工具。工具 hook 后重核最终参数、真实资源和执行票据；请求序列化后经 RequestBroker 与 S01 配置锁再次核验，所有轮次使用同一注入传输；没有内置重试、fallback、全局扫描、遥测或默认工具。半截参数不执行，重复调用不重复副作用；页读取返回 SourceRef 和继续读取位置。隐藏 thinking/reasoning 不进入持久记录。
+- 任务转向由真实用户操作产生方向回执；范围子集派生 Grant，继承根预算与期限，扩大权限/预算/期限须重新批准。转向清空旧上下文并隔离旧票据；已证明未派发的预留释放，已派发未知消费保留。AbortSignal 传播取消；迟到结果和 usage 保持原目标与执行归属，不推进新方向。任务目标变更不改变正式 Brief。
+- **W10 / S04**：同一项目 SQLite 内保存 Run、Task、Grant、Attempt、公开事件、消息、候选索引、预算预留和 checkpoint。运行 writer 不能写正式研究对象。派发前持久意图，执行后记录观察/usage/结算；独立执行租约和 fencing 防止双进程派发。恢复区分未发送、已发送未知、已收到未 checkpoint、候选已发布未索引；不以整任务重跑替代。启动 App 不恢复联网，活动任务变为需用户处理的 paused/uncertain。运行已完成还须有 Markdown 候选与来源核查意见，模型 final 单独不能完成任务。
+- 一份 Run 总预算跨暂停/方向/重启保持；并发固定1，默认请求12、工具60、每请求输出上限受配置约束、候选总字节2 MiB。工具页6000字符、候选正文2 MiB、来源128，完整限制随 Grant 绑定；保留 S02 解析限制。cumulative usage 按 session/window 去重，高水位增量合计示例为190；unknown 不冒充0，不显示伪精确价格。重复动作/结果/错误及 ABAB 信号由服务负责提醒和暂停，合法新页不算停滞。
+- 运行读取投影按128条分页，正文通过单独候选读取；公开活动有中英文文案。用户可经原生保存选择器导出候选，候选 Python 脚本明确未运行。任意代码隔离能力为 unavailable，未退回裸 shell。
+- **W11 / S04**：扩展既有 HostDraftBridge 的 `/context`、`/proposals`、`/status`，无第二条正式写通道。ContextBundle/ProposalEnvelope 1.0.0 绑定 project/run/epoch/goal/grant/session/source/digest/expiry，bridge 明确 draft-only，保留 loopback、Bearer、Origin、会话隔离。相同 ID 内容返回既有结果，异内容拒绝；拒绝跨项目/运行、未来schema、过期/旧令牌、路径穿越和会话串线。已保存候选但 ack 丢失可在显式同会话重连后查询执行事实，旧 envelope 不因此获得重放权限。
+- 通用 Host 能力表逐项区分读、候选提交、启动、事件、转向、取消、恢复、usage、权限；只读/提交候选有合成协议证据，外部 Host 生命周期均 unsupported/unknown。流解析限制帧/队列/半行字节，正确拼接 UTF-8，隔离 stderr，拒绝缺 final 和错会话；没有 continue latest。FakeRuntime/FakeHost 只在测试目录。真实 ChatGPT desktop、Antigravity、独立本机 Pi 尚未探测。
+- 打包 Skill 已改为 Brief、批准的材料/范围、候选、Review 及实际桥接流程；`scripts/candidate.mjs` 支持 context/propose/submit/status 和明确“尚未提交”的离线 Review 候选包。canonical 权威源、生成器、生成副本和安装清单同步包含助手脚本；旧安装的归属 hash 仍可识别，外来文件和路径逃逸仍拒绝。构建复用 `desktop-companion.mjs` 整目录携带 Skill，验证使用隔离目录，未改真实 Skills、AGENTS 或 MCP 配置。
+
+### 存储与恢复边界
+
+- 027 `027-agent-task-grants`：Run 头与 Grant；028 `028-agent-run-ledger`：同一体系的运行记录。首次使用任务功能经受管预备份依次迁移；026 不复用，未使用新功能的旧项目仍可保留25/26。SQLite authorizer、严格 parser、repository、UnitOfWork、投影、备份/恢复/遗忘一并扩展。
+- 候选文件复用 S02 的受管不可变内容发布，先记录意图再发布并登记索引；恢复凭记录的 digest 与字节数对账。无法验证的外部请求保留 uncertain 与预算占用，不通过换 attemptId 自动重发，不承诺任意服务 exactly-once。
+- 材料遗忘立即使相关 Run、上下文、摘要、候选和派生 Review 正文失效；终态 Review 正文通过已有隐私证明通道清除，正式回执与裁决不变。受管文件和备份进入现有显式隐私清理闭包；外部导出副本仍需用户管理。备份恢复拒绝覆盖已经变化的运行账本，不能倒退消费或复活撤销许可；账本一致时可恢复缺失候选文件。
+
+### 参考源码与依赖
+
+实际阅读并复用了 Pi agent/package/index/loop/types/streamFn 的所选闭包、MiniMax embedded-host/pi-turn-runner/runaway-guard，以及 ZCode permission-input-recheck/runtime-task registry/message-steering。没有安装三个上游工作区，也没有运行时相对导入未跟踪参考目录。
+
+项目依赖固定 `@earendil-works/pi-agent-core` 0.87.0、`@earendil-works/pi-ai` 0.87.0、typebox 1.3.27。Pi public root 探针包含 harness/bash，隔离探针807136字节/629模块；因此按允许的源码复用路径保存 MIT 的真实 `agent-loop.ts` 和 `stream-fn.ts`，只改 TS 导入后缀及3个已有长度保护的非空断言，并保留来源与许可证。使用公开类型与注入端口；生产 emitted closure 只包含所需 Pi utils 与 typebox，不含 harness/provider SDK/遥测。构建对此失败关闭，并随产物保留 Pi 与 typebox 许可证。MiniMax 只借鉴组合/进展检测，ZCode 只借鉴最终参数重核及身份隔离；没有第二套循环/会话库/重试预算，也没用 MemoryStorage 承担恢复。
+
+### 验证与运行
+
+本轮证据写入 `.tmp/agent-cycle/`，不提交数据库、截图、日志或合成临时工作树。新增测试沿用 `tests/agent-cycle/vitest.config.ts` 的生产入口并由 `pnpm verify:public` 执行。
+
+- 公共总入口本次完整通过：lint、类型、契约、仓库、架构和历史安全检查，以及47文件/376项公共单元、15文件/48项 Agent 周期、65文件/396项基础回归（合计820项）。48项包含既有 S01/S02 检查；未把历史通过记录冒充本次执行。失败回归先暴露最终目标改写、迟到 usage 归属、候选/索引中断、备份倒退和材料遗忘副本问题，再修复运行路径。另完成 CLI 受影响类型检查和交接文档链接检查。
+- W08/W09 定向证据：拒绝/取消/撤销/过期/子集授权、最终参数重核、本地读取与外发分离、FakeRuntime 与真实 Pi 使用同一 broker、缺失传输失败、半截调用不执行、重复副作用抑制、转向旧票据失效、隐藏 reasoning 排除、公开事件背压。
+- W10 定向证据：独立子进程竞争同一 Run；prepared/sent/received/published 进程终止点恢复；本机假服务已产生副作用后断开连接，重开保持 uncertain 且不重发；累计 usage 190、未知占用、迟到结算；合法分页与真正停滞；候选不可变文件/索引部分失败、备份与遗忘闭包。
+- W11 定向证据：跨项目/运行、过期、未来 schema、恶意 Origin、路径穿越、消息异内容重放、丢 ack 和精确 hostSession 重连；UTF-8 拆包、帧/队列/半行限制、stderr、中途退出、缺 final。Skill 生成漂移失败后修复权威源与安装闭包，17项隔离生成/安装回归重跑通过，没有放宽原有文件保护断言。
+- Windows 本地开发构建与 Electron 44.3.0 x64 运行检查通过：SQLite 事务与重开、Kernel 草稿重开、物理 ASAR 程序副本、原生凭证加密及旧凭证迁移均通过。最终 main 为2,437,050字节；Agent 相关 emitted inputs 合计486,261字节（包含所用 Pi utils/typebox，不是相对基线增量）。生产依赖闭包检查未发现 harness/provider SDK/遥测。单次合成启动观测561ms，仅作为本机观察，不作性能保证；事件 sink 测得最多1个在途回调，适配器释放和 Electron 退出均通过。未执行其他平台或 Release 验收。
+
+证据入口：`public-gate.log`、`public-s03-s04/*.json`、`final-agent-cycle.json`、`skill-installation.log`、`electron-agent.json`、`agent-*.png`、`desktop-runtime-s03-s04.log`；路径均相对于上述临时目录。复核命令为 `pnpm verify:public`、`node tests/agent-cycle/electron-agent.mjs`、`node scripts/verify-desktop-runtime.mjs`。本轮沿用已有测试和真实窗口捕获设施，没有另建验收平台。
+
+`node tests/agent-cycle/electron-agent.mjs` 已在真实构建中完成：空项目 → Source-A_v1 → 取消/批准任务 → Pi 逐段读到 fragment-4 的因果限制 → 带 locator 的“证据不足”意见与 Markdown → 用户 Review 保存关联性证据 → 重开查询来源/候选/回执。空项目没有 Brief 时不得保存需绑定 Brief 的决定，界面给出明确提示；不会自动创建 Brief。还验证了用户任务转向、暂停后的 unknown、取消撤销、手动继续、最终 companion Skill 的假 Host 候选往返，以及中英文/浅深高对比/1100与1440宽/键盘/200%文本。该工程闭环只使用本机合成服务和假凭证，不证明模型科研质量或真实 Host 支持。
+
+正常启动仍为 `pnpm start`。开发构建为 `node scripts/build-desktop.mjs`；首次任务迁移前有本地备份。单次 assessment、手动材料、Brief、Review、历史及导出路径保留。下一入口明确为 **S05/W12–W14**：对实际 Host 独立探测及适配；内嵌 Pi 合成闭环不是三个 Host 的验收证明。本轮不包含付费调用、真实资料外发、全局安装、远端推送、Release 或长期后台运行。
+
+---
+
+## S01/S02 历史记录（2026-09-24，以下范围表述不限制本次 S03/S04）
+
 本轮授权：2026-09-24 连续实施 S01/W03–W05、S02/W06–W07；必要 S00 接管并入开工。完成后交接 S03/W08/W09，不实施执行循环或 Host。
 
 ## 基线与适用契约

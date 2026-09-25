@@ -14,6 +14,9 @@ const sensitive = new Set([
   "forget_material",
   "privacy_cleanup",
   "enable_host_bridge",
+  "agent_approve",
+  "agent_direction",
+  "agent_handoff",
 ]);
 
 /** Main-owned user interaction. No serialized token or renderer claim grants authority. */
@@ -55,6 +58,7 @@ export class TrustedKernelCommands {
         projectId: body.projectId,
         sessionGeneration: body.sessionGeneration,
       };
+      if(["agent_approve","agent_direction","agent_handoff"].includes(String(body.action))) {const input=body.input as {runId?:unknown}|undefined;return {input,preview:await this.api.execute({...base,action:"agent_preview",input:{runId:input?.runId}},true)};}
       if (body.action === "forget_material") {
         const input = body.input as {artifactId?:unknown}|undefined;
         return { input, material: await this.api.execute({...base,action:"preview_forget_material",objectRef:{id:input?.artifactId}},true) };
@@ -129,7 +133,7 @@ export class TrustedKernelCommands {
     return this.api.execute(
       {
         ...body,
-        ...(["commit", "start_attempt", "privacy_cleanup"].includes(body.action)
+        ...(["commit", "start_attempt", "privacy_cleanup", "agent_approve", "agent_direction", "agent_handoff"].includes(body.action)
           ? { confirmed: true }
           : {}),
       },

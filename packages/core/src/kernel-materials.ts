@@ -293,6 +293,8 @@ export class KernelMaterials {
     this.faultInjection?.("blob_published");
     return { digest, bytes: bytes.byteLength };
   }
+  /** Agent candidates share the verified immutable material blob mechanism. */
+  publishCandidate(bytes: Uint8Array) { if(bytes.byteLength>2_097_152)fault("material_output_limit"); return this.publish(bytes); }
   async intake(
     input: unknown,
     trustedBytes?: Uint8Array,

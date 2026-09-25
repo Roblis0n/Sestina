@@ -1,5 +1,6 @@
 import { KernelMemoryDrawer } from "../components/product/KernelMemoryDrawer.js";
 import { KernelMaterialsPanel } from "../components/product/KernelMaterialsPanel.js";
+import { AgentTaskPanel } from "../components/product/AgentTaskPanel.js";
 import { KernelNewReview } from "../components/product/KernelNewReview.js";
 import { KernelResultDetail } from "../components/product/KernelResultDetail.js";
 import { KernelStartCenter } from "./KernelStartCenter.js";
@@ -458,6 +459,7 @@ export function KernelProjectWorkspace({
                 </a>
               ))}
             </nav>
+            <Button variant="quiet" onClick={()=>{navigate("/project/tasks");}} aria-pressed={route.page==="tasks"}>{en?"Research tasks":"研究任务"}</Button>
             <Button
               variant="quiet"
               onClick={() => {
@@ -498,7 +500,7 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {route.page === "materials" ? (
+            {route.page === "tasks" ? <AgentTaskPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview}/> : route.page === "materials" ? (
               <KernelMaterialsPanel
                 key={projectId}
                 projectId={projectId}

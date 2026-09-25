@@ -1,5 +1,39 @@
 # Data-flow inventory
 
+## Current local S03/S04 agent-cycle increment
+
+This section describes the local development increment, not a published release.
+The existing assessment path retains strict per-request Manifest confirmation.
+An explicitly approved `delegated_task` grant instead permits future requests
+within its displayed task goal, material revisions, read/outbound restrictions,
+tools, recipient/model/configuration/credential binding, budget and expiry.
+It does not claim that the user confirmed every future serialized message.
+Only the trusted native user interaction approves or derives a grant. A user
+task-direction change is separate from a formal Brief change.
+
+Tool results carry validated SourceRefs. Local read permission never implies
+outbound permission; derived conversation context retains source provenance.
+The request broker freezes the actual message/tool/system serialization and
+rechecks scope immediately before sending through the S01 configuration lock.
+Secrets are obtained only by the transport boundary. No fallback, automatic
+retry, telemetry, external search, shell or arbitrary filesystem tool is enabled.
+
+The same project database stores public transcripts, dispatch facts, messages,
+grants, checkpoints, candidate digests and measured/unknown usage. It stores no
+hidden reasoning, credentials or provider raw response bodies. Immutable
+candidate files join the existing managed material/backup closure. Forget fences
+affected runs and invalidates/redacts their context, summaries and candidate
+Review copies, including terminal Review bodies with an auditable redaction
+proof; original formal research receipts remain immutable. Known managed files
+and backups use the existing explicit privacy-cleanup path; external copies
+cannot be recalled. Reopen never resumes network activity automatically.
+
+A separately confirmed, expiring loopback draft-only bridge exposes the approved
+outbound subset to an exact Host session. Bearer/session/Origin checks still
+apply. Proposal content, including claims of prior approval, cannot grant
+permissions or commit research. S05 must independently establish capabilities of
+each real Host; a read-only MCP connection proves no lifecycle control.
+
 The published v0.2.0 preview machine-readable form is returned by `sestina privacy show --json`. The first table and legacy workflow sections describe that preview. The internal desktop section records the separate schema-25 candidate; it is not a release claim.
 
 | Flow | Trigger | Data categories | Destination | Network | Explicit user action or confirmation | Can change research authority |

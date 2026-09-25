@@ -1,5 +1,6 @@
 import { channel } from "node:diagnostics_channel";
 import { KernelMaterials } from "./kernel-materials.js";
+import { KernelRuns } from "./kernel-runs.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
@@ -309,6 +310,7 @@ export class ResearchDeliberationKernel {
     return this.#clock.now().toISOString();
   }
   private materialStore() { return new KernelMaterials(this.database, this.projectId, this.options.materialFaultInjection); }
+  async agentRuns(capability: unknown) { this.user(capability); if(this.options.readOnly)throw new KernelFault("authority_required"); const runs=new KernelRuns(this.database,this.projectId);await runs.ensureSchema();this.user(capability);return runs; }
   get schemaVersion() { return requireKernelValue(this.database.get<{v:number}>("SELECT max(version) v FROM migrations WHERE status='completed'")).v; }
   private verifyMaterialSource(input: unknown) {
     const ref = parseMaterialSourceRef(input);

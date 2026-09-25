@@ -5,6 +5,15 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": "./src/index.ts",
-  "scripts": {"typecheck": "tsc --noEmit", "build": "tsc"},
-  "dependencies": {"@sestina/core": "workspace:*", "@sestina/application-ports": "workspace:*"}
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "0.87.0",
+    "@earendil-works/pi-ai": "0.87.0",
+    "@sestina/application-ports": "workspace:*",
+    "@sestina/core": "workspace:*",
+    "typebox": "1.3.27"
+  }
 }

@@ -17,6 +17,7 @@ import {
   SQLITE_NOTADB,
 } from "./errors.js";
 import { MigrationRunner, MIGRATIONS, type Migration } from "./migrator.js";
+import { AGENT_TABLES } from "./agent-schema.js";
 
 export interface OpenDatabaseOptions {
   path: string;
@@ -95,7 +96,7 @@ export class StorageDatabase {
   /** Set only by the owner of the external maintenance guard. */
   maintenanceOwned = false;
   private kernelMode:
-    "none" | "workflow" | "canonical" | "migration" | "privacy" = "none";
+    "none" | "workflow" | "canonical" | "migration" | "privacy" | "run" = "none";
   private readonly fileIdentity: string;
 
   constructor(path: string, raw: DatabaseSync, readOnly: boolean) {
@@ -108,7 +109,7 @@ export class StorageDatabase {
 
   /** Storage capability only. The Kernel owns authorization and project scope. */
   withKernelWrite<T>(
-    mode: "workflow" | "canonical" | "migration",
+    mode: "workflow" | "canonical" | "migration" | "run",
     work: () => T,
   ): T {
     if (!this.isTransaction)
@@ -117,7 +118,7 @@ export class StorageDatabase {
         "Kernel writes require an enclosing transaction",
       );
     const before = this.kernelMode;
-    if (before === "workflow" && mode !== "workflow")
+    if ((before === "workflow" && mode !== "workflow") || (before === "run" && mode !== "run"))
       throw new SestinaError(
         SestinaErrorCode.database_readonly,
         "Workflow cannot acquire canonical write access",
@@ -232,7 +233,7 @@ export class StorageDatabase {
             return constants.SQLITE_OK;
           return action === constants.SQLITE_UPDATE &&
             argument === "data" &&
-            [...KERNEL_LEGACY_TABLES, "research_provider_attempts"].includes(
+            [...KERNEL_LEGACY_TABLES, "research_provider_attempts", "research_reviews"].includes(
               table ?? "",
             )
             ? constants.SQLITE_OK
@@ -245,7 +246,9 @@ export class StorageDatabase {
           (KERNEL_CANONICAL_TABLES as readonly string[]).includes(
             table ?? "",
           ) || table === "research_projection_outbox";
-        return (this.kernelMode === "canonical" && (canonical || workflow)) ||
+        const run = AGENT_TABLES.includes(table ?? "");
+        return (this.kernelMode === "canonical" && (canonical || workflow || run)) ||
+          (this.kernelMode === "run" && run) ||
           (this.kernelMode === "workflow" && workflow)
           ? constants.SQLITE_OK
           : constants.SQLITE_DENY;
@@ -257,7 +260,7 @@ export class StorageDatabase {
           constants.SQLITE_DROP_TRIGGER,
         ].includes(action)
       ) {
-        return table === "kernel_attempt_terminal" ||
+        return table === "kernel_attempt_terminal" || table === "kernel_review_terminal" ||
           table === "trg_closed_external_app_pilot_events_no_update" ||
           KERNEL_LEGACY_TABLES.some(
             (t) => table === `kernel_legacy_${t}_update`,

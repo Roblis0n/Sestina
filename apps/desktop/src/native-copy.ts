@@ -13,6 +13,9 @@ export const trustedText = (value:string) => Array.from(value,character=>{
 export function confirmationCopy(input: TrustedConfirmation, language: string) {
   const en = language === "en";
   const labels: Record<string, readonly [string, string, string, string]> = {
+    agent_approve:["批准这项研究任务的执行范围？","Approve this research task scope?","批准任务范围","Approve task scope"],
+    agent_direction:["更改这项任务的目标和范围？","Change this task's goal and scope?","确认任务调整","Confirm task direction"],
+    agent_handoff:["向指定的本机会话交接候选任务？","Hand off candidates to this local session?","批准本次交接","Approve this handoff"],
     forget_material: ["忘记这份材料的所有版本？", "Forget all versions of this material?", "忘记材料", "Forget material"],
     commit: [
       "保存这次研究决定？",
@@ -60,6 +63,12 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
       : labels[input.action];
   if (!label) throw new Error("invalid_confirmation_action");
   const detail: string[] = [(en ? "Project: " : "项目：") + input.projectId];
+  if(["agent_approve","agent_direction","agent_handoff"].includes(input.action)) {
+    const preview=object(saved.preview),run=object(preview.run);
+    detail.push(en?"Delegated task: future requests run within this approved scope. They are not individually pre-reviewed. Results remain candidates until you adopt them in Review.":"任务范围授权：后续请求在本次批准的范围内执行，并非每条请求已由您逐字确认。产物始终是候选，正式采纳仍需您在审议中决定。",(en?"Goal: ":"任务目标：")+String(run.goal),en?"Full scope, recipient, source versions, expiry and total resource limits:":"完整范围、接收方、材料版本、有效期和总资源上限：",JSON.stringify(run.scope,null,2));
+    if(input.action==="agent_direction")detail.push(en?"Requested direction (does not change the formal Research Brief):":"本次任务调整（不会修改正式 Research Brief）：",JSON.stringify(saved.input,null,2));
+    if(input.action==="agent_handoff")detail.push(en?"This explicitly shares approved outbound source excerpts with the local session below. The holder of this temporary token may read that context and submit candidates only. Host lifecycle and further forwarding are not controlled or verified. Give the token only to this session.":"本次明确向下列本机会话提供允许外发的材料片段。临时令牌持有者只能读取该上下文并提交候选。Host 的生命周期与后续转发未受控、未验证。仅向指定会话提供令牌。",JSON.stringify(saved.input,null,2));
+  }
   if (input.action === "commit" || input.action === "start_attempt") {
     detail.push(
       (en ? "Review: " : "审议：") + String(review.id),

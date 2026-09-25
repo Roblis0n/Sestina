@@ -93,6 +93,7 @@ export function redactKernelMemoryCopies(
   at: string,
   commandId: string,
   inject?: () => void,
+  agentReviewIds?:readonly string[],
 ): void {
   if (!db.isKernelCanonicalWrite || !db.isTransaction)
     throw new KernelFault("authority_required");
@@ -109,13 +110,13 @@ export function redactKernelMemoryCopies(
       "INSERT INTO research_privacy_redactions(redaction_id,project_id,object_kind,object_id,source_revision,created_at,data) VALUES(?,?,?,?,?,?,?)",
       proofId(table, id),
       projectId,
-      "memory_copy",
+      agentReviewIds?"artifact_copy":"memory_copy",
       itemId,
       revision,
       at,
       kernelCanonicalJson({
         schemaVersion: "2.0.0",
-        kind: "memory_copy_redaction",
+        kind: agentReviewIds?"artifact_copy_redaction":"memory_copy_redaction",
         table,
         recordId: id,
         beforeHash: kernelBytesHash(raw),
@@ -124,13 +125,13 @@ export function redactKernelMemoryCopies(
       }),
     );
   };
-  const reviewIds = new Set<string>();
+  const reviewIds = new Set<string>(agentReviewIds??[]);
   for (const row of db.all<{ data: string }>(
     "SELECT data FROM context_manifests WHERE project_id=?",
     projectId,
   )) {
     const m = parseKernelManifest(JSON.parse(row.data));
-    if (m.bodyRedaction || !m.selectedMemory.some((ref) => ref.id === itemId))
+    if (m.bodyRedaction || !(agentReviewIds?reviewIds.has(m.reviewId):m.selectedMemory.some((ref) => ref.id === itemId)))
       continue;
     reviewIds.add(m.reviewId);
     const after = parseKernelManifest({
@@ -243,6 +244,19 @@ export function redactKernelMemoryCopies(
     );
     if (!row) throw new KernelFault("corrupt_state");
     const review = parseKernelReview(JSON.parse(row.data));
+    if(agentReviewIds){
+      if(review.bodyRedaction)continue;
+      const terminal=KERNEL_TERMINAL_STATES.includes(review.status);
+      const {intake:removedIntake,...rest}=review;void removedIntake;
+      const after=parseKernelReview({...rest,suggestion:"Candidate body removed by user Forget.",effectDraft:null,bodyRedaction:{redactionId:proofId("research_reviews",id),originalRecordHash:kernelBytesHash(row.data)},...(terminal?{}:{status:"stale",staleReason:"source_forgotten",version:review.version+1,updatedAt:at})});
+      recordProof("research_reviews",id,row.data,after);
+      if(terminal){
+        const definition=db.get<{sql:string}>("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='kernel_review_terminal'")?.sql;
+        if(!definition)throw new KernelFault("corrupt_state");
+        db.withKernelPrivacyRedaction(()=>{db.exec("DROP TRIGGER kernel_review_terminal");db.run("UPDATE research_reviews SET data=? WHERE project_id=? AND review_id=?",kernelCanonicalJson(after),projectId,id);db.exec(definition);});
+      }else db.run("UPDATE research_reviews SET data=?,status=?,version=?,updated_at=? WHERE project_id=? AND review_id=?",kernelCanonicalJson(after),after.status,after.version,at,projectId,id);
+      continue;
+    }
     if (KERNEL_TERMINAL_STATES.includes(review.status)) continue;
     const after = parseKernelReview({
       ...review,
@@ -264,6 +278,7 @@ export function redactKernelMemoryCopies(
       id,
     );
   }
+  if(agentReviewIds)return;
   // Frozen legacy aggregates cannot receive a business transition. The narrow
   // erasure capability replaces only a linked body with a hash-bound tombstone;
   // its original triggers are restored before this transaction can commit.

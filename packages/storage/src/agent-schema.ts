@@ -1,0 +1,24 @@
+import type { Migration } from "./migrator.js";
+
+export const AGENT_SCHEMA_VERSION = 28;
+export const AGENT_TABLE_SQL = {
+  research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
+  research_agent_grants: `CREATE TABLE research_agent_grants (run_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), PRIMARY KEY(run_id,revision), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
+  research_agent_records: `CREATE TABLE research_agent_records (run_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('task','attempt','event','message','candidate','reservation','checkpoint','direction','usage','host')), record_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(run_id,kind,record_id), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
+} as const;
+export const AGENT_TABLES = Object.keys(AGENT_TABLE_SQL);
+export const migration027: Migration = {
+  version: 27,
+  name: "027-agent-task-grants",
+  up(db) {
+    db.exec(AGENT_TABLE_SQL.research_agent_runs);
+    db.exec(AGENT_TABLE_SQL.research_agent_grants);
+  },
+};
+export const migration028: Migration = {
+  version: 28,
+  name: "028-agent-run-ledger",
+  up(db) {
+    db.exec(AGENT_TABLE_SQL.research_agent_records);
+  },
+};

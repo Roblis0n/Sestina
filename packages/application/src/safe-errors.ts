@@ -37,6 +37,7 @@ const codes = new Set([
   "file_too_large",
   "permission_denied",
   "project_busy",
+  "grant_expired", "grant_revoked", "direction_stale", "budget_exhausted", "usage_unknown", "operation_unknown", "outbound_permission_denied", "output_limit_exceeded", "provider_unavailable", "adapter_protocol_error", "stalled", "unsupported_schema", "source_missing", "transport_required", "output_incomplete",
 ]);
 const reasonsAllowed = new Set([
   "material_too_large",

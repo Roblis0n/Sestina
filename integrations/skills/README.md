@@ -9,7 +9,7 @@ host listener. Agent Corrector remains same-agent/same-session proposal work;
 an explicit user handoff creates a Review draft, never a research decision,
 Memory selection, Manifest confirmation or Provider request.
 
-- `canonical/research-integrity.md` and `canonical/agent-corrector/` are the hand-maintained sources for the two Skill families.
+- `canonical/research-integrity.md`, `canonical/scripts/candidate.mjs` and `canonical/agent-corrector/` are the hand-maintained sources for the two Skill families.
 - `pnpm --filter @sestina/skills generate` refreshes the Codex host copy and the TypeScript constants consumed by the CLI.
 - `pnpm --filter @sestina/skills check` is read-only and fails when a generated artifact drifts.
 - The generated Skill contains no project Brief, project path, account, secret, benchmark, or provider data.

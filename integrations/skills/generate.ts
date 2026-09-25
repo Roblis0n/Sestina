@@ -8,6 +8,8 @@ const CODEX_SKILL_RELATIVE_PATH =
   "hosts/codex/sestina-research-integrity/SKILL.md";
 const CODEX_METADATA_RELATIVE_PATH =
   "hosts/codex/sestina-research-integrity/agents/openai.yaml";
+const HELPER_CANONICAL_PATH="canonical/scripts/candidate.mjs";
+const HELPER_HOST_PATH="hosts/codex/sestina-research-integrity/scripts/candidate.mjs";
 const GENERATED_TYPESCRIPT_RELATIVE_PATH = "src/generated/codex.ts";
 const AGENT_CORRECTOR_CANONICAL_ROOT = "canonical/agent-corrector";
 const AGENT_CORRECTOR_CODEX_ROOT = "hosts/codex/agent-corrector";
@@ -24,6 +26,7 @@ const AGENT_CORRECTOR_FILES = Object.freeze([
 // Append a superseded generated bundle hash here before changing the canonical
 // Skill or Codex metadata. This is the only hand-maintained ownership history.
 const KNOWN_PREVIOUS_BUNDLE_HASHES = Object.freeze([
+  "b1857f20b3e7ca04017e969abb28c6ed9bc60534aa2f0b5340fe2aa86535910c",
   "98c84a8953867ddaaff9cc23dabf290fa0679041bcfec324e0ba5e697ac3f490",
 ] as readonly string[]);
 
@@ -58,11 +61,12 @@ function portable(path: string): string {
   return path.split(sep).join("/");
 }
 
-function renderGeneratedTypescript(skill: string, metadata: string): string {
+function renderGeneratedTypescript(skill: string, metadata: string, helper:string): string {
   const bundleHash = createHash("sha256")
     .update(skill, "utf8")
     .update("\0", "utf8")
     .update(metadata, "utf8")
+    .update("\0", "utf8").update(helper,"utf8")
     .digest("hex");
   const knownBundleHashes = [
     ...new Set([...KNOWN_PREVIOUS_BUNDLE_HASHES, bundleHash]),
@@ -75,6 +79,7 @@ export const SESTINA_SKILL_KNOWN_BUNDLE_HASHES = Object.freeze(${JSON.stringify(
 export const SESTINA_SKILL_GENERATED_FILES = Object.freeze({
   "SKILL.md": CODEX_RESEARCH_INTEGRITY_SKILL,
   "agents/openai.yaml": CODEX_OPENAI_YAML,
+  "scripts/candidate.mjs": ${JSON.stringify(helper)},
 });
 `);
 }
@@ -147,12 +152,14 @@ async function expectedArtifacts(
     await readFile(join(packageRoot, CANONICAL_RELATIVE_PATH), "utf8"),
   );
   const metadata = normalizeLf(CODEX_METADATA);
+  const helper=normalizeLf(await readFile(join(packageRoot,HELPER_CANONICAL_PATH),"utf8"));
   const artifacts = new Map([
     [CODEX_SKILL_RELATIVE_PATH, canonical],
     [CODEX_METADATA_RELATIVE_PATH, metadata],
+    [HELPER_HOST_PATH,helper],
     [
       GENERATED_TYPESCRIPT_RELATIVE_PATH,
-      renderGeneratedTypescript(canonical, metadata),
+      renderGeneratedTypescript(canonical, metadata, helper),
     ],
   ]);
   const agentCorrector = await readAgentCorrectorCanonical(packageRoot);

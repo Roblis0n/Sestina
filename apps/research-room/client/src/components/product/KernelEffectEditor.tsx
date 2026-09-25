@@ -243,6 +243,11 @@ export function KernelEffectEditor({
           )) as unknown as NonNullable<typeof anchor>;
         }
         if (kind === "create_decision") {
+          const brief = await researchRoomApi.kernel(projectId, "brief", {}, decodeBriefView);
+          if (!brief.active) {
+            setError(en ? "Save a Brief before recording a decision. Evidence can be recorded without a Brief." : "保存决定前请先保存简报；证据可以在没有简报时登记。");
+            return;
+          }
           let decisionScope: Record<string, unknown> = { kind: scope };
           if (scope === "artifact" || scope === "issue") {
             if (!target) {
@@ -258,20 +263,6 @@ export function KernelEffectEditor({
               [scope === "artifact" ? "artifactId" : "issueId"]: target.id,
             };
           } else if (scope === "brief") {
-            const brief = await researchRoomApi.kernel(
-              projectId,
-              "brief",
-              {},
-              decodeBriefView,
-            );
-            if (!brief.active) {
-              setError(
-                en
-                  ? "Create a Brief before selecting its scope."
-                  : "先保存简报，再选择简报范围。",
-              );
-              return;
-            }
             decisionScope = { kind: scope, briefVersionId: brief.active.id };
           }
           payload = {

@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type Server, type IncomingMessage } from "node:http";
+export interface TaskDraftPort {context():unknown;submit(body:unknown):Promise<unknown>;status(proposalId:string):unknown;close():void;}
 
 /** A temporary draft-only capability, separate from the user's application session. */
 export class HostDraftBridge {
@@ -10,6 +11,7 @@ export class HostDraftBridge {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #opening = false;
   #generation = 0;
+  #task:TaskDraftPort|undefined;
   constructor(
     private readonly intake: (body: unknown, connectionId: string) => unknown,
     private readonly readStatus: (
@@ -19,6 +21,7 @@ export class HostDraftBridge {
   ) {}
 
   close(): void {
+    this.#task?.close();this.#task=undefined;
     this.#generation += 1;
     this.#token = "";
     this.#expiresAt = 0;
@@ -28,10 +31,11 @@ export class HostDraftBridge {
     this.#server = undefined;
   }
 
-  async enable() {
+  async enable(task?:TaskDraftPort) {
     if (this.#opening) throw new Error("bridge_open_in_progress");
     this.#opening = true;
     this.close();
+    this.#task=task;
     const generation = this.#generation;
     try {
       const token = randomBytes(32).toString("base64url");
@@ -69,7 +73,14 @@ export class HostDraftBridge {
             return;
           }
           const url = new URL(request.url ?? "/", "http://127.0.0.1");
+          if(task&&request.method==="GET"&&url.pathname==="/context"&&!url.search){reply(200,task.context());return;}
+          if(task&&request.method==="POST"&&url.pathname==="/proposals"&&!url.search){
+            const body=await readEnvelope(request);
+            if(token!==this.#token||Date.now()>=this.#expiresAt){reply(401,{error:"connection_expired_or_revoked"});return;}
+            reply(201,await task.submit(body));return;
+          }
           if (
+            !task &&
             request.method === "POST" &&
             url.pathname === "/drafts" &&
             !url.search
@@ -105,7 +116,7 @@ export class HostDraftBridge {
               return;
             }
             reply(200, {
-              value: this.readStatus(connectionId, invocationId) ?? null,
+              value: (task?task.status(invocationId):this.readStatus(connectionId, invocationId)) ?? null,
             });
             return;
           }
@@ -143,7 +154,7 @@ export class HostDraftBridge {
         token,
         connectionId: this.#connectionId,
         expiresAt: new Date(this.#expiresAt).toISOString(),
-        permissions: ["draft_submit", "own_draft_status"],
+        permissions: task?["approved_context_read","draft_submit","own_draft_status"]:["draft_submit", "own_draft_status"],
       };
     } finally {
       this.#opening = false;

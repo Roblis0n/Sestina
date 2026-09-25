@@ -95,6 +95,7 @@ describe.sequential("project-scoped Codex connection workflow", () => {
         { action: "write", path: ".codex/config.toml" },
         { action: "write", path: ".agents/skills/sestina-research-integrity/SKILL.md" },
         { action: "write", path: ".agents/skills/sestina-research-integrity/agents/openai.yaml" },
+        { action: "write", path: ".agents/skills/sestina-research-integrity/scripts/candidate.mjs" },
       ],
     });
     expect(output.stderr.join("")).not.toContain(project);
@@ -110,6 +111,7 @@ describe.sequential("project-scoped Codex connection workflow", () => {
         write .codex/config.toml
         write .agents/skills/sestina-research-integrity/SKILL.md
         write .agents/skills/sestina-research-integrity/agents/openai.yaml
+        write .agents/skills/sestina-research-integrity/scripts/candidate.mjs
       "
     `);
     expect(human.stderr.join("")).toMatchInlineSnapshot(`"Error: Pass --yes to apply this project-scoped connection plan.\n"`);
@@ -335,6 +337,7 @@ describe.sequential("project-scoped Codex connection workflow", () => {
     await mkdir(outside);
     const runtimeLocator = await runtimeFixture(sandbox);
     const cases = [
+      async(project:string)=>{const skill=join(project,".agents","skills","sestina-research-integrity");await mkdir(skill,{recursive:true});await symlink(outside,join(skill,"scripts"),process.platform==="win32"?"junction":"dir");},
       async (project: string) => {
         await mkdir(join(project, ".agents"));
         await symlink(outside, join(project, ".agents", "skills"), process.platform === "win32" ? "junction" : "dir");

@@ -1,5 +1,6 @@
 // Connection and pragmas
 export { MATERIAL_SCHEMA_VERSION, migration026 } from "./material-schema.js";
+export { AGENT_SCHEMA_VERSION, AGENT_TABLES, migration027, migration028 } from "./agent-schema.js";
 export { acquireProjectWriteLease } from "./project-write-lease.js";
 export {
   KERNEL_MIGRATIONS,

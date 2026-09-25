@@ -1,0 +1,865 @@
+import { useEffect, useRef, useState } from "react";
+import { desktop } from "../../api/desktop.js";
+import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
+import {
+  requireLocalValue,
+  decodeLocalJson,
+  decodeReview,
+  type KernelReviewDto,
+  type LocalJson,
+} from "../../api/kernel-dto.js";
+import {
+  decodeMaterials,
+  decodeMaterialSource,
+  type MaterialListDto,
+} from "../../api/material-dto.js";
+import {
+  decodeAgentRun,
+  decodeAgentRuns,
+  decodeAgentDetail,
+  type AgentRunDto,
+  type AgentDetailDto,
+  type AgentBudgetDto,
+  type AgentScopeDto,
+} from "../../api/agent-dto.js";
+import { Button } from "../primitives/Button.js";
+
+export function AgentTaskPanel({
+  projectId,
+  en,
+  readOnly,
+  onReview,
+}: {
+  projectId: string;
+  en: boolean;
+  readOnly: boolean;
+  onReview: (r: KernelReviewDto) => void;
+}) {
+  const [runs, setRuns] = useState<AgentRunDto[]>([]),
+    [detail, setDetail] = useState<AgentDetailDto>(),
+    [materials, setMaterials] = useState<MaterialListDto>({
+      artifacts: [],
+      candidates: [],
+    });
+  const [goal, setGoal] = useState(""),
+    [direction, setDirection] = useState(""),
+    [selected, setSelected] = useState<string[]>([]),
+    [outbound, setOutbound] = useState(true),
+    [hours, setHours] = useState(2);
+  const [budget, setBudget] = useState<AgentBudgetDto>({
+      requests: 12,
+      tools: 60,
+      outputTokens: 1024,
+      candidateBytes: 2097152,
+      concurrency: 1,
+    }),
+    [provider, setProvider] = useState<AgentScopeDto["provider"] | null>(null);
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [candidate, setCandidate] = useState(""),
+    [full, setFull] = useState(false);
+  const [adjustMaterials, setAdjustMaterials] = useState(false),
+    [renewLimits, setRenewLimits] = useState(false),
+    [handoff, setHandoff] = useState<LocalJson | null>(null),
+    [hostSession, setHostSession] = useState("");
+  const alive = useRef(true),
+    current = useRef<string | undefined>(undefined),
+    dirty = useRef(false),
+    before = useRef<number | undefined>(undefined);
+  dirty.current = Boolean(goal.trim() || direction.trim());
+  const say = (zh: string, english: string) => (en ? english : zh);
+  const labels: Record<string, string> = en
+    ? {
+        draft: "Awaiting approval",
+        ready: "Ready",
+        running: "Running",
+        pause_requested: "Pausing",
+        paused: "Paused",
+        awaiting_user: "Needs your input",
+        cancel_requested: "Cancellation requested",
+        cancelled: "Cancelled",
+        completed: "Candidates ready",
+        failed: "Stopped",
+        uncertain: "Execution outcome unknown",
+      }
+    : {
+        draft: "等待授权",
+        ready: "可以开始",
+        running: "正在执行",
+        pause_requested: "正在暂停",
+        paused: "已暂停",
+        awaiting_user: "需要您处理",
+        cancel_requested: "已请求取消",
+        cancelled: "已取消",
+        completed: "候选已备齐",
+        failed: "执行已停止",
+        uncertain: "执行结果未知",
+      };
+  const eventLabel = (type: string) => {
+    const events: Record<string, string> = {
+      run_created: say("任务草稿已保存", "Task draft saved"),
+      grant_approved: say("任务范围已批准", "Task scope approved"),
+      direction_changed: say("用户已调整任务目标", "Task goal changed by user"),
+      run_started: say("开始执行", "Execution started"),
+      request_prepared: say("已预留资源", "Resources reserved"),
+      request_started: say("已派发请求", "Request dispatched"),
+      tool_started: say("开始工具操作", "Tool action started"),
+      tool_result: say("工具结果已保存", "Tool result saved"),
+      response_received: say("已收到响应", "Response received"),
+      request_failed: say("操作未完成", "Operation did not complete"),
+      stale_result: say(
+        "已记录原方向的迟到结果",
+        "Late result recorded under its original direction",
+      ),
+      candidate_created: say("候选已保存", "Candidate saved"),
+      progress_warning: say(
+        "正在检查重复动作",
+        "Repeated actions under review",
+      ),
+      cancel_requested: say("已请求取消", "Cancellation requested"),
+      pause_requested: say("已请求暂停", "Pause requested"),
+    };
+    return (
+      events[type] ??
+      (type.startsWith("run_") ? labels[type.slice(4)] : undefined) ??
+      say("执行状态已更新", "Execution state updated")
+    );
+  };
+  const explain = (e: unknown) => {
+    const code =
+      e && typeof e === "object" && "code" in e
+        ? String(e.code)
+        : "operation_failed";
+    const text: Record<string, string> = {
+      confirmation_declined: say(
+        "已取消批准，任务尚未获准执行。",
+        "Approval cancelled. The task has no execution permission.",
+      ),
+      operation_unknown: say(
+        "上次请求可能已执行，不能自动重发。请查看请求记录，保留未知状态或取消任务。",
+        "The last request may have executed. It cannot be resent automatically. Inspect its record or cancel the task.",
+      ),
+      configuration_changed: say(
+        "模型连接已更改，请重新建立并批准任务范围。",
+        "The model connection changed. Prepare and approve a new task scope.",
+      ),
+      outbound_permission_denied: say(
+        "上下文含仅限本机的材料，已阻止后续发送。可调整材料范围后继续。",
+        "Context contains local-only material. Sending was blocked. Adjust the material scope before continuing.",
+      ),
+      budget_exhausted: say(
+        "已达到任务总上限。已保存的候选仍可查看。",
+        "The task limit was reached. Saved candidates remain available.",
+      ),
+      grant_expired: say(
+        "任务授权已过期，请调整范围并重新批准。",
+        "Task permission expired. Update and approve its scope.",
+      ),
+      provider_unavailable: say(
+        "请先在设置中配置模型连接。手动材料和审议仍可使用。",
+        "Configure a model connection in Settings. Manual materials and Review remain available.",
+      ),
+      stalled: say(
+        "重复操作没有新增进展，任务已暂停。请调整目标。",
+        "Repeated actions added no progress. The task paused; adjust its goal.",
+      ),
+    };
+    return (
+      text[code] ??
+      `${say("任务操作未完成，请检查范围或重新打开查看已保存结果。", "The operation did not complete. Check scope or reopen saved results.")} (${code})`
+    );
+  };
+  const load = async () => {
+    const rows = await researchRoomApi.kernel(
+      projectId,
+      "agent_list",
+      {},
+      decodeAgentRuns,
+    );
+    if (alive.current) setRuns(rows);
+    if (current.current) {
+      const d = await researchRoomApi.kernel(
+        projectId,
+        "agent_read",
+        {
+          input: {
+            runId: current.current,
+            ...(before.current === undefined ? {} : { before: before.current }),
+          },
+        },
+        decodeAgentDetail,
+      );
+      if (alive.current) setDetail(d);
+    }
+  };
+  const perform = async (work: () => Promise<unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await work();
+      await load();
+    } catch (e) {
+      if (alive.current) setError(explain(e));
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  };
+  useEffect(() => {
+    alive.current = true;
+    void Promise.all([
+      load(),
+      researchRoomApi
+        .kernel(projectId, "materials", {}, decodeMaterials)
+        .then((v) => {
+          if (alive.current) setMaterials(v);
+        }),
+      researchRoomApi
+        .kernel(projectId, "agent_options", {}, decodeLocalJson)
+        .then((raw) => {
+          const o = raw as unknown as {
+            provider: AgentScopeDto["provider"] | null;
+          };
+          const activeProvider = o.provider;
+          if (alive.current) {
+            setProvider(o.provider);
+            if (activeProvider)
+              setBudget((b) => ({
+                ...b,
+                outputTokens: Math.min(
+                  b.outputTokens,
+                  activeProvider.maxOutputTokens,
+                ),
+              }));
+          }
+        }),
+    ]).catch((e: unknown) => {
+      if (alive.current) setError(explain(e));
+    });
+    const interval = setInterval(() => {
+      if (current.current)
+        void load().catch((e: unknown) => {
+          if (alive.current) setError(explain(e));
+        });
+    }, 1200);
+    const leave = (e: Event) => {
+      if (dirty.current) {
+        e.preventDefault();
+        const d = (e as CustomEvent<{ discard?: () => void } | undefined>)
+          .detail;
+        if (d)
+          d.discard = () => {
+            dirty.current = false;
+          };
+      }
+    };
+    window.addEventListener("sestina-before-navigate", leave);
+    return () => {
+      alive.current = false;
+      clearInterval(interval);
+      window.removeEventListener("sestina-before-navigate", leave);
+    };
+  }, [projectId]);
+  const scopeMaterials = async () =>
+    Promise.all(
+      selected.map(async (revisionId) => {
+        const artifact = materials.artifacts.find((a) =>
+          a.revisions.some((r) => r.id === revisionId),
+        );
+        if (!artifact) throw Error("source_missing");
+        const source = await researchRoomApi.kernel(
+          projectId,
+          "material_source",
+          { input: { artifactId: artifact.id, revisionId } },
+          decodeMaterialSource,
+        );
+        return {
+          artifactId: artifact.id,
+          revisionId,
+          fragmentIds: source.fragments.map((f) => f.id),
+          contentHash: source.material.parsed.digest,
+          permissionVersion: source.material.privacyVersion,
+          outbound,
+        };
+      }),
+    );
+  const create = () =>
+    perform(async () => {
+      const run = await researchRoomApi.kernel(
+        projectId,
+        "agent_create",
+        {
+          input: {
+            requestId: crypto.randomUUID(),
+            goal,
+            materials: await scopeMaterials(),
+            budget: { ...budget },
+            validUntil: new Date(Date.now() + hours * 3600000).toISOString(),
+          },
+        },
+        decodeAgentRun,
+      );
+      current.current = run.id;
+      before.current = undefined;
+      setGoal("");
+    });
+  const action = (
+    name:
+      | "agent_start"
+      | "agent_pause"
+      | "agent_cancel"
+      | "agent_revoke"
+      | "agent_approve",
+  ) =>
+    perform(() => {
+      if (!detail) throw Error("task_missing");
+      return researchRoomApi.kernel(
+        projectId,
+        name,
+        {
+          input: {
+            runId: detail.run.id,
+            ...(name === "agent_approve"
+              ? { expectedRevision: detail.run.revision }
+              : {}),
+          },
+        },
+        decodeLocalJson,
+      );
+    });
+  const candidates =
+    detail?.records.filter(
+      (r) => r.kind === "candidate" && r.payload.status === "indexed",
+    ) ?? [];
+  return (
+    <section
+      className="kernel-panel"
+      aria-label={say("研究任务", "Research tasks")}
+    >
+      <h1>{say("研究任务", "Research tasks")}</h1>
+      <p>
+        {say(
+          "选择目标和材料，批准执行范围。单个 Agent 会读取来源并保存候选，研究决定由您在审议中作出。",
+          "Choose a goal and materials, then approve the scope. One agent reads sources and saves candidates. You make research decisions in Review.",
+        )}
+      </p>
+      {error && (
+        <p role="alert" className="error-message">
+          {error}
+        </p>
+      )}
+      <fieldset disabled={busy || readOnly}>
+        <legend>{say("建立任务", "Create a task")}</legend>
+        <label>
+          {say("待核查论断或任务目标", "Claim or task goal")}
+          <textarea
+            value={goal}
+            onChange={(e) => {
+              setGoal(e.target.value);
+            }}
+            rows={3}
+          />
+        </label>
+        <fieldset>
+          <legend>{say("获准材料版本", "Approved material versions")}</legend>
+          {materials.artifacts
+            .filter((a) => !a.tombstone)
+            .flatMap((a) =>
+              a.revisions
+                .filter((r) => r.managedMaterial)
+                .map((r) => (
+                  <label key={r.id}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(r.id)}
+                      onChange={(e) => {
+                        setSelected((s) =>
+                          e.target.checked
+                            ? [...s, r.id]
+                            : s.filter((x) => x !== r.id),
+                        );
+                      }}
+                    />
+                    {a.title} ·{" "}
+                    {r.id === a.activeRevisionId
+                      ? say("当前版本", "Current revision")
+                      : say("历史版本", "Historical revision")}
+                  </label>
+                )),
+            )}
+          {!materials.artifacts.length && (
+            <p>
+              {say(
+                "先在“材料与来源”中加入并采纳合成或获准材料。",
+                "First add and adopt approved materials in Materials and sources.",
+              )}
+            </p>
+          )}
+        </fieldset>
+        <label>
+          <input
+            type="checkbox"
+            checked={outbound}
+            onChange={(e) => {
+              setOutbound(e.target.checked);
+            }}
+          />
+          {say(
+            "允许选定材料片段发送给下列模型连接",
+            "Allow selected fragments to be sent to this model connection",
+          )}
+        </label>
+        <p>
+          {provider
+            ? `${provider.model} · ${provider.endpoint}`
+            : say("尚未配置模型连接", "No model connection configured")}
+        </p>
+        <div className="kernel-form-grid">
+          {(
+            [
+              ["requests", "模型请求总次数", "Total model requests"],
+              ["tools", "工具调用总次数", "Total tool calls"],
+              [
+                "outputTokens",
+                "每次输出 token 上限",
+                "Output tokens per request",
+              ],
+              ["candidateBytes", "候选总字节上限", "Total candidate bytes"],
+            ] as const
+          ).map(([key, zh, enLabel]) => (
+            <label key={key}>
+              {say(zh, enLabel)}
+              <input
+                type="number"
+                min={1}
+                max={
+                  key === "outputTokens" ? provider?.maxOutputTokens : undefined
+                }
+                value={budget[key]}
+                onChange={(e) => {
+                  setBudget((b) => ({ ...b, [key]: Number(e.target.value) }));
+                }}
+              />
+            </label>
+          ))}
+          <label>
+            {say("有效时长（小时）", "Valid for (hours)")}
+            <input
+              type="number"
+              min={0.1}
+              max={24}
+              step={0.1}
+              value={hours}
+              onChange={(e) => {
+                setHours(Number(e.target.value));
+              }}
+            />
+          </label>
+        </div>
+        <p>
+          {say(
+            "并发：1。费用未知，不显示估算账单。任意代码执行不可用；候选脚本会明确标记未运行。",
+            "Concurrency: 1. Cost is unknown. Arbitrary code execution is unavailable; candidate scripts are marked not run.",
+          )}
+        </p>
+        <Button
+          disabled={!provider || !goal.trim() || !selected.length}
+          onClick={() => void create()}
+        >
+          {say("保存任务草稿", "Save task draft")}
+        </Button>
+      </fieldset>
+      <h2>{say("已保存任务", "Saved tasks")}</h2>
+      <ul>
+        {runs.map((run) => (
+          <li key={run.id}>
+            <button
+              type="button"
+              aria-pressed={detail?.run.id === run.id}
+              onClick={() => {
+                current.current = run.id;
+                before.current = undefined;
+                setCandidate("");
+                setDirection("");
+                void perform(load);
+              }}
+            >
+              {run.goal} · {labels[run.status] ?? run.status}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {detail && (
+        <article>
+          <h2>{detail.run.goal}</h2>
+          {(detail.olderBefore !== null || before.current !== undefined) && (
+            <p>
+              {say(
+                "当前只显示一页候选与执行记录，预算始终是任务总额。",
+                "Candidates and activity are paged; budgets always cover the whole task.",
+              )}
+              <Button
+                disabled={busy || detail.olderBefore === null}
+                onClick={() => {
+                  before.current = detail.olderBefore ?? undefined;
+                  void perform(load);
+                }}
+              >
+                {say("查看更早记录", "Earlier records")}
+              </Button>
+              <Button
+                disabled={busy || before.current === undefined}
+                onClick={() => {
+                  before.current = undefined;
+                  void perform(load);
+                }}
+              >
+                {say("返回最新记录", "Latest records")}
+              </Button>
+            </p>
+          )}
+          <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
+          {detail.run.lastError && (
+            <p>{explain({ code: detail.run.lastError })}</p>
+          )}
+          <p>
+            {say("累计请求", "Requests used")}: {detail.budget.requests}/
+            {detail.run.scope.budget.requests} · {say("工具调用", "Tools used")}
+            : {detail.budget.tools}/{detail.run.scope.budget.tools} ·{" "}
+            {say("已知 token", "Known tokens")}: {detail.budget.knownTokens}
+            {detail.budget.usageUnknown
+              ? say("，另有未知用量", ", with unknown usage")
+              : ""}
+          </p>
+          <p>
+            {say("授权有效至", "Permission expires")}:{" "}
+            {new Date(detail.run.scope.validUntil).toLocaleString(
+              en ? "en" : "zh-CN",
+            )}
+          </p>
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setFull(!full);
+            }}
+          >
+            {say("查看完整范围与授权", "Inspect full scope and grant")}
+          </Button>
+          {full && (
+            <pre className="kernel-json">
+              {JSON.stringify(
+                { scope: detail.run.scope, grant: detail.grant },
+                null,
+                2,
+              )}
+            </pre>
+          )}
+          <div className="kernel-actions">
+            {["draft", "awaiting_user"].includes(detail.run.status) && (
+              <Button
+                disabled={busy || readOnly}
+                onClick={() => void action("agent_approve")}
+              >
+                {say("批准任务范围", "Approve task scope")}
+              </Button>
+            )}
+            {["ready", "paused", "failed"].includes(detail.run.status) && (
+              <Button
+                disabled={busy || readOnly}
+                onClick={() => void action("agent_start")}
+              >
+                {say(
+                  detail.run.status === "ready" ? "开始任务" : "核验并继续",
+                  detail.run.status === "ready"
+                    ? "Start task"
+                    : "Verify and resume",
+                )}
+              </Button>
+            )}
+            {detail.run.status === "running" && (
+              <Button
+                disabled={busy}
+                onClick={() => void action("agent_pause")}
+              >
+                {say("暂停", "Pause")}
+              </Button>
+            )}
+            {!["completed", "cancelled"].includes(detail.run.status) && (
+              <Button
+                disabled={busy || readOnly}
+                onClick={() => void action("agent_cancel")}
+              >
+                {say("取消任务", "Cancel task")}
+              </Button>
+            )}
+          </div>
+          {detail.run.grantRevision > 0 &&
+            !["completed", "cancelled"].includes(detail.run.status) && (
+              <fieldset disabled={busy || readOnly}>
+                <legend>{say("调整任务方向", "Adjust task direction")}</legend>
+                <label>
+                  {say("新的任务目标", "New task goal")}
+                  <textarea
+                    value={direction}
+                    onChange={(e) => {
+                      setDirection(e.target.value);
+                    }}
+                    rows={2}
+                  />
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={adjustMaterials}
+                    onChange={(e) => {
+                      setAdjustMaterials(e.target.checked);
+                    }}
+                  />
+                  {say(
+                    "改用上方选定的材料与外发范围",
+                    "Use the material and outbound selection above",
+                  )}
+                </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={renewLimits}
+                    onChange={(e) => {
+                      setRenewLimits(e.target.checked);
+                    }}
+                  />
+                  {say(
+                    "使用上方总上限并重新计算期限（扩大权限需另行批准）",
+                    "Use the limits above and renew expiry (expansion requires approval)",
+                  )}
+                </label>
+                <p>
+                  {say(
+                    "未选择的设置沿用原授权。已用预算不会清零；收紧立即生效。此操作不修改正式 Brief，当前执行将暂停。",
+                    "Other settings retain the original grant. Used budget is preserved and restrictions take effect immediately. The formal Brief is unchanged; current execution pauses.",
+                  )}
+                </p>
+                <Button
+                  disabled={
+                    !direction.trim() || (adjustMaterials && !selected.length)
+                  }
+                  onClick={() =>
+                    void perform(async () => {
+                      const scope = {
+                        ...detail.run.scope,
+                        ...(adjustMaterials
+                          ? { materials: await scopeMaterials() }
+                          : {}),
+                        ...(renewLimits
+                          ? {
+                              budget,
+                              validUntil: new Date(
+                                Date.now() + hours * 3600000,
+                              ).toISOString(),
+                            }
+                          : {}),
+                      };
+                      await researchRoomApi.kernel(
+                        projectId,
+                        "agent_direction",
+                        {
+                          input: {
+                            runId: detail.run.id,
+                            expectedGoalRevision: detail.run.goalRevision,
+                            goal: direction,
+                            scope: scope as unknown as LocalJson,
+                            messageId: crypto.randomUUID(),
+                          },
+                        },
+                        decodeLocalJson,
+                      );
+                      setDirection("");
+                      setHandoff(null);
+                    })
+                  }
+                >
+                  {say("确认任务调整", "Confirm task direction")}
+                </Button>
+              </fieldset>
+            )}
+          {["ready", "paused"].includes(detail.run.status) && (
+            <fieldset disabled={busy || readOnly}>
+              <legend>{say("候选任务交接", "Candidate task handoff")}</legend>
+              <p>
+                {say(
+                  "为明确指定的本机会话开放十分钟候选桥。只能读取允许外发的片段、提交候选，不能采纳研究决定。真实 Host 的启动、取消与恢复尚未验证。",
+                  "Open a ten-minute draft bridge for an explicitly identified local session. It can read approved outbound excerpts and submit candidates. Research decisions remain yours. Real Host start, cancel and resume are unverified.",
+                )}
+              </p>
+              <label>
+                {say("本机会话标识", "Local session ID")}
+                <input
+                  value={hostSession}
+                  onChange={(e) => {
+                    setHostSession(e.target.value);
+                  }}
+                  maxLength={128}
+                />
+              </label>
+              <Button
+                disabled={!hostSession.trim()}
+                onClick={() =>
+                  void perform(async () => {
+                    setHandoff(
+                      await researchRoomApi.kernel(
+                        projectId,
+                        "agent_handoff",
+                        {
+                          input: {
+                            runId: detail.run.id,
+                            hostSessionId: hostSession,
+                          },
+                        },
+                        decodeLocalJson,
+                      ),
+                    );
+                  })
+                }
+              >
+                {say("批准本次交接", "Approve this handoff")}
+              </Button>
+            </fieldset>
+          )}
+          {handoff && (
+            <div>
+              <p>
+                {say(
+                  "仅把以下连接信息交给指定会话。关闭桥不会宣称外部 Host 已停止。",
+                  "Give this connection only to the designated session. Closing the bridge does not assert the external Host has stopped.",
+                )}
+              </p>
+              <pre className="kernel-json">
+                {JSON.stringify(handoff, null, 2)}
+              </pre>
+              <Button
+                onClick={() =>
+                  void perform(async () => {
+                    await researchRoomApi.kernel(
+                      projectId,
+                      "revoke_host_bridge",
+                      {},
+                      decodeLocalJson,
+                    );
+                    setHandoff(null);
+                  })
+                }
+              >
+                {say("关闭候选桥", "Close candidate bridge")}
+              </Button>
+            </div>
+          )}
+          <h3>{say("候选成果", "Candidates")}</h3>
+          {candidates.map((c) => (
+            <div key={c.id}>
+              <p>
+                {String(c.payload.name).endsWith(".py")
+                  ? say(
+                      "候选脚本（未运行） · ",
+                      "Candidate script (not run) · ",
+                    )
+                  : ""}
+                {String(c.payload.name)} ·{" "}
+                {c.goalRevision !== detail.run.goalRevision
+                  ? say("来自此前目标", "From an earlier goal")
+                  : c.payload.reviewId
+                    ? say(
+                        "已进入审议，可查看处理结果",
+                        "In Review; inspect the saved outcome",
+                      )
+                    : say("尚未正式采纳", "Not adopted")}
+              </p>
+              <Button
+                variant="quiet"
+                onClick={() =>
+                  void perform(async () => {
+                    const value = (await researchRoomApi.kernel(
+                      projectId,
+                      "agent_candidate",
+                      { input: { runId: detail.run.id, candidateId: c.id } },
+                      decodeLocalJson,
+                    )) as { text: string };
+                    setCandidate(value.text);
+                  })
+                }
+              >
+                {say("查看候选", "View candidate")}
+              </Button>
+              <Button
+                disabled={busy || !desktop()}
+                variant="quiet"
+                onClick={() =>
+                  void perform(async () => {
+                    const session = await researchRoomApi.kernelSession();
+                    const reply = await requireLocalValue(
+                      desktop(),
+                    ).methods.exportAgentCandidate({
+                      projectId,
+                      sessionGeneration: session.sessionGeneration,
+                      runId: detail.run.id,
+                      candidateId: c.id,
+                    });
+                    if (!reply.ok)
+                      throw new ResearchRoomApiError(
+                        reply.error?.code ?? "operation_failed",
+                        "",
+                        true,
+                        reply.error?.reasons ?? [],
+                      );
+                  })
+                }
+              >
+                {say("导出候选", "Export candidate")}
+              </Button>
+              <Button
+                disabled={
+                  busy || readOnly || c.goalRevision !== detail.run.goalRevision
+                }
+                onClick={() =>
+                  void perform(async () => {
+                    const review = await researchRoomApi.kernel(
+                      projectId,
+                      "agent_review",
+                      { input: { runId: detail.run.id, candidateId: c.id } },
+                      decodeReview,
+                    );
+                    onReview(review);
+                  })
+                }
+              >
+                {say("进入审议", "Open Review")}
+              </Button>
+            </div>
+          ))}
+          {candidate && <pre className="kernel-json">{candidate}</pre>}
+          <details>
+            <summary>
+              {say("执行记录与恢复依据", "Execution and recovery records")}
+            </summary>
+            <ul>
+              {detail.records
+                .filter((r) => r.kind === "event")
+                .map((r) => (
+                  <li key={r.id}>
+                    {eventLabel(String(r.payload.type))}
+                    {typeof r.payload.code === "string"
+                      ? ` · ${explain({ code: r.payload.code })}`
+                      : ""}
+                  </li>
+                ))}
+            </ul>
+            <p>
+              {say(
+                "重开不会自动联网。请求结果未知时不能自动重发；取消也不会抹去已经发生的消费。",
+                "Reopening never resumes network activity automatically. Unknown requests cannot be resent automatically; cancellation does not erase consumption.",
+              )}
+            </p>
+          </details>
+        </article>
+      )}
+    </section>
+  );
+}

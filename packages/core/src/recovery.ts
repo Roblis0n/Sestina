@@ -27,6 +27,7 @@ import {
   readSchemaVersion,
   RUNTIME_VERSION,
   SCHEMA_VERSION,
+  type StorageDatabase,
 } from "@sestina/storage";
 import { SESTINA_RELEASE_CONTRACT } from "@sestina/schema";
 import {
@@ -349,7 +350,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     !isRecord(value) ||
     !sameKeys(
       value,
-      value.databaseSchemaVersion === 26 ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
+      [26, 27, 28].includes(Number(value.databaseSchemaVersion)) ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
         ? [...MANIFEST_KEYS, "kernelIdentity"]
         : MANIFEST_KEYS,
     )
@@ -389,10 +390,10 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     Number(value.databaseSchemaVersion) <
       SESTINA_RELEASE_CONTRACT.supportedSchemaMinimum ||
     (Number(value.databaseSchemaVersion) > SCHEMA_VERSION &&
-      ![25, 26].includes(Number(value.databaseSchemaVersion)))
+      ![25, 26, 27, 28].includes(Number(value.databaseSchemaVersion)))
   )
     fail("state_conflict");
-  if ([25, 26].includes(Number(value.databaseSchemaVersion))) {
+  if ([25, 26, 27, 28].includes(Number(value.databaseSchemaVersion))) {
     const identity = value.kernelIdentity;
     if (
       !isRecord(identity) ||
@@ -421,7 +422,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
   if (!isHash(brief.sha256) || !isSafeSize(brief.sizeBytes, MAX_BRIEF_BYTES))
     fail("state_conflict");
   if (!isHash(value.bindingHash)) fail("state_conflict");
-  if (value.databaseSchemaVersion === 26) {
+  if ([26, 27, 28].includes(Number(value.databaseSchemaVersion))) {
     if (!Array.isArray(value.materialFiles) || value.materialFiles.length > 4096 || value.materialFiles.some(b => !isRecord(b) || !sameKeys(b,["digest","bytes"]) || !isHash(b.digest) || !isSafeSize(b.bytes,33554432)) || new Set(value.materialFiles.map((b:unknown)=>isRecord(b)?b.digest:undefined)).size !== value.materialFiles.length) fail("state_conflict");
   }
   const manifest = value as unknown as BundleManifest;
@@ -529,7 +530,7 @@ async function validateDatabaseBriefBinding(
   briefText: string,
   manifest: BundleManifest,
 ): Promise<void> {
-  if ([25, 26].includes(manifest.databaseSchemaVersion)) {
+  if ([25, 26, 27, 28].includes(manifest.databaseSchemaVersion)) {
     const binding = await kernelBackupBinding(databasePath, briefText);
     if (
       binding.projectId !== manifest.projectId ||
@@ -796,7 +797,7 @@ async function buildBundle(
     const bindingDatabase = join(bindingRoot, DATABASE_FILE);
     await copyFile(databasePath, bindingDatabase);
     const kernelBinding =
-      [25, 26].includes(backup.version)
+      [25, 26, 27, 28].includes(backup.version)
         ? await kernelBackupBinding(
             bindingDatabase,
             briefBuffer.toString("utf8"),
@@ -843,7 +844,7 @@ async function buildBundle(
       await rm(bindingRoot, { recursive: true, force: true });
     }
     let materialFiles: MaterialBlob[] | undefined;
-    if (backup.version === 26) {
+    if ([26, 27, 28].includes(backup.version)) {
       const materialDb = await openDatabase({path: databasePath, readOnly:true, immutable:true, migrate:false});
       try { materialFiles = materialCopyRefs(materialDb); } finally { materialDb.close(); }
       copyMaterialClosure(paths.dataRoot, temporaryDirectory, materialFiles);
@@ -983,7 +984,7 @@ async function inspectCurrent(
     schemaDatabase?.close();
     if (
       kernelRecovery &&
-      [25, 26].includes(schemaVersion ?? 0) &&
+      [25, 26, 27, 28].includes(schemaVersion ?? 0) &&
       snapshot.briefText !== undefined
     ) {
       const binding = await kernelBackupBinding(
@@ -1003,8 +1004,8 @@ async function inspectCurrent(
         projectId: binding.projectId,
         schema: {
           status: "recognized",
-          version: schemaVersion??26,
-          supportedVersion: 26,
+          version: schemaVersion??28,
+          supportedVersion: 28,
           supportedMinimum: 25,
         },
       };
@@ -1135,7 +1136,7 @@ export async function inspectProjectRecovery(
         currentBriefBinding: "unavailable",
         schema: {
           status: "unavailable",
-          supportedVersion: options.kernelRecovery ? 26 : SCHEMA_VERSION,
+          supportedVersion: options.kernelRecovery ? 28 : SCHEMA_VERSION,
           supportedMinimum: 16,
         },
         restoreAvailable: false,
@@ -1293,7 +1294,7 @@ async function assertKernelRecoveryTarget(
 ): Promise<void> {
   if (
     !bundle.manifest.kernelIdentity ||
-    ![25, 26].includes(bundle.manifest.databaseSchemaVersion)
+    ![25, 26, 27, 28].includes(bundle.manifest.databaseSchemaVersion)
   )
     fail("state_conflict");
   const snapshot = await snapshotCurrentToTemporary(paths);
@@ -1318,6 +1319,13 @@ async function assertKernelRecoveryTarget(
       migrate: false,
     });
     try {
+      // Restoring research objects must never rewind external execution facts,
+      // consumed/unknown budget, direction receipts or revoked permissions.
+      // Compare the already validated local ledgers; no new backup format or
+      // parallel authority store is introduced.
+      const saved=await openDatabase({path:bundle.databasePath,readOnly:true,immutable:true,migrate:false});
+      try {if(agentRecoveryHash(db)!==agentRecoveryHash(saved))fail("state_conflict");}
+      finally {saved.close();}
       const cleanup = db.get<{ status: string; data: string }>(
         "SELECT status,data FROM research_copy_inventory WHERE project_id=? AND copy_id='kernel-privacy-cleanup'",
         binding.projectId,
@@ -1349,6 +1357,15 @@ async function assertKernelRecoveryTarget(
   } finally {
     await rm(snapshot.directory, { recursive: true, force: true });
   }
+}
+
+function agentRecoveryHash(db:StorageDatabase){
+  const content=[];
+  for(const [table,order] of [["research_agent_runs","run_id"],["research_agent_grants","run_id,revision"],["research_agent_records","run_id,sequence"]] as const){
+    if(!db.get("SELECT name FROM sqlite_schema WHERE type='table' AND name=?",table)){content.push([]);continue;}
+    content.push(db.all(`SELECT * FROM ${table} ORDER BY ${order}`));
+  }
+  return kernelHash(content);
 }
 
 async function preserveForensic(paths: ProjectPaths, verifiedProjectId?: string): Promise<string> {

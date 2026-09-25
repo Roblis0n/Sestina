@@ -23,6 +23,8 @@ import {
   type KernelUnitOfWorkOptions,
   type ResearchRepositories,
   type KernelAssessment,
+  parseAgentRun,
+  parseAgentRecord,
 } from "@sestina/research";
 import {
   withTransaction,
@@ -361,6 +363,25 @@ export function createKernelUnitOfWork(
               const artifact = objectState.objects.find(o=>o.kind==="artifact"&&o.id===ref.id);
               if (!artifact?.data.tombstone) throw new KernelFault("invalid_record");
               db.run("UPDATE research_material_candidates SET status='forgotten' WHERE project_id=? AND artifact_id=?",command.projectId,ref.id);
+              if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_runs'")) {
+                for(const row of db.all<{data:string}>("SELECT data FROM research_agent_runs WHERE project_id=?",command.projectId)) {
+                  const run=parseAgentRun(JSON.parse(row.data));
+                  if(!run.scope.materials.some(m=>m.artifactId===ref.id))continue;
+                  // Revoke immediately; preserve identities and budget facts, erase managed content.
+                  db.run("UPDATE research_agent_runs SET revision=?,data=? WHERE run_id=?",run.revision+1,kernelCanonicalJson({...run,goal:"[forgotten source context]",revision:run.revision+1,runEpoch:run.runEpoch+1,revocationEpoch:run.revocationEpoch+1,status:"cancelled",activeCoordinatorId:null,leaseUntil:0,checkpointRef:null,forgotten:true,updatedAt:command.createdAt,lastError:"source_missing"}),run.id);
+                  if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_records'"))for(const recordRow of db.all<{data:string}>("SELECT data FROM research_agent_records WHERE run_id=?",run.id)) {
+                    const record=parseAgentRecord(JSON.parse(recordRow.data));
+                    if(record.kind==="candidate"&&typeof record.payload.reviewId==="string")redactKernelMemoryCopies(db,command.projectId,ref.id,revision,command.createdAt,command.authorityCommandId,undefined,[record.payload.reviewId]);
+                    if(["checkpoint","message","direction","host"].includes(record.kind))db.run("DELETE FROM research_agent_records WHERE run_id=? AND kind=? AND record_id=?",run.id,record.kind,record.id);
+                    else {let payload=record.payload;
+                      if(record.kind==="candidate")payload={...payload,name:"forgotten.md",sources:[],status:"forgotten",opinion:null};
+                      else if(record.kind==="attempt")payload={...payload,input:null,result:null,sources:[]};
+                      else if(record.kind==="task")payload={...payload,purpose:"[forgotten source context]",state:"cancelled"};
+                      db.run("UPDATE research_agent_records SET data=? WHERE run_id=? AND kind=? AND record_id=?",kernelCanonicalJson({...record,payload}),run.id,record.kind,record.id);
+                    }
+                  }
+                }
+              }
               db.run("INSERT INTO research_privacy_redactions(redaction_id,project_id,object_kind,object_id,source_revision,created_at,data) VALUES(?,?,'artifact',?,?,?,?)",`rapc_${kernelHash({commandId:command.authorityCommandId,objectId:ref.id}).slice(0,26).toUpperCase()}`,command.projectId,ref.id,revision,command.createdAt,kernelCanonicalJson({schemaVersion:"2.0.0",kind:"user_forget_tombstone",objectId:ref.id,bodyAvailable:false,backupCopyCoverage:"requires_inventory_review"}));
             }
             for (const ref of changed.filter((r) => r.kind === "memory")) {

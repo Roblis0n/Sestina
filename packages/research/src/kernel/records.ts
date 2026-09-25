@@ -345,6 +345,7 @@ export interface KernelReview {
     readonly id: string | null;
   };
   readonly intake?:ReviewIntake;
+  readonly bodyRedaction?: { readonly redactionId: string; readonly originalRecordHash: string };
   readonly suggestion: string;
   readonly suggestionHash: string;
   readonly requestedTarget: KernelObjectRef | null;
@@ -370,6 +371,7 @@ export function parseKernelReview(value: unknown): KernelReview {
     "projectId",
     "source",
     "intake",
+    "bodyRedaction",
     "suggestion",
     "suggestionHash",
     "requestedTarget",
@@ -389,8 +391,9 @@ export function parseKernelReview(value: unknown): KernelReview {
   kernelId(v.projectId, "rprj_");
   kernelText(v.suggestion, 65_536);
   kernelSha(v.suggestionHash);
-  if (v.suggestionHash !== kernelBytesHash(v.suggestion.normalize("NFC")))
+  if (v.bodyRedaction===undefined&&v.suggestionHash !== kernelBytesHash(v.suggestion.normalize("NFC")))
     throw new KernelFault("invalid_record");
+  if(v.bodyRedaction!==undefined){parseBodyRedaction(v.bodyRedaction);if(v.intake!==undefined||v.effectDraft!==null||!["stale","committed","disposed","cancelled"].includes(String(v.status)))throw new KernelFault("invalid_record");}
   const source = kernelRecord(v.source, ["kind", "id"]);
   if(v.intake!==undefined){const intake=parseReviewIntake(v.intake);if(intake.envelope.projectId!==v.projectId||source.kind!=="host")throw new KernelFault("relation_mismatch");}
   if (

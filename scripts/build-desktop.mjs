@@ -130,6 +130,14 @@ if (
   )
 )
   throw Error("legacy_runtime_or_test_fixture_in_desktop");
+if(emittedInputs.some(path=>/node_modules.*(?:pi-agent-core|pi-telemetry|pi-chord|pi-ai.*\/dist\/(?:providers|api|compat|index))/.test(path.replaceAll("\\","/"))))throw Error("unmanaged_agent_dependency_in_desktop");
+await mkdir(join(out,"third-party"),{recursive:true});
+await cp(join(root,"packages/application/src/agent/vendor/pi-0.87.0/LICENSE"),join(out,"third-party/pi-0.87.0-LICENSE"));
+await cp(join(root,"packages/application/node_modules/typebox/license"),join(out,"third-party/typebox-1.3.27-LICENSE"));
+const mainOutput=Object.entries(runtime.metafile.outputs).find(([path])=>path.replaceAll("\\","/").endsWith("/main.cjs"))?.[1];
+if(!mainOutput)throw Error("desktop_main_output_missing");
+const agentInputs=Object.entries(mainOutput.inputs).filter(([path,v])=>v.bytesInOutput>0&&/(?:packages\/application\/src\/agent\/|node_modules.*(?:pi-ai|typebox))/.test(path.replaceAll("\\","/")));
+await writeFile(join(out,"agent-runtime-summary.json"),JSON.stringify({piVersion:"0.87.0",typeboxVersion:"1.3.27",mainBytes:mainOutput.bytes,agentBytes:agentInputs.reduce((n,[,v])=>n+v.bytesInOutput,0),agentInputs:Object.fromEntries(agentInputs),transport:"explicit_request_broker",arbitraryCode:"unavailable"},null,2));
 const executableCode = await readFile(join(out, "main.cjs"), "utf8");
 if (
   /\b(?:var|class)\s+(?:SestinaCore\d*|ResearchRoomService|DeliberationRoomService|ClosedExternalAppPilotService|CorrectionAppealService|ProjectMemoryService)\b/.test(
