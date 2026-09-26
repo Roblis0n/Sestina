@@ -1,5 +1,42 @@
 # 下一研发周期接续入口
 
+## 当前研发：S05/S06（2026-09-26）；后续边界：S07/S08
+
+本轮明确授权覆盖此前“停在 S05”的限制，按 W12 → W13 → W14 → W15 → W16 实施，仅使用本工作树。实际接续 HEAD 为 a130491be10359a1667b08f048ce21d290fa368b（在 d0d1440 后增加交接核验），当前分支为 codex/agent-cycle-s05-s06。没有回退历史成果，没有进入 S07/S08。下文 S01–S04 的验收保持历史身份。
+
+### 实现和能力边界
+
+- **W12–W14 / Host 分层接入**：Research Room 任务入口可发现、选择、指定已安装可执行文件、执行无模型连接探测、断开及查看逐项能力。ChatGPT desktop、Codex app、Codex CLI 独立登记。三类 Host 均可通过明确会话绑定的 ContextBundle / ProposalEnvelope 与现有桥交接；新增本地上下文导出和候选 JSON 导入。未发现 Antigravity 命令只说明 PATH 未找到；允许明确指定入口，未全盘搜索或自动安装。
+- Codex CLI 本机版本 **0.155.0-alpha.16.4**。安装版本导出的非 experimental JSON schema 核对了 initialize、thread/start、turn/steer 和 thread/resume 所用字段；experimentalApi=false。专用解析区分初始化/命令 ack/运行事件/审批/usage/中断终态；默认拒绝 Grant 未授权的任意 shell、文件写入和未知审批。中断 ack 和断连不当作终止证据。ChatGPT desktop 和 Codex app 不继承 CLI 生命周期能力。
+- 独立 Pi 本机 **0.84.4**，内嵌 Pi 仍为 **0.87.0**。按本机包的 RPC 文档实现 JSONL、请求关联、prompt/steer/follow_up、clear_queue→abort、agent_settled 和精确 sessionPath 切换；切换取消是失败结果，agent_end 不是静止。隔离握手使用独立 HOME / agent 配置 / cwd / session 目录，禁用默认工具、扩展、Skills、模板和主题。仅管理本次创建的子进程。
+- Antigravity 专用转换遵循官方 init / step_update / result 和 stdin user 消息；不发送其他厂商 control_request。每轮 result 不是会话结束；累计 usage 保留 conversation_id / num_turns，和 Pi 的 delta 分开。即时 steer/cancel 不支持时关闭这些能力，断连仍为 unknown。
+- **外部受管执行限制明确保留**：本轮产品开放候选交接及隔离握手，外部 CLI 模型执行并未通过 Sestina 的受管调度启动；协议方法实现和合成测试不能等同于该路径已经接通。外部工具、网络、账户和留存不能套用内嵌 Pi 的权限结论。ContextBundle 与持久 Host task 明确 external_host / host-owned credentials / host_managed_unknown，外部候选、工具尝试和消息具有 task/agent 归属；外部用量无法观测时显示未知，不假记为零。
+- **W15 / 多 Agent 调度**：同一 Run 的持久 Task、一个调度领导者和一份总账，分别管理协调者和 worker 的实际 Pi 循环、上下文、工具作用域、checkpoint、取消句柄。保留 single / parallel / independent / open；默认三位参与者，单 Agent 为一位，并行/开放可显式批准 2–8 位，独立首轮至少两位 worker、总计 3–8 位，一层派生。参与者数与 1–8 个在途模型请求上限分开。每次派发原子预留父总预算及 task 请求上限，不复制总预算。
+- 任务具有目标、输入材料、输出合同、依赖、负责人、权限子集、请求上限、优先级和恢复点。依赖只引用已存在任务并拒绝自环/父任务环；worker 不能再派生或获得 shell。定向公开消息由受控 fence 绑定身份；模型不能冒充用户。消息分享核对整个发送者上下文是否属于收件范围，不能只靠自报引用绕过权限。独立首轮在 inbox / candidate 读取端隔离，完成首轮后才揭示。
+- 用户可以调整当前 Run 方向、收紧材料、暂停或继续某个参与者/全队、调整优先级，或经 Review 处理候选。方向变更派生同范围 Grant，旧上下文/checkpoint/消息/候选不自动进入新方向；历史资料保留原归属。正式 Brief 和研究裁决仍由原 Kernel / Review / Receipt 管理。
+- 相同 toolCallId 按 task+agent 隔离；执行、派发及结果观察再次校验尝试归属，不能借另一 worker 的尝试 ID 读取结果或结算。恢复重建每个实例的消息和 checkpoint，复用收到的响应和已保存候选。旧单 Agent schema1 继续读取，不默认授予团队工具/并发。输出完成要求所有团队任务合同和来源候选成立、没有在途预留；预算耗尽和未解决问题交付部分成果。单 worker 停滞与全队无新证据的重复讨论分别控制。
+- **W16 / 实际 Research Room**：复用 AgentTaskPanel，拆出 Host 和会话室组件。显示任务/参与者/依赖/状态、定向讨论、争议过滤、来源版本、候选产生者和资源；新建表单在查看已有任务时收起，当前目标候选优先，完成后讨论可折叠。记录与成果摘要各有有界读取，历史页不会因刷新跳回最新；候选仍经既有 Review 的差异和逐项用户采纳。
+
+### 契约、迁移和来源
+
+- migration **029-agent-task-instances** 顺延 028，没有增加第二个数据库或新表；用于新 Task/AgentInstance JSON 合同。新执行归属记录 schemaVersion=2.0.0；协作范围显式 collaboration/1.0.0。旧 schema25/26/27/28 按首次使用既有懒迁移路径升级，不静默放大旧 Grant。严格 parser、API/IPC、投影、隐私清理和恢复版本入口同步更新。
+- ContextBundle 增补 taskId、agentId 和 executionIdentity；ProposalEnvelope 保持绑定 bundle/session 的兼容入口，Host 不能自报任务归属，也不能用相同会话 ID 更换 Host 产品。候选进入 Review 时沿用实际产生者，外部 Host 不冒用内嵌 Pi 身份。Skill 权威源、生成副本和上一 bundle 的安装归属 hash 同步维护；最终 companion 已核对生成内容。
+- 只借鉴 ZCode subagent port/runner、registry、message steering、tool policy，MiniMax coordinator/guard，以及安装版本 Pi RPC 文档的必要行为。本轮未复制新增第三方实现；保留此前 MIT Pi 窄循环、0.87.0 依赖和许可证闭包，不导入未跟踪参考目录。
+
+### 已完成的验证记录
+
+- 实际 Electron 合成完整流程已通过：真实材料入口保存 A/B → 用户批准 open、三位参与者、总预算 → 两 worker 读取不同材料、定向问答、补读和反例 → 用户暂停一个 worker 并限定只讨论 A → 关闭重开、明确继续 → 当前汇总只有 A，旧 B 留在历史 → 用户 Review 采纳关联性证据 → 重开查询任务、消息、候选、来源和回执。48 次本机合成响应；模型层明确合成，调度、读取、候选、权限和账本走生产路径。证据为 .tmp/agent-cycle/electron-team.json 和 team-*.png。
+- 本机 Codex/Pi 的版本、帮助及隔离握手通过；没有模型任务，没有复制账号令牌，没有打开旧会话。可通过 `node tests/agent-cycle/host-local.mjs` 重现此独立探测，证据为 `.tmp/agent-cycle/host-local.json`。安装状态探测不作为公共套件的跳过测试。Antigravity 本机协议与模型执行未验证。模型订阅或收费调用均未执行。
+- 最终 Windows 本地构建通过；现有单 Agent 的真实 Electron / native Review / 关闭重开 / companion context-proposal-status 与离线候选交接兼容流程通过（14 次本机合成响应，`.tmp/agent-cycle/electron-agent.json`）。Electron 44.3.0 win32/x64 的原生 SQLite 事务与重开、Kernel 重开、ASAR 程序副本、凭证加密和迁移验证通过。受影响界面覆盖中英文、浅色/深色/高对比、1100/1440 桌面宽度、长内容、键盘和 200% 文本；`.tmp/agent-cycle/electron-team-visual.json` 补充会话室筛选和未知能力本地化检查。
+- Skill 生成与安装回归共 17 项通过；最终 companion 中的 Skill 和候选助手与源码 SHA-256 一致。构建未引入完整 Pi harness 或改变已冻结的依赖闭包。
+- **`pnpm verify:public` 完整通过**：public-unit 376、agent-cycle 65、foundation 396，共 **837 项实际执行、0 失败、0 跳过**；生产 lint、类型、schema、契约、架构、文档链接、仓库形状与历史安全检查通过。最终报告为 `.tmp/agent-cycle/public-s05-s06/shared-public.json`，完整日志为 `.tmp/agent-cycle/public-s05-s06-verified.log`。检查在提交前的最终工作树执行，报告的 sourceCommit 为接续基点 a130491；随后提交相同实现。历史扫描覆盖该基点的 211 个提交，不冒称已扫描后续新提交。
+- 最小反例先暴露、再修复了旧进程夹具的工具集假设、同目标恢复后旧消息 epoch 判断、跨 worker 尝试归属、相同 Host 会话更换产品和外部候选 Review 产生者标记；最终公共回归包含相应修复。公共总入口最初拒绝可跳过的安装探测，已改为独立无模型脚本；没有修改总入口的完整执行断言。
+- S03/S04 历史820项公共检查及历史 Windows/Electron 结果仅作接续证据，本轮没有在开工时重复全套执行。最终结果以本节和本轮临时报告为准。
+
+验收范围：**S06 的内嵌 Pi 四模式、合成模型下的生产协作闭环、实际 Electron 和 Windows 本地构建通过本轮本地研发验收；S05 的交接入口、能力注册、专用协议转换与已安装 Codex/Pi 无模型握手已验证，控制级接入没有完成。**
+
+未通过验收：缺少外部 CLI 受管模型生命周期的生产调度闭环，以及真实外部模型调用验证。前者属于尚未开放的执行路径，不能只解释为缺少付费授权；后者因本轮未授权订阅/收费调用而保留。Antigravity 另缺明确本机安装入口与安装版本协议验证。该限制不影响已经实际运行的内嵌 Pi 多 Agent 与各 Host 的手动候选交接。研发范围停止在 S07/S08 入口之前，不启动后续科研工作流、长期记忆或机会池；不能将本节读作 S05/S06 全范围无缺口完成。
+
 ## 当前完成：S03/S04；下一入口：S05/W12–W14（2026-09-25）
 
 本次用户授权在 S01/S02 成果上连续实施 W08 → W09 → W10 → W11，覆盖旧文档的“S03 未授权”和“每阶段停止”。唯一工作树仍为本仓库；从 `7460bc8d1f81aef3a2d76aa4ab416a7c7b2b1151` 新建 `codex/agent-cycle-s03-s04`，未回退成果。原 `progressive-brief.test.ts` 无内容差异的状态标记和未跟踪资料保持原状。本节是当前事实，下文 S01/S02 记录为历史证据。

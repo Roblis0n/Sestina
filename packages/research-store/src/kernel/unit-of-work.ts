@@ -376,7 +376,7 @@ export function createKernelUnitOfWork(
                     else {let payload=record.payload;
                       if(record.kind==="candidate")payload={...payload,name:"forgotten.md",sources:[],status:"forgotten",opinion:null};
                       else if(record.kind==="attempt")payload={...payload,input:null,result:null,sources:[]};
-                      else if(record.kind==="task")payload={...payload,purpose:"[forgotten source context]",state:"cancelled"};
+                      else if(record.kind==="task")payload={...payload,purpose:"[forgotten source context]",state:"cancelled",...(record.schemaVersion==="2.0.0"?{checkpointRef:null,outputIds:[],waiting:null}: {})};
                       db.run("UPDATE research_agent_records SET data=? WHERE run_id=? AND kind=? AND record_id=?",kernelCanonicalJson({...record,payload}),run.id,record.kind,record.id);
                     }
                   }

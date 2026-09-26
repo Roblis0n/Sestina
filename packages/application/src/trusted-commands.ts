@@ -17,6 +17,7 @@ const sensitive = new Set([
   "agent_approve",
   "agent_direction",
   "agent_handoff",
+  "agent_host_connect",
 ]);
 
 /** Main-owned user interaction. No serialized token or renderer claim grants authority. */
@@ -58,6 +59,7 @@ export class TrustedKernelCommands {
         projectId: body.projectId,
         sessionGeneration: body.sessionGeneration,
       };
+      if(body.action==="agent_host_connect")return {input:body.input,purpose:"Read local Host version/help and isolated handshake; no model calls or existing session access"};
       if(["agent_approve","agent_direction","agent_handoff"].includes(String(body.action))) {const input=body.input as {runId?:unknown}|undefined;return {input,preview:await this.api.execute({...base,action:"agent_preview",input:{runId:input?.runId}},true)};}
       if (body.action === "forget_material") {
         const input = body.input as {artifactId?:unknown}|undefined;
@@ -133,7 +135,7 @@ export class TrustedKernelCommands {
     return this.api.execute(
       {
         ...body,
-        ...(["commit", "start_attempt", "privacy_cleanup", "agent_approve", "agent_direction", "agent_handoff"].includes(body.action)
+        ...(["commit", "start_attempt", "privacy_cleanup", "agent_approve", "agent_direction", "agent_handoff", "agent_host_connect"].includes(body.action)
           ? { confirmed: true }
           : {}),
       },

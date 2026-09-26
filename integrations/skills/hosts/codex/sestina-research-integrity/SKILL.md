@@ -55,6 +55,20 @@ project, run, goal, grant, expiry and exact `hostSessionId` against this invocat
 Never use `continue latest`. A mismatch or expired/revoked capability stops affected
 work; do not substitute another project's context or silently renew permissions.
 
+The bundle also identifies its `taskId`, `agentId` and `executionIdentity`. Preserve
+those bindings. ChatGPT desktop, the Codex app and Codex CLI are distinct products;
+an isolated CLI handshake does not establish desktop lifecycle control or validate
+a model call. External Host credentials and unknown managed recipients are separate
+from a Sestina Provider connection. Do not infer one recipient's approval from another.
+
+Research Room can run a coordinator and bounded workers using separate embedded Pi
+contexts. Participant limits do not multiply the total budget. Directed messages and
+shared candidates remain subject to source and recipient scope; independent first
+rounds cannot read peer opinions before disclosure. A new task direction invalidates
+old context, messages and candidate reuse. Earlier candidates remain history and
+must not be merged automatically. A worker result, group consensus or external Host
+response never authorizes a formal research decision.
+
 Read the supplied source `text` and cite its exact `sourceRef.locator`, artifact,
 revision and digest. Context includes at most the first bounded page per fragment;
 a non-null `nextOffset` means the excerpt is incomplete. Report that limit or have

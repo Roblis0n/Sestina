@@ -28,7 +28,7 @@ import {
   KERNEL_SCHEMA_VERSION,
   migration026,
   migration027,
-  migration028,
+  migration028, migration029,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -549,16 +549,16 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
           r.status !== "completed" ||
-          r.name !== [...KERNEL_MIGRATIONS, migration026, migration027, migration028][i]?.name,
+          r.name !== [...KERNEL_MIGRATIONS, migration026, migration027, migration028, migration029][i]?.name,
       )
     )
       throw new KernelFault(
-        journal.some((r) => r.version > 28) ? "future_schema" : "corrupt_state",
+        journal.some((r) => r.version > 29) ? "future_schema" : "corrupt_state",
       );
     for (const [version,table] of [[26,"research_material_candidates"],[27,"research_agent_runs"],[27,"research_agent_grants"],[28,"research_agent_records"]] as const) if ((journal.length >= version) !== (db.get("SELECT name FROM sqlite_schema WHERE type='table' AND name=?",table) !== undefined)) throw new KernelFault("corrupt_state");
     if (

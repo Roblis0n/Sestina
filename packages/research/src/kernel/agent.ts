@@ -14,6 +14,26 @@ export const AGENT_TOOLS = [
   "save_candidate",
   "submit_opinion",
 ] as const;
+export const TEAM_TOOLS = [
+  "assign_task",
+  "send_message",
+  "read_messages",
+  "read_candidate",
+  "yield_task",
+  "complete_task",
+] as const;
+export const COLLABORATION_MODES = [
+  "single",
+  "parallel",
+  "independent",
+  "open",
+] as const;
+export interface AgentCollaboration {
+  schemaVersion: "1.0.0";
+  mode: (typeof COLLABORATION_MODES)[number];
+  participants: number;
+  depth: 1;
+}
 export const AGENT_DEFAULT_BUDGET = Object.freeze({
   requests: 12,
   tools: 60,
@@ -21,7 +41,8 @@ export const AGENT_DEFAULT_BUDGET = Object.freeze({
   candidateBytes: 2_097_152,
   concurrency: 1,
 });
-export type AgentToolName = (typeof AGENT_TOOLS)[number];
+export type AgentToolName =
+  (typeof AGENT_TOOLS)[number] | (typeof TEAM_TOOLS)[number];
 export const AGENT_TOOL_LIMITS = Object.freeze({
   version: "1.0.0",
   readChunkCharacters: 6000,
@@ -78,6 +99,7 @@ export interface AgentProviderIdentity {
   timeoutMs: number;
 }
 export interface AgentScope {
+  collaboration?: AgentCollaboration;
   toolLimits: typeof AGENT_TOOL_LIMITS;
   materials: AgentMaterialScope[];
   tools: AgentToolName[];
@@ -163,6 +185,8 @@ export interface AgentRun {
   forgotten: boolean;
 }
 export interface AgentFence {
+  taskId?: string;
+  agentId?: string;
   runId: string;
   runEpoch: number;
   goalRevision: number;
@@ -233,6 +257,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "candidateRootHandle",
     "budget",
     "validUntil",
+    "collaboration",
   ]);
   if (kernelHash(v.toolLimits) !== kernelHash(AGENT_TOOL_LIMITS))
     agentFail("permission_denied");
@@ -259,7 +284,11 @@ export function parseAgentScope(input: unknown): AgentScope {
   if (new Set(materials.map((m) => m.revisionId)).size !== materials.length)
     agentFail("invalid_record");
   const tools = agentStrings(v.tools);
-  if (tools.some((t) => !AGENT_TOOLS.includes(t as AgentToolName)))
+  if (
+    tools.some(
+      (t) => ![...AGENT_TOOLS, ...TEAM_TOOLS].includes(t as AgentToolName),
+    )
+  )
     agentFail("permission_denied");
   const b = kernelRecord(v.budget, Object.keys(AGENT_DEFAULT_BUDGET));
   agentInt(b.requests, 1000);
@@ -267,15 +296,47 @@ export function parseAgentScope(input: unknown): AgentScope {
   agentInt(b.outputTokens, 16384);
   agentInt(b.candidateBytes, 33554432);
   if (
-    b.concurrency !== 1 ||
+    !Number.isSafeInteger(b.concurrency) ||
+    Number(b.concurrency) > 8 ||
     Object.values(b).some((n) => typeof n !== "number" || n < 1)
   )
     agentFail("invalid_record");
   agentId(v.candidateRootHandle);
   kernelTime(v.validUntil);
   const provider = parseAgentProvider(v.provider);
+  let collaboration: AgentCollaboration | undefined;
+  if (v.collaboration !== undefined) {
+    const c = kernelRecord(v.collaboration, [
+      "schemaVersion",
+      "mode",
+      "participants",
+      "depth",
+    ]);
+    if (
+      c.schemaVersion !== "1.0.0" ||
+      !COLLABORATION_MODES.includes(c.mode as AgentCollaboration["mode"]) ||
+      c.depth !== 1
+    )
+      agentFail("invalid_record");
+    agentInt(c.participants, 8);
+    if (
+      c.participants < 1 ||
+      (c.mode !== "single" && c.participants < 2) ||
+      (c.mode === "independent" && c.participants < 3) ||
+      (c.mode === "single" && c.participants !== 1)
+    )
+      agentFail("invalid_record");
+    collaboration = c as unknown as AgentCollaboration;
+  }
+  if (
+    !collaboration &&
+    (b.concurrency !== 1 ||
+      tools.some((t) => (TEAM_TOOLS as readonly string[]).includes(t)))
+  )
+    agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   return {
+    ...(collaboration ? { collaboration } : {}),
     materials,
     tools: tools as AgentToolName[],
     toolLimits: AGENT_TOOL_LIMITS,
@@ -291,6 +352,10 @@ export function isAgentScopeSubset(
   parent: AgentScope,
 ): boolean {
   return (
+    (!child.collaboration ||
+      (parent.collaboration !== undefined &&
+        child.collaboration.participants <= parent.collaboration.participants &&
+        child.collaboration.mode === parent.collaboration.mode)) &&
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&

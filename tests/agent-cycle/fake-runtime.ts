@@ -34,7 +34,7 @@ export class FakeRuntime implements AgentRuntimeAdapter {
           {
             role: "system",
             content: AGENT_SYSTEM,
-            toolsAdded: AGENT_TOOL_DEFINITIONS as never,
+            toolsAdded: AGENT_TOOL_DEFINITIONS.filter(t=>c.tools.scope().tools.includes(t.name as never)),
             timestamp: Date.now(),
           },
           {

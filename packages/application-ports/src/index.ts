@@ -14,6 +14,8 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "agent_hosts", "agent_host_connect", "agent_host_disconnect", "agent_task_control",
+  "agent_handoff_context", "agent_handoff_import",
   "agent_list", "agent_options", "agent_create", "agent_preview", "agent_approve", "agent_read", "agent_start", "agent_pause", "agent_cancel", "agent_revoke", "agent_direction", "agent_candidate", "agent_review", "agent_handoff",
   "materials",
   "material_source",

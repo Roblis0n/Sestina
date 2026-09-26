@@ -92,7 +92,9 @@ export class RequestBroker {
     const run = this.tools.runs.assertFence(this.tools.fence);
     this.tools.assertOutbound();
     const expectedTools = AGENT_TOOL_DEFINITIONS.filter((t) =>
-      run.scope.tools.includes(t.name as (typeof run.scope.tools)[number]),
+      this.tools
+        .scope()
+        .tools.includes(t.name as (typeof run.scope.tools)[number]),
     );
     if (
       getCurrentSystemPrompt(context.messages) !== AGENT_SYSTEM ||
@@ -132,7 +134,11 @@ export class RequestBroker {
       } else {
         const prior = this.tools.runs.repository
           .records(run.id, "attempt")
-          .find((a) => a.payload.requestId === `tool:${m.toolCallId}`);
+          .find(
+            (a) =>
+              a.payload.requestId === this.tools.requestKey(m.toolCallId) &&
+              a.taskId === this.tools.fence.taskId,
+          );
         const result = prior?.payload.result as
           { text?: string } | null | undefined;
         if (!m.isError && result?.text !== textContent(m))
@@ -163,6 +169,15 @@ export class RequestBroker {
       })),
       tool_choice: "auto",
     });
+    // Queue immediately before the synchronous atomic reservation, after all
+    // asynchronous identity work. No independent worker can take this slot twice.
+    while (
+      this.tools.runs.budget(this.tools.fence.runId).inFlight >=
+      this.tools.scope().budget.concurrency
+    ) {
+      signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
     const requestId = `request:${randomUUID()}`,
       attempt = this.tools.runs.reserve(
         this.tools.fence,
@@ -193,6 +208,10 @@ export class RequestBroker {
           () => {
             dispatchState.sent = true;
             this.tools.runs.sent(this.tools.fence, attempt.id);
+            if (this.tools.fence.taskId)
+              for (const m of this.tools.runs.inbox(this.tools.fence))
+                if (m.payload.status === "delivered" && body.includes(m.id))
+                  this.tools.runs.acknowledge(this.tools.fence, m.id);
           },
         ),
       );

@@ -22,7 +22,7 @@ else if(mode==='published'){
  await broker.call('write','submit_opinion',{name:'recovered.md',text:'Candidate after actual source read',rootHandle:runs.read(runId).scope.candidateRootHandle,sources:[read.sourceKey],verdict:'insufficient',publicReason:'Observed correlation only'});
 }else if(mode==='received'){
  const broker=new ToolBroker(runs,fence),scope=runs.read(runId).scope,m=scope.materials[0],request=new RequestBroker(broker,{identity:async()=>scope.provider,send:async(_body,_identity,_signal,before,sent)=>{before();sent();return {text:'Read approved excerpt',calls:[{id:'read-1',name:'read_source',arguments:{artifactId:m.artifactId,revisionId:m.revisionId,fragmentId:'fragment-1',offset:0,limit:6000}}],finish:'toolUse',tokens:10};}});
- await request.request({messages:[{role:'system',content:AGENT_SYSTEM,toolsAdded:AGENT_TOOL_DEFINITIONS,timestamp:Date.now()},{role:'user',content:'Synthetic task',timestamp:Date.now()}]},new AbortController().signal);emit({point:'received'});process.exit(43);
+ await request.request({messages:[{role:'system',content:AGENT_SYSTEM,toolsAdded:AGENT_TOOL_DEFINITIONS.filter(t=>broker.scope().tools.includes(t.name)),timestamp:Date.now()},{role:'user',content:'Synthetic task',timestamp:Date.now()}]},new AbortController().signal);emit({point:'received'});process.exit(43);
 }else{
  const attempt=runs.reserve(fence,'request-fixed','provider',{body:'{}',identity:runs.read(runId).scope.provider,authorization:'grant_authorized',transcript:[]},[]);
  if(mode==='sent'){runs.dispatch(fence,attempt.id);runs.sent(fence,attempt.id);}

@@ -1,4 +1,5 @@
 const codes = new Set([
+  "task_ineligible", "task_yielded", "worker_failed", "participant_limit_exceeded", "derivation_limit_exceeded", "dependency_cycle_or_missing", "message_scope_denied", "recipient_missing", "host_version_unsupported", "host_capability_missing", "host_probe_timeout", "host_probe_failed", "host_disconnected", "host_command_rejected", "waiting_execution_boundary", "cancel_unconfirmed",
   "invalid_record",
   "corrupt_state",
   "future_schema",

@@ -23,6 +23,8 @@ import {
   type AgentScopeDto,
 } from "../../api/agent-dto.js";
 import { Button } from "../primitives/Button.js";
+import { AgentTaskRoom } from "./AgentTaskRoom.js";
+import { AgentHostPanel } from "./AgentHostPanel.js";
 
 export function AgentTaskPanel({
   projectId,
@@ -46,6 +48,11 @@ export function AgentTaskPanel({
     [selected, setSelected] = useState<string[]>([]),
     [outbound, setOutbound] = useState(true),
     [hours, setHours] = useState(2);
+  const [mode, setMode] = useState<
+      "single" | "parallel" | "independent" | "open"
+    >("single"),
+    [participants, setParticipants] = useState(3),
+    [hostProduct, setHostProduct] = useState("chatgpt-desktop");
   const [budget, setBudget] = useState<AgentBudgetDto>({
       requests: 12,
       tools: 60,
@@ -62,11 +69,19 @@ export function AgentTaskPanel({
     [renewLimits, setRenewLimits] = useState(false),
     [handoff, setHandoff] = useState<LocalJson | null>(null),
     [hostSession, setHostSession] = useState("");
+  const [contextExport, setContextExport] = useState(""),
+    [proposalImport, setProposalImport] = useState("");
   const alive = useRef(true),
     current = useRef<string | undefined>(undefined),
     dirty = useRef(false),
     before = useRef<number | undefined>(undefined);
-  dirty.current = Boolean(goal.trim() || direction.trim());
+  dirty.current = Boolean(
+    goal.trim() ||
+    direction.trim() ||
+    selected.length ||
+    adjustMaterials ||
+    renewLimits,
+  );
   const say = (zh: string, english: string) => (en ? english : zh);
   const labels: Record<string, string> = en
     ? {
@@ -293,6 +308,16 @@ export function AgentTaskPanel({
             goal,
             materials: await scopeMaterials(),
             budget: { ...budget },
+            ...(mode !== "single"
+              ? {
+                  collaboration: {
+                    schemaVersion: "1.0.0",
+                    mode,
+                    participants,
+                    depth: 1,
+                  },
+                }
+              : {}),
             validUntil: new Date(Date.now() + hours * 3600000).toISOString(),
           },
         },
@@ -301,6 +326,7 @@ export function AgentTaskPanel({
       current.current = run.id;
       before.current = undefined;
       setGoal("");
+      setSelected([]);
     });
   const action = (
     name:
@@ -327,9 +353,15 @@ export function AgentTaskPanel({
       );
     });
   const candidates =
-    detail?.records.filter(
-      (r) => r.kind === "candidate" && r.payload.status === "indexed",
-    ) ?? [];
+    (detail?.highlights ?? detail?.records)
+      ?.filter((r) => r.kind === "candidate" && r.payload.status === "indexed")
+      .sort(
+        (a, b) =>
+          Number(b.goalRevision === detail.run.goalRevision) -
+            Number(a.goalRevision === detail.run.goalRevision) ||
+          Number(b.agentId === "coordinator") -
+            Number(a.agentId === "coordinator"),
+      ) ?? [];
   return (
     <section
       className="kernel-panel"
@@ -338,136 +370,211 @@ export function AgentTaskPanel({
       <h1>{say("研究任务", "Research tasks")}</h1>
       <p>
         {say(
-          "选择目标和材料，批准执行范围。单个 Agent 会读取来源并保存候选，研究决定由您在审议中作出。",
-          "Choose a goal and materials, then approve the scope. One agent reads sources and saves candidates. You make research decisions in Review.",
+          "选择目标、材料和协作方式，批准总执行范围。参与者读取来源、定向讨论并保存候选，研究决定由您在审议中作出。",
+          "Choose a goal, materials and collaboration mode, then approve the total scope. Participants read sources, discuss and save candidates. You make research decisions in Review.",
         )}
       </p>
-      {error && (
-        <p role="alert" className="error-message">
-          {error}
-        </p>
-      )}
-      <fieldset disabled={busy || readOnly}>
-        <legend>{say("建立任务", "Create a task")}</legend>
-        <label>
-          {say("待核查论断或任务目标", "Claim or task goal")}
-          <textarea
-            value={goal}
-            onChange={(e) => {
-              setGoal(e.target.value);
-            }}
-            rows={3}
-          />
-        </label>
-        <fieldset>
-          <legend>{say("获准材料版本", "Approved material versions")}</legend>
-          {materials.artifacts
-            .filter((a) => !a.tombstone)
-            .flatMap((a) =>
-              a.revisions
-                .filter((r) => r.managedMaterial)
-                .map((r) => (
-                  <label key={r.id}>
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(r.id)}
-                      onChange={(e) => {
-                        setSelected((s) =>
-                          e.target.checked
-                            ? [...s, r.id]
-                            : s.filter((x) => x !== r.id),
-                        );
-                      }}
-                    />
-                    {a.title} ·{" "}
-                    {r.id === a.activeRevisionId
-                      ? say("当前版本", "Current revision")
-                      : say("历史版本", "Historical revision")}
-                  </label>
-                )),
-            )}
-          {!materials.artifacts.length && (
-            <p>
-              {say(
-                "先在“材料与来源”中加入并采纳合成或获准材料。",
-                "First add and adopt approved materials in Materials and sources.",
-              )}
-            </p>
-          )}
-        </fieldset>
-        <label>
-          <input
-            type="checkbox"
-            checked={outbound}
-            onChange={(e) => {
-              setOutbound(e.target.checked);
-            }}
-          />
+      <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} />
+      <details open={!detail}>
+        <summary>
           {say(
-            "允许选定材料片段发送给下列模型连接",
-            "Allow selected fragments to be sent to this model connection",
+            "建立新的研究任务或调整材料选择",
+            "Create a research task or adjust material selection",
           )}
+        </summary>
+        <label>
+          {say("协作方式", "Collaboration mode")}
+          <select
+            aria-label={say("协作方式", "Collaboration mode")}
+            value={mode}
+            onChange={(e) => {
+              const value = e.target.value as typeof mode;
+              setMode(value);
+              if (value === "independent") setParticipants((n) => Math.max(3, n));
+              setBudget((b) => ({
+                ...b,
+                concurrency:
+                  value === "single" ? 1 : Math.max(1, b.concurrency),
+              }));
+            }}
+          >
+            <option value="single">
+              {say("单 Agent 执行", "Single agent")}
+            </option>
+            <option value="parallel">
+              {say("并行分工", "Parallel tasks")}
+            </option>
+            <option value="independent">
+              {say("独立首轮核查", "Independent first round")}
+            </option>
+            <option value="open">
+              {say("有界开放会话", "Bounded open discussion")}
+            </option>
+          </select>
         </label>
-        <p>
-          {provider
-            ? `${provider.model} · ${provider.endpoint}`
-            : say("尚未配置模型连接", "No model connection configured")}
-        </p>
-        <div className="kernel-form-grid">
-          {(
-            [
-              ["requests", "模型请求总次数", "Total model requests"],
-              ["tools", "工具调用总次数", "Total tool calls"],
-              [
-                "outputTokens",
-                "每次输出 token 上限",
-                "Output tokens per request",
-              ],
-              ["candidateBytes", "候选总字节上限", "Total candidate bytes"],
-            ] as const
-          ).map(([key, zh, enLabel]) => (
-            <label key={key}>
-              {say(zh, enLabel)}
+        {mode !== "single" && (
+          <div className="kernel-form-grid">
+            <label>
+              {say(
+                "参与者上限（含协调者）",
+                "Participant limit (including coordinator)",
+              )}
               <input
                 type="number"
-                min={1}
-                max={
-                  key === "outputTokens" ? provider?.maxOutputTokens : undefined
-                }
-                value={budget[key]}
+                min={mode === "independent" ? 3 : 2}
+                max={8}
+                value={participants}
                 onChange={(e) => {
-                  setBudget((b) => ({ ...b, [key]: Number(e.target.value) }));
+                  setParticipants(Number(e.target.value));
                 }}
               />
             </label>
-          ))}
+            <label>
+              {say("同时在途模型请求上限", "Concurrent model request limit")}
+              <input
+                type="number"
+                min={1}
+                max={8}
+                value={budget.concurrency}
+                onChange={(e) => {
+                  setBudget((b) => ({
+                    ...b,
+                    concurrency: Number(e.target.value),
+                  }));
+                }}
+              />
+            </label>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="error-message">
+            {error}
+          </p>
+        )}
+        <fieldset disabled={busy || readOnly}>
+          <legend>{say("建立任务", "Create a task")}</legend>
           <label>
-            {say("有效时长（小时）", "Valid for (hours)")}
-            <input
-              type="number"
-              min={0.1}
-              max={24}
-              step={0.1}
-              value={hours}
+            {say("待核查论断或任务目标", "Claim or task goal")}
+            <textarea
+              value={goal}
               onChange={(e) => {
-                setHours(Number(e.target.value));
+                setGoal(e.target.value);
               }}
+              rows={3}
             />
           </label>
-        </div>
-        <p>
-          {say(
-            "并发：1。费用未知，不显示估算账单。任意代码执行不可用；候选脚本会明确标记未运行。",
-            "Concurrency: 1. Cost is unknown. Arbitrary code execution is unavailable; candidate scripts are marked not run.",
-          )}
-        </p>
-        <Button
-          disabled={!provider || !goal.trim() || !selected.length}
-          onClick={() => void create()}
-        >
-          {say("保存任务草稿", "Save task draft")}
-        </Button>
-      </fieldset>
+          <fieldset>
+            <legend>{say("获准材料版本", "Approved material versions")}</legend>
+            {materials.artifacts
+              .filter((a) => !a.tombstone)
+              .flatMap((a) =>
+                a.revisions
+                  .filter((r) => r.managedMaterial)
+                  .map((r) => (
+                    <label key={r.id}>
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(r.id)}
+                        onChange={(e) => {
+                          setSelected((s) =>
+                            e.target.checked
+                              ? [...s, r.id]
+                              : s.filter((x) => x !== r.id),
+                          );
+                        }}
+                      />
+                      {a.title} ·{" "}
+                      {r.id === a.activeRevisionId
+                        ? say("当前版本", "Current revision")
+                        : say("历史版本", "Historical revision")}
+                    </label>
+                  )),
+              )}
+            {!materials.artifacts.length && (
+              <p>
+                {say(
+                  "先在“材料与来源”中加入并采纳合成或获准材料。",
+                  "First add and adopt approved materials in Materials and sources.",
+                )}
+              </p>
+            )}
+          </fieldset>
+          <label>
+            <input
+              type="checkbox"
+              checked={outbound}
+              onChange={(e) => {
+                setOutbound(e.target.checked);
+              }}
+            />
+            {say(
+              "允许选定材料片段发送给下列模型连接",
+              "Allow selected fragments to be sent to this model connection",
+            )}
+          </label>
+          <p>
+            {provider
+              ? `${provider.model} · ${provider.endpoint}`
+              : say("尚未配置模型连接", "No model connection configured")}
+          </p>
+          <div className="kernel-form-grid">
+            {(
+              [
+                ["requests", "模型请求总次数", "Total model requests"],
+                ["tools", "工具调用总次数", "Total tool calls"],
+                [
+                  "outputTokens",
+                  "每次输出 token 上限",
+                  "Output tokens per request",
+                ],
+                ["candidateBytes", "候选总字节上限", "Total candidate bytes"],
+              ] as const
+            ).map(([key, zh, enLabel]) => (
+              <label key={key}>
+                {say(zh, enLabel)}
+                <input
+                  type="number"
+                  min={1}
+                  max={
+                    key === "outputTokens"
+                      ? provider?.maxOutputTokens
+                      : undefined
+                  }
+                  value={budget[key]}
+                  onChange={(e) => {
+                    setBudget((b) => ({ ...b, [key]: Number(e.target.value) }));
+                  }}
+                />
+              </label>
+            ))}
+            <label>
+              {say("有效时长（小时）", "Valid for (hours)")}
+              <input
+                type="number"
+                min={0.1}
+                max={24}
+                step={0.1}
+                value={hours}
+                onChange={(e) => {
+                  setHours(Number(e.target.value));
+                }}
+              />
+            </label>
+          </div>
+          <p>
+            {say(
+              "所有参与者共享下列总上限，增加参与者不会自动增加预算。费用未知。任意代码执行不可用，候选脚本保持未运行。",
+              "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Arbitrary code execution is unavailable; candidate scripts remain unexecuted.",
+            )}
+          </p>
+          <Button
+            disabled={!provider || !goal.trim() || !selected.length}
+            onClick={() => void create()}
+          >
+            {say("保存任务草稿", "Save task draft")}
+          </Button>
+        </fieldset>
+      </details>
       <h2>{say("已保存任务", "Saved tasks")}</h2>
       <ul>
         {runs.map((run) => (
@@ -518,6 +625,28 @@ export function AgentTaskPanel({
             </p>
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
+          <AgentTaskRoom
+            detail={detail}
+            en={en}
+            busy={busy || readOnly}
+            onControl={(taskId, operation, priority) =>
+              void perform(() =>
+                researchRoomApi.kernel(
+                  projectId,
+                  "agent_task_control",
+                  {
+                    input: {
+                      runId: detail.run.id,
+                      taskId,
+                      operation,
+                      priority: priority ?? 0,
+                    },
+                  },
+                  decodeLocalJson,
+                ),
+              )
+            }
+          />
           {detail.run.lastError && (
             <p>{explain({ code: detail.run.lastError })}</p>
           )}
@@ -562,7 +691,10 @@ export function AgentTaskPanel({
                 {say("批准任务范围", "Approve task scope")}
               </Button>
             )}
-            {["ready", "paused", "failed"].includes(detail.run.status) && (
+            {(["ready", "paused", "failed"].includes(detail.run.status) ||
+              (detail.run.status === "awaiting_user" &&
+                detail.run.scope.collaboration &&
+                detail.run.scope.collaboration.mode !== "single")) && (
               <Button
                 disabled={busy || readOnly}
                 onClick={() => void action("agent_start")}
@@ -673,6 +805,9 @@ export function AgentTaskPanel({
                         decodeLocalJson,
                       );
                       setDirection("");
+                      setAdjustMaterials(false);
+                      setRenewLimits(false);
+                      setSelected([]);
                       setHandoff(null);
                     })
                   }
@@ -684,6 +819,13 @@ export function AgentTaskPanel({
           {["ready", "paused"].includes(detail.run.status) && (
             <fieldset disabled={busy || readOnly}>
               <legend>{say("候选任务交接", "Candidate task handoff")}</legend>
+              <p>
+                {say("交接接收方", "Handoff recipient")}: {hostProduct} ·{" "}
+                {say(
+                  "外部 Host 自己的账号；接收方与留存未知，不继承受管 Provider 身份",
+                  "External Host account; recipient and retention unknown, separate from the managed Provider",
+                )}
+              </p>
               <p>
                 {say(
                   "为明确指定的本机会话开放十分钟候选桥。只能读取允许外发的片段、提交候选，不能采纳研究决定。真实 Host 的启动、取消与恢复尚未验证。",
@@ -712,6 +854,7 @@ export function AgentTaskPanel({
                           input: {
                             runId: detail.run.id,
                             hostSessionId: hostSession,
+                            hostProduct,
                           },
                         },
                         decodeLocalJson,
@@ -726,6 +869,59 @@ export function AgentTaskPanel({
           )}
           {handoff && (
             <div>
+              <Button
+                onClick={() =>
+                  void perform(async () => {
+                    const value = await researchRoomApi.kernel(
+                      projectId,
+                      "agent_handoff_context",
+                      {},
+                      decodeLocalJson,
+                    );
+                    setContextExport(JSON.stringify(value, null, 2));
+                  })
+                }
+              >
+                {say("导出本次上下文 JSON", "Export this context as JSON")}
+              </Button>
+              {contextExport && (
+                <label>
+                  {say(
+                    "已授权上下文（可复制保存）",
+                    "Approved context (copy to save)",
+                  )}
+                  <textarea readOnly rows={8} value={contextExport} />
+                </label>
+              )}
+              <label>
+                {say(
+                  "导入此会话的候选 JSON",
+                  "Import candidate JSON from this session",
+                )}
+                <textarea
+                  rows={4}
+                  value={proposalImport}
+                  onChange={(e) => {
+                    setProposalImport(e.target.value);
+                  }}
+                />
+              </label>
+              <Button
+                disabled={!proposalImport.trim() || busy}
+                onClick={() =>
+                  void perform(async () => {
+                    await researchRoomApi.kernel(
+                      projectId,
+                      "agent_handoff_import",
+                      { input: JSON.parse(proposalImport) as LocalJson },
+                      decodeLocalJson,
+                    );
+                    setProposalImport("");
+                  })
+                }
+              >
+                {say("校验并保存候选", "Validate and save candidate")}
+              </Button>
               <p>
                 {say(
                   "仅把以下连接信息交给指定会话。关闭桥不会宣称外部 Host 已停止。",
@@ -754,7 +950,7 @@ export function AgentTaskPanel({
           )}
           <h3>{say("候选成果", "Candidates")}</h3>
           {candidates.map((c) => (
-            <div key={c.id}>
+            <div key={c.id} role="group" aria-label={String(c.payload.name)}>
               <p>
                 {String(c.payload.name).endsWith(".py")
                   ? say(
@@ -763,6 +959,7 @@ export function AgentTaskPanel({
                     )
                   : ""}
                 {String(c.payload.name)} ·{" "}
+                {c.agentId ? `${c.agentId} · ${c.taskId} · ` : ""}
                 {c.goalRevision !== detail.run.goalRevision
                   ? say("来自此前目标", "From an earlier goal")
                   : c.payload.reviewId
@@ -772,6 +969,21 @@ export function AgentTaskPanel({
                       )
                     : say("尚未正式采纳", "Not adopted")}
               </p>
+              <details>
+                <summary>
+                  {say(
+                    "来源版本与核查状态",
+                    "Source versions and check status",
+                  )}
+                </summary>
+                <pre className="kernel-json">
+                  {JSON.stringify(
+                    { sources: c.payload.sources, opinion: c.payload.opinion },
+                    null,
+                    2,
+                  )}
+                </pre>
+              </details>
               <Button
                 variant="quiet"
                 onClick={() =>

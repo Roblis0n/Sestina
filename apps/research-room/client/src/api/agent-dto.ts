@@ -7,6 +7,7 @@ export interface AgentBudgetDto {
   concurrency: number;
 }
 export interface AgentScopeDto {
+  collaboration?: {schemaVersion:"1.0.0";mode:"single"|"parallel"|"independent"|"open";participants:number;depth:1};
   toolLimits: {
     version: string;
     readChunkCharacters: number;
@@ -49,11 +50,15 @@ export interface AgentRunDto {
   forgotten: boolean;
 }
 export interface AgentDetailDto {
+  tasks?: AgentDetailDto["records"];
+  highlights?: AgentDetailDto["records"];
   olderBefore: number | null;
   run: AgentRunDto;
   grant: unknown;
   records: {
     id: string;
+    taskId?: string;
+    agentId?: string;
     kind: string;
     goalRevision: number;
     payload: Record<string, unknown>;

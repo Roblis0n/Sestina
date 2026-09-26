@@ -16,6 +16,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
     agent_approve:["批准这项研究任务的执行范围？","Approve this research task scope?","批准任务范围","Approve task scope"],
     agent_direction:["更改这项任务的目标和范围？","Change this task's goal and scope?","确认任务调整","Confirm task direction"],
     agent_handoff:["向指定的本机会话交接候选任务？","Hand off candidates to this local session?","批准本次交接","Approve this handoff"],
+    agent_host_connect:["探测这个已安装的助手入口？","Probe this installed assistant?","执行无模型握手","Run no-model handshake"],
     forget_material: ["忘记这份材料的所有版本？", "Forget all versions of this material?", "忘记材料", "Forget material"],
     commit: [
       "保存这次研究决定？",
@@ -63,6 +64,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
       : labels[input.action];
   if (!label) throw new Error("invalid_confirmation_action");
   const detail: string[] = [(en ? "Project: " : "项目：") + input.projectId];
+  if(input.action==="agent_host_connect")detail.push(en?"Run only version/help and isolated protocol initialization. No model prompt, account copy or access to existing sessions. Executable:":"仅执行版本、帮助与隔离协议初始化；不发送模型任务，不复制账号，不访问既有会话。可执行文件：",JSON.stringify(saved.input,null,2));
   if(["agent_approve","agent_direction","agent_handoff"].includes(input.action)) {
     const preview=object(saved.preview),run=object(preview.run);
     detail.push(en?"Delegated task: future requests run within this approved scope. They are not individually pre-reviewed. Results remain candidates until you adopt them in Review.":"任务范围授权：后续请求在本次批准的范围内执行，并非每条请求已由您逐字确认。产物始终是候选，正式采纳仍需您在审议中决定。",(en?"Goal: ":"任务目标：")+String(run.goal),en?"Full scope, recipient, source versions, expiry and total resource limits:":"完整范围、接收方、材料版本、有效期和总资源上限：",JSON.stringify(run.scope,null,2));
@@ -158,7 +160,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
           ? "This saves the selected memory change. Memory remains context and does not become Evidence."
           : "这会保存所选记忆修改。记忆仍是上下文，不会变成证据。",
     );
-  } else
+  } else if(input.action!=="agent_host_connect")
     detail.push(
       en
         ? "For 10 minutes, the holder can submit drafts and read their status. It cannot send to a Provider or save research decisions. Closing the project or restarting disables access."

@@ -6,11 +6,12 @@ import { RequestBroker, type ManagedAgentTransport } from "./request-broker.js";
 import { PiRuntimeAdapter } from "./pi-runtime-adapter.js";
 import type { AgentRuntimeAdapter } from "./runtime-port.js";
 import { ProgressGuard } from "./progress-guard.js";
+import { TeamExecution } from "./team-orchestrator.js";
 
 export class AgentRunService {
   private readonly active = new Map<
     string,
-    { runtime: AgentRuntimeAdapter; done: Promise<void> }
+    { runtime: AgentRuntimeAdapter | TeamExecution; done: Promise<void> }
   >();
   private closed = false;
   constructor(
@@ -22,6 +23,44 @@ export class AgentRunService {
   start(runId: string) {
     if (this.closed) agentFail("illegal_transition");
     if (this.active.has(runId)) return this.runs.read(runId);
+    const draft = this.runs.read(runId);
+    if (
+      draft.scope.collaboration &&
+      draft.scope.collaboration.mode !== "single"
+    ) {
+      const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`);
+      const runtime = new TeamExecution(
+        this.runs,
+        fence,
+        this.transport,
+        this.runtimeFactory,
+      );
+      const done = Promise.resolve()
+        .then(() => runtime.execute())
+        .catch((error: unknown) => {
+          if (this.closed) return;
+          const current = this.runs.read(runId);
+          if (
+            ["pause_requested", "cancel_requested"].includes(current.status)
+          ) {
+            this.runs.finishStop(runId);
+            return;
+          }
+          if (current.runEpoch !== fence.runEpoch) return;
+          this.runs.finish(
+            fence,
+            error && typeof error === "object" && "code" in error
+              ? String(error.code)
+              : "runtime_failed",
+          );
+        })
+        .finally(() => {
+          runtime.dispose();
+          this.active.delete(runId);
+        });
+      this.active.set(runId, { runtime, done });
+      return this.runs.read(runId);
+    }
     const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`),
       run = this.runs.read(runId),
       runtime = this.runtimeFactory(),
@@ -185,6 +224,19 @@ export class AgentRunService {
   }
   interruptForDirection(runId: string) {
     this.active.get(runId)?.runtime.cancel();
+  }
+  controlTask(
+    runId: string,
+    taskId: string,
+    operation: "pause" | "resume" | "priority",
+    priority = 0,
+  ) {
+    const result = this.runs.controlTask(runId, taskId, operation, priority);
+    const active = this.active.get(runId)?.runtime;
+    if (active instanceof TeamExecution)
+      active.controlTask(taskId, operation === "pause");
+    else if (!active && operation === "resume") this.start(runId);
+    return result;
   }
   close() {
     this.closed = true;

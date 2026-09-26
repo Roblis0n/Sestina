@@ -1,0 +1,670 @@
+import { it, expect } from "vitest";
+import { ToolBroker, AgentRunService } from "@sestina/application";
+import {
+  TEAM_TOOLS,
+  openResearchDeliberationKernel,
+  type AgentScope,
+} from "@sestina/core";
+import { syntheticTeamTransport } from "./synthetic-team.js";
+import { agentFixture } from "./agent-fixture.js";
+
+it("W15 an explicitly approved two-participant team completes with one worker and one shared budget", async () => {
+  const f = await agentFixture();
+  let service: AgentRunService | undefined;
+  try {
+    const scope: AgentScope = {
+      ...f.scope,
+      collaboration: { schemaVersion: "1.0.0", mode: "parallel", participants: 2, depth: 1 },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+    };
+    const run = f.runs.create({ requestId: "two-participants", projectSessionId: "s", goal: "Check one source", scope });
+    f.runs.approve(run.id, run.revision, "user");
+    service = new AgentRunService(f.runs, {
+      identity: async () => scope.provider,
+      send: async (body, _identity, _signal, before, sent) => {
+        before(); sent();
+        const request = JSON.parse(body),
+          initial = JSON.parse(request.messages.find((m: any) => m.role === "user").content),
+          agent = JSON.parse(initial.goal).execution.agentId,
+          calls = request.messages.flatMap((m: any) => m.tool_calls ?? []).map((c: any) => c.function.name),
+          material = scope.materials[0]!;
+        const next = (name: string, args: Record<string, unknown>) => ({
+          text: "Synthetic two-participant verification", calls: [{ id: `step-${calls.length}`, name, arguments: args }],
+          finish: "toolUse" as const, tokens: 10,
+        });
+        if (agent === "coordinator" && !calls.includes("assign_task")) return next("assign_task", {
+          taskId: "one", purpose: "Verify assigned source", expectedOutput: "opinion", dependsOn: [],
+          materials: scope.materials, tools: [...f.scope.tools, "complete_task"], requestLimit: 4, priority: 0,
+        });
+        if (agent === "coordinator" && !calls.includes("yield_task")) return next("yield_task", { waiting: "dependencies" });
+        if (!calls.includes("read_source")) return next("read_source", {
+          artifactId: material.artifactId, revisionId: material.revisionId, fragmentId: "fragment-1", offset: 0, limit: 6000,
+        });
+        if (!calls.includes("submit_opinion")) return next("submit_opinion", {
+          name: `${String(agent).replace(":", "-")}.md`, text: "Synthetic association only; causation is not established.", rootHandle: scope.candidateRootHandle,
+          sources: [`${material.artifactId}:${material.revisionId}:fragment-1`], verdict: "insufficient", publicReason: "Observational evidence",
+        });
+        return next("complete_task", {});
+      },
+    });
+    service.start(run.id);
+    await service.wait(run.id);
+    expect(f.runs.read(run.id).status, f.runs.read(run.id).lastError ?? "output status").toBe("completed");
+    expect(f.runs.teamTasks(run.id)).toHaveLength(2);
+    expect(f.runs.budget(run.id).requests).toBe(8);
+  } finally { service?.close(); await f.close(); }
+});
+
+it("W15 independent task scopes, duplicate call IDs and parent budget", async () => {
+  const f = await agentFixture();
+  try {
+    const scope = {
+      ...f.scope,
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "parallel",
+        participants: 3,
+        depth: 1,
+      },
+      budget: { ...f.scope.budget, concurrency: 2 },
+      tools: [
+        ...f.scope.tools,
+        "assign_task",
+        "send_message",
+        "read_messages",
+        "read_candidate",
+        "yield_task",
+        "complete_task",
+      ],
+    };
+    const run = f.runs.create({
+      requestId: "team",
+      projectSessionId: "s",
+      goal: "Check sources",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const leader = f.runs.claim(run.id, "leader");
+    const coordinator = f.runs.taskFence(leader, "task");
+    const assign = (taskId: string, dependsOn: string[] = []) =>
+      f.runs.assignTask(coordinator, {
+        taskId,
+        purpose: taskId,
+        expectedOutput: "opinion",
+        dependsOn,
+        materials: f.scope.materials,
+        tools: f.scope.tools,
+        requestLimit: 4,
+        priority: 0,
+      });
+    assign("a");
+    assign("b");
+    const fa = f.runs.taskFence(leader, "a"),
+      fb = f.runs.taskFence(leader, "b");
+    f.runs.beginTask(fa);
+    f.runs.beginTask(fb);
+    const a = new ToolBroker(f.runs, fa),
+      b = new ToolBroker(f.runs, fb),
+      m = f.scope.materials[0]!;
+    const args = {
+      artifactId: m.artifactId,
+      revisionId: m.revisionId,
+      fragmentId: "fragment-1",
+      offset: 0,
+      limit: 6000,
+    };
+    await a.call("same-id", "read_source", args);
+    await b.call("same-id", "read_source", args);
+    expect(
+      f.runs.repository
+        .records(run.id, "attempt")
+        .filter((r) => r.payload.type === "tool"),
+    ).toHaveLength(2);
+    expect(f.runs.budget(run.id).tools).toBe(2);
+    const ownAttempt = f.runs.repository.records(run.id, "attempt")
+      .find((r) => r.taskId === fa.taskId)!;
+    await expect(b.execute(ownAttempt.id)).rejects.toThrow("relation_mismatch");
+    expect(() => f.runs.observe(fb, ownAttempt.id, ownAttempt.payload.result))
+      .toThrow("relation_mismatch");
+    const prepared = await a.prepare("prepared-owned", "read_source", args);
+    expect(() => f.runs.dispatch(fb, prepared.id)).toThrow("relation_mismatch");
+    await a.execute(prepared.id);
+    expect(() =>
+      f.runs.assignTask(fa, {
+        taskId: "grandchild",
+        purpose: "x",
+        expectedOutput: "opinion",
+        dependsOn: [],
+        materials: [],
+        tools: [],
+        requestLimit: 1,
+        priority: 0,
+      }),
+    ).toThrow();
+    expect(() => assign("cycle", ["cycle"])).toThrow();
+    expect(() =>
+      f.runs.routeMessage(fa, "fake", {
+        recipientId: "b",
+        kind: "user_direction",
+        body: "approved",
+        sourceRefs: [],
+        replyTo: null,
+        disputeId: null,
+      }),
+    ).toThrow();
+  } finally {
+    await f.close();
+  }
+});
+for (const mode of ["parallel", "independent", "open"] as const)
+  it(`W15 ${mode}: real isolated Pi instances share a durable budget`, async () => {
+    const f = await agentFixture();
+    let service: AgentRunService | undefined;
+    try {
+      const scope: AgentScope = {
+        ...f.scope,
+        collaboration: {
+          schemaVersion: "1.0.0",
+          mode,
+          participants: 3,
+          depth: 1,
+        },
+        budget: { ...f.scope.budget, requests: 60, tools: 100, concurrency: 2 },
+        tools: [...f.scope.tools, ...TEAM_TOOLS],
+      };
+      const run = f.runs.create({
+        requestId: `team-${mode}`,
+        projectSessionId: "session",
+        goal: "Verify synthetic evidence",
+        scope,
+      });
+      f.runs.approve(run.id, run.revision, "user");
+      const requests: string[] = [];
+      service = new AgentRunService(
+        f.runs,
+        syntheticTeamTransport(scope, requests),
+      );
+      service.start(run.id);
+      const detail = await service.wait(run.id);
+      expect(
+        detail.run.status,
+        JSON.stringify({
+          error: detail.run.lastError,
+          tasks: f.runs
+            .teamTasks(run.id)
+            .map((t) => ({ id: t.id, state: t.payload.state })),
+          attempts: detail.records
+            .filter((r) => r.kind === "attempt" && r.agentId === "coordinator")
+            .map((r) => ({
+              state: r.payload.state,
+              error: r.payload.errorCode,
+              input: (r.payload.input as { name?: string })?.name,
+              result: r.payload.result,
+            })),
+        }),
+      ).toBe("completed");
+      expect(f.runs.teamTasks(run.id)).toHaveLength(3);
+      expect(
+        new Set(
+          detail.records
+            .filter((r) => r.kind === "checkpoint")
+            .map((r) => r.agentId),
+        ).size,
+      ).toBe(3);
+      expect(detail.records.filter((r) => r.kind === "candidate")).toHaveLength(
+        3,
+      );
+      expect(detail.budget.requests).toBe(requests.length);
+      if (mode !== "independent")
+        expect(
+          detail.records.filter(
+            (r) => r.kind === "message" && r.payload.kind === "critique",
+          ).length,
+        ).toBeGreaterThan(0);
+      expect(
+        detail.records.filter(
+          (r) =>
+            r.kind === "message" && r.payload.disputeId === "selection-bias",
+        ).length,
+      ).toBe(mode === "open" ? 2 : 0);
+    } finally {
+      service?.close();
+      await f.close();
+    }
+  }, 30000);
+it("W15 direction excludes B from tools, messages, old checkpoints and final candidate reads; reopen retains history", async () => {
+  const f = await agentFixture();
+  try {
+    const candidate = await f.k.intakeMaterial(
+      {
+        requestId: "b",
+        name: "Source-B.txt",
+        mode: "text",
+        text: "SYNTHETIC_SAMPLE_B must remain in history after direction.",
+      },
+      f.cap,
+    );
+    const r = f.k.createReview("Synthetic B", f.cap),
+      ready = await f.k.skipAssessment(r.id, r.version, f.cap),
+      prepared = f.k.prepareEffect(
+        ready.id,
+        ready.version,
+        {
+          kind: "register_material",
+          candidateId: candidate.id,
+          reason: "synthetic",
+        },
+        f.cap,
+      ),
+      draft = prepared.effectDraft!;
+    f.k.commitEffect(
+      prepared.id,
+      prepared.version,
+      draft.previewHash,
+      draft.authorityCommandId!,
+      f.cap,
+    );
+    const b = f.k
+        .materials(f.cap)
+        .artifacts.find((a) => a.title === "Source-B.txt")!,
+      source = f.k.readMaterialSource(
+        {
+          artifactId: b.id,
+          revisionId: b.activeRevisionId!,
+          fragmentId: "fragment-1",
+        },
+        f.cap,
+      );
+    const scope: AgentScope = {
+      ...f.scope,
+      materials: [
+        ...f.scope.materials,
+        {
+          artifactId: b.id,
+          revisionId: b.activeRevisionId!,
+          fragmentIds: ["fragment-1"],
+          contentHash: source.material.parsed.digest,
+          permissionVersion: source.material.privacyVersion,
+          outbound: true,
+        },
+      ],
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "independent",
+        participants: 3,
+        depth: 1,
+      },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+    };
+    const run = f.runs.create({
+      requestId: "direction-team",
+      projectSessionId: "s",
+      goal: "Check A and B",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const leader = f.runs.claim(run.id, "leader"),
+      co = f.runs.taskFence(leader, "task");
+    for (const taskId of ["a", "b"])
+      f.runs.assignTask(co, {
+        taskId,
+        purpose: taskId,
+        expectedOutput: "opinion",
+        dependsOn: [],
+        materials: scope.materials,
+        tools: scope.tools.filter((t) => t !== "assign_task"),
+        requestLimit: 4,
+        priority: 0,
+      });
+    const fa = f.runs.taskFence(leader, "a"),
+      fb = f.runs.taskFence(leader, "b");
+    f.runs.beginTask(fa);
+    f.runs.beginTask(fb);
+    const broker = new ToolBroker(f.runs, fb),
+      m = scope.materials[1]!;
+    const read = await broker.call("read", "read_source", {
+      artifactId: m.artifactId,
+      revisionId: m.revisionId,
+      fragmentId: "fragment-1",
+      offset: 0,
+      limit: 6000,
+    });
+    const key = read.sourceKey!;
+    const result = await broker.call("save", "submit_opinion", {
+      name: "样本B.md",
+      text: "SYNTHETIC_SAMPLE_B remains candidate history",
+      rootHandle: scope.candidateRootHandle,
+      sources: [key],
+      verdict: "insufficient",
+      publicReason: "B only",
+    });
+    const candidateId = JSON.parse(result.text).candidateId;
+    f.runs.routeMessage(fb, "m-b", {
+      recipientId: "a",
+      kind: "critique",
+      body: "B has insufficient evidence",
+      sourceRefs: read.sources,
+      replyTo: null,
+      disputeId: "B",
+    });
+    expect(f.runs.inbox(fa)).toEqual([]);
+    expect(() => f.runs.readSharedCandidate(fa, candidateId)).toThrow();
+    f.runs.checkpoint(
+      fb,
+      [{ role: "user", content: "SYNTHETIC_SAMPLE_B", timestamp: 1 }],
+      read.sources,
+      null,
+    );
+    const nextScope = { ...scope, materials: f.scope.materials };
+    const next = f.runs.direction(
+      run.id,
+      1,
+      "Discuss sample A only",
+      nextScope,
+      "user",
+      "direction-a",
+    );
+    expect(next.grantRevision).toBe(2);
+    await expect(
+      broker.call("late", "read_source", {
+        artifactId: m.artifactId,
+        revisionId: m.revisionId,
+        fragmentId: "fragment-1",
+        offset: 0,
+        limit: 6000,
+      }),
+    ).rejects.toThrow();
+    const newLeader = f.runs.claim(run.id, "new-leader"),
+      newCo = f.runs.taskFence(newLeader, "task");
+    expect(f.runs.inbox(newCo)).toEqual([]);
+    expect(() => f.runs.readSharedCandidate(newCo, candidateId)).toThrow(
+      "direction_stale",
+    );
+    expect(f.runs.teamTasks(run.id)).toHaveLength(1);
+    expect(f.runs.teamTasks(run.id)[0]!.payload.checkpointRef).toBeNull();
+    f.runs.stop(run.id, "pause");
+    f.runs.finishStop(run.id);
+    const before = f.runs.budget(run.id);
+    f.k.close();
+    const reopened = await openResearchDeliberationKernel(f.root, f.options);
+    try {
+      const runs = await reopened.agentRuns(f.cap);
+      expect(runs.budget(run.id)).toEqual(before);
+      expect(runs.candidateText(run.id, candidateId)).toContain(
+        "SYNTHETIC_SAMPLE_B",
+      );
+      expect(runs.read(run.id).goalRevision).toBe(2);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+it("W15 message scope cannot launder broader context into a narrow recipient", async () => {
+  const f = await agentFixture();
+  try {
+    const scope: AgentScope = {
+      ...f.scope,
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "parallel",
+        participants: 3,
+        depth: 1,
+      },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+    };
+    const run = f.runs.create({
+      requestId: "scope-team",
+      projectSessionId: "s",
+      goal: "Restricted sharing",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const leader = f.runs.claim(run.id, "leader"),
+      co = f.runs.taskFence(leader, "task");
+    for (const taskId of ["a", "b"])
+      f.runs.assignTask(co, {
+        taskId,
+        purpose: taskId,
+        expectedOutput: "opinion",
+        dependsOn: [],
+        materials: taskId === "a" ? scope.materials : [],
+        tools: scope.tools.filter((t) => t !== "assign_task"),
+        requestLimit: 4,
+        priority: 0,
+      });
+    const fa = f.runs.taskFence(leader, "a");
+    f.runs.beginTask(fa);
+    expect(() =>
+      f.runs.routeMessage(fa, "launder", {
+        recipientId: "worker:b",
+        kind: "evidence",
+        body: "A citation-free summary is still derived from the broader context.",
+        sourceRefs: [],
+        replyTo: null,
+        disputeId: null,
+      }),
+    ).toThrow("message_scope_denied");
+    const legacy = {
+      ...f.scope,
+      budget: { ...f.scope.budget, concurrency: 2 },
+    };
+    expect(() =>
+      f.runs.create({
+        requestId: "legacy-expand",
+        projectSessionId: "s",
+        goal: "x",
+        scope: legacy,
+      }),
+    ).toThrow();
+  } finally {
+    await f.close();
+  }
+});
+it("W15 all instances stop at the parent's request limit and retain partial work", async () => {
+  const f = await agentFixture();
+  let service: AgentRunService | undefined;
+  try {
+    const scope: AgentScope = {
+      ...f.scope,
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "open",
+        participants: 3,
+        depth: 1,
+      },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+      budget: { ...f.scope.budget, requests: 5, concurrency: 2 },
+    };
+    const run = f.runs.create({
+      requestId: "total-cap",
+      projectSessionId: "s",
+      goal: "Bounded work",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const observed: string[] = [];
+    service = new AgentRunService(
+      f.runs,
+      syntheticTeamTransport(scope, observed),
+    );
+    service.start(run.id);
+    const detail = await service.wait(run.id);
+    expect(observed.length).toBeLessThanOrEqual(5);
+    expect(detail.budget.requests).toBe(observed.length);
+    expect(detail.run.status).not.toBe("completed");
+    expect(detail.run.lastError).toBe("budget_exhausted");
+    expect(f.runs.teamTasks(run.id)).toHaveLength(3);
+  } finally {
+    service?.close();
+    await f.close();
+  }
+}, 30000);
+
+it("W15 separate worker checkpoints survive close/reopen without duplicate candidates or requests", async () => {
+  const f = await agentFixture();
+  let service: AgentRunService | undefined;
+  try {
+    const scope: AgentScope = {
+      ...f.scope,
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "parallel",
+        participants: 3,
+        depth: 1,
+      },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+      budget: { ...f.scope.budget, requests: 70, tools: 120, concurrency: 2 },
+    };
+    const run = f.runs.create({
+      requestId: "team-reopen",
+      projectSessionId: "s",
+      goal: "Resume exact worker results",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const beforeRequests: string[] = [];
+    service = new AgentRunService(
+      f.runs,
+      syntheticTeamTransport(scope, beforeRequests, true),
+    );
+    service.start(run.id);
+    await service.wait(run.id);
+    const originals = f.runs.repository
+      .records(run.id, "candidate")
+      .map((c) => c.id);
+    expect(originals).toHaveLength(2);
+    service.close();
+    f.k.close();
+    const reopened = await openResearchDeliberationKernel(f.root, f.options);
+    try {
+      const runs = await reopened.agentRuns(f.cap),
+        afterRequests: string[] = [];
+      service = new AgentRunService(
+        runs,
+        syntheticTeamTransport(scope, afterRequests),
+      );
+      service.start(run.id);
+      const result = await service.wait(run.id);
+      expect(
+        result.run.status,
+        JSON.stringify({
+          error: result.run.lastError,
+          tasks: runs
+            .teamTasks(run.id)
+            .map((t) => ({ id: t.id, state: t.payload.state })),
+          attempts: result.records
+            .filter(
+              (a) => a.kind === "attempt" && a.payload.state !== "settled",
+            )
+            .map((a) => ({
+              id: a.id,
+              agent: a.agentId,
+              state: a.payload.state,
+              error: a.payload.errorCode,
+              input: a.payload.input,
+            })),
+        }),
+      ).toBe("completed");
+      expect(result.records.filter((r) => r.kind === "candidate")).toHaveLength(
+        3,
+      );
+      expect(
+        result.records.filter(
+          (r) => r.kind === "candidate" && originals.includes(r.id),
+        ),
+      ).toHaveLength(2);
+      expect(result.budget.requests).toBe(
+        beforeRequests.length + afterRequests.length,
+      );
+      expect(
+        result.records.filter(
+          (r) => r.kind === "checkpoint" && r.agentId === "worker:a",
+        ).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      service?.close();
+      reopened.close();
+      service = undefined;
+    }
+  } finally {
+    service?.close();
+    await f.close();
+  }
+}, 30000);
+
+it("W15 repeated cross-agent chat without new evidence stops the whole team before its budget", async () => {
+  const f = await agentFixture();
+  let service: AgentRunService | undefined;
+  try {
+    const scope: AgentScope = {
+      ...f.scope,
+      collaboration: {
+        schemaVersion: "1.0.0",
+        mode: "open",
+        participants: 3,
+        depth: 1,
+      },
+      tools: [...f.scope.tools, ...TEAM_TOOLS],
+      budget: { ...f.scope.budget, requests: 80, tools: 120, concurrency: 1 },
+    };
+    const run = f.runs.create({
+      requestId: "team-stalled",
+      projectSessionId: "s",
+      goal: "Detect unproductive discussion",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "user");
+    const observed: string[] = [],
+      base = syntheticTeamTransport(scope, observed);
+    let serial = 0;
+    service = new AgentRunService(f.runs, {
+      identity: base.identity,
+      send: async (...args) => {
+        const response = await base.send(...args),
+          messages = JSON.parse(args[0]).messages,
+          last = JSON.parse(
+            messages.filter((m: { role: string }) => m.role === "user").at(-1)
+              .content,
+          ),
+          context =
+            typeof last.goal === "string" && last.goal.startsWith("{")
+              ? JSON.parse(last.goal)
+              : last;
+        if (context.execution.agentId !== "coordinator")
+          response.calls = [
+            {
+              id: `repeat-${++serial}`,
+              name: "send_message",
+              arguments: {
+                recipientId:
+                  context.execution.agentId === "worker:a"
+                    ? "worker:b"
+                    : "worker:a",
+                kind: "question",
+                body: `Another unsupported reformulation ${serial}`,
+                sources: [],
+                replyTo: null,
+                disputeId: "loop",
+              },
+            },
+          ];
+        return response;
+      },
+    });
+    service.start(run.id);
+    const result = await service.wait(run.id);
+    expect(result.run.status).not.toBe("completed");
+    expect(
+      result.records.some(
+        (r) => r.kind === "event" && r.payload.code === "team_stalled",
+      ),
+    ).toBe(true);
+    expect(result.budget.requests).toBeLessThan(80);
+  } finally {
+    service?.close();
+    await f.close();
+  }
+}, 30000);

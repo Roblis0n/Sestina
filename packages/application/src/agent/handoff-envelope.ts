@@ -11,10 +11,18 @@ import {
 import { ToolBroker } from "./tool-broker.js";
 import { handoffCapabilities, assertExactHostSession } from "./host-adapter.js";
 export interface ContextBundle {
+  executionIdentity: {
+    kind: "external_host";
+    product: string;
+    credentialOwner: "host";
+    recipient: "host_managed_unknown";
+  };
   schemaVersion: "1.0.0";
   bundleId: string;
   projectId: string;
   runId: string;
+  taskId: string;
+  agentId: string;
   runEpoch: number;
   goalRevision: number;
   grantRevision: number;
@@ -36,9 +44,33 @@ export class TaskHandoff {
     readonly runs: KernelRuns,
     runId: string,
     hostSessionId: string,
+    hostProduct = "unspecified-external-host",
   ) {
     agentId(hostSessionId);
-    this.fence = runs.claim(runId, `host:${randomUUID()}`);
+    if (
+      ![
+        "chatgpt-desktop",
+        "codex-app",
+        "codex-cli",
+        "antigravity",
+        "pi-cli",
+        "unspecified-external-host",
+      ].includes(hostProduct)
+    )
+      agentFail("invalid_record");
+    if (
+      runs.read(runId).scope.collaboration?.mode &&
+      runs.read(runId).scope.collaboration?.mode !== "single"
+    )
+      agentFail("host_capability_missing");
+    const lease = runs.claim(runId, `host:${randomUUID()}`);
+    try {
+      this.fence = runs.bindHostTask(lease, hostSessionId, hostProduct);
+    } catch (error) {
+      runs.stop(runId, "pause");
+      runs.finishStop(runId);
+      throw error;
+    }
     this.tools = new ToolBroker(runs, this.fence);
     const run = runs.read(runId),
       sources: unknown[] = [];
@@ -57,10 +89,18 @@ export class TaskHandoff {
         }
       }
       const body = {
+        executionIdentity: {
+          kind: "external_host" as const,
+          product: hostProduct,
+          credentialOwner: "host" as const,
+          recipient: "host_managed_unknown" as const,
+        },
         schemaVersion: "1.0.0" as const,
         bundleId: `bundle:${randomUUID()}`,
         projectId: runs.projectId,
         runId,
+        taskId: this.fence.taskId ?? agentFail("relation_mismatch"),
+        agentId: this.fence.agentId ?? agentFail("relation_mismatch"),
         runEpoch: this.fence.runEpoch,
         goalRevision: run.goalRevision,
         grantRevision: run.grantRevision,
@@ -93,6 +133,7 @@ export class TaskHandoff {
             expiresAt: body.expiresAt,
             scopeHash: kernelHash(run.scope),
             bundleId: body.bundleId,
+            executionIdentity: body.executionIdentity,
           },
         });
       });

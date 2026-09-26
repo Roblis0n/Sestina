@@ -26,6 +26,7 @@ const AGENT_CORRECTOR_FILES = Object.freeze([
 // Append a superseded generated bundle hash here before changing the canonical
 // Skill or Codex metadata. This is the only hand-maintained ownership history.
 const KNOWN_PREVIOUS_BUNDLE_HASHES = Object.freeze([
+  "cbe482c9024e6542b3c852ae4aa7d8218a5c6ec8dd943c35b2d686cad7f55707",
   "b1857f20b3e7ca04017e969abb28c6ed9bc60534aa2f0b5340fe2aa86535910c",
   "98c84a8953867ddaaff9cc23dabf290fa0679041bcfec324e0ba5e697ac3f490",
 ] as readonly string[]);

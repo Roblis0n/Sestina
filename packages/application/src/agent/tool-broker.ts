@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { TEAM_TOOL_DEFINITIONS } from "./team-tools.js";
 import {
   agentFail,
   agentId,
@@ -17,6 +18,7 @@ const sourceProperties = {
   fragmentId: Type.String(),
 };
 export const AGENT_TOOL_DEFINITIONS = Object.freeze([
+  ...TEAM_TOOL_DEFINITIONS,
   {
     name: "read_source",
     description:
@@ -78,6 +80,7 @@ export interface BrokerToolResult {
   progressKey: string;
 }
 export class ToolBroker {
+  yielded = false;
   readonly sourceRefs = new Map<string, unknown>();
   readonly results = new Map<string, BrokerToolResult>();
   constructor(
@@ -85,6 +88,12 @@ export class ToolBroker {
     readonly fence: AgentFence,
     private readonly hook?: (name: string, input: unknown) => Promise<unknown>,
   ) {}
+  scope() {
+    return this.runs.scopeFor(this.fence);
+  }
+  requestKey(callId: string) {
+    return this.runs.executionKey(this.fence, callId);
+  }
   restoreSources(refs: unknown[]) {
     for (const ref of refs) {
       const r = ref as {
@@ -111,6 +120,28 @@ export class ToolBroker {
     return `${String(r.artifactId)}:${String(r.revisionId)}:${String(r.fragmentId)}`;
   }
   private validate(name: string, input: unknown) {
+    const definition = TEAM_TOOL_DEFINITIONS.find((t) => t.name === name);
+    if (definition) {
+      if (!this.fence.taskId) agentFail("permission_denied");
+      const keys = Object.keys(definition.parameters.properties),
+        v = kernelRecord(input, keys);
+      if (Object.keys(v).length !== keys.length) agentFail("invalid_record");
+      if (
+        name === "send_message" &&
+        (!Array.isArray(v.sources) ||
+          v.sources.length > 128 ||
+          v.sources.some(
+            (s) => typeof s !== "string" || !this.sourceRefs.has(s),
+          ))
+      )
+        agentFail("source_missing");
+      if (
+        name === "yield_task" &&
+        !["messages", "dependencies", "user"].includes(String(v.waiting))
+      )
+        agentFail("invalid_record");
+      return v;
+    }
     const allowed =
       name === "read_source"
         ? ["artifactId", "revisionId", "fragmentId", "offset", "limit"]
@@ -167,10 +198,12 @@ export class ToolBroker {
         this.hook ? await this.hook(name, structuredClone(input)) : input,
       ),
       run = this.runs.assertFence(this.fence);
-    if (!run.scope.tools.includes(name as AgentToolName))
+    if (!this.scope().tools.includes(name as AgentToolName))
       agentFail("permission_denied");
     let sources: unknown[];
-    if (name === "read_source" || name === "source_statistics")
+    if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name))
+      sources = this.provenance();
+    else if (name === "read_source" || name === "source_statistics")
       sources = [
         this.runs.source(
           this.fence,
@@ -186,7 +219,7 @@ export class ToolBroker {
     }
     return this.runs.reserve(
       this.fence,
-      `tool:${callId}`,
+      this.requestKey(callId),
       "tool",
       { name, arguments: v },
       sources,
@@ -196,9 +229,7 @@ export class ToolBroker {
   async execute(preparedId: string): Promise<BrokerToolResult> {
     await Promise.resolve(); // Recheck after queue delivery, immediately before execution.
     this.runs.assertFence(this.fence);
-    const a =
-      this.runs.repository.record(this.fence.runId, "attempt", preparedId) ??
-      agentFail("relation_mismatch");
+    const a = this.runs.attemptFor(this.fence, preparedId);
     if (
       a.payload.state === "settled" ||
       a.payload.state === "response_received"
@@ -211,14 +242,73 @@ export class ToolBroker {
     const input = kernelRecord(a.payload.input, ["name", "arguments"]),
       name = String(input.name),
       v = this.validate(name, input.arguments);
-    const run = this.runs.assertFence(this.fence);
-    if (!run.scope.tools.includes(name as AgentToolName))
+    this.runs.assertFence(this.fence);
+    if (!this.scope().tools.includes(name as AgentToolName))
       agentFail("permission_denied");
     const sources = a.payload.sources as unknown[];
     this.runs.dispatch(this.fence, a.id);
     let result: BrokerToolResult;
     try {
-      if (name === "read_source" || name === "source_statistics") {
+      if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name)) {
+        let value: unknown;
+        if (name === "assign_task") value = this.runs.assignTask(this.fence, v);
+        else if (name === "send_message")
+          value = this.runs.routeMessage(
+            this.fence,
+            `message:${String(a.payload.requestId)}`,
+            {
+              recipientId: v.recipientId,
+              kind: v.kind,
+              body: v.body,
+              sourceRefs: (v.sources as string[]).map((s) =>
+                this.sourceRefs.get(s),
+              ),
+              replyTo: v.replyTo,
+              disputeId: v.disputeId,
+            },
+          );
+        else if (name === "read_messages") {
+          const inbox = this.runs.inbox(this.fence);
+          for (const message of inbox) {
+            this.runs.delivered(this.fence, message.id);
+            this.restoreSources(message.payload.sourceRefs as unknown[]);
+          }
+          value = inbox.map((m) => ({
+            id: m.id,
+            from: m.payload.senderId,
+            kind: m.payload.kind,
+            body: m.payload.body,
+            sources: m.payload.sourceRefs,
+            replyTo: m.payload.replyTo,
+            disputeId: m.payload.disputeId,
+          }));
+        } else if (name === "read_candidate") {
+          agentId(v.candidateId);
+          const candidate = this.runs.readSharedCandidate(
+            this.fence,
+            v.candidateId,
+          );
+          this.restoreSources(candidate.sources as unknown[]);
+          value = candidate;
+        } else if (name === "complete_task") {
+          value = this.runs.completeTask(this.fence);
+          this.yielded = true;
+        } else {
+          value = this.runs.updateTask(this.fence, {
+            state:
+              v.waiting === "user" ? "awaiting_user" : "blocked_dependency",
+            waiting: v.waiting,
+          });
+          this.yielded = true;
+        }
+        result = {
+          text: JSON.stringify(value),
+          sources: this.provenance(),
+          progressKey: kernelHash(
+            name === "yield_task" ? v : name === "send_message" ? v : value,
+          ),
+        };
+      } else if (name === "read_source" || name === "source_statistics") {
         const source = this.runs.source(
           this.fence,
           String(v.artifactId),
@@ -307,24 +397,43 @@ export class ToolBroker {
       this.results.set(String(a.payload.requestId).slice(5), result);
       return result;
     } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String(error.code)
+          : "tool_failed";
       this.runs.observe(
         this.fence,
         a.id,
         null,
-        "tool_failed",
-        name === "read_source" || name === "source_statistics",
+        code,
+        name === "read_source" ||
+          name === "source_statistics" ||
+          [
+            "output_incomplete",
+            "permission_denied",
+            "authority_required",
+            "recipient_missing",
+            "message_scope_denied",
+            "dependency_cycle_or_missing",
+            "derivation_limit_exceeded",
+            "participant_limit_exceeded",
+          ].includes(code),
       );
       throw error;
     }
   }
   async call(callId: string, name: string, input: unknown) {
-    return this.execute((await this.prepare(callId, name, input)).id);
+    const result = await this.execute(
+      (await this.prepare(callId, name, input)).id,
+    );
+    this.results.set(callId, result);
+    return result;
   }
   provenance() {
     return [...this.sourceRefs.values()];
   }
   assertOutbound() {
-    const run = this.runs.assertFence(this.fence);
+    this.runs.assertFence(this.fence);
     for (const ref of this.provenance()) {
       const r = ref as {
         artifactId: string;
@@ -332,7 +441,7 @@ export class ToolBroker {
         fragmentId: string;
       };
       if (
-        !run.scope.materials.some(
+        !this.scope().materials.some(
           (m) =>
             m.artifactId === r.artifactId &&
             m.revisionId === r.revisionId &&

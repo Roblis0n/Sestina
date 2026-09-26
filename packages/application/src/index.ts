@@ -14,3 +14,6 @@ export * from "./agent/run-service.js";
 export * from "./agent/progress-guard.js";
 export * from "./agent/host-adapter.js";
 export * from "./agent/handoff-envelope.js";
+export * from "./agent/hosts/protocol.js";
+export * from "./agent/hosts/connection.js";
+export * from "./agent/hosts/registry.js";

@@ -2,6 +2,19 @@ import { it, expect, vi } from "vitest";
 import { createHash } from "node:crypto";
 import { agentFixture } from "./agent-fixture.js";
 import { HostDraftBridge, TaskHandoff } from "@sestina/application";
+it("W12–W14 exact handoff session cannot change its Host product identity", async () => {
+  const f = await agentFixture();
+  try {
+    const handoff = new TaskHandoff(f.runs, f.run.id, "owned-host", "codex-cli");
+    handoff.close();
+    expect(() => new TaskHandoff(f.runs, f.run.id, "owned-host", "pi-cli"))
+      .toThrow("host_session_mismatch");
+    expect(f.runs.read(f.run.id).activeCoordinatorId).toBeNull();
+    const resumed = new TaskHandoff(f.runs, f.run.id, "owned-host", "codex-cli");
+    expect(resumed.context().bundle.executionIdentity.product).toBe("codex-cli");
+    resumed.close();
+  } finally { await f.close(); }
+});
 it("W11 bound bridge rejects foreign scope, replay mutation, hostile Origin and revoked tokens", async () => {
   const f = await agentFixture(),
     bridge = new HostDraftBridge(
@@ -11,7 +24,7 @@ it("W11 bound bridge rejects foreign scope, replay mutation, hostile Origin and 
       () => null,
     );
   try {
-    const handoff = new TaskHandoff(f.runs, f.run.id, "fake-host-session"),
+    const handoff = new TaskHandoff(f.runs, f.run.id, "fake-host-session", "codex-cli"),
       connection = await bridge.enable(handoff);
     const headers = {
       Authorization: `Bearer ${connection.token}`,
@@ -80,6 +93,12 @@ it("W11 bound bridge rejects foreign scope, replay mutation, hostile Origin and 
     expect(
       f.runs.details(f.run.id).records.filter((r) => r.kind === "candidate"),
     ).toHaveLength(1);
+    const imported=f.runs.details(f.run.id).records.find(r=>r.kind==="candidate")!;
+    expect(imported.taskId).toBe(handoff.bundle.taskId);
+    expect(imported.agentId).toBe("host:fake-host-session");
+    expect(f.runs.candidateHostId(f.run.id, imported.id)).toBe("sestina-external-codex-cli");
+    expect(f.runs.budget(f.run.id).usageUnknown).toBe(true);
+    expect(()=>f.runs.controlTask(f.run.id,handoff.bundle.taskId,"resume")).toThrow("host_capability_missing");
     expect(
       f.runs.details(f.run.id).records.find((r) => r.kind === "message")
         ?.payload,
@@ -93,7 +112,7 @@ it("W11 bound bridge rejects foreign scope, replay mutation, hostile Origin and 
     ).rejects.toThrow("synthetic_lost_ack");
     ack.mockRestore();
     handoff.close();
-    const resumed = new TaskHandoff(f.runs, f.run.id, "fake-host-session");
+    const resumed = new TaskHandoff(f.runs, f.run.id, "fake-host-session", "codex-cli");
     expect(resumed.status("lost-ack")).toMatchObject({ executed: true });
     expect(
       f.runs.details(f.run.id).records.filter((r) => r.kind === "candidate"),

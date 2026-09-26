@@ -31,6 +31,8 @@ export class HostDraftBridge {
     this.#server = undefined;
   }
 
+  taskContext(){if(!this.#task)throw Error("connection_expired_or_revoked");return this.#task.context();}
+  submitTask(body:unknown){if(!this.#task)throw Error("connection_expired_or_revoked");return this.#task.submit(body);}
   async enable(task?:TaskDraftPort) {
     if (this.#opening) throw new Error("bridge_open_in_progress");
     this.#opening = true;

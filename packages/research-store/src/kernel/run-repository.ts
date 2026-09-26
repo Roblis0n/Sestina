@@ -155,7 +155,11 @@ export class RunRepository {
       agentFail("corrupt_state");
     return r;
   }
-  page(runId: string, before = Number.MAX_SAFE_INTEGER) {
+  page(
+    runId: string,
+    before = Number.MAX_SAFE_INTEGER,
+    kinds: AgentRecord["kind"][] = [],
+  ) {
     this.get(runId);
     agentInt(before, Number.MAX_SAFE_INTEGER);
     const rows = this.db.all<{
@@ -164,9 +168,10 @@ export class RunRepository {
       kind: string;
       data: string;
     }>(
-      "SELECT sequence,record_id,kind,data FROM research_agent_records WHERE run_id=? AND sequence<? ORDER BY sequence DESC LIMIT 129",
+      `SELECT sequence,record_id,kind,data FROM research_agent_records WHERE run_id=? AND sequence<? ${kinds.length ? `AND kind IN (${kinds.map(() => "?").join(",")})` : ""} ORDER BY sequence DESC LIMIT 129`,
       runId,
       before,
+      ...kinds,
     );
     const selected = rows.slice(0, 128);
     return {

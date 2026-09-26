@@ -209,6 +209,7 @@ const trusted = async (
     .toBe(true);
 };
 const createTask = async (goal) => {
+  if(!(await page.getByLabel("待核查论断或任务目标",{exact:true}).isVisible()))await page.getByText("建立新的研究任务或调整材料选择",{exact:true}).click();
   await page.getByLabel("待核查论断或任务目标", { exact: true }).fill(goal);
   await page
     .getByRole("group", { name: "获准材料版本", exact: true })

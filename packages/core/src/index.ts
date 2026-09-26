@@ -150,5 +150,5 @@ export { projectKernelWorkspace, projectWorkspaceReview } from "./kernel-workspa
 export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
 export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns } from "./kernel-runs.js";
-export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, AgentFault, agentFail, agentId, agentInt, parseAgentCandidateInput, parseAgentScope, parseAgentProvider, isAgentScopeSubset } from "@sestina/research";
+export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, TEAM_TOOLS, COLLABORATION_MODES, AgentFault, agentFail, agentId, agentInt, parseAgentCandidateInput, parseAgentScope, parseAgentProvider, isAgentScopeSubset } from "@sestina/research";
 export type { AgentRun, AgentScope, AgentFence, AgentBudget, AgentProviderIdentity, AgentMaterialScope, AgentRecord, TaskGrant, AgentToolName } from "@sestina/research";

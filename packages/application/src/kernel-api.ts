@@ -26,6 +26,9 @@ import { HostDraftBridge } from "./host-draft-bridge.js";
 import { TaskHandoff } from "./agent/handoff-envelope.js";
 import type { KernelApplicationPort } from "@sestina/application-ports";
 import { AgentRunService } from "./agent/run-service.js";
+import { HostRegistry } from "./agent/hosts/registry.js";
+import { TEAM_TOOLS } from "@sestina/core";
+import type { HostProduct } from "./agent/hosts/protocol.js";
 import { PiRuntimeAdapter } from "./agent/pi-runtime-adapter.js";
 import { AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, agentFail, agentId, type KernelRuns } from "@sestina/core";
 import type { ManagedAgentTransport } from "./agent/request-broker.js";
@@ -41,6 +44,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
   #maintaining = false;
   #runs: KernelRuns | undefined;
   #agent: AgentRunService | undefined;
+  readonly #hosts=new HostRegistry();
   readonly #recovery = new ProjectRecoveryConfirmationService();
   get maintaining() {
     return this.#maintaining;
@@ -72,7 +76,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
     };
   }
   close(options?: { dispose?: boolean }) {
-    this.#agent?.close(); this.#agent=undefined;this.#runs=undefined;
+    this.#agent?.close(); this.#agent=undefined;this.#runs=undefined;this.#hosts.close();
     if (options?.dispose) {
       this.#disposed = true;
     }
@@ -385,7 +389,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
         "project_read_only",
       ]);
     const fields: Record<string, readonly string[]> = {
-      agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],
+      agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],
       enable_host_bridge: [],
       legacy_history: ["sourceKind", "limit", "cursor"],
       convert_legacy: ["sourceKind", "sourceId", "suggestion"],
@@ -475,20 +479,25 @@ export class KernelApplicationApi implements KernelApplicationPort {
       throw new KernelFault("authority_required");
     const cap = this.#capability;
     if(typeof action==="string" && action.startsWith("agent_")) {
+      if(action==="agent_handoff_context")return this.#bridge.taskContext();
+      if(action==="agent_handoff_import")return this.#bridge.submitTask(body.input);
+      if(action==="agent_hosts")return this.#hosts.discover();
+      if(action==="agent_host_connect"){if(body.confirmed!==true)agentFail("authority_required");return this.#hosts.connect(body.input);}
+      if(action==="agent_host_disconnect"){const v=kernelRecord(body.input,["product"]);kernelText(v.product,40);return this.#hosts.disconnect(v.product as HostProduct);}
       if(action==="agent_options")return {provider:this.options.agentTransport?await this.options.agentTransport.identity():null,budget:AGENT_DEFAULT_BUDGET,toolLimits:AGENT_TOOL_LIMITS,tools:AGENT_TOOLS,capabilities:new PiRuntimeAdapter().describeCapabilities()};
       if(action==="agent_list"&&!this.#runs&&k.schemaVersion<28)return [];
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="agent_list")return runs.list();
       if(action==="agent_create") {
-        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil"]);
+        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration"]);
         if(!this.options.agentTransport)agentFail("provider_unavailable");
-        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{materials:v.materials,tools:AGENT_TOOLS,toolLimits:AGENT_TOOL_LIMITS,provider:await this.options.agentTransport.identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
+        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{materials:v.materials,tools:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS,...(v.collaboration?{collaboration:v.collaboration}:{}),toolLimits:AGENT_TOOL_LIMITS,provider:await this.options.agentTransport.identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
       }
-      const fields=action==="agent_read"?["runId","before"]:action==="agent_handoff"?["runId","hostSessionId"]:action==="agent_direction"?["runId","expectedGoalRevision","goal","scope","messageId"]:action==="agent_approve"?["runId","expectedRevision"]:action==="agent_candidate"||action==="agent_review"?["runId","candidateId"]:["runId"];
+      const fields=action==="agent_task_control"?["runId","taskId","operation","priority"]:action==="agent_read"?["runId","before"]:action==="agent_handoff"?["runId","hostSessionId","hostProduct"]:action==="agent_direction"?["runId","expectedGoalRevision","goal","scope","messageId"]:action==="agent_approve"?["runId","expectedRevision"]:action==="agent_candidate"||action==="agent_review"?["runId","candidateId"]:["runId"];
       const v=kernelRecord(body.input,fields);agentId(v.runId);const run=runs.read(v.runId);
       if(action==="agent_read"){if(v.before!==undefined)kernelInteger(v.before);return runs.inspect(run.id,v.before);}
       if(action==="agent_preview") {runs.verifyScope(run.scope);return {run:{id:run.id,goal:run.goal,goalRevision:run.goalRevision,grantRevision:run.grantRevision,revocationEpoch:run.revocationEpoch,scope:run.scope,status:run.status,forgotten:run.forgotten},provider:this.options.agentTransport?await this.options.agentTransport.identity():null,capabilities:new PiRuntimeAdapter().describeCapabilities()};}
-      if(action==="agent_handoff"){if(body.confirmed!==true)agentFail("authority_required");agentId(v.hostSessionId);this.#bridge.close();return this.#bridge.enable(new TaskHandoff(runs,run.id,v.hostSessionId));}
+      if(action==="agent_handoff"){if(body.confirmed!==true)agentFail("authority_required");agentId(v.hostSessionId);if(v.hostProduct!==undefined)agentId(v.hostProduct);this.#bridge.close();return this.#bridge.enable(new TaskHandoff(runs,run.id,v.hostSessionId,v.hostProduct));}
       if(action==="agent_approve") {if(body.confirmed!==true)agentFail("authority_required");kernelInteger(v.expectedRevision);if(!this.options.agentTransport||kernelHash(await this.options.agentTransport.identity())!==kernelHash(run.scope.provider))agentFail("configuration_changed");return runs.approve(run.id,v.expectedRevision,"local-research-owner");}
       if(action==="agent_direction") {if(body.confirmed!==true)agentFail("authority_required");kernelInteger(v.expectedGoalRevision);kernelText(v.goal,8192);agentId(v.messageId);const result=runs.direction(run.id,v.expectedGoalRevision,v.goal,v.scope,"local-research-owner",v.messageId);this.#agent?.interruptForDirection(run.id);return result;}
       if(action==="agent_candidate"){agentId(v.candidateId);return {text:runs.candidateText(run.id,v.candidateId)};}
@@ -498,12 +507,13 @@ export class KernelApplicationApi implements KernelApplicationPort {
         if(candidate.payload.reviewId){agentId(candidate.payload.reviewId);return k.readReview(candidate.payload.reviewId,cap).review;}
         const text=runs.candidateText(run.id,candidate.id);
         // The existing HostDraftBridge intake remains the only external-candidate draft path.
-        const envelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:text,source:{kind:"host",hostId:"sestina-managed-pi",invocationId:candidate.id},createdAt:candidate.createdAt};
+          const envelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:text,source:{kind:"host",hostId:runs.candidateHostId(run.id,candidate.id),invocationId:candidate.id},createdAt:candidate.createdAt};
         const review=k.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${run.id}`);
         runs.linkReview(run.id,candidate.id,review.id);return review;
       }
       if(!this.options.agentTransport)agentFail("provider_unavailable");
       const service=this.#agent??=new AgentRunService(runs,this.options.agentTransport);
+      if(action==="agent_task_control"){agentId(v.taskId);if(!["pause","resume","priority"].includes(String(v.operation)))agentFail("invalid_record");return service.controlTask(run.id,v.taskId,v.operation as "pause"|"resume"|"priority",Number(v.priority??0));}
       if(action==="agent_start")return service.start(run.id);
       if(action==="agent_pause")return service.stop(run.id,"pause");
       if(action==="agent_cancel")return service.stop(run.id,"cancel");

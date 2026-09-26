@@ -5,6 +5,7 @@ import {
   backupDatabase,
   migration027,
   migration028,
+  migration029,
   withTransaction,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -48,7 +49,7 @@ export class KernelRuns {
   }
   async ensureSchema() {
     await new KernelMaterials(this.db, this.projectId).ensureSchema();
-    for (const migration of [migration027, migration028]) {
+    for (const migration of [migration027, migration028, migration029]) {
       const version = this.db.get<{ v: number }>(
         "SELECT max(version) v FROM migrations WHERE status='completed'",
       )?.v;
@@ -103,6 +104,7 @@ export class KernelRuns {
     payload: AgentRecord["payload"],
     recordId = id(kind),
     actorKind: AgentRecord["actorKind"] = "runtime",
+    owner?: AgentFence,
   ): AgentRecord {
     return {
       schemaVersion: AGENT_SCHEMA,
@@ -116,6 +118,13 @@ export class KernelRuns {
       actorKind,
       kind,
       payload,
+      ...(owner?.taskId && owner.agentId
+        ? {
+            schemaVersion: "2.0.0" as const,
+            taskId: owner.taskId,
+            agentId: owner.agentId,
+          }
+        : {}),
     };
   }
   private event(
@@ -150,7 +159,18 @@ export class KernelRuns {
     const run = this.read(runId),
       page = this.repository.page(runId, before);
     const visible: Record<AgentRecord["kind"], readonly string[]> = {
-      task: ["state"],
+      task: [
+        "state",
+        "purpose",
+        "expectedOutput",
+        "ownerAgentId",
+        "dependsOn",
+        "waiting",
+        "priority",
+        "round",
+        "outputIds",
+        "instance",
+      ],
       attempt: ["requestId", "type", "state", "errorCode", "stale"],
       event: ["type", "operationId", "code", "stale"],
       message: [
@@ -160,8 +180,20 @@ export class KernelRuns {
         "kind",
         "status",
         "executed",
+        "body",
+        "sourceRefs",
+        "replyTo",
+        "disputeId",
       ],
-      candidate: ["name", "digest", "bytes", "status", "reviewId"],
+      candidate: [
+        "name",
+        "digest",
+        "bytes",
+        "status",
+        "reviewId",
+        "sources",
+        "opinion",
+      ],
       reservation: [
         "attemptId",
         "requests",
@@ -180,7 +212,7 @@ export class KernelRuns {
         "mode",
         "tokens",
       ],
-      host: ["hostSessionId", "expiresAt", "bundleId"],
+      host: ["hostSessionId", "expiresAt", "bundleId", "executionIdentity"],
     };
     return {
       run,
@@ -189,10 +221,30 @@ export class KernelRuns {
         : null,
       budget: this.budget(runId),
       olderBefore: page.olderBefore,
+      highlights: this.repository
+        .page(runId, before, ["candidate", "message"])
+        .records.map((r) => ({
+          ...r,
+          payload: Object.fromEntries(
+            visible[r.kind]
+              .filter((k) => r.payload[k] !== undefined)
+              .map((k) => [k, r.payload[k]]),
+          ),
+        })),
       records: page.records.map((r) => ({
         ...r,
         payload: Object.fromEntries(
-          visible[r.kind].map((k) => [k, r.payload[k]]),
+          visible[r.kind]
+            .filter((k) => r.payload[k] !== undefined)
+            .map((k) => [k, r.payload[k]]),
+        ),
+      })),
+      tasks: this.teamTasks(runId).map((t) => ({
+        ...t,
+        payload: Object.fromEntries(
+          visible.task
+            .filter((k) => t.payload[k] !== undefined)
+            .map((k) => [k, t.payload[k]]),
         ),
       })),
     };
@@ -367,6 +419,23 @@ export class KernelRuns {
         lastError: null,
         grantRevision: subset ? run.grantRevision + 1 : run.grantRevision,
       });
+      for (const record of this.repository.records(runId)) {
+        if (
+          record.schemaVersion !== "2.0.0" ||
+          record.goalRevision !== run.goalRevision
+        )
+          continue;
+        if (record.kind === "task")
+          this.repository.update({
+            ...record,
+            payload: { ...record.payload, state: "superseded" },
+          });
+        if (record.kind === "message")
+          this.repository.update({
+            ...record,
+            payload: { ...record.payload, status: "superseded" },
+          });
+      }
       this.repository.add(
         this.record(
           next,
@@ -438,8 +507,23 @@ export class KernelRuns {
           .some((a) => unknown.includes(String(a.payload.state)))
       )
         agentFail("operation_unknown");
-      if (!["ready", "paused", "failed"].includes(run.status))
+      const resumeTeam =
+        run.status === "awaiting_user" &&
+        run.scope.collaboration &&
+        run.scope.collaboration.mode !== "single";
+      if (!["ready", "paused", "failed"].includes(run.status) && !resumeTeam)
         agentFail("illegal_transition");
+      if (resumeTeam)
+        for (const task of this.teamTasks(run.id)) {
+          if (
+            task.payload.state !== "completed" &&
+            task.payload.waiting !== "paused"
+          )
+            this.repository.update({
+              ...task,
+              payload: { ...task.payload, state: "queued", waiting: null },
+            });
+        }
       run = this.save(run, {
         status: "running",
         runEpoch: run.runEpoch + 1,
@@ -455,13 +539,15 @@ export class KernelRuns {
         payload: { ...task.payload, state: "running" },
       });
       this.event(run, "run_started");
-      return {
+      const fence = {
         runId,
         runEpoch: run.runEpoch,
         goalRevision: run.goalRevision,
         grantRevision: run.grantRevision,
         coordinatorId,
       };
+      this.initializeTeam(fence);
+      return fence;
     });
   }
   assertFence(f: AgentFence) {
@@ -476,7 +562,536 @@ export class KernelRuns {
       run.leaseUntil <= this.now()
     )
       agentFail("direction_stale");
+    if (f.taskId) {
+      const task = this.repository.record(run.id, "task", f.taskId);
+      if (
+        !task ||
+        task.agentId !== f.agentId ||
+        task.goalRevision !== run.goalRevision ||
+        ["cancelled", "superseded", "completed", "failed"].includes(
+          String(task.payload.state),
+        ) ||
+        task.payload.waiting === "paused"
+      )
+        agentFail("task_ineligible");
+    }
     return run;
+  }
+  scopeFor(f: AgentFence): AgentScope {
+    const run = this.assertFence(f);
+    if (!f.taskId) return run.scope;
+    const task =
+      this.repository.record(run.id, "task", f.taskId) ??
+      agentFail("relation_mismatch");
+    const scope = parseAgentScope(task.payload.scope);
+    if (!isAgentScopeSubset(scope, run.scope)) agentFail("permission_denied");
+    return scope;
+  }
+  executionKey(f: Pick<AgentFence, "taskId" | "agentId">, callId: string) {
+    agentId(callId);
+    return f.taskId
+      ? `tool:${kernelHash({ task: f.taskId, agent: f.agentId, callId })}`
+      : `tool:${callId}`;
+  }
+  teamTasks(runId: string) {
+    const run = this.read(runId);
+    return this.repository
+      .records(runId, "task")
+      .filter(
+        (t) =>
+          t.schemaVersion === "2.0.0" && t.goalRevision === run.goalRevision,
+      );
+  }
+  taskFence(f: AgentFence, taskId: string): AgentFence {
+    const run = this.read(f.runId);
+    const key = taskId.startsWith(`g${run.goalRevision}:`)
+      ? taskId
+      : `g${run.goalRevision}:${taskId}`;
+    const task =
+      this.repository.record(run.id, "task", key) ??
+      agentFail("relation_mismatch");
+    return { ...f, taskId: key, agentId: String(task.payload.ownerAgentId) };
+  }
+  initializeTeam(f: AgentFence) {
+    const run = this.assertFence(f);
+    if (!run.scope.collaboration || run.scope.collaboration.mode === "single")
+      return;
+    if (this.teamTasks(run.id).length) return;
+    this.repository.transaction(() =>
+      this.repository.add(
+        this.record(
+          run,
+          "task",
+          {
+            state: "queued",
+            purpose: run.goal,
+            expectedOutput: "summary",
+            attemptRefs: [],
+            ownerAgentId: "coordinator",
+            parentTaskId: null,
+            dependsOn: [],
+            scope: run.scope,
+            requestLimit: run.scope.budget.requests,
+            priority: 0,
+            checkpointRef: null,
+            round: 0,
+            outputIds: [],
+            waiting: null,
+            instance: {
+              adapter: "pi-embedded-0.87.0",
+              identity: {
+                kind: "managed_provider",
+                provider: run.scope.provider,
+              },
+              contextIsolation: "per_task",
+            },
+          },
+          `g${run.goalRevision}:task`,
+          "runtime",
+          { ...f, taskId: `g${run.goalRevision}:task`, agentId: "coordinator" },
+        ),
+      ),
+    );
+  }
+  bindHostTask(f: AgentFence, sessionId: string, product: string): AgentFence {
+    agentId(sessionId);
+    agentId(product);
+    const run = this.assertFence(f);
+    if (run.scope.collaboration && run.scope.collaboration.mode !== "single")
+      agentFail("host_capability_missing");
+    const taskId = `g${run.goalRevision}:host:${kernelHash(sessionId).slice(0, 24)}`,
+      owner = { ...f, taskId, agentId: `host:${sessionId}` };
+    this.repository.transaction(() => {
+      const old = this.repository.record(run.id, "task", taskId);
+      if (old) {
+        const instance = old.payload.instance as { identity?: { product?: string } };
+        if (instance.identity?.product !== product)
+          agentFail("host_session_mismatch");
+        this.repository.update({
+          ...old,
+          payload: { ...old.payload, state: "running", waiting: null },
+        });
+        return;
+      }
+      this.repository.add(
+        this.record(
+          run,
+          "task",
+          {
+            state: "running",
+            purpose: run.goal,
+            expectedOutput: "opinion",
+            attemptRefs: [],
+            ownerAgentId: owner.agentId,
+            parentTaskId: null,
+            dependsOn: [],
+            scope: run.scope,
+            requestLimit: run.scope.budget.requests,
+            priority: 0,
+            checkpointRef: null,
+            round: 0,
+            outputIds: [],
+            waiting: null,
+            instance: {
+              adapter: "external-handoff",
+              identity: {
+                kind: "external_host",
+                product,
+                credentialOwner: "host",
+                recipient: "host_managed_unknown",
+              },
+              contextIsolation: "per_task",
+            },
+          },
+          taskId,
+          "host",
+          owner,
+        ),
+      );
+    });
+    return owner;
+  }
+  assignTask(f: AgentFence, input: unknown) {
+    const v = kernelRecord(input, [
+      "taskId",
+      "purpose",
+      "expectedOutput",
+      "dependsOn",
+      "materials",
+      "tools",
+      "requestLimit",
+      "priority",
+    ]);
+    agentId(v.taskId);
+    kernelText(v.purpose, 8192);
+    agentInt(v.requestLimit, 1000);
+    agentInt(v.priority, 100);
+    if (
+      v.expectedOutput !== "opinion" ||
+      !Array.isArray(v.dependsOn) ||
+      v.dependsOn.length > 8
+    )
+      agentFail("invalid_record");
+    v.dependsOn.forEach(agentId);
+    return this.repository.transaction(() => {
+      const run = this.assertFence(f),
+        tasks = this.teamTasks(run.id);
+      if (f.agentId !== "coordinator" || !run.scope.collaboration)
+        agentFail("derivation_limit_exceeded");
+      const taskId = `g${run.goalRevision}:${String(v.taskId)}`,
+        agent = `worker:${String(v.taskId)}`;
+      const dependsOn = (v.dependsOn as string[]).map((d) =>
+        d.startsWith(`g${run.goalRevision}:`) ? d : `g${run.goalRevision}:${d}`,
+      );
+      if (
+        dependsOn.includes(taskId) ||
+        dependsOn.includes(f.taskId ?? "") ||
+        dependsOn.some((d) => !tasks.some((t) => t.id === d))
+      )
+        agentFail("dependency_cycle_or_missing");
+      if (tasks.some((t) => t.id === taskId)) agentFail("idempotency_conflict");
+      if (tasks.length >= run.scope.collaboration.participants)
+        agentFail("participant_limit_exceeded");
+      const scope = parseAgentScope({
+        ...run.scope,
+        materials: v.materials,
+        tools: v.tools,
+      });
+      if (
+        !isAgentScopeSubset(scope, run.scope) ||
+        scope.tools.includes("assign_task") ||
+        Number(v.requestLimit) < 1 ||
+        Number(v.requestLimit) > run.scope.budget.requests
+      )
+        agentFail("permission_denied");
+      const task = this.repository.add(
+        this.record(
+          run,
+          "task",
+          {
+            state: dependsOn.length ? "blocked_dependency" : "queued",
+            purpose: v.purpose,
+            expectedOutput: v.expectedOutput,
+            attemptRefs: [],
+            ownerAgentId: agent,
+            parentTaskId: f.taskId,
+            dependsOn,
+            scope,
+            requestLimit: v.requestLimit,
+            priority: v.priority,
+            checkpointRef: null,
+            round: 0,
+            outputIds: [],
+            waiting: dependsOn.length ? "dependencies" : null,
+            instance: {
+              adapter: "pi-embedded-0.87.0",
+              identity: { kind: "managed_provider", provider: scope.provider },
+              contextIsolation: "per_task",
+            },
+          },
+          taskId,
+          "runtime",
+          { ...f, taskId, agentId: agent },
+        ),
+      );
+      this.event(run, "task_assigned", task.id);
+      return task;
+    });
+  }
+  beginTask(f: AgentFence) {
+    return this.repository.transaction(() => {
+      this.assertFence(f);
+      const task =
+        this.repository.record(f.runId, "task", f.taskId ?? "") ??
+        agentFail("relation_mismatch");
+      const tasks = this.teamTasks(f.runId);
+      if (
+        (task.payload.dependsOn as string[]).some(
+          (d) =>
+            !tasks.some((t) => t.id === d && t.payload.state === "completed"),
+        )
+      )
+        agentFail("blocked_dependency");
+      return this.repository.update({
+        ...task,
+        payload: { ...task.payload, state: "running", waiting: null },
+      });
+    });
+  }
+  updateTask(f: AgentFence, patch: Record<string, unknown>) {
+    return this.repository.transaction(() => {
+      this.assertFence(f);
+      const task =
+        this.repository.record(f.runId, "task", f.taskId ?? "") ??
+        agentFail("relation_mismatch");
+      return this.repository.update({
+        ...task,
+        payload: { ...task.payload, ...patch },
+      });
+    });
+  }
+  independentHidden(runId: string) {
+    const run = this.read(runId),
+      workers = this.teamTasks(runId).filter(
+        (t) => t.agentId !== "coordinator",
+      );
+    return (
+      run.scope.collaboration?.mode === "independent" &&
+      (workers.length < 2 || workers.some((t) => Number(t.payload.round) === 0))
+    );
+  }
+  routeMessage(f: AgentFence, messageId: string, input: unknown) {
+    const v = kernelRecord(input, [
+      "recipientId",
+      "kind",
+      "body",
+      "sourceRefs",
+      "replyTo",
+      "disputeId",
+    ]);
+    if (v.kind === "user_direction" || v.kind === "assignment")
+      agentFail("authority_required");
+    kernelText(v.body, 65536);
+    agentId(messageId);
+    agentId(v.recipientId);
+    return this.repository.transaction(() => {
+      const run = this.assertFence(f),
+        sender = this.scopeFor(f),
+        tasks = this.teamTasks(run.id);
+      const recipient =
+        tasks.find(
+          (t) =>
+            t.agentId === v.recipientId ||
+            t.id === v.recipientId ||
+            t.id === `g${run.goalRevision}:${String(v.recipientId)}`,
+        ) ?? agentFail("recipient_missing");
+      const destination = parseAgentScope(recipient.payload.scope);
+      // Public prose can summarize any sender-visible material. Require the entire
+      // sender context to fit the recipient, not merely model-declared citations.
+      if (
+        !isAgentScopeSubset(
+          {
+            ...sender,
+            tools: [],
+            budget: destination.budget,
+            candidateRootHandle: destination.candidateRootHandle,
+            collaboration: destination.collaboration,
+          },
+          destination,
+        )
+      )
+        agentFail("message_scope_denied");
+      if (sender.materials.some((m) => !m.outbound))
+        agentFail("outbound_permission_denied");
+      if (!Array.isArray(v.sourceRefs)) agentFail("invalid_record");
+      for (const ref of v.sourceRefs) {
+        const s = ref as {
+          artifactId: string;
+          revisionId: string;
+          fragmentId: string;
+        };
+        const actual = this.source(f, s.artifactId, s.revisionId, s.fragmentId);
+        if (kernelHash(actual.sourceRef) !== kernelHash(ref))
+          agentFail("source_changed");
+      }
+      if (v.replyTo !== null) {
+        agentId(v.replyTo);
+        const parent = this.repository.record(run.id, "message", v.replyTo);
+        if (
+          parent?.goalRevision !== run.goalRevision ||
+          parent.payload.recipientId !== f.agentId
+        )
+          agentFail("relation_mismatch");
+      }
+      const payload = {
+        ...v,
+        senderId: f.agentId,
+        recipientId: recipient.agentId,
+        messageId,
+        status: "persisted",
+        executed: false,
+        inputHash: kernelHash({ ...v, senderId: f.agentId }),
+      };
+      const old = this.repository.record(run.id, "message", messageId);
+      if (old) {
+        if (old.payload.inputHash !== payload.inputHash)
+          agentFail("idempotency_conflict");
+        return old;
+      }
+      const record = this.repository.add(
+        this.record(run, "message", payload, messageId, "runtime", f),
+      );
+      if (v.kind === "escalation")
+        this.event(run, "approval_required", messageId);
+      if (
+        !this.independentHidden(run.id) &&
+        ["completed", "blocked_dependency"].includes(
+          String(recipient.payload.state),
+        ) &&
+        recipient.payload.waiting !== "paused"
+      )
+        this.repository.update({
+          ...recipient,
+          payload: { ...recipient.payload, state: "queued", waiting: null },
+        });
+      return record;
+    });
+  }
+  inbox(f: AgentFence) {
+    this.assertFence(f);
+    if (this.independentHidden(f.runId)) return [];
+    return this.repository
+      .records(f.runId, "message")
+      .filter(
+        (m) =>
+          m.schemaVersion === "2.0.0" &&
+          m.goalRevision === f.goalRevision &&
+          m.payload.recipientId === f.agentId &&
+          ["persisted", "delivered"].includes(String(m.payload.status)),
+      )
+      .slice(0, 32);
+  }
+  readSharedCandidate(f: AgentFence, candidateId: string) {
+    const run = this.assertFence(f),
+      c =
+        this.repository.record(run.id, "candidate", candidateId) ??
+        agentFail("relation_mismatch");
+    if (
+      c.goalRevision !== run.goalRevision ||
+      (this.independentHidden(run.id) && c.agentId !== f.agentId)
+    )
+      agentFail("direction_stale");
+    const sender =
+        this.teamTasks(run.id).find((t) => t.id === c.taskId) ??
+        agentFail("relation_mismatch"),
+      scope = this.scopeFor(f);
+    if (
+      !isAgentScopeSubset(
+        {
+          ...parseAgentScope(sender.payload.scope),
+          tools: [],
+          budget: scope.budget,
+        },
+        scope,
+      )
+    )
+      agentFail("message_scope_denied");
+    for (const ref of c.payload.sources as {
+      artifactId: string;
+      revisionId: string;
+      fragmentId: string;
+    }[])
+      this.source(f, ref.artifactId, ref.revisionId, ref.fragmentId);
+    return {
+      text: this.candidateText(run.id, c.id),
+      sources: c.payload.sources,
+      candidateId: c.id,
+      taskId: c.taskId,
+      agentId: c.agentId,
+      opinion: c.payload.opinion,
+    };
+  }
+  completeTask(f: AgentFence) {
+    return this.repository.transaction(() => {
+      const run = this.assertFence(f),
+        task =
+          this.repository.record(run.id, "task", f.taskId ?? "") ??
+          agentFail("relation_mismatch");
+      const outputs = this.repository
+        .records(run.id, "candidate")
+        .filter(
+          (c) =>
+            c.taskId === f.taskId &&
+            c.goalRevision === f.goalRevision &&
+            c.payload.status === "indexed",
+        );
+      if (
+        !outputs.some(
+          (c) =>
+            c.payload.opinion !== null &&
+            String(c.payload.name).endsWith(".md"),
+        )
+      )
+        agentFail("output_incomplete");
+      if (
+        f.agentId === "coordinator" &&
+        (this.teamTasks(run.id).some(
+          (t) => t.id !== f.taskId && t.payload.state !== "completed",
+        ) ||
+          this.inbox(f).length)
+      )
+        agentFail("output_incomplete");
+      const updated = this.repository.update({
+        ...task,
+        payload: {
+          ...task.payload,
+          state: "completed",
+          waiting: null,
+          round: Number(task.payload.round) + 1,
+          outputIds: outputs.map((c) => c.id),
+        },
+      });
+      this.event(run, "task_completed", task.id);
+      return updated;
+    });
+  }
+  controlTask(
+    runId: string,
+    taskId: string,
+    operation: "pause" | "resume" | "priority",
+    priority = 0,
+  ) {
+    agentInt(priority, 100);
+    return this.repository.transaction(() => {
+      const run = this.read(runId),
+        task =
+          this.teamTasks(runId).find((t) => t.id === taskId) ??
+          agentFail("relation_mismatch");
+      if (
+        (task.payload.instance as { adapter: string }).adapter ===
+        "external-handoff"
+      )
+        agentFail("host_capability_missing");
+      if (["completed", "cancelled"].includes(run.status))
+        agentFail("illegal_transition");
+      if (
+        operation === "resume" &&
+        this.repository
+          .records(runId, "attempt")
+          .some(
+            (a) =>
+              a.taskId === taskId && unknown.includes(String(a.payload.state)),
+          )
+      )
+        agentFail("operation_unknown");
+      if (operation === "resume" && run.status === "awaiting_user")
+        this.save(run, { status: "paused" });
+      return this.repository.update({
+        ...task,
+        payload: {
+          ...task.payload,
+          ...(operation === "priority"
+            ? { priority }
+            : {
+                state: operation === "pause" ? "awaiting_user" : "queued",
+                waiting: operation === "pause" ? "paused" : null,
+              }),
+        },
+      });
+    });
+  }
+  wakeTask(f: AgentFence, taskId: string) {
+    return this.repository.transaction(() => {
+      this.assertFence(f);
+      const task =
+        this.teamTasks(f.runId).find((t) => t.id === taskId) ??
+        agentFail("relation_mismatch");
+      if (task.payload.state !== "completed") return task;
+      return this.repository.update({
+        ...task,
+        payload: { ...task.payload, state: "queued", waiting: null },
+      });
+    });
   }
   heartbeat(f: AgentFence) {
     return this.repository.transaction(() => {
@@ -626,7 +1241,7 @@ export class KernelRuns {
         .records(run.id, "attempt")
         .find(
           (a) =>
-            a.payload.requestId === `tool:host:${m.id}` &&
+            a.payload.requestId === this.executionKey(m, `host:${m.id}`) &&
             a.payload.state === "settled",
         );
       if (operation)
@@ -640,6 +1255,33 @@ export class KernelRuns {
       : run.status === "cancel_requested"
         ? "cancelled"
         : "paused";
+    for (const item of this.teamTasks(run.id)) {
+      if (
+        ["completed", "cancelled", "superseded"].includes(
+          String(item.payload.state),
+        )
+      )
+        continue;
+      const taskUnknown = this.repository
+        .records(run.id, "attempt")
+        .some(
+          (a) =>
+            a.taskId === item.id && unknown.includes(String(a.payload.state)),
+        );
+      this.repository.update({
+        ...item,
+        payload: {
+          ...item.payload,
+          state:
+            status === "cancelled"
+              ? "cancelled"
+              : taskUnknown
+                ? "awaiting_user"
+                : "queued",
+          waiting: taskUnknown ? "user" : null,
+        },
+      });
+    }
     const next = this.save(run, {
       status,
       runEpoch: run.runEpoch + 1,
@@ -671,6 +1313,29 @@ export class KernelRuns {
         .map((r) => this.recoverOne(r)),
     );
   }
+  attemptFor(f: AgentFence, attemptId: string) {
+    const attempt = this.repository.record(f.runId, "attempt", attemptId) ??
+      agentFail("relation_mismatch");
+    if (attempt.taskId !== f.taskId || attempt.agentId !== f.agentId)
+      agentFail("relation_mismatch");
+    return attempt;
+  }
+  candidateHostId(runId: string, candidateId: string) {
+    const candidate = this.repository.record(runId, "candidate", candidateId) ??
+      agentFail("relation_mismatch");
+    if (candidate.taskId) {
+      const task = this.repository.record(runId, "task", candidate.taskId) ??
+        agentFail("relation_mismatch");
+      const instance = task.payload.instance as {
+        identity: { kind: string; product?: string };
+      };
+      if (instance.identity.kind === "external_host") {
+        agentId(instance.identity.product);
+        return `sestina-external-${instance.identity.product}`;
+      }
+    }
+    return "sestina-managed-pi";
+  }
   reserve(
     f: AgentFence,
     requestId: string,
@@ -688,7 +1353,12 @@ export class KernelRuns {
         inputHash = kernelHash({ type, input, sources }),
         prior = this.repository
           .records(run.id, "attempt")
-          .findLast((a) => a.payload.requestId === requestId);
+          .findLast(
+            (a) =>
+              a.payload.requestId === requestId &&
+              a.taskId === f.taskId &&
+              a.agentId === f.agentId,
+          );
       if (prior) {
         if (prior.payload.inputHash !== inputHash)
           agentFail("idempotency_conflict");
@@ -698,27 +1368,49 @@ export class KernelRuns {
       }
       const b = this.budget(run.id),
         p = run.scope.budget;
+      if (f.taskId && type !== "tool") {
+        const task =
+          this.repository.record(run.id, "task", f.taskId) ??
+          agentFail("relation_mismatch");
+        const spent = this.repository
+          .records(run.id, "attempt")
+          .filter(
+            (a) =>
+              a.taskId === f.taskId &&
+              a.payload.type !== "tool" &&
+              a.payload.state !== "failed_before_send",
+          ).length;
+        if (spent >= Number(task.payload.requestLimit))
+          agentFail("budget_exhausted");
+      }
       if (
         (type !== "tool" && b.requests >= p.requests) ||
         (type === "tool" && b.tools >= p.tools) ||
         b.candidateBytes + candidateBytes > p.candidateBytes ||
-        b.inFlight >= p.concurrency
+        (type !== "tool" && b.inFlight >= p.concurrency)
       )
         agentFail("budget_exhausted");
       const attempt = this.repository.add(
-        this.record(run, "attempt", {
-          requestId,
-          type,
-          inputHash,
-          input,
-          state: "prepared",
-          result: null,
-          sources,
-          errorCode: null,
-          sideEffectObservation: "none",
-          adapterVersion: "sestina-1",
-          stale: false,
-        }),
+        this.record(
+          run,
+          "attempt",
+          {
+            requestId,
+            type,
+            inputHash,
+            input,
+            state: "prepared",
+            result: null,
+            sources,
+            errorCode: null,
+            sideEffectObservation: "none",
+            adapterVersion: "sestina-1",
+            stale: false,
+          },
+          id("attempt"),
+          "runtime",
+          f,
+        ),
       );
       this.repository.add(
         this.record(
@@ -733,10 +1425,12 @@ export class KernelRuns {
             state: "reserved",
           },
           attempt.id,
+          "runtime",
+          f,
         ),
       );
       const task =
-        this.repository.record(run.id, "task", "task") ??
+        this.repository.record(run.id, "task", f.taskId ?? "task") ??
         agentFail("corrupt_state");
       this.repository.update({
         ...task,
@@ -752,9 +1446,7 @@ export class KernelRuns {
   dispatch(f: AgentFence, attemptId: string) {
     return this.repository.transaction(() => {
       const run = this.assertFence(f),
-        a =
-          this.repository.record(run.id, "attempt", attemptId) ??
-          agentFail("relation_mismatch");
+        a = this.attemptFor(f, attemptId);
       if (
         a.runEpoch !== f.runEpoch ||
         a.goalRevision !== f.goalRevision ||
@@ -776,9 +1468,7 @@ export class KernelRuns {
   }
   sent(f: AgentFence, attemptId: string) {
     return this.repository.transaction(() => {
-      const a =
-        this.repository.record(f.runId, "attempt", attemptId) ??
-        agentFail("relation_mismatch");
+      const a = this.attemptFor(f, attemptId);
       if (
         a.runEpoch !== f.runEpoch ||
         a.payload.state !== "dispatch_intent_saved"
@@ -809,9 +1499,7 @@ export class KernelRuns {
   ) {
     return this.repository.transaction(() => {
       const run = this.read(f.runId),
-        a =
-          this.repository.record(run.id, "attempt", attemptId) ??
-          agentFail("relation_mismatch");
+        a = this.attemptFor(f, attemptId);
       if (a.runEpoch !== f.runEpoch || a.goalRevision !== f.goalRevision)
         agentFail("relation_mismatch");
       if (a.payload.state === "settled") {
@@ -923,13 +1611,18 @@ export class KernelRuns {
       tools: count("tools"),
       candidateBytes: count("candidateBytes"),
       reservedOutputTokens: count("outputTokens"),
-      inFlight: rs.filter((r) => r.payload.state === "reserved").length,
+      inFlight: rs.filter(
+        (r) => r.payload.state === "reserved" && Number(r.payload.requests) > 0,
+      ).length,
       unknownRequests: rs.filter(
         (r) => r.payload.state === "unknown" && Number(r.payload.requests) > 0,
       ).length,
       knownTokens,
       usageUnknown:
         usageUnknown ||
+        this.repository
+          .records(runId, "host")
+          .some((h) => h.payload.executionIdentity !== undefined) ||
         attempts.some(
           (a) =>
             a.payload.type !== "tool" &&
@@ -974,6 +1667,18 @@ export class KernelRuns {
           "usage",
           { ...payload, inputHash },
           recordId as string,
+          "runtime",
+          {
+            ...{
+              runId,
+              runEpoch: attempt.runEpoch,
+              goalRevision: attempt.goalRevision,
+              grantRevision: attempt.grantRevision,
+              coordinatorId: "observation",
+            },
+            taskId: attempt.taskId,
+            agentId: attempt.agentId,
+          },
         ),
       );
     });
@@ -985,11 +1690,32 @@ export class KernelRuns {
     lastAttemptId: string | null,
   ) {
     return this.repository.transaction(() => {
-      const run = this.assertFence(f),
+      const run = this.assertFence({
+          ...f,
+          taskId: undefined,
+          agentId: undefined,
+        }),
         record = this.repository.add(
-          this.record(run, "checkpoint", { messages, sources, lastAttemptId }),
+          this.record(
+            run,
+            "checkpoint",
+            { messages, sources, lastAttemptId },
+            id("checkpoint"),
+            "runtime",
+            f,
+          ),
         );
-      this.save(run, { checkpointRef: record.id });
+      if (f.taskId) {
+        const task =
+          this.repository.record(run.id, "task", f.taskId) ??
+          agentFail("relation_mismatch");
+        if (task.agentId !== f.agentId || task.goalRevision !== f.goalRevision)
+          agentFail("relation_mismatch");
+        this.repository.update({
+          ...task,
+          payload: { ...task.payload, checkpointRef: record.id },
+        });
+      } else this.save(run, { checkpointRef: record.id });
       return record;
     });
   }
@@ -1019,6 +1745,16 @@ export class KernelRuns {
           r.payload.status === "indexed",
       );
       const complete =
+        (!run.scope.collaboration ||
+          run.scope.collaboration.mode === "single" ||
+          (this.teamTasks(run.id).length >=
+            (run.scope.collaboration.mode === "independent" ? 3 : 2) &&
+            this.teamTasks(run.id).every(
+              (t) => t.payload.state === "completed",
+            ))) &&
+        !records.some(
+          (r) => r.kind === "reservation" && r.payload.state === "reserved",
+        ) &&
         candidates.some((c) => String(c.payload.name).endsWith(".md")) &&
         candidates.some((c) => c.payload.opinion !== null);
       const status = uncertain
@@ -1058,12 +1794,12 @@ export class KernelRuns {
     offset = 0,
     limit = 6000,
   ) {
-    const run = this.assertFence(f);
+    this.assertFence(f);
     agentInt(offset);
     agentInt(limit, 6000);
     if (limit < 1) agentFail("invalid_record");
     const material =
-      run.scope.materials.find(
+      this.scopeFor(f).materials.find(
         (m) =>
           m.artifactId === artifactId &&
           m.revisionId === revisionId &&
@@ -1151,6 +1887,8 @@ export class KernelRuns {
               inputHash,
             },
             requestId,
+            "runtime",
+            f,
           ),
         );
       });
@@ -1214,9 +1952,17 @@ export class KernelRuns {
         this.record(
           run,
           "message",
-          { ...v, messageId, status: "persisted", executed: false, inputHash },
+          {
+            ...v,
+            ...(f.taskId ? { replyTo: null, disputeId: null } : {}),
+            messageId,
+            status: "persisted",
+            executed: false,
+            inputHash,
+          },
           messageId,
           "host",
+          f,
         ),
       );
     });
@@ -1227,7 +1973,15 @@ export class KernelRuns {
         m =
           this.repository.record(run.id, "message", messageId) ??
           agentFail("relation_mismatch");
-      if (m.runEpoch !== f.runEpoch) agentFail("direction_stale");
+      if (
+        m.schemaVersion === "1.0.0"
+          ? m.runEpoch !== f.runEpoch
+          : m.goalRevision !== f.goalRevision ||
+            (m.actorKind === "host"
+              ? m.agentId !== f.agentId
+              : m.payload.recipientId !== f.agentId)
+      )
+        agentFail("direction_stale");
       return this.repository.update({
         ...m,
         payload: {
@@ -1244,7 +1998,15 @@ export class KernelRuns {
         m =
           this.repository.record(run.id, "message", messageId) ??
           agentFail("relation_mismatch");
-      if (m.runEpoch !== f.runEpoch) agentFail("direction_stale");
+      if (
+        m.schemaVersion === "1.0.0"
+          ? m.runEpoch !== f.runEpoch
+          : m.goalRevision !== f.goalRevision ||
+            (m.actorKind === "host"
+              ? m.agentId !== f.agentId
+              : m.payload.recipientId !== f.agentId)
+      )
+        agentFail("direction_stale");
       if (m.payload.status === "acknowledged") return m;
       return this.repository.update({
         ...m,

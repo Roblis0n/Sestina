@@ -1,4 +1,10 @@
-import { kernelRecord, kernelText, kernelTime, kernelSha } from "./records.js";
+import {
+  kernelRecord,
+  kernelText,
+  kernelTime,
+  kernelSha,
+  kernelHash,
+} from "./records.js";
 import {
   AGENT_SCHEMA,
   AGENT_ATTEMPT_STATES,
@@ -6,6 +12,7 @@ import {
   agentId,
   agentInt,
   agentFail,
+  parseAgentScope,
 } from "./agent.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 /** Persist only public transcript fields, never provider-specific reasoning blocks. */
@@ -67,7 +74,9 @@ export function parsePublicAgentMessages(input: unknown): unknown[] {
   return input;
 }
 export interface AgentRecord {
-  schemaVersion: typeof AGENT_SCHEMA;
+  schemaVersion: typeof AGENT_SCHEMA | "2.0.0";
+  taskId?: string;
+  agentId?: string;
   id: string;
   projectId: string;
   runId: string;
@@ -167,8 +176,16 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     "actorKind",
     "kind",
     "payload",
+    "taskId",
+    "agentId",
   ]);
-  if (v.schemaVersion !== AGENT_SCHEMA) agentFail("unsupported_schema");
+  if (v.schemaVersion !== AGENT_SCHEMA && v.schemaVersion !== "2.0.0")
+    agentFail("unsupported_schema");
+  if (v.schemaVersion === "2.0.0") {
+    agentId(v.taskId);
+    agentId(v.agentId);
+  } else if (v.taskId !== undefined || v.agentId !== undefined)
+    agentFail("invalid_record");
   for (const k of ["id", "projectId", "runId"]) agentId(v[k]);
   for (const k of ["runEpoch", "goalRevision", "grantRevision"]) agentInt(v[k]);
   kernelTime(v.createdAt);
@@ -178,9 +195,32 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     !Object.hasOwn(fields, v.kind)
   )
     return agentFail("invalid_record");
-  const kind = v.kind as AgentRecord["kind"],
-    p = kernelRecord(v.payload, fields[kind]);
-  if (Object.keys(p).length !== fields[kind].length)
+  const kind = v.kind as AgentRecord["kind"];
+  const extra =
+    v.schemaVersion === "2.0.0" && kind === "task"
+      ? [
+          "ownerAgentId",
+          "parentTaskId",
+          "dependsOn",
+          "scope",
+          "requestLimit",
+          "priority",
+          "checkpointRef",
+          "round",
+          "outputIds",
+          "waiting",
+          "instance",
+        ]
+      : v.schemaVersion === "2.0.0" && kind === "message"
+        ? ["replyTo", "disputeId"]
+        : kind === "host" &&
+            v.payload &&
+            typeof v.payload === "object" &&
+            "executionIdentity" in v.payload
+          ? ["executionIdentity"]
+          : [];
+  const p = kernelRecord(v.payload, [...fields[kind], ...extra]);
+  if (Object.keys(p).length !== fields[kind].length + extra.length)
     agentFail("invalid_record");
   if (kind === "attempt") {
     agentId(p.requestId);
@@ -217,6 +257,60 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     if (p.type === "provider" && p.result !== null)
       parsePublicAgentMessages([p.result]);
   } else if (kind === "task") {
+    if (v.schemaVersion === "2.0.0") {
+      agentId(p.ownerAgentId);
+      if (p.parentTaskId !== null) agentId(p.parentTaskId);
+      for (const key of ["dependsOn", "outputIds"]) {
+        if (!Array.isArray(p[key]) || (p[key] as unknown[]).length > 128)
+          agentFail("invalid_record");
+        (p[key] as unknown[]).forEach(agentId);
+      }
+      agentInt(p.requestLimit, 1000);
+      agentInt(p.priority, 100);
+      agentInt(p.round, 1000);
+      if (p.checkpointRef !== null) agentId(p.checkpointRef);
+      if (
+        ![null, "messages", "dependencies", "user", "paused"].includes(
+          p.waiting as null,
+        )
+      )
+        agentFail("invalid_record");
+      const instance = kernelRecord(p.instance, [
+        "adapter",
+        "identity",
+        "contextIsolation",
+      ]);
+      if (
+        !["pi-embedded-0.87.0", "external-handoff"].includes(
+          String(instance.adapter),
+        ) ||
+        instance.contextIsolation !== "per_task"
+      )
+        agentFail("invalid_record");
+      const scope = parseAgentScope(p.scope);
+      if (instance.adapter === "pi-embedded-0.87.0") {
+        const identity = kernelRecord(instance.identity, ["kind", "provider"]);
+        if (
+          identity.kind !== "managed_provider" ||
+          kernelHash(identity.provider) !== kernelHash(scope.provider)
+        )
+          agentFail("invalid_record");
+      } else {
+        const identity = kernelRecord(instance.identity, [
+          "kind",
+          "product",
+          "credentialOwner",
+          "recipient",
+        ]);
+        agentId(identity.product);
+        if (
+          identity.kind !== "external_host" ||
+          identity.credentialOwner !== "host" ||
+          identity.recipient !== "host_managed_unknown"
+        )
+          agentFail("invalid_record");
+      }
+    }
     if (
       !AGENT_TASK_STATES.includes(
         p.state as (typeof AGENT_TASK_STATES)[number],
@@ -253,6 +347,9 @@ export function parseAgentRecord(input: unknown): AgentRecord {
       agentFail("invalid_record");
     if (p.reviewId !== null) agentId(p.reviewId);
   } else if (kind === "message") {
+    if (v.schemaVersion === "2.0.0")
+      for (const key of ["replyTo", "disputeId"])
+        if (p[key] !== null) agentId(p[key]);
     for (const k of ["messageId", "senderId", "recipientId"]) agentId(p[k]);
     kernelSha(p.inputHash);
     kernelText(p.body, 65536);
@@ -293,6 +390,21 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     kernelSha(p.inputHash);
     agentId(p.actorId);
   } else if (kind === "host") {
+    if (p.executionIdentity !== undefined) {
+      const identity = kernelRecord(p.executionIdentity, [
+        "kind",
+        "product",
+        "credentialOwner",
+        "recipient",
+      ]);
+      agentId(identity.product);
+      if (
+        identity.kind !== "external_host" ||
+        identity.credentialOwner !== "host" ||
+        identity.recipient !== "host_managed_unknown"
+      )
+        agentFail("invalid_record");
+    }
     agentId(p.hostSessionId);
     kernelTime(p.expiresAt);
     kernelSha(p.scopeHash);

@@ -78,13 +78,14 @@ export class PiRuntimeAdapter implements AgentRuntimeAdapter {
       maxTokens: run.scope.budget.outputTokens,
     };
     const tools: AgentTool[] = AGENT_TOOL_DEFINITIONS.filter((t) =>
-      run.scope.tools.includes(t.name as (typeof run.scope.tools)[number]),
+      context.tools.scope().tools.includes(t.name as (typeof run.scope.tools)[number]),
     ).map((t) => ({
       ...t,
       label: t.name,
       executionMode: "sequential",
       execute: async (callId, params, signal) => {
         signal?.throwIfAborted();
+        if(context.tools.yielded)agentFail("task_yielded");
         const result = await context.tools.call(callId, t.name, params);
         return {
           content: [{ type: "text", text: result.text }],
@@ -129,7 +130,7 @@ export class PiRuntimeAdapter implements AgentRuntimeAdapter {
           !["error", "aborted"].includes(turn.message.stopReason)
         )
           context.checkpoint(turn.context.messages as Message[]);
-        return this.abort.signal.aborted ? { action: "end" } : undefined;
+        return this.abort.signal.aborted || context.tools.yielded ? { action: "end" } : undefined;
       },
     };
     try {
