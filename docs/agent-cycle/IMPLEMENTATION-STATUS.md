@@ -6,6 +6,16 @@
 
 验收结论：**S03/W08–W09、S04/W10–W11 均通过本轮本地研发验收**。可运行功能、故障恢复、真实 Electron 界面、Windows 开发构建和最终 companion 交接已验证；`pnpm verify:public` 完整通过。实现保存在 `codex/agent-cycle-s03-s04` 的本地提交中；验证针对该提交的实现内容，历史安全检查检查提交前的209个既有提交。准确停止点为 **S05/W12–W14**，未实施真实外部 Host 专用适配、多 Agent 或机会池。
 
+### 2026-09-26 接续核验
+
+本次接手时，实际 HEAD 已为 `d0d14403372ba87513d3c27d2e062791c332e297`（`Implement managed single-agent runs and durable task handoff`），分支已为 `codex/agent-cycle-s03-s04`。核对提交差异、生产 Pi/broker/运行服务、迁移、上游所选源码、最终 companion 与既有验收证据后，沿用已完成的实现，没有回退到 S01/S02，也没有重复实施或进入 S05。原测试状态标记及未跟踪资料保持不变。
+
+- 当前 HEAD 重新运行 Agent 周期回归：15 文件、48 项全部通过，包含独立进程争用、进程终止点恢复、未知外部执行不重发、Pi/FakeRuntime、权限和交接边界；报告为 `.tmp/agent-cycle/takeover-agent-cycle.json`。
+- 同一现有 Windows 构建重新运行 `node tests/agent-cycle/electron-agent.mjs`，完整流程通过：真实可信窗口、带 locator 的证据不足候选、用户 Review、转向/暂停/重开、最终 companion 交接及中英文/主题/键盘/200% 文本。14 次本机合成请求，错误记录为空，单次初始化观察约506ms。结果及实际窗口截图仍在 `.tmp/agent-cycle/electron-agent.json` 和 `agent-*.png`。首次在受限执行环境中发生 GPU 子进程退出与页面加载失败，尚未进入产品流程；正常本机会话复跑通过，未改变应用安全设置。首次失败记录保存在 `takeover-electron-restricted.json`。
+- 最终 companion 的 Skill 与候选助手分别同当前仓库源文件 SHA-256 一致。既有 `pnpm verify:public` 的820项公共回归、Windows 构建及原生运行验证继续复用；本次没有重跑这些总入口，不把历史记录写成本次执行。产品代码、依赖及构建未作修改，本次仅补充本接续记录。
+
+接续核验通过，准确下一入口仍为 **S05/W12–W14**；真实外部 Host、收费模型及任意代码隔离的未验证边界保持不变。
+
 ### 产品与接口
 
 - **W08 / S03**：Research Room 新增“研究任务”。用户选择材料版本、输入目标、查看工具参数限制、接收方、完整 Grant、资源与有效期；真正的原生可信窗口取消不生成许可，批准才可执行。`strict_request` 继续原 assessment Manifest 语义；新工具协议明确为 `delegated_task`。TaskGrant 绑定项目/运行/目标/权限版本、材料版本与片段/外发范围、固定工具参数限制、完整 Provider/凭证非秘密绑定、受管候选句柄、总资源和期限。模型文字、候选包、Host 消息没有授权效力。
