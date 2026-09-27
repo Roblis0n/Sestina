@@ -41,7 +41,7 @@ export const AGENT_TOOL_DEFINITIONS = Object.freeze([
   {
     name: "save_candidate",
     description:
-      "Save a Markdown report or an UNEXECUTED script in the managed candidate area. sources lists source fragment keys returned by read_source.",
+      "Save a managed candidate. For a workflow, save its structured JSON result as instructed in the workflow contract. Other allowed formats are in toolLimits. Scripts and Notebooks are NOT executed. sources lists source fragment keys returned by read_source.",
     parameters: Type.Object(
       {
         name: Type.String(),
@@ -66,6 +66,11 @@ export const AGENT_TOOL_DEFINITIONS = Object.freeze([
           Type.Literal("supported"),
           Type.Literal("not_supported"),
           Type.Literal("insufficient"),
+          Type.Literal("partially_supported"),
+          Type.Literal("contradicted"),
+          Type.Literal("insufficient_evidence"),
+          Type.Literal("source_unavailable"),
+          Type.Literal("mapping_uncertain"),
         ]),
         publicReason: Type.String(),
       },
@@ -125,7 +130,8 @@ export class ToolBroker {
       if (!this.fence.taskId) agentFail("permission_denied");
       const keys = Object.keys(definition.parameters.properties),
         v = kernelRecord(input, keys);
-      if (Object.keys(v).length !== keys.length) agentFail("invalid_record");
+      if (name !== "read_candidate" && Object.keys(v).length !== keys.length)
+        agentFail("invalid_record");
       if (
         name === "send_message" &&
         (!Array.isArray(v.sources) ||
@@ -181,7 +187,7 @@ export class ToolBroker {
       });
       if (
         !Array.isArray(v.sources) ||
-        !v.sources.length ||
+        (!v.sources.length && this.scope().workflow?.kind !== "screening") ||
         v.sources.length > 128 ||
         v.sources.some((s) => typeof s !== "string" || !this.sourceRefs.has(s))
       )
@@ -287,6 +293,8 @@ export class ToolBroker {
           const candidate = this.runs.readSharedCandidate(
             this.fence,
             v.candidateId,
+            Number(v.offset ?? 0),
+            Number(v.limit ?? 6000),
           );
           this.restoreSources(candidate.sources as unknown[]);
           value = candidate;
@@ -411,6 +419,7 @@ export class ToolBroker {
           [
             "output_incomplete",
             "permission_denied",
+            "budget_exhausted",
             "authority_required",
             "recipient_missing",
             "message_scope_denied",
@@ -434,6 +443,12 @@ export class ToolBroker {
   }
   assertOutbound() {
     this.runs.assertFence(this.fence);
+    // A claim workflow embeds source-derived claim text before the first read tool.
+    if (
+      this.scope().workflow?.kind === "claim_check" &&
+      this.scope().materials.some((m) => !m.outbound)
+    )
+      agentFail("outbound_permission_denied");
     for (const ref of this.provenance()) {
       const r = ref as {
         artifactId: string;

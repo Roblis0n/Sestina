@@ -7,6 +7,7 @@ import { PiRuntimeAdapter } from "./pi-runtime-adapter.js";
 import type { AgentRuntimeAdapter } from "./runtime-port.js";
 import { ProgressGuard } from "./progress-guard.js";
 import { TeamExecution } from "./team-orchestrator.js";
+import { prepareScreeningReuse } from "../research-workflows/screening-reuse.js";
 
 export class AgentRunService {
   private readonly active = new Map<
@@ -36,7 +37,10 @@ export class AgentRunService {
         this.runtimeFactory,
       );
       const done = Promise.resolve()
-        .then(() => runtime.execute())
+        .then(async () => {
+          await prepareScreeningReuse(this.runs, fence);
+          return runtime.execute();
+        })
         .catch((error: unknown) => {
           if (this.closed) return;
           const current = this.runs.read(runId);
@@ -83,6 +87,12 @@ export class AgentRunService {
     timer.unref();
     const done = Promise.resolve()
       .then(async () => {
+        await prepareScreeningReuse(this.runs, fence);
+        if (
+          run.scope.workflow &&
+          this.runs.workflowRead(runId).counts.unprocessed === 0
+        )
+          return;
         const records = this.runs.repository.records(runId),
           latest = records
             .filter(

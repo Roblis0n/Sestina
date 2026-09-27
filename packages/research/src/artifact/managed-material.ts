@@ -35,6 +35,8 @@ export interface ManagedMaterial {
   readonly name: string;
   readonly mode: "copy" | "text" | "url";
   readonly sourceUrl?: string;
+  /** Candidate ancestry for derived exchanges; absent on historical standalone materials. */
+  readonly derivedFromCandidateIds?: readonly string[];
   readonly original: MaterialBlob;
   readonly parsed: MaterialBlob;
   readonly index: MaterialBlob;
@@ -96,6 +98,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "name",
     "mode",
     "sourceUrl",
+    "derivedFromCandidateIds",
     "original",
     "parsed",
     "index",
@@ -137,6 +140,12 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
       url.username ||
       url.password
     )
+      throw new KernelFault("invalid_record");
+  }
+  if (v.derivedFromCandidateIds !== undefined) {
+    if (!Array.isArray(v.derivedFromCandidateIds) || v.derivedFromCandidateIds.length > 128 ||
+      new Set(v.derivedFromCandidateIds).size !== v.derivedFromCandidateIds.length ||
+      v.derivedFromCandidateIds.some((id: unknown) => typeof id !== "string" || !/^mat_[a-f0-9]{32}$/.test(id) || id === v.candidateId))
       throw new KernelFault("invalid_record");
   }
   for (const key of ["original", "parsed", "index"]) {

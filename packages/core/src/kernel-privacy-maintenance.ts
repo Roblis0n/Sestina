@@ -304,7 +304,7 @@ export async function cleanupKernelPrivacyCopies(
       plan.files.length > 10_000 ||
       plan.files.some(
         (file) =>
-          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
+          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29|30)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
             file.locationToken,
           ),
       )

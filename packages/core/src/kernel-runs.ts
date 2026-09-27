@@ -6,6 +6,7 @@ import {
   migration027,
   migration028,
   migration029,
+  migration030,
   withTransaction,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -29,6 +30,14 @@ import {
   type TaskGrant,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
+import {
+  assertWorkflowScope,
+  normalizeWorkflowResult,
+  workflowRead,
+  workflowSelection,
+  parseWorkflowDecision,
+  screeningReuse,
+} from "./kernel-workflows.js";
 
 const id = (prefix: string) => `${prefix}_${randomUUID()}`;
 const active = ["running", "pause_requested", "cancel_requested"];
@@ -49,7 +58,12 @@ export class KernelRuns {
   }
   async ensureSchema() {
     await new KernelMaterials(this.db, this.projectId).ensureSchema();
-    for (const migration of [migration027, migration028, migration029]) {
+    for (const migration of [
+      migration027,
+      migration028,
+      migration029,
+      migration030,
+    ]) {
       const version = this.db.get<{ v: number }>(
         "SELECT max(version) v FROM migrations WHERE status='completed'",
       )?.v;
@@ -308,6 +322,7 @@ export class KernelRuns {
         lastError: null,
         forgotten: false,
       });
+      assertWorkflowScope(this, run);
       this.repository.add(
         this.record(
           run,
@@ -664,7 +679,9 @@ export class KernelRuns {
     this.repository.transaction(() => {
       const old = this.repository.record(run.id, "task", taskId);
       if (old) {
-        const instance = old.payload.instance as { identity?: { product?: string } };
+        const instance = old.payload.instance as {
+          identity?: { product?: string };
+        };
         if (instance.identity?.product !== product)
           agentFail("host_session_mismatch");
         this.repository.update({
@@ -951,7 +968,12 @@ export class KernelRuns {
       )
       .slice(0, 32);
   }
-  readSharedCandidate(f: AgentFence, candidateId: string) {
+  readSharedCandidate(
+    f: AgentFence,
+    candidateId: string,
+    offset = 0,
+    limit = 6000,
+  ) {
     const run = this.assertFence(f),
       c =
         this.repository.record(run.id, "candidate", candidateId) ??
@@ -983,7 +1005,7 @@ export class KernelRuns {
     }[])
       this.source(f, ref.artifactId, ref.revisionId, ref.fragmentId);
     return {
-      text: this.candidateText(run.id, c.id),
+      ...this.candidatePage(run.id, c.id, offset, limit),
       sources: c.payload.sources,
       candidateId: c.id,
       taskId: c.taskId,
@@ -1006,10 +1028,13 @@ export class KernelRuns {
             c.payload.status === "indexed",
         );
       if (
-        !outputs.some(
-          (c) =>
-            c.payload.opinion !== null &&
-            String(c.payload.name).endsWith(".md"),
+        !outputs.some((c) =>
+          run.scope.workflow
+            ? this.workflowRead(run.id).results.some(
+                (r) => r.candidateId === c.id,
+              )
+            : c.payload.opinion !== null &&
+              String(c.payload.name).endsWith(".md"),
         )
       )
         agentFail("output_incomplete");
@@ -1314,17 +1339,22 @@ export class KernelRuns {
     );
   }
   attemptFor(f: AgentFence, attemptId: string) {
-    const attempt = this.repository.record(f.runId, "attempt", attemptId) ??
+    const attempt =
+      this.repository.record(f.runId, "attempt", attemptId) ??
       agentFail("relation_mismatch");
     if (attempt.taskId !== f.taskId || attempt.agentId !== f.agentId)
       agentFail("relation_mismatch");
     return attempt;
   }
   candidateHostId(runId: string, candidateId: string) {
-    const candidate = this.repository.record(runId, "candidate", candidateId) ??
+    if (this.read(runId).scope.workflow?.kind === "analysis")
+      return "sestina-local-analysis";
+    const candidate =
+      this.repository.record(runId, "candidate", candidateId) ??
       agentFail("relation_mismatch");
     if (candidate.taskId) {
-      const task = this.repository.record(runId, "task", candidate.taskId) ??
+      const task =
+        this.repository.record(runId, "task", candidate.taskId) ??
         agentFail("relation_mismatch");
       const instance = task.payload.instance as {
         identity: { kind: string; product?: string };
@@ -1755,8 +1785,10 @@ export class KernelRuns {
         !records.some(
           (r) => r.kind === "reservation" && r.payload.state === "reserved",
         ) &&
-        candidates.some((c) => String(c.payload.name).endsWith(".md")) &&
-        candidates.some((c) => c.payload.opinion !== null);
+        (run.scope.workflow
+          ? this.workflowRead(run.id).counts.unprocessed === 0
+          : candidates.some((c) => String(c.payload.name).endsWith(".md")) &&
+            candidates.some((c) => c.payload.opinion !== null));
       const status = uncertain
         ? "uncertain"
         : errorCode
@@ -1832,12 +1864,15 @@ export class KernelRuns {
     input: unknown,
     sources: unknown[],
   ) {
-    const v = parseAgentCandidateInput(input);
+    const v = { ...parseAgentCandidateInput(input) };
     agentId(requestId);
     const run = this.assertFence(f);
+    if (!new RegExp(run.scope.toolLimits.candidateNamePattern).test(v.name))
+      agentFail("permission_denied");
     if (v.rootHandle !== run.scope.candidateRootHandle)
       agentFail("permission_denied");
-    if (!sources.length) agentFail("source_missing");
+    if (!sources.length && run.scope.workflow?.kind !== "screening")
+      agentFail("source_missing");
     for (const ref of sources) {
       const s = kernelRecord(ref, [
         "schemaVersion",
@@ -1860,6 +1895,13 @@ export class KernelRuns {
       if (kernelHash(actual.sourceRef) !== kernelHash(ref))
         agentFail("source_changed");
     }
+    if (run.scope.workflow && v.name.endsWith(".json")) {
+      const raw = JSON.parse(v.text) as Record<string, unknown>|null;
+      if (raw?.kind === run.scope.workflow.kind)
+        v.text = normalizeWorkflowResult(this, f, v.text, sources);
+      else if (raw?.format === "sestina-workflow-result")
+        agentFail("authority_required");
+    }
     const digest = kernelBytesHash(v.text),
       bytes = Buffer.byteLength(v.text),
       inputHash = kernelHash({ input: v, sources });
@@ -1867,6 +1909,37 @@ export class KernelRuns {
     if (old && old.payload.inputHash !== inputHash)
       agentFail("idempotency_conflict");
     if (old?.payload.status === "indexed") return old;
+    // Reserve the real wrapped artifact size, not the model's shorter payload.
+    this.repository.transaction(() => {
+      this.assertFence(f);
+      const attempts = this.repository.records(run.id, "attempt"),
+        attempt = attempts.find(
+          (a) => `candidate:${String(a.payload.requestId)}` === requestId,
+        ),
+        reservation = attempt
+          ? this.repository
+              .records(run.id, "reservation")
+              .find((r) => r.payload.attemptId === attempt.id)
+          : undefined;
+      const budget = this.budget(run.id),
+        previous = Number(reservation?.payload.candidateBytes ?? 0);
+      const published = this.repository
+        .records(run.id, "candidate")
+        .filter((c) => c.id !== requestId && c.payload.status !== "forgotten")
+        .reduce((sum, c) => sum + Number(c.payload.bytes), 0);
+      if (
+        bytes > 2097152 ||
+        published + bytes > run.scope.budget.candidateBytes ||
+        budget.candidateBytes - previous + bytes >
+          run.scope.budget.candidateBytes
+      )
+        agentFail("budget_exhausted");
+      if (reservation)
+        this.repository.update({
+          ...reservation,
+          payload: { ...reservation.payload, candidateBytes: bytes },
+        });
+    });
     // The durable intent precedes file publication; recovery can reconcile its digest.
     const record =
       old ??
@@ -1916,6 +1989,152 @@ export class KernelRuns {
       .blob(String(c.payload.digest), Number(c.payload.bytes))
       .toString("utf8");
   }
+  candidatePage(runId: string, candidateId: string, offset = 0, limit = 6000) {
+    agentInt(offset);
+    agentInt(limit, 12000);
+    if (limit < 1) agentFail("invalid_record");
+    const text = this.candidateText(runId, candidateId);
+    if (offset > text.length) agentFail("invalid_record");
+    return {
+      text: text.slice(offset, offset + limit),
+      totalCharacters: text.length,
+      offset,
+      nextOffset: offset + limit < text.length ? offset + limit : null,
+    };
+  }
+  workflowMaterial(runId: string, artifactId: string, fragmentId?: string) {
+    const run = this.read(runId);
+    if (run.forgotten) agentFail("source_missing");
+    const material =
+      run.scope.materials.find((m) => m.artifactId === artifactId) ??
+      agentFail("permission_denied");
+    if (fragmentId !== undefined && !material.fragmentIds.includes(fragmentId))
+      agentFail("permission_denied");
+    return new KernelMaterials(this.db, this.projectId).read({
+      artifactId,
+      revisionId: material.revisionId,
+      ...(fragmentId ? { fragmentId } : {}),
+    });
+  }
+  workflowRead(runId: string, offset = 0, limit = 20) {
+    return workflowRead(this, runId, offset, limit);
+  }
+  screeningReuse(runId: string) {
+    return screeningReuse(this, runId);
+  }
+  workflowSelection(
+    runId: string,
+    candidateId: string,
+    rowIds: unknown,
+    part: unknown,
+  ) {
+    return workflowSelection(this, runId, candidateId, rowIds, part);
+  }
+  workflowDecisionPreview(input: unknown) {
+    const v = parseWorkflowDecision(input),
+      selected = workflowSelection(
+        this,
+        v.runId,
+        v.candidateId,
+        v.rowIds,
+        "result",
+      );
+    return {
+      input: v,
+      selected: selected.selected,
+      count: selected.rows.length,
+      revision: workflowRead(this, v.runId).revision,
+      consequence:
+        "Records a reversible human judgment; original materials remain intact.",
+    };
+  }
+  workflowDecide(input: unknown, actorId: string) {
+    agentId(actorId);
+    const v = parseWorkflowDecision(input),
+      selection = workflowSelection(
+        this,
+        v.runId,
+        v.candidateId,
+        v.rowIds,
+        "result",
+      ),
+      inputHash = kernelHash(v);
+    const messages = this.repository
+      .records(v.runId, "message")
+      .filter(
+        (r) =>
+          r.actorKind === "user" &&
+          String(r.payload.messageId).startsWith("workflow-decision:"),
+      );
+    const prior = messages.filter(
+      (r) =>
+        (JSON.parse(String(r.payload.body)) as { requestId: string })
+          .requestId === v.requestId,
+    );
+    if (prior.some((r) => r.payload.inputHash !== inputHash))
+      agentFail("idempotency_conflict");
+    if (messages.length - prior.length !== v.expectedRevision)
+      agentFail("stale_revision");
+    return selection.rows.map((row) => {
+      const key = `workflow-decision:${kernelHash({ request: v.requestId, row: row.id })}`;
+      const old = this.repository.record(v.runId, "message", key);
+      if (old)
+        return { id: row.id, status: "saved", recordId: old.id, reused: true };
+      try {
+        return this.repository.transaction(() => {
+          const run = this.read(v.runId);
+          if (run.forgotten || run.goalRevision !== selection.run.goalRevision)
+            agentFail("direction_stale");
+          const body = {
+            schemaVersion: "1.0.0",
+            requestId: v.requestId,
+            candidateId: v.candidateId,
+            rowId: row.id,
+            decision: v.decision,
+            reason: v.reason,
+            version: messages.length + 1,
+            workflowRevision: run.scope.workflow?.revision,
+            actorId,
+          };
+          const record = this.repository.add(
+            this.record(
+              run,
+              "message",
+              {
+                messageId: key,
+                senderId: actorId,
+                recipientId: "research-owner",
+                kind: "result",
+                body: JSON.stringify(body),
+                sourceRefs: selection.c.payload.sources,
+                status: "persisted",
+                executed: true,
+                inputHash,
+              },
+              key,
+              "user",
+            ),
+          );
+          messages.push(record);
+          return {
+            id: row.id,
+            status: "saved",
+            recordId: record.id,
+            reused: false,
+          };
+        });
+      } catch (error) {
+        return {
+          id: row.id,
+          status: "failed",
+          code:
+            error && typeof error === "object" && "code" in error
+              ? String(error.code)
+              : "storage_failed",
+        };
+      }
+    });
+  }
   linkReview(runId: string, candidateId: string, reviewId: string) {
     return this.repository.transaction(() => {
       const c =
@@ -1926,6 +2145,31 @@ export class KernelRuns {
       return this.repository.update({
         ...c,
         payload: { ...c.payload, reviewId },
+      });
+    });
+  }
+  linkWorkflowReview(
+    runId: string,
+    candidateId: string,
+    key: string,
+    reviewId: string,
+  ) {
+    return this.repository.transaction(() => {
+      const c =
+          this.repository.record(runId, "candidate", candidateId) ??
+          agentFail("relation_mismatch"),
+        selections = (c.payload.reviewSelections ?? {}) as Record<
+          string,
+          string
+        >;
+      if (selections[key] && selections[key] !== reviewId)
+        agentFail("idempotency_conflict");
+      return this.repository.update({
+        ...c,
+        payload: {
+          ...c.payload,
+          reviewSelections: { ...selections, [key]: reviewId },
+        },
       });
     });
   }

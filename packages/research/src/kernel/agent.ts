@@ -6,6 +6,12 @@ import {
   kernelTime,
   kernelSha,
 } from "./records.js";
+import {
+  parseWorkflowInput,
+  validateManagedOutput,
+  type ClaimMapping,
+  type WorkflowInput,
+} from "./workflows.js";
 
 export const AGENT_SCHEMA = "1.0.0" as const;
 export const AGENT_TOOLS = [
@@ -50,19 +56,31 @@ export const AGENT_TOOL_LIMITS = Object.freeze({
   candidateTextCharacters: 2097152,
   candidateNamePattern: "^[a-zA-Z0-9\\u3400-\\u9fff _-]+\\.(md|py|txt)$",
 });
+export const WORKFLOW_TOOL_LIMITS = Object.freeze({
+  ...AGENT_TOOL_LIMITS,
+  version: "2.0.0",
+  candidateNamePattern:
+    "^[a-zA-Z0-9\\u3400-\\u9fff _-]+\\.(md|py|txt|json|csv|bib|ris|ipynb)$",
+});
 export function parseAgentCandidateInput(input: unknown) {
   const v = kernelRecord(input, ["name", "text", "rootHandle", "opinion"]);
   kernelText(v.name, 128);
   kernelText(v.text, AGENT_TOOL_LIMITS.candidateTextCharacters);
   agentId(v.rootHandle);
-  if (!new RegExp(AGENT_TOOL_LIMITS.candidateNamePattern).test(v.name))
-    agentFail("permission_denied");
+  validateManagedOutput(v.name, v.text);
   if (v.opinion !== null) {
     const o = kernelRecord(v.opinion, ["verdict", "publicReason"]);
     if (
-      !["supported", "not_supported", "insufficient"].includes(
-        String(o.verdict),
-      )
+      ![
+        "supported",
+        "not_supported",
+        "insufficient",
+        "partially_supported",
+        "contradicted",
+        "insufficient_evidence",
+        "source_unavailable",
+        "mapping_uncertain",
+      ].includes(String(o.verdict))
     )
       agentFail("invalid_record");
     kernelText(o.publicReason, 8192);
@@ -99,8 +117,9 @@ export interface AgentProviderIdentity {
   timeoutMs: number;
 }
 export interface AgentScope {
+  workflow?: WorkflowInput;
   collaboration?: AgentCollaboration;
-  toolLimits: typeof AGENT_TOOL_LIMITS;
+  toolLimits: typeof AGENT_TOOL_LIMITS | typeof WORKFLOW_TOOL_LIMITS;
   materials: AgentMaterialScope[];
   tools: AgentToolName[];
   provider: AgentProviderIdentity;
@@ -258,8 +277,13 @@ export function parseAgentScope(input: unknown): AgentScope {
     "budget",
     "validUntil",
     "collaboration",
+    "workflow",
   ]);
-  if (kernelHash(v.toolLimits) !== kernelHash(AGENT_TOOL_LIMITS))
+  if (
+    ![kernelHash(AGENT_TOOL_LIMITS), kernelHash(WORKFLOW_TOOL_LIMITS)].includes(
+      kernelHash(v.toolLimits),
+    )
+  )
     agentFail("permission_denied");
   if (!Array.isArray(v.materials) || v.materials.length > 64)
     return agentFail("invalid_record");
@@ -277,7 +301,11 @@ export function parseAgentScope(input: unknown): AgentScope {
     kernelSha(m.contentHash);
     agentInt(m.permissionVersion);
     agentStrings(m.fragmentIds, 20000);
-    if (typeof m.outbound !== "boolean" || !(m.fragmentIds as string[]).length)
+    if (
+      typeof m.outbound !== "boolean" ||
+      (!(m.fragmentIds as string[]).length &&
+        (v.workflow as { kind?: unknown } | undefined)?.kind !== "screening")
+    )
       agentFail("invalid_record");
     return m as unknown as AgentMaterialScope;
   });
@@ -335,16 +363,38 @@ export function parseAgentScope(input: unknown): AgentScope {
   )
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
+  const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  if (!workflowWithinMaterialScope(workflow, materials, collaboration))
+    agentFail("permission_denied");
   return {
+    ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
     materials,
     tools: tools as AgentToolName[],
-    toolLimits: AGENT_TOOL_LIMITS,
+    toolLimits: v.toolLimits as AgentScope["toolLimits"],
     provider,
     candidateRootHandle: v.candidateRootHandle,
     budget: b as unknown as AgentBudget,
     validUntil: v.validUntil,
   };
+}
+function workflowWithinMaterialScope(
+  workflow: WorkflowInput | undefined,
+  materials: AgentMaterialScope[],
+  collaboration: AgentCollaboration | undefined,
+): boolean {
+  if (workflow?.kind === "analysis") return collaboration === undefined;
+  if (workflow?.kind !== "claim_check") return true;
+  // Claims are embedded in the initial prompt, so retaining the workflow also
+  // requires retaining every body fragment and its material permission record.
+  return (workflow.config.mappings as ClaimMapping[]).every((mapping) => {
+    const [artifactId, revisionId, fragmentId] = mapping.sourceKey.split(":");
+    return materials.some((material) =>
+      material.artifactId === artifactId &&
+      material.revisionId === revisionId &&
+      fragmentId !== undefined && material.fragmentIds.includes(fragmentId),
+    );
+  });
 }
 /** Subset is structural; an agent's assertion of approval has no bearing on it. */
 export function isAgentScopeSubset(
@@ -352,6 +402,10 @@ export function isAgentScopeSubset(
   parent: AgentScope,
 ): boolean {
   return (
+    workflowWithinMaterialScope(child.workflow, child.materials, child.collaboration) &&
+    workflowWithinMaterialScope(parent.workflow, parent.materials, parent.collaboration) &&
+    kernelHash(child.workflow ?? null) ===
+      kernelHash(parent.workflow ?? null) &&
     (!child.collaboration ||
       (parent.collaboration !== undefined &&
         child.collaboration.participants <= parent.collaboration.participants &&

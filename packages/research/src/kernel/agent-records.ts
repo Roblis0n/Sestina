@@ -211,14 +211,19 @@ export function parseAgentRecord(input: unknown): AgentRecord {
           "waiting",
           "instance",
         ]
-      : v.schemaVersion === "2.0.0" && kind === "message"
-        ? ["replyTo", "disputeId"]
-        : kind === "host" &&
-            v.payload &&
-            typeof v.payload === "object" &&
-            "executionIdentity" in v.payload
-          ? ["executionIdentity"]
-          : [];
+      : kind === "candidate" &&
+          v.payload &&
+          typeof v.payload === "object" &&
+          "reviewSelections" in v.payload
+        ? ["reviewSelections"]
+        : v.schemaVersion === "2.0.0" && kind === "message"
+          ? ["replyTo", "disputeId"]
+          : kind === "host" &&
+              v.payload &&
+              typeof v.payload === "object" &&
+              "executionIdentity" in v.payload
+            ? ["executionIdentity"]
+            : [];
   const p = kernelRecord(v.payload, [...fields[kind], ...extra]);
   if (Object.keys(p).length !== fields[kind].length + extra.length)
     agentFail("invalid_record");
@@ -334,12 +339,27 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     )
       agentFail("invalid_record");
   } else if (kind === "candidate") {
+    if (p.reviewSelections !== undefined) {
+      if (
+        !p.reviewSelections ||
+        typeof p.reviewSelections !== "object" ||
+        Array.isArray(p.reviewSelections) ||
+        Object.keys(p.reviewSelections).length > 256
+      )
+        agentFail("invalid_record");
+      for (const [key, value] of Object.entries(p.reviewSelections)) {
+        kernelSha(key);
+        agentId(value);
+      }
+    }
     kernelSha(p.digest);
     kernelSha(p.inputHash);
     agentInt(p.bytes, 33554432);
     kernelText(p.name, 128);
     if (
-      !/^[a-zA-Z0-9\u3400-\u9fff _-]+\.(md|py|txt)$/.test(p.name) ||
+      !/^[a-zA-Z0-9\u3400-\u9fff _-]+\.(md|py|txt|json|csv|bib|ris|ipynb)$/.test(
+        p.name,
+      ) ||
       !["published", "indexed", "forgotten", "unavailable"].includes(
         String(p.status),
       )

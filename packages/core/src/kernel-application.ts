@@ -326,6 +326,7 @@ export class ResearchDeliberationKernel {
     return result;
   }
   materials(capability: unknown) { this.user(capability); return this.materialStore().list(); }
+  materialCandidateByRequest(requestId: string, capability: unknown) { this.user(capability); return this.materialStore().byRequest(requestId); }
   readMaterialSource(input: unknown, capability: unknown) { this.user(capability); return this.materialStore().read(input); }
   exportMaterial(input:unknown, capability:unknown) {this.user(capability);return this.materialStore().export(input);}
   previewForgetMaterial(artifactId: string, capability: unknown) {

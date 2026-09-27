@@ -1,4 +1,5 @@
 import { decodeLocalJson } from "./kernel-dto.js";
+import { decodeWorkflowInput, type WorkflowInputDto } from "./workflow-dto.js";
 export interface AgentBudgetDto {
   requests: number;
   tools: number;
@@ -7,7 +8,13 @@ export interface AgentBudgetDto {
   concurrency: number;
 }
 export interface AgentScopeDto {
-  collaboration?: {schemaVersion:"1.0.0";mode:"single"|"parallel"|"independent"|"open";participants:number;depth:1};
+  workflow?: WorkflowInputDto;
+  collaboration?: {
+    schemaVersion: "1.0.0";
+    mode: "single" | "parallel" | "independent" | "open";
+    participants: number;
+    depth: 1;
+  };
   toolLimits: {
     version: string;
     readChunkCharacters: number;
@@ -95,6 +102,7 @@ export function decodeAgentRun(input: unknown): AgentRunDto {
     Object.values(b).some((v) => !Number.isSafeInteger(v))
   )
     throw Error("invalid_payload");
+  if (s.workflow !== undefined) decodeWorkflowInput(s.workflow);
   return v as unknown as AgentRunDto;
 }
 export function decodeAgentRuns(input: unknown): AgentRunDto[] {

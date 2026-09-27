@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 29;
+export const AGENT_SCHEMA_VERSION = 30;
 export const AGENT_TABLE_SQL = {
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_grants: `CREATE TABLE research_agent_grants (run_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), PRIMARY KEY(run_id,revision), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
@@ -26,5 +26,15 @@ export const migration028: Migration = {
 export const migration029: Migration = {
   version: 29,
   name: "029-agent-task-instances",
-  up() { /* No new table: the strictly parsed versioned records share the ledger. */ },
+  up() {
+    /* No new table: the strictly parsed versioned records share the ledger. */
+  },
+};
+/** Workflow contracts and managed formats are versioned in the existing ledger. */
+export const migration030: Migration = {
+  version: 30,
+  name: "030-research-workflows",
+  up() {
+    /* No second store or research writer. */
+  },
 };

@@ -359,30 +359,240 @@ export function createKernelUnitOfWork(
             ))
               validateKernelChain(db, other.project_id);
             const revision = before.head.revision + 1;
-            for (const ref of changed.filter(r => r.kind === "artifact" && command.effectKind === "privacy_redaction")) {
-              const artifact = objectState.objects.find(o=>o.kind==="artifact"&&o.id===ref.id);
-              if (!artifact?.data.tombstone) throw new KernelFault("invalid_record");
-              db.run("UPDATE research_material_candidates SET status='forgotten' WHERE project_id=? AND artifact_id=?",command.projectId,ref.id);
-              if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_runs'")) {
-                for(const row of db.all<{data:string}>("SELECT data FROM research_agent_runs WHERE project_id=?",command.projectId)) {
-                  const run=parseAgentRun(JSON.parse(row.data));
-                  if(!run.scope.materials.some(m=>m.artifactId===ref.id))continue;
-                  // Revoke immediately; preserve identities and budget facts, erase managed content.
-                  db.run("UPDATE research_agent_runs SET revision=?,data=? WHERE run_id=?",run.revision+1,kernelCanonicalJson({...run,goal:"[forgotten source context]",revision:run.revision+1,runEpoch:run.runEpoch+1,revocationEpoch:run.revocationEpoch+1,status:"cancelled",activeCoordinatorId:null,leaseUntil:0,checkpointRef:null,forgotten:true,updatedAt:command.createdAt,lastError:"source_missing"}),run.id);
-                  if(db.get("SELECT name FROM sqlite_schema WHERE name='research_agent_records'"))for(const recordRow of db.all<{data:string}>("SELECT data FROM research_agent_records WHERE run_id=?",run.id)) {
-                    const record=parseAgentRecord(JSON.parse(recordRow.data));
-                    if(record.kind==="candidate"&&typeof record.payload.reviewId==="string")redactKernelMemoryCopies(db,command.projectId,ref.id,revision,command.createdAt,command.authorityCommandId,undefined,[record.payload.reviewId]);
-                    if(["checkpoint","message","direction","host"].includes(record.kind))db.run("DELETE FROM research_agent_records WHERE run_id=? AND kind=? AND record_id=?",run.id,record.kind,record.id);
-                    else {let payload=record.payload;
-                      if(record.kind==="candidate")payload={...payload,name:"forgotten.md",sources:[],status:"forgotten",opinion:null};
-                      else if(record.kind==="attempt")payload={...payload,input:null,result:null,sources:[]};
-                      else if(record.kind==="task")payload={...payload,purpose:"[forgotten source context]",state:"cancelled",...(record.schemaVersion==="2.0.0"?{checkpointRef:null,outputIds:[],waiting:null}: {})};
-                      db.run("UPDATE research_agent_records SET data=? WHERE run_id=? AND kind=? AND record_id=?",kernelCanonicalJson({...record,payload}),run.id,record.kind,record.id);
-                    }
+            for (const ref of changed.filter(
+              (r) =>
+                r.kind === "artifact" &&
+                command.effectKind === "privacy_redaction",
+            )) {
+              const artifact = objectState.objects.find(
+                (o) => o.kind === "artifact" && o.id === ref.id,
+              );
+              if (!artifact?.data.tombstone)
+                throw new KernelFault("invalid_record");
+              const materialRows = db.all<{
+                candidate_id: string;
+                artifact_id: string | null;
+                data: string;
+              }>(
+                "SELECT candidate_id,artifact_id,data FROM research_material_candidates WHERE project_id=?",
+                command.projectId,
+              );
+              const affectedCandidates = new Set(
+                  materialRows
+                    .filter((r) => r.artifact_id === ref.id)
+                    .map((r) => r.candidate_id),
+                ),
+                affectedArtifacts = new Set([ref.id]);
+              let changedDependencies = true;
+              while (changedDependencies) {
+                changedDependencies = false;
+                for (const row of materialRows) {
+                  const value = JSON.parse(row.data) as {
+                    material?: { derivedFromCandidateIds?: string[] };
+                  };
+                  if (
+                    !affectedCandidates.has(row.candidate_id) &&
+                    value.material?.derivedFromCandidateIds?.some((id) =>
+                      affectedCandidates.has(id),
+                    )
+                  ) {
+                    affectedCandidates.add(row.candidate_id);
+                    changedDependencies = true;
                   }
                 }
               }
-              db.run("INSERT INTO research_privacy_redactions(redaction_id,project_id,object_kind,object_id,source_revision,created_at,data) VALUES(?,?,'artifact',?,?,?,?)",`rapc_${kernelHash({commandId:command.authorityCommandId,objectId:ref.id}).slice(0,26).toUpperCase()}`,command.projectId,ref.id,revision,command.createdAt,kernelCanonicalJson({schemaVersion:"2.0.0",kind:"user_forget_tombstone",objectId:ref.id,bodyAvailable:false,backupCopyCoverage:"requires_inventory_review"}));
+              for (const row of materialRows)
+                if (affectedCandidates.has(row.candidate_id)) {
+                  db.run(
+                    "UPDATE research_material_candidates SET status='forgotten' WHERE project_id=? AND candidate_id=?",
+                    command.projectId,
+                    row.candidate_id,
+                  );
+                  if (row.artifact_id) affectedArtifacts.add(row.artifact_id);
+                }
+              if (
+                db.get(
+                  "SELECT name FROM sqlite_schema WHERE name='research_agent_runs'",
+                )
+              ) {
+                for (const row of db.all<{ data: string }>(
+                  "SELECT data FROM research_agent_runs WHERE project_id=?",
+                  command.projectId,
+                )) {
+                  const run = parseAgentRun(JSON.parse(row.data));
+                  if (
+                    !run.scope.materials.some((m) =>
+                      affectedArtifacts.has(m.artifactId),
+                    )
+                  )
+                    continue;
+                  const erasedScope = (scope: Record<string, unknown>) => ({
+                    ...Object.fromEntries(
+                      Object.entries(scope).filter(
+                        ([key]) => key !== "workflow",
+                      ),
+                    ),
+                    materials: [],
+                  });
+                  // Revoke immediately; preserve identities and budget facts, erase managed content.
+                  db.run(
+                    "UPDATE research_agent_runs SET revision=?,data=? WHERE run_id=?",
+                    run.revision + 1,
+                    kernelCanonicalJson({
+                      ...run,
+                      scope: erasedScope(
+                        run.scope as unknown as Record<string, unknown>,
+                      ),
+                      goal: "[forgotten source context]",
+                      revision: run.revision + 1,
+                      runEpoch: run.runEpoch + 1,
+                      revocationEpoch: run.revocationEpoch + 1,
+                      status: "cancelled",
+                      activeCoordinatorId: null,
+                      leaseUntil: 0,
+                      checkpointRef: null,
+                      forgotten: true,
+                      updatedAt: command.createdAt,
+                      lastError: "source_missing",
+                    }),
+                    run.id,
+                  );
+                  for (const grantRow of db.all<{
+                    revision: number;
+                    data: string;
+                  }>(
+                    "SELECT revision,data FROM research_agent_grants WHERE run_id=?",
+                    run.id,
+                  )) {
+                    const grant = JSON.parse(grantRow.data) as {
+                      scope: Record<string, unknown>;
+                    };
+                    db.run(
+                      "UPDATE research_agent_grants SET data=? WHERE run_id=? AND revision=?",
+                      kernelCanonicalJson({
+                        ...grant,
+                        scope: erasedScope(grant.scope),
+                      }),
+                      run.id,
+                      grantRow.revision,
+                    );
+                  }
+                  if (
+                    db.get(
+                      "SELECT name FROM sqlite_schema WHERE name='research_agent_records'",
+                    )
+                  )
+                    for (const recordRow of db.all<{ data: string }>(
+                      "SELECT data FROM research_agent_records WHERE run_id=?",
+                      run.id,
+                    )) {
+                      const record = parseAgentRecord(
+                        JSON.parse(recordRow.data),
+                      );
+                      if (
+                        record.kind === "candidate" &&
+                        typeof record.payload.reviewId === "string"
+                      )
+                        redactKernelMemoryCopies(
+                          db,
+                          command.projectId,
+                          ref.id,
+                          revision,
+                          command.createdAt,
+                          command.authorityCommandId,
+                          undefined,
+                          [record.payload.reviewId],
+                        );
+                      if (
+                        record.kind === "candidate" &&
+                        record.payload.reviewSelections
+                      )
+                        for (const reviewId of Object.values(
+                          record.payload.reviewSelections as Record<
+                            string,
+                            string
+                          >,
+                        ))
+                          redactKernelMemoryCopies(
+                            db,
+                            command.projectId,
+                            ref.id,
+                            revision,
+                            command.createdAt,
+                            command.authorityCommandId,
+                            undefined,
+                            [reviewId],
+                          );
+                      if (
+                        ["checkpoint", "message", "direction", "host"].includes(
+                          record.kind,
+                        )
+                      )
+                        db.run(
+                          "DELETE FROM research_agent_records WHERE run_id=? AND kind=? AND record_id=?",
+                          run.id,
+                          record.kind,
+                          record.id,
+                        );
+                      else {
+                        let payload = record.payload;
+                        if (record.kind === "candidate")
+                          payload = {
+                            ...payload,
+                            name: "forgotten.md",
+                            sources: [],
+                            status: "forgotten",
+                            opinion: null,
+                          };
+                        else if (record.kind === "attempt")
+                          payload = {
+                            ...payload,
+                            input: null,
+                            result: null,
+                            sources: [],
+                          };
+                        else if (record.kind === "task")
+                          payload = {
+                            ...payload,
+                            purpose: "[forgotten source context]",
+                            state: "cancelled",
+                            ...(record.schemaVersion === "2.0.0"
+                              ? {
+                                  scope: erasedScope(
+                                    payload.scope as Record<string, unknown>,
+                                  ),
+                                  checkpointRef: null,
+                                  outputIds: [],
+                                  waiting: null,
+                                }
+                              : {}),
+                          };
+                        db.run(
+                          "UPDATE research_agent_records SET data=? WHERE run_id=? AND kind=? AND record_id=?",
+                          kernelCanonicalJson({ ...record, payload }),
+                          run.id,
+                          record.kind,
+                          record.id,
+                        );
+                      }
+                    }
+                }
+              }
+              db.run(
+                "INSERT INTO research_privacy_redactions(redaction_id,project_id,object_kind,object_id,source_revision,created_at,data) VALUES(?,?,'artifact',?,?,?,?)",
+                `rapc_${kernelHash({ commandId: command.authorityCommandId, objectId: ref.id }).slice(0, 26).toUpperCase()}`,
+                command.projectId,
+                ref.id,
+                revision,
+                command.createdAt,
+                kernelCanonicalJson({
+                  schemaVersion: "2.0.0",
+                  kind: "user_forget_tombstone",
+                  objectId: ref.id,
+                  bodyAvailable: false,
+                  backupCopyCoverage: "requires_inventory_review",
+                }),
+              );
             }
             for (const ref of changed.filter((r) => r.kind === "memory")) {
               const memory = objectState.objects.find(
@@ -414,15 +624,40 @@ export function createKernelUnitOfWork(
                   }),
                 );
                 options.faultInjection?.("privacy_redaction");
-                redactKernelMemoryCopies(db, command.projectId, ref.id, revision, command.createdAt, command.authorityCommandId, () => { options.faultInjection?.("privacy_copy"); });
+                redactKernelMemoryCopies(
+                  db,
+                  command.projectId,
+                  ref.id,
+                  revision,
+                  command.createdAt,
+                  command.authorityCommandId,
+                  () => {
+                    options.faultInjection?.("privacy_copy");
+                  },
+                );
               }
             }
             const recordOnly = ["record_only", "record_only_outcome"].includes(
               command.effectKind,
             );
-            const recordOnlyOutcome = recordOnly && review?.effectDraft?.payload && typeof review.effectDraft.payload === "object" && "outcome" in review.effectDraft.payload
-              ? review.effectDraft.payload.outcome : undefined;
-            if (recordOnlyOutcome !== undefined && (typeof recordOnlyOutcome !== "string" || !["rejected", "deferred", "reference_only", "assessment_disputed"].includes(recordOnlyOutcome))) throw new KernelFault("invalid_record");
+            const recordOnlyOutcome =
+              recordOnly &&
+              review?.effectDraft?.payload &&
+              typeof review.effectDraft.payload === "object" &&
+              "outcome" in review.effectDraft.payload
+                ? review.effectDraft.payload.outcome
+                : undefined;
+            if (
+              recordOnlyOutcome !== undefined &&
+              (typeof recordOnlyOutcome !== "string" ||
+                ![
+                  "rejected",
+                  "deferred",
+                  "reference_only",
+                  "assessment_disputed",
+                ].includes(recordOnlyOutcome))
+            )
+              throw new KernelFault("invalid_record");
             if (review)
               repos.reviews.compareAndSwap(
                 {
@@ -474,7 +709,10 @@ export function createKernelUnitOfWork(
             const lastAttempt = lastAttemptId
               ? repos.attempts.getById(command.projectId, lastAttemptId)
               : undefined;
-            const attempt = lastAttempt?.manifestId === review?.manifestId ? lastAttempt : undefined;
+            const attempt =
+              lastAttempt?.manifestId === review?.manifestId
+                ? lastAttempt
+                : undefined;
             const availability: KernelAssessment["availability"] =
               attempt?.assessment?.availability ??
               (attempt?.status === "failed"
@@ -508,17 +746,42 @@ export function createKernelUnitOfWork(
               manifestIdentityHash: manifest?.identityHash ?? null,
               assessmentAttemptId: attempt?.id ?? null,
               ...(recordOnlyOutcome ? { recordOnlyOutcome } : {}),
-              ...(review?.effectDraft?.payload ? { assessmentFacts: {
-                assessmentRequested: manifest?.provider !== null && manifest?.provider !== undefined,
-                availability: !attempt ? "not_requested" as const : attempt.status === "uncertain" ? "uncertain" as const : attempt.status === "cancelled" ? "cancelled" as const : attempt.failureCode === "provider_timeout" ? "timeout" as const : attempt.status === "failed" ? "failed" as const : attempt.assessment?.schemaValidated ? "available" as const : "invalid_response" as const,
-                request_binding_valid: attempt?.assessment?.requestBound ?? false,
-                response_schema_valid: attempt?.assessment?.schemaValidated ?? false,
-                quoted_span_integrity_valid: attempt?.assessment?.quotesLocated ?? false,
-                provider_assessment_available: attempt?.assessment?.envelope?.provider_assessment_available ?? false,
-                networkUsed: !!attempt && !["prepared", "cancelled"].includes(attempt.status),
-                exactRequestHash: manifest?.exactRequestHash ?? null,
-                providerIdentity: manifest?.provider ?? null,
-              } } : {}),
+              ...(review?.effectDraft?.payload
+                ? {
+                    assessmentFacts: {
+                      assessmentRequested:
+                        manifest?.provider !== null &&
+                        manifest?.provider !== undefined,
+                      availability: !attempt
+                        ? ("not_requested" as const)
+                        : attempt.status === "uncertain"
+                          ? ("uncertain" as const)
+                          : attempt.status === "cancelled"
+                            ? ("cancelled" as const)
+                            : attempt.failureCode === "provider_timeout"
+                              ? ("timeout" as const)
+                              : attempt.status === "failed"
+                                ? ("failed" as const)
+                                : attempt.assessment?.schemaValidated
+                                  ? ("available" as const)
+                                  : ("invalid_response" as const),
+                      request_binding_valid:
+                        attempt?.assessment?.requestBound ?? false,
+                      response_schema_valid:
+                        attempt?.assessment?.schemaValidated ?? false,
+                      quoted_span_integrity_valid:
+                        attempt?.assessment?.quotesLocated ?? false,
+                      provider_assessment_available:
+                        attempt?.assessment?.envelope
+                          ?.provider_assessment_available ?? false,
+                      networkUsed:
+                        !!attempt &&
+                        !["prepared", "cancelled"].includes(attempt.status),
+                      exactRequestHash: manifest?.exactRequestHash ?? null,
+                      providerIdentity: manifest?.provider ?? null,
+                    },
+                  }
+                : {}),
               createdAt: command.createdAt,
             };
             const output = parseKernelReceipt({

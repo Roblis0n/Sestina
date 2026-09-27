@@ -6,10 +6,10 @@ and `docs/product/CURRENT-PRODUCT-DEFINITION.md`.
 
 ## Current target authority
 
-The authorized 2026-09-26 S05/S06 agent-cycle implementation continues completed S01–S04 and follows
+The authorized 2026-09-27 S07 agent-cycle implementation builds on the existing S01–S06 implementation and follows
 `docs/agent-cycle/IMPLEMENTATION-STATUS.md` and the accepted 2026-09-22 plan
-package, in W12 → W13 → W14 → W15 → W16 order. It supersedes old execution-order and
-per-stage-stop restrictions only within that scope. Stop at the S07/S08 entrance.
+package, in W18 → W19 → W20 order without a stop between the two implementation phases. It supersedes old execution-order and
+per-stage-stop restrictions only within that scope. Stop at the S08 entrance.
 Frozen G0–G13 evidence remains historical; missing release/platform acceptance
 does not block this local development cycle.
 

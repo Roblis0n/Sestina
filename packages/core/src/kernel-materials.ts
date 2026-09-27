@@ -30,12 +30,15 @@ import {
   parseManagedMaterial,
   parseMaterialLocator,
   parseResearchArtifact,
+  validateManagedOutput,
+  inspectAnalysisNotebook,
+  importBibliography,
   type ManagedMaterial,
   type MaterialFragment,
   type ResearchArtifact,
 } from "@sestina/research";
 import { requireKernelValue } from "./kernel-effects.js";
-import type { ParsedMaterial } from "./material-parser.js";
+import type { ParsedMaterial, StructuredMaterialValidation } from "./material-parser.js";
 
 const FILE_LIMIT = 32 * 1024 * 1024,
   OUTPUT_LIMIT = 2 * 1024 * 1024;
@@ -90,6 +93,26 @@ function parseInWorker(
   name: string,
   bytes: Uint8Array,
 ): Promise<ParsedMaterial> {
+  let structuredValidation: StructuredMaterialValidation | undefined;
+  const extension = name.split(".").at(-1)?.toLowerCase();
+  if (extension === "json" || extension === "bib" || extension === "ris" || extension === "ipynb") {
+    // Validators are public Kernel contracts. Keep runtime package imports out of
+    // the source-only native worker, which uses Node's strip-types entry in dev.
+    const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" : bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+    let text: string;
+    try { text = new TextDecoder(encoding, { fatal: true }).decode(bytes); }
+    catch { return Promise.reject(new MaterialFault(["material_encoding_unsupported"])); }
+    if (Buffer.byteLength(text, "utf8") > OUTPUT_LIMIT) return Promise.reject(new MaterialFault(["material_output_limit"]));
+    try {
+      if (extension === "bib" || extension === "ris") importBibliography(extension === "bib" ? "bibtex" : "ris", text);
+      else validateManagedOutput(`input.${extension}`, text);
+      structuredValidation = { format: extension, bytesDigest: digestBytes(bytes) };
+      if (extension === "ipynb") {
+        const { cellCount, hiddenCellCount, outputCount, activeMimeCount } = inspectAnalysisNotebook(text);
+        structuredValidation.notebook = { cellCount, hiddenCellCount, outputCount, activeMimeCount };
+      }
+    } catch { return Promise.reject(new MaterialFault(["material_invalid_format"])); }
+  }
   const source =
     typeof __dirname === "undefined"
       ? fileURLToPath(new URL("./material-parser.ts", import.meta.url))
@@ -116,7 +139,7 @@ function parseInWorker(
         ) + "/"
       : join(dirname(path), "standard_fonts") + "/";
     const worker = new Worker(path, {
-      workerData: { name, bytes, nativeRequireBase, standardFontDataUrl },
+      workerData: { name, bytes, nativeRequireBase, standardFontDataUrl, structuredValidation },
       resourceLimits: {
         maxOldGenerationSizeMb: 256,
         maxYoungGenerationSizeMb: 32,
@@ -317,9 +340,17 @@ export class KernelMaterials {
     input: unknown,
     trustedBytes?: Uint8Array,
   ): Promise<MaterialCandidate> {
-    const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url"]);
+    const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
     kernelText(v.name, 200);
+    let derivedFromCandidateIds: string[] | undefined;
+    if (v.derivedFromCandidateIds !== undefined) {
+      if (!Array.isArray(v.derivedFromCandidateIds) || v.derivedFromCandidateIds.length > 128 ||
+        new Set(v.derivedFromCandidateIds).size !== v.derivedFromCandidateIds.length ||
+        v.derivedFromCandidateIds.some((id: unknown) => typeof id !== "string" || !/^mat_[a-f0-9]{32}$/.test(id)))
+        throw new KernelFault("invalid_record");
+      derivedFromCandidateIds = v.derivedFromCandidateIds as string[];
+    }
     if (
       /[\\/]/.test(v.name) ||
       Array.from(v.name).some((c) => c.charCodeAt(0) < 32) ||
@@ -373,11 +404,16 @@ export class KernelMaterials {
       // Copy the selected input once; no external path survives into a candidate.
     }
     await this.ensureSchema();
+    const checkSources = () => {
+      for (const sourceId of derivedFromCandidateIds ?? []) this.candidate(sourceId);
+    };
+    checkSources();
     const inputHash = kernelHash({
       name: v.name,
       mode: v.mode,
       digest: digestBytes(bytes),
       url: v.url ?? null,
+      ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
     });
     const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
       "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
@@ -391,6 +427,8 @@ export class KernelMaterials {
     }
     if (v.mode !== "url")
       parsed = await parseInWorker(v.name, new Uint8Array(bytes));
+    // The worker yields: source permissions may have changed while it was parsing.
+    checkSources();
     if (Buffer.byteLength(requireKernelValue(parsed).text) > OUTPUT_LIMIT)
       fault("material_output_limit");
     const intentPath = safeChild(
@@ -411,6 +449,7 @@ export class KernelMaterials {
       name: v.name,
       mode: v.mode,
       ...(v.mode === "url" ? { sourceUrl: v.url } : {}),
+      ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       original,
       parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
       index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },
@@ -454,6 +493,8 @@ export class KernelMaterials {
     this.publish(indexBytes);
     withTransaction(this.db, () => {
       this.db.withKernelWrite("workflow", () => {
+        // Recheck within the write transaction against concurrent forgetting.
+        checkSources();
         this.db.run(
           "INSERT INTO research_material_candidates(candidate_id,project_id,request_id,input_hash,status,data) VALUES(?,?,?,?,'pending',?)",
           candidate.id,
@@ -467,7 +508,26 @@ export class KernelMaterials {
     });
     return candidate;
   }
+  byRequest(requestId: string): MaterialCandidate | null {
+    kernelText(requestId, 160);
+    if (!this.db.get("SELECT name FROM sqlite_schema WHERE name='research_material_candidates'"))
+      return null;
+    const row = this.db.get<{ candidate_id: string }>(
+      "SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND request_id=?",
+      this.projectId,
+      requestId,
+    );
+    // Forgotten, corrupt, or unavailable candidates must never become cache misses.
+    return row ? this.candidate(row.candidate_id) : null;
+  }
   candidate(id: string, requirePending = false): MaterialCandidate {
+    return this.candidateWithSources(id, requirePending, new Set(), new Map());
+  }
+  private candidateWithSources(id: string, requirePending: boolean, visiting: Set<string>, checked: Map<string, MaterialCandidate>): MaterialCandidate {
+    if (visiting.has(id) || visiting.size >= 32 || visiting.size + checked.size >= 4096)
+      throw new KernelFault("corrupt_state");
+    const cached = checked.get(id);
+    if (cached && !requirePending) return cached;
     if (!/^mat_[a-f0-9]{32}$/.test(id)) fault("material_path_invalid");
     const row = this.db.get<{ data: string; status: string }>(
       "SELECT data,status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
@@ -481,8 +541,14 @@ export class KernelMaterials {
     if (c.id !== id || c.projectId !== this.projectId)
       throw new KernelFault("corrupt_state");
     const m = parseManagedMaterial(c.material);
+    visiting.add(id);
+    try {
+      for (const sourceId of m.derivedFromCandidateIds ?? [])
+        this.candidateWithSources(sourceId, false, visiting, checked);
+    } finally { visiting.delete(id); }
     for (const ref of [m.original, m.parsed, m.index])
       this.blob(ref.digest, ref.bytes);
+    checked.set(id, c);
     return c;
   }
   adopt(id: string, artifactId: string, revisionId: string) {

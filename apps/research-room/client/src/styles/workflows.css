@@ -1,0 +1,53 @@
+.kernel-workflow-panel fieldset,
+.workflow-results fieldset {
+  min-inline-size: 0;
+}
+.kernel-workflow-panel .kernel-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.5rem 1rem;
+}
+.workflow-counts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 0.65rem 1rem;
+  margin-block: 1rem;
+}
+.workflow-counts dt {
+  font-size: 0.9em;
+}
+.workflow-counts dd {
+  margin: 0.25rem 0 0;
+  font-weight: 600;
+}
+.kernel-workflow-panel .kernel-actions,
+.workflow-results .kernel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-block: 0.75rem;
+}
+.workflow-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.workflow-results table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.workflow-results th,
+.workflow-results td {
+  padding: 0.5rem;
+  text-align: start;
+  border-block-end: 1px solid var(--border-subtle, currentColor);
+  overflow-wrap: anywhere;
+}
+.kernel-workflow-panel,
+.workflow-results {
+  overflow-wrap: anywhere;
+}
+.kernel-workflow-panel .button,
+.workflow-results .button {
+  max-width: 100%;
+  white-space: normal;
+}

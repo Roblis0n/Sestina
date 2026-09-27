@@ -1,0 +1,379 @@
+import {
+  kernelRecord,
+  kernelText,
+  kernelInteger,
+  kernelHash,
+} from "./records.js";
+import { agentFail, agentId, agentInt } from "./agent.js";
+import {
+  parseAnalysisMethod,
+  inspectAnalysisNotebook,
+} from "./analysis-workflow.js";
+import { importBibliography } from "./bibliography.js";
+
+export const WORKFLOW_SCHEMA = "1.0.0" as const;
+export const CLAIM_VERDICTS = [
+  "supported",
+  "partially_supported",
+  "contradicted",
+  "insufficient_evidence",
+  "source_unavailable",
+  "mapping_uncertain",
+] as const;
+export const SCREENING_VERDICTS = [
+  "include_candidate",
+  "exclude_candidate",
+  "needs_human",
+  "unreadable",
+  "duplicate_candidate",
+] as const;
+export interface ClaimMapping {
+  id: string;
+  sourceKey: string;
+  start: number;
+  end: number;
+  claim: string;
+  sourceKeys: string[];
+  mappingStatus: "confirmed" | "uncertain" | "unavailable";
+}
+export interface ScreeningRules {
+  revision: number;
+  object: string;
+  time: string;
+  region: string;
+  materialTypes: string;
+  include: string;
+  exclude: string;
+  confirmed: true;
+}
+export interface WorkflowInput {
+  schemaVersion: typeof WORKFLOW_SCHEMA;
+  kind: "claim_check" | "screening" | "analysis";
+  revision: number;
+  config: Record<string, unknown>;
+}
+export interface WorkflowCitation {
+  sourceKey: string;
+  start: number;
+  end: number;
+  quote: string;
+}
+export interface WorkflowRow {
+  id: string;
+  status: string;
+  reason: string;
+  citations: WorkflowCitation[];
+  unverified: string[];
+  inference:
+    | "descriptive"
+    | "association"
+    | "causal"
+    | "generalization"
+    | "contrary"
+    | "not_applicable";
+  metadataCorrection?: string;
+  textRevision?: string;
+  reusedFrom?: { runId: string; candidateId: string };
+}
+export interface WorkflowResult {
+  schemaVersion: typeof WORKFLOW_SCHEMA;
+  kind: "claim_check" | "screening";
+  workflowRevision: number;
+  rulesRevision: number | null;
+  rows: WorkflowRow[];
+}
+function strings(v: unknown, max = 128): string[] {
+  if (!Array.isArray(v) || v.length > max) agentFail("invalid_record");
+  for (const x of v) kernelText(x, 8192);
+  return v as string[];
+}
+export function workflowKey(v: unknown): asserts v is string {
+  kernelText(v, 512);
+  if (v.split(":").length !== 3) agentFail("invalid_record");
+}
+export function parseClaimMapping(input: unknown): ClaimMapping {
+  const v = kernelRecord(input, [
+    "id",
+    "sourceKey",
+    "start",
+    "end",
+    "claim",
+    "sourceKeys",
+    "mappingStatus",
+  ]);
+  agentId(v.id);
+  workflowKey(v.sourceKey);
+  agentInt(v.start);
+  agentInt(v.end);
+  kernelText(v.claim, 16384);
+  if (
+    v.end <= v.start ||
+    !["confirmed", "uncertain", "unavailable"].includes(String(v.mappingStatus))
+  )
+    agentFail("invalid_record");
+  strings(v.sourceKeys).forEach(workflowKey);
+  return v as unknown as ClaimMapping;
+}
+export function parseScreeningRules(input: unknown): ScreeningRules {
+  const v = kernelRecord(input, [
+    "revision",
+    "object",
+    "time",
+    "region",
+    "materialTypes",
+    "include",
+    "exclude",
+    "confirmed",
+  ]);
+  kernelInteger(v.revision, 1);
+  for (const key of [
+    "object",
+    "time",
+    "region",
+    "materialTypes",
+    "include",
+    "exclude",
+  ])
+    kernelText(v[key], 8192);
+  if (v.confirmed !== true) agentFail("authority_required");
+  return v as unknown as ScreeningRules;
+}
+export function parseWorkflowInput(input: unknown): WorkflowInput {
+  const v = kernelRecord(input, [
+    "schemaVersion",
+    "kind",
+    "revision",
+    "config",
+  ]);
+  if (v.schemaVersion !== WORKFLOW_SCHEMA) agentFail("unsupported_schema");
+  kernelInteger(v.revision, 1);
+  if (v.kind === "claim_check") {
+    const c = kernelRecord(v.config, ["document", "mappings"]);
+    workflowKey(c.document);
+    if (
+      !Array.isArray(c.mappings) ||
+      !c.mappings.length ||
+      c.mappings.length > 256
+    )
+      agentFail("invalid_record");
+    const rows = c.mappings.map(parseClaimMapping);
+    if (
+      new Set(rows.map((r) => r.id)).size !== rows.length ||
+      rows.some(
+        (r) =>
+          r.sourceKey.split(":").slice(0, 2).join(":") !==
+          String(c.document).split(":").slice(0, 2).join(":"),
+      )
+    )
+      agentFail("invalid_record");
+  } else if (v.kind === "screening") {
+    const c = kernelRecord(v.config, ["rules", "previousRunId"]);
+    parseScreeningRules(c.rules);
+    if (c.previousRunId !== null) agentId(c.previousRunId);
+  } else if (v.kind === "analysis") {
+    const c = kernelRecord(v.config, [
+      "sourceKey",
+      "format",
+      "method",
+      "backend",
+      "dataDictionary",
+    ]);
+    workflowKey(c.sourceKey);
+    if (
+      !["json", "csv"].includes(String(c.format)) ||
+      !["trusted_statistics", "export_only"].includes(String(c.backend))
+    )
+      agentFail("invalid_record");
+    parseAnalysisMethod(c.method);
+    if (
+      !c.dataDictionary ||
+      typeof c.dataDictionary !== "object" ||
+      Array.isArray(c.dataDictionary) ||
+      Object.keys(c.dataDictionary).length > 128
+    )
+      agentFail("invalid_record");
+    Object.entries(c.dataDictionary).forEach(([k, value]) => {
+      kernelText(k, 128);
+      kernelText(value, 2048);
+    });
+  } else agentFail("invalid_record");
+  if (Buffer.byteLength(JSON.stringify(v)) > 262144)
+    agentFail("output_limit_exceeded");
+  return v as unknown as WorkflowInput;
+}
+export function parseWorkflowResult(input: unknown): WorkflowResult {
+  const v = kernelRecord(input, [
+    "schemaVersion",
+    "kind",
+    "workflowRevision",
+    "rulesRevision",
+    "rows",
+  ]);
+  if (v.schemaVersion !== WORKFLOW_SCHEMA) agentFail("unsupported_schema");
+  kernelInteger(v.workflowRevision, 1);
+  const statuses =
+    v.kind === "claim_check"
+      ? CLAIM_VERDICTS
+      : v.kind === "screening"
+        ? SCREENING_VERDICTS
+        : agentFail("invalid_record");
+  if (v.kind === "screening") kernelInteger(v.rulesRevision, 1);
+  else if (v.rulesRevision !== null) agentFail("invalid_record");
+  if (!Array.isArray(v.rows) || !v.rows.length || v.rows.length > 1024)
+    agentFail("invalid_record");
+  for (const raw of v.rows) {
+    const r = kernelRecord(raw, [
+      "id",
+      "status",
+      "reason",
+      "citations",
+      "unverified",
+      "inference",
+      "metadataCorrection",
+      "textRevision",
+      "reusedFrom",
+    ]);
+    if (r.reusedFrom !== undefined) {
+      const from = kernelRecord(r.reusedFrom, ["runId", "candidateId"]);
+      agentId(from.runId);
+      agentId(from.candidateId);
+    }
+    agentId(r.id);
+    kernelText(r.reason, 8192);
+    strings(r.unverified, 64);
+    if (
+      !(statuses as readonly unknown[]).includes(r.status) ||
+      ![
+        "descriptive",
+        "association",
+        "causal",
+        "generalization",
+        "contrary",
+        "not_applicable",
+      ].includes(String(r.inference))
+    )
+      agentFail("invalid_record");
+    if (!Array.isArray(r.citations) || r.citations.length > 128)
+      agentFail("invalid_record");
+    for (const raw of r.citations) {
+      const c = kernelRecord(raw, ["sourceKey", "start", "end", "quote"]);
+      workflowKey(c.sourceKey);
+      agentInt(c.start);
+      agentInt(c.end);
+      kernelText(c.quote, 2048);
+      if (c.end <= c.start || c.end - c.start !== c.quote.length)
+        agentFail("invalid_record");
+    }
+    for (const key of ["metadataCorrection", "textRevision"])
+      if (r[key] !== undefined) kernelText(r[key], 8192);
+  }
+  if (new Set(v.rows.map((r) => (r as WorkflowRow).id)).size !== v.rows.length)
+    agentFail("invalid_record");
+  return v as unknown as WorkflowResult;
+}
+/** RFC 4180 field quoting and equal-width records, also accepting LF or CR line endings.
+ * The validator keeps CSV as passive text and never evaluates spreadsheet formulae.
+ * Reference: https://www.rfc-editor.org/rfc/rfc4180#section-2 . */
+function validateCsvOutput(text: string) {
+  let state: "start" | "unquoted" | "quoted" | "closed" = "start";
+  let columns = 1,
+    expectedColumns: number | undefined,
+    rows = 0,
+    rowStarted = false;
+  const record = () => {
+    if (columns > 256 || ++rows > 20_000) agentFail("output_limit_exceeded");
+    expectedColumns ??= columns;
+    if (columns !== expectedColumns) agentFail("invalid_record");
+    columns = 1;
+    state = "start";
+    rowStarted = false;
+  };
+  for (
+    let index = text.charCodeAt(0) === 0xfeff ? 1 : 0;
+    index < text.length;
+    index++
+  ) {
+    const c = text[index];
+    if (state === "quoted") {
+      if (c === '"') {
+        if (text[index + 1] === '"') index++;
+        else state = "closed";
+      }
+      continue;
+    }
+    if (c === ",") {
+      if (++columns > 256) agentFail("output_limit_exceeded");
+      state = "start";
+      rowStarted = true;
+    } else if (c === "\r" || c === "\n") {
+      record();
+      if (c === "\r" && text[index + 1] === "\n") index++;
+    } else if (c === '"') {
+      if (state !== "start") agentFail("invalid_record");
+      state = "quoted";
+      rowStarted = true;
+    } else {
+      if (state === "closed") agentFail("invalid_record");
+      state = "unquoted";
+      rowStarted = true;
+    }
+  }
+  if (state === "quoted") agentFail("invalid_record");
+  if (rowStarted) record();
+}
+export function validateManagedOutput(name: string, text: string) {
+  if (
+    !/^[a-zA-Z0-9\u3400-\u9fff _-]+\.(md|py|txt|json|csv|bib|ris|ipynb)$/.test(
+      name,
+    )
+  )
+    agentFail("permission_denied");
+  if (Buffer.byteLength(text) > 2097152) agentFail("output_limit_exceeded");
+  if (/\.(json|ipynb)$/.test(name)) {
+    let v: unknown;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      agentFail("invalid_record");
+    }
+    const visit = (x: unknown, depth: number) => {
+      if (depth > 32) agentFail("invalid_record");
+      if (x && typeof x === "object")
+        for (const [k, y] of Object.entries(x)) {
+          if (["__proto__", "prototype", "constructor"].includes(k))
+            agentFail("invalid_record");
+          visit(y, depth + 1);
+        }
+    };
+    visit(v, 0);
+    if (name.endsWith(".ipynb")) inspectAnalysisNotebook(text);
+  }
+  if (name.endsWith(".csv")) validateCsvOutput(text);
+  if (name.endsWith(".bib")) importBibliography("bibtex", text);
+  if (name.endsWith(".ris")) importBibliography("ris", text);
+  return {
+    format: name.slice(name.lastIndexOf(".") + 1),
+    bytes: Buffer.byteLength(text),
+  };
+}
+/** Reuse is conservative: only an identical rule and identical material revision can be reused. */
+export function screeningRuleImpact(
+  previous: ScreeningRules,
+  next: ScreeningRules,
+) {
+  const keys = [
+    "object",
+    "time",
+    "region",
+    "materialTypes",
+    "include",
+    "exclude",
+  ] as const;
+  const changed = keys.filter((k) => previous[k] !== next[k]);
+  return {
+    changed,
+    reuseAllowed: changed.length === 0,
+    previousDigest: kernelHash(previous),
+    nextDigest: kernelHash(next),
+  };
+}

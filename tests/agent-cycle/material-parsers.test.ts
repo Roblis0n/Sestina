@@ -101,7 +101,7 @@ it("W07 fails explicitly for unsupported encoding, format, and output size", asy
   ).rejects.toMatchObject({ code: "material_encoding_unsupported" });
   await expect(
     parseMaterialBytes("sample.ipynb", text('{"cells":[]}')),
-  ).rejects.toMatchObject({ code: "material_format_unsupported" });
+  ).rejects.toMatchObject({ code: "material_invalid_format" });
   await expect(
     parseMaterialBytes("large.txt", text("x".repeat(2 * 1024 * 1024 + 1))),
   ).rejects.toMatchObject({ code: "material_output_limit" });

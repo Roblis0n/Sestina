@@ -54,7 +54,11 @@ export const TEAM_TOOL_DEFINITIONS = [
     description:
       "Read a located candidate shared within your approved material and recipient scope. Prior goal candidates and independent first-round opinions are not available.",
     parameters: Type.Object(
-      { candidateId: Type.String() },
+      {
+        candidateId: Type.String(),
+        offset: Type.Optional(Type.Integer({ minimum: 0 })),
+        limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 12000 })),
+      },
       { additionalProperties: false },
     ),
   },

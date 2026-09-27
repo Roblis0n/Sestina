@@ -25,6 +25,8 @@ import {
 import { Button } from "../primitives/Button.js";
 import { AgentTaskRoom } from "./AgentTaskRoom.js";
 import { AgentHostPanel } from "./AgentHostPanel.js";
+import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
+import { WorkflowResults } from "./WorkflowResults.js";
 
 export function AgentTaskPanel({
   projectId,
@@ -65,6 +67,12 @@ export function AgentTaskPanel({
     [busy, setBusy] = useState(false),
     [candidate, setCandidate] = useState(""),
     [full, setFull] = useState(false);
+  const [candidatePage, setCandidatePage] = useState<{
+    candidateId: string;
+    offset: number;
+    totalCharacters: number;
+    nextOffset: number | null;
+  }>();
   const [adjustMaterials, setAdjustMaterials] = useState(false),
     [renewLimits, setRenewLimits] = useState(false),
     [handoff, setHandoff] = useState<LocalJson | null>(null),
@@ -253,6 +261,11 @@ export function AgentTaskPanel({
     const interval = setInterval(() => {
       if (current.current)
         void load().catch((e: unknown) => {
+          if (
+            e instanceof ResearchRoomApiError &&
+            e.code === "confirmation_in_progress"
+          )
+            return;
           if (alive.current) setError(explain(e));
         });
     }, 1200);
@@ -352,6 +365,28 @@ export function AgentTaskPanel({
         decodeLocalJson,
       );
     });
+  const showCandidate = (candidateId: string, offset = 0) =>
+    perform(async () => {
+      if (!detail) throw Error("task_missing");
+      const value = (await researchRoomApi.kernel(
+        projectId,
+        "agent_candidate",
+        { input: { runId: detail.run.id, candidateId, offset, limit: 6000 } },
+        decodeLocalJson,
+      )) as {
+        text: string;
+        offset: number;
+        totalCharacters: number;
+        nextOffset: number | null;
+      };
+      setCandidate(value.text);
+      setCandidatePage({
+        candidateId,
+        offset: value.offset,
+        totalCharacters: value.totalCharacters,
+        nextOffset: value.nextOffset,
+      });
+    });
   const candidates =
     (detail?.highlights ?? detail?.records)
       ?.filter((r) => r.kind === "candidate" && r.payload.status === "indexed")
@@ -375,6 +410,21 @@ export function AgentTaskPanel({
         )}
       </p>
       <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} />
+      <ResearchWorkflowPanel
+        key={projectId}
+        projectId={projectId}
+        en={en}
+        readOnly={readOnly || busy}
+        materials={materials}
+        provider={provider}
+        runs={runs}
+        onCreated={(run) => {
+          current.current = run.id;
+          before.current = undefined;
+          setCandidate("");
+          void perform(load);
+        }}
+      />
       <details open={!detail}>
         <summary>
           {say(
@@ -390,7 +440,8 @@ export function AgentTaskPanel({
             onChange={(e) => {
               const value = e.target.value as typeof mode;
               setMode(value);
-              if (value === "independent") setParticipants((n) => Math.max(3, n));
+              if (value === "independent")
+                setParticipants((n) => Math.max(3, n));
               setBudget((b) => ({
                 ...b,
                 concurrency:
@@ -625,6 +676,17 @@ export function AgentTaskPanel({
             </p>
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
+          {detail.run.scope.workflow && (
+            <WorkflowResults
+              materials={materials}
+              key={detail.run.id}
+              projectId={projectId}
+              run={detail.run}
+              en={en}
+              readOnly={readOnly}
+              onReview={onReview}
+            />
+          )}
           <AgentTaskRoom
             detail={detail}
             en={en}
@@ -984,20 +1046,7 @@ export function AgentTaskPanel({
                   )}
                 </pre>
               </details>
-              <Button
-                variant="quiet"
-                onClick={() =>
-                  void perform(async () => {
-                    const value = (await researchRoomApi.kernel(
-                      projectId,
-                      "agent_candidate",
-                      { input: { runId: detail.run.id, candidateId: c.id } },
-                      decodeLocalJson,
-                    )) as { text: string };
-                    setCandidate(value.text);
-                  })
-                }
-              >
+              <Button variant="quiet" onClick={() => void showCandidate(c.id)}>
                 {say("查看候选", "View candidate")}
               </Button>
               <Button
@@ -1046,7 +1095,42 @@ export function AgentTaskPanel({
               </Button>
             </div>
           ))}
-          {candidate && <pre className="kernel-json">{candidate}</pre>}
+          {candidate && candidatePage && (
+            <>
+              <p>
+                {say("完整候选字符数", "Total candidate characters")}:{" "}
+                {candidatePage.totalCharacters} ·{" "}
+                {say("本页字符数", "Characters shown")}: {candidate.length} ·{" "}
+                {say("当前范围", "Current range")}: {candidatePage.offset}–
+                {candidatePage.offset + candidate.length}
+              </p>
+              <pre className="kernel-json">{candidate}</pre>
+              <div className="kernel-actions">
+                <Button
+                  disabled={busy || candidatePage.offset === 0}
+                  onClick={() =>
+                    void showCandidate(
+                      candidatePage.candidateId,
+                      Math.max(0, candidatePage.offset - 6000),
+                    )
+                  }
+                >
+                  {say("上一页候选", "Previous candidate page")}
+                </Button>
+                <Button
+                  disabled={busy || candidatePage.nextOffset === null}
+                  onClick={() =>
+                    void showCandidate(
+                      candidatePage.candidateId,
+                      candidatePage.nextOffset ?? 0,
+                    )
+                  }
+                >
+                  {say("下一页候选", "Next candidate page")}
+                </Button>
+              </div>
+            </>
+          )}
           <details>
             <summary>
               {say("执行记录与恢复依据", "Execution and recovery records")}

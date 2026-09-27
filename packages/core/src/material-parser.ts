@@ -1,4 +1,5 @@
 import { parentPort, workerData } from "node:worker_threads";
+import { createHash } from "node:crypto";
 import { unzipSync } from "fflate";
 import { SaxesParser } from "saxes";
 import { parse as parseCsv } from "csv-parse/sync";
@@ -24,6 +25,14 @@ export interface ParsedMaterial {
   encoding: ManagedMaterial["encoding"];
   availability: ManagedMaterial["availability"];
   gaps: string[];
+}
+/** Internal main-to-worker receipt. The Kernel validates formats through the public
+ * research contracts before issuing this digest-bound receipt; external callers
+ * cannot supply workerData through the material intake API. */
+export interface StructuredMaterialValidation {
+  format: "json" | "bib" | "ris" | "ipynb";
+  bytesDigest: string;
+  notebook?: { cellCount: number; hiddenCellCount: number; outputCount: number; activeMimeCount: number };
 }
 function fail(code: string): never {
   throw Object.assign(new Error(code), { code });
@@ -51,6 +60,7 @@ function decode(bytes: Uint8Array): {
 export async function parseMaterialBytes(
   name: string,
   bytes: Uint8Array,
+  structuredValidation?: StructuredMaterialValidation,
 ): Promise<ParsedMaterial> {
   if (bytes.byteLength > MATERIAL_LIMITS.fileBytes) fail("material_too_large");
   const extension = name.split(".").at(-1)?.toLowerCase();
@@ -62,6 +72,21 @@ export async function parseMaterialBytes(
     availability: "parsed",
     gaps: [],
   };
+  const structured = ["json", "bib", "ris", "ipynb"].includes(extension ?? "");
+  if (structured) {
+    if (!structuredValidation || structuredValidation.format !== extension ||
+      structuredValidation.bytesDigest !== createHash("sha256").update(bytes).digest("hex"))
+      fail("material_invalid_format");
+    out.parser = extension === "bib" ? "sestina-bibtex/1" : extension === "ris" ? "sestina-ris/1" : extension === "ipynb" ? "sestina-nbformat-text/1" : "sestina-json/1";
+    if (extension === "ipynb") {
+      const notebook = structuredValidation.notebook;
+      if (!notebook || Object.values(notebook).some((count) => !Number.isSafeInteger(count) || count < 0)) fail("material_invalid_format");
+      out.gaps.push(
+        "Notebook import: external_unverified; not_executed by Sestina. Historical execution_count and outputs are not evidence of a current Job.",
+        `Notebook has ${notebook.cellCount} cells, ${notebook.hiddenCellCount} hidden cells, ${notebook.outputCount} historical outputs and ${notebook.activeMimeCount} active MIME outputs. JSON source text is preserved; no cells, HTML, JavaScript, SVG or external resources are executed or rendered.`,
+      );
+    }
+  }
   let outputBytes = 0;
   const add = (
     text: string,
@@ -80,7 +105,7 @@ export async function parseMaterialBytes(
       locator: { ...location, start, end: start + text.length },
     });
   };
-  if (["txt", "md", "markdown", undefined].includes(extension)) {
+  if (structured || ["txt", "md", "markdown", undefined].includes(extension)) {
     const decoded = decode(bytes);
     out.encoding = decoded.encoding;
     if (Buffer.byteLength(decoded.text) > MATERIAL_LIMITS.outputBytes)
@@ -299,8 +324,8 @@ export async function parseMaterialBytes(
 }
 if (parentPort) {
   const port = parentPort;
-  const input = workerData as { name: string; bytes: Uint8Array };
-  void parseMaterialBytes(input.name, new Uint8Array(input.bytes)).then(
+  const input = workerData as { name: string; bytes: Uint8Array; structuredValidation?: StructuredMaterialValidation };
+  void parseMaterialBytes(input.name, new Uint8Array(input.bytes), input.structuredValidation).then(
     (result) => {
       port.postMessage({ ok: true, result });
     },

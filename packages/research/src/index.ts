@@ -537,6 +537,9 @@ import type { ResearchIdPrefix } from "./identity/research-id.js";
 export * from "./kernel/records.js";
 export * from "./kernel/agent.js";
 export * from "./kernel/agent-records.js";
+export * from "./kernel/workflows.js";
+export * from "./kernel/analysis-workflow.js";
+export * from "./kernel/bibliography.js";
 export * from "./artifact/managed-material.js";
 export type { KernelPageRequest, KernelPage, KernelReader, KernelRepository, KernelRepositories, KernelCanonicalCommand, KernelWritePoint, KernelUnitOfWorkOptions, KernelUnitOfWork } from "./kernel/ports.js";
 
