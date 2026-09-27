@@ -581,6 +581,11 @@ export async function openDatabase(
 }
 
 function assertNoIncompleteKernelMigration(databasePath: string): void {
+  if (existsSync(join(dirname(databasePath), ".agent-migration.json")))
+    throw new SestinaError(
+      SestinaErrorCode.migration_failed,
+      "Agent migration requires recovery before writing",
+    );
   if (existsSync(join(dirname(databasePath), ".managed-restore.json")))
     throw new SestinaError(
       SestinaErrorCode.migration_failed,

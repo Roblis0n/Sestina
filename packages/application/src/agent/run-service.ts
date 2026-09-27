@@ -100,6 +100,7 @@ export class AgentRunService {
                 r.kind === "attempt" &&
                 r.goalRevision === run.goalRevision &&
                 r.payload.type === "provider" &&
+                (r.payload.input as {purpose?:string}|null)?.purpose !== "context_compaction" &&
                 r.payload.stale === false &&
                 ["settled", "response_received"].includes(
                   String(r.payload.state),
@@ -224,6 +225,11 @@ export class AgentRunService {
   async wait(runId: string) {
     await this.active.get(runId)?.done;
     return this.runs.details(runId);
+  }
+  async quiesce() {
+    const active=[...this.active];
+    for(const [runId] of active)this.stop(runId,"pause");
+    await Promise.all(active.map(([,execution])=>execution.done));
   }
   stop(runId: string, kind: "pause" | "cancel" | "revoke") {
     const result = this.runs.stop(runId, kind),

@@ -19,6 +19,8 @@ import {
   createProjectStateBackup,
   createPreUpgradeProjectStateBackup,
   inspectProjectRecovery,
+  inspectRecoveryDiagnostics,
+  rescueProjectMetadata,
   recoverInterruptedProjectStateRestore,
   type CoreResult,
 } from "@sestina/core";
@@ -42,6 +44,7 @@ const metadataQueries = new Map<string, { queryDigest: string; pending: Promise<
 /** Thin transport mapping; state transitions and authority checks remain in Core. */
 export class KernelApplicationApi implements KernelApplicationPort {
   #kernel: ResearchDeliberationKernel | undefined;
+  #projectPath: string | undefined;
   #opening = false;
   #openingOpId = 0;
   #epoch = 0;
@@ -154,6 +157,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
         "backup_restore_preview",
         "backup_restore",
         "backup_recover",
+        "diagnose_project", "rescue_metadata",
       ].includes(String(body.action))
     ) {
       if (body.sessionGeneration !== this.#epoch)
@@ -164,11 +168,14 @@ export class KernelApplicationApi implements KernelApplicationPort {
         if (!result.ok)
           throw Object.assign(new Error(result.error.code), {
             code: result.error.code,
+            recoveryReason: result.error.recoveryReason,
           });
         return result.value;
       };
       this.#maintaining = true;
       try {
+        if(body.action==="diagnose_project")return unwrap(await inspectRecoveryDiagnostics({projectRoot:body.projectPath,...(typeof body.backupId==="string"&&body.backupId?{backupId:body.backupId}:{})}));
+        if(body.action==="rescue_metadata")return unwrap(await rescueProjectMetadata({projectRoot:body.projectPath,confirmed:body.confirmed===true}));
         if (body.action === "backup")
           return unwrap(await createProjectStateBackup(options));
         if (body.action === "pre_upgrade_backup")
@@ -266,6 +273,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
         throw new KernelFault("storage_unavailable");
       }
       this.#kernel = openedKernel;
+      this.#projectPath = body.projectPath;
       this.#readOnly = body.readOnly === true;
       if(!this.#readOnly && openedKernel.schemaVersion>=28) {this.#runs=await openedKernel.agentRuns(this.#capability);this.#runs.recover(this.options.exclusiveLease===true);}
       return {
@@ -316,7 +324,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
   }
   async execute(input: unknown, requireSession = false) {
     const k = this.#kernel;
-    if (!k || this.#disposed)
+    if (!k || this.#disposed || this.#maintaining)
       throw new KernelApplicationFault("illegal_transition", [
         "kernel_project_not_open",
       ]);
@@ -374,7 +382,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       ![
         "workspace",
         "materials",
-        "workflow_read",
+        "workflow_read", "branch_list", "branch_compare", "impact_preview",
         "workflow_metadata_preview",
         "agent_list", "agent_read", "agent_candidate", "agent_options",
         "material_source",
@@ -399,6 +407,10 @@ export class KernelApplicationApi implements KernelApplicationPort {
         "project_read_only",
       ]);
     const fields: Record<string, readonly string[]> = {
+      backup_project:[],
+      agent_memory_proposal:["input"],
+      branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
+      impact_preview:["input"],impact_prepare:["input"],
       workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
       agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],
       enable_host_bridge: [],
@@ -489,6 +501,20 @@ export class KernelApplicationApi implements KernelApplicationPort {
     )
       throw new KernelFault("authority_required");
     const cap = this.#capability;
+    if(action==="backup_project") {
+      const projectPath=this.#projectPath;
+      if(!projectPath)throw new KernelFault("storage_unavailable");
+      this.#maintaining=true;
+      let backup:Awaited<ReturnType<typeof createProjectStateBackup>>;
+      try {
+        await Promise.all([this.#agent?.quiesce(),this.#analysis?.quiesce()]);
+        this.close();
+        backup=await createProjectStateBackup({projectRoot:projectPath,kernelRecovery:true});
+      }finally{this.#maintaining=false;}
+      await this.open({projectPath});
+      if(!backup.ok)throw Object.assign(new Error(backup.error.code),backup.error);
+      return {...backup.value,pausedForBackup:true,session:this.status()};
+    }
     if(typeof action==="string" && action.startsWith("workflow_")) {
       if(action==="workflow_bibliography_import") {
         const v=kernelRecord(body.input,["format","text","requestId","previousMaterial"]);kernelText(v.text,2097152);agentId(v.requestId);
@@ -549,6 +575,15 @@ export class KernelApplicationApi implements KernelApplicationPort {
       const envelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:JSON.stringify({identity:selected.identity,part:v.part,selected:selected.selected,adoptionStatus:"pending_user_review"}),source:{kind:"host",hostId:runs.candidateHostId(v.runId,v.candidateId),invocationId:`workflow:${key}`},createdAt:selected.c.createdAt};
       const review=k.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${v.runId}`);runs.linkWorkflowReview(v.runId,v.candidateId,key,review.id);return review;
     }
+    if(action==="impact_preview"||action==="impact_prepare"){if(!this.#readOnly)this.#runs??=await k.agentRuns(cap);return action==="impact_preview"?k.researchImpact(body.input,cap):k.prepareIncrementalResearch(body.input,cap);}
+    if(typeof action==="string" && action.startsWith("branch_")) {
+      if(!this.#readOnly)this.#runs??=await k.agentRuns(cap);
+      if(action==="branch_list"){kernelRecord(body.input??{},[]);return k.researchBranches(cap);}
+      if(action==="branch_create")return k.createResearchBranch(body.input,cap);
+      if(action==="branch_compare")return k.compareResearchBranch(body.input,cap);
+      if(action==="branch_adopt")return k.prepareBranchAdoption(body.input,cap);
+      if(action==="branch_abandon")return k.abandonResearchBranch(body.input,cap);
+    }
     if(typeof action==="string" && action.startsWith("agent_")) {
       if(action==="agent_handoff_context")return this.#bridge.taskContext();
       if(action==="agent_handoff_import")return this.#bridge.submitTask(body.input);
@@ -560,10 +595,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="agent_list")return runs.list();
       if(action==="agent_create") {
-        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis";
+        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis";
         if(!local&&!this.options.agentTransport)agentFail("provider_unavailable");
-        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{materials:v.materials,tools:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS,...(v.collaboration?{collaboration:v.collaboration}:{}),...(workflow?{workflow}:{}),toolLimits:workflow?WORKFLOW_TOOL_LIMITS:AGENT_TOOL_LIMITS,provider:local?LOCAL_ANALYSIS_PROVIDER:await (this.options.agentTransport??agentFail("provider_unavailable")).identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
+        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{materials:v.materials,tools:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS,...(v.collaboration?{collaboration:v.collaboration}:{}),...(workflow?{workflow}:{}),...(v.context?{context:v.context}:{}),toolLimits:workflow?WORKFLOW_TOOL_LIMITS:AGENT_TOOL_LIMITS,provider:local?LOCAL_ANALYSIS_PROVIDER:await (this.options.agentTransport??agentFail("provider_unavailable")).identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
       }
+      if(action==="agent_memory_proposal"){const v=kernelRecord(body.input,["runId","candidateId"]);agentId(v.runId);agentId(v.candidateId);return runs.memoryProposal(v.runId,v.candidateId);}
       const fields=action==="agent_task_control"?["runId","taskId","operation","priority"]:action==="agent_read"?["runId","before"]:action==="agent_handoff"?["runId","hostSessionId","hostProduct"]:action==="agent_direction"?["runId","expectedGoalRevision","goal","scope","messageId"]:action==="agent_approve"?["runId","expectedRevision"]:action==="agent_candidate"?["runId","candidateId","offset","limit"]:action==="agent_review"?["runId","candidateId"]:["runId"];
       const v=kernelRecord(body.input,fields);agentId(v.runId);const run=runs.read(v.runId);
       if(action==="agent_read"){if(v.before!==undefined)kernelInteger(v.before);return runs.inspect(run.id,v.before);}

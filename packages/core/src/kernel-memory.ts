@@ -48,6 +48,13 @@ export function memoryValidity(
   at: string,
 ): string | null {
   if (item.state === "forgotten") return "forgotten";
+  if (item.origin) {
+    for (const ref of item.origin.sources) {
+      const artifact = snapshot.state.objects.find(o => o.kind === "artifact" && o.id === ref.artifactId);
+      if (!artifact || artifact.data.tombstone) return "source_unavailable";
+      if (artifact.data.activeRevisionId !== ref.revisionId) return "source_version_changed";
+    }
+  }
   if (item.source.kind === "project_object") {
     const source = item.source;
     const object = memorySourceObject(snapshot, source.objectKind, source.objectId);
@@ -130,10 +137,11 @@ export function buildMemoryChange(
     "outboundPolicy",
     "publicReason",
     "confirmation",
+    "origin",
   ]);
   kernelText(v.publicReason, 4096);
   const allowed: Record<string, readonly string[]> = {
-    create: ["kind", "content", "source", "retention", "sensitivity", "outboundPolicy"],
+    create: ["kind", "content", "source", "retention", "sensitivity", "outboundPolicy", "origin"],
     edit: ["itemId", "expectedVersion", "content", "source", "retention", "sensitivity", "outboundPolicy"],
     confirm: ["itemId", "expectedVersion"], renew: ["itemId", "expectedVersion", "retention"],
     retire: ["itemId", "expectedVersion"], forget: ["itemId", "expectedVersion", "confirmation"], recheck: ["itemId", "expectedVersion"],
@@ -188,6 +196,7 @@ export function buildMemoryChange(
           outboundPolicy: v.outboundPolicy,
           publicReason: v.publicReason,
           actor,
+          ...(v.origin === undefined ? {} : { origin: v.origin }),
         } as Parameters<typeof createProjectWorkingMemoryCandidate>[0],
         ports,
       ),

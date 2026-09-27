@@ -115,3 +115,39 @@ records contain operational metadata, not Provider responses or hidden reasoning
 Uninstall does not erase projects, app preferences, encrypted credentials or their
 independently retained earlier copies. Deleting a current Provider key does not
 claim deletion of retained migration sources.
+
+## Local S08/S09 continuity increment (schema 031)
+
+This development increment extends the existing project database; the shipped
+schema-20 description above remains historical. TaskGrant context selections bind
+each memory or canonical constraint to its ID, version and content hash. Reading,
+outbound use, retaining an agent memory proposal and model summarization are
+separate explicit choices. Old grants have none of these new permissions. The
+trusted task preview includes the selected scope before execution.
+
+The RequestBroker checks the current goal, source revisions, privacy and grant
+again before sending. Each attempt records its selected/excluded context and
+compression provenance. Deterministic omission uses no network. Optional model
+summaries and their bounded retry use the same transport, recipient and parent
+Run budget as the task; unknown delivery remains unknown. These public request
+records and derived memory candidates are sensitive local research state, not
+hidden reasoning. An agent proposal remains non-authoritative after user memory
+confirmation and never changes a canonical decision by itself.
+
+Research branches retain a formal base revision and source Run. Partial adoption
+creates a managed full-text candidate, then uses the existing current-state
+Review and append_revision confirmation. Impact projections rebuild explicit
+dependencies and report stale, blocked, needs_review, reusable or unknown with
+reasons. They never start work automatically; an incremental plan is a new draft
+that requires the ordinary task approval.
+
+Active backup fences dispatch, stops managed Agent/analysis execution, preserves
+uncertain consumption, releases the writer session, verifies the database and
+managed-file closure together, then reopens without dispatch. Schema 031 stages
+upgrades under a maintenance journal. Recovery still requires matching project,
+privacy and execution history, including branch/impact records. When privacy
+cannot be established, the rescue action exports only verified minimal metadata
+to a separate managed directory and does not create a formal project. Forget
+persists the privacy fact before scrubbing dependent memory, grants, requests,
+checkpoints, messages, candidates and branch text; managed backup removal remains
+an explicit cleanup action, and prior external sends are not represented as erased.

@@ -19,6 +19,7 @@ export interface MemoryItemDto {
   content?: LocalJson;
   contentHash?: string;
   source?: LocalJson;
+  origin?: LocalJson;
   retention?: LocalJson;
   sensitivity?: string;
   outboundPolicy?: string;
@@ -507,6 +508,7 @@ export function KernelMemoryPanel({
                   {en ? "Source and retention" : "来源与保留期限"}
                 </summary>
                 <pre>{readableKernelValue(row.item.source ?? null, en)}</pre>
+                {row.item.origin ? <><p>{en ? "Agent proposal origin and applicability" : "Agent 候选产生者与适用范围"}</p><pre className="kernel-json">{readableKernelValue(row.item.origin, en)}</pre></> : null}
                 <pre>{readableKernelValue(row.item.retention ?? null, en)}</pre>
               </details>
               <div className="brief-actions">

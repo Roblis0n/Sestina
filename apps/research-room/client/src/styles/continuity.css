@@ -1,0 +1,44 @@
+.agent-context-selection,
+.agent-run-context,
+.research-branch-panel,
+.impact-review-panel {
+  min-inline-size: 0;
+  margin-block: 1rem;
+  overflow-wrap: anywhere;
+}
+.agent-context-selection fieldset,
+.research-branch-panel fieldset {
+  min-inline-size: 0;
+  margin-block: 0.75rem;
+}
+.agent-context-selection .kernel-form-grid,
+.research-branch-panel .kernel-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.5rem 1rem;
+}
+.research-branch-panel .kernel-form-grid > div {
+  min-inline-size: 0;
+}
+.agent-context-selection .kernel-json,
+.agent-run-context .kernel-json,
+.research-branch-panel .kernel-json,
+.impact-review-panel .kernel-json {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-context-selection .button,
+.research-branch-panel .button,
+.impact-review-panel .button {
+  max-inline-size: 100%;
+  white-space: normal;
+}
+.desktop-recovery,
+.desktop-recovery code {
+  overflow-wrap: anywhere;
+}
+.desktop-recovery .button {
+  max-inline-size: 100%;
+  white-space: normal;
+}

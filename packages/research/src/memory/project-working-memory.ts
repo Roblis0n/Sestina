@@ -13,6 +13,31 @@ import {
 } from "../identity/entity-version.js";
 import { parseResearchId, parseResearchIdFor, type ResearchIdPrefix } from "../identity/research-id.js";
 import { err, ok, type ResearchResult } from "../result.js";
+import { parseMaterialSourceRef, type MaterialSourceRef } from "../artifact/managed-material.js";
+import { kernelRecord, kernelText, kernelInteger, kernelSha } from "../kernel/records.js";
+
+export interface AgentMemoryOrigin {
+  schemaVersion: "1.0.0";
+  producer: "agent";
+  producerId: string;
+  runId: string;
+  candidateId: string;
+  candidateDigest: string;
+  goalRevision: number;
+  goalHash: string;
+  projectRevision: number;
+  method: "model_candidate";
+  sources: MaterialSourceRef[];
+}
+export function parseAgentMemoryOrigin(input: unknown): AgentMemoryOrigin {
+  const v = kernelRecord(input, ["schemaVersion", "producer", "producerId", "runId", "candidateId", "candidateDigest", "goalRevision", "goalHash", "projectRevision", "method", "sources"]);
+  if (v.schemaVersion !== "1.0.0" || v.producer !== "agent" || v.method !== "model_candidate") throw new Error("invalid_memory_origin");
+  for (const k of ["producerId", "runId", "candidateId"]) kernelText(v[k], 160);
+  kernelSha(v.candidateDigest); kernelSha(v.goalHash); kernelInteger(v.goalRevision); kernelInteger(v.projectRevision);
+  if (!Array.isArray(v.sources) || v.sources.length < 1 || v.sources.length > 128) throw new Error("invalid_memory_origin");
+  v.sources.forEach(parseMaterialSourceRef);
+  return cloneFrozen(v as unknown as AgentMemoryOrigin);
+}
 
 export const PROJECT_WORKING_MEMORY_KINDS = ["term", "working_hint", "resume_note", "workset"] as const;
 export type ProjectWorkingMemoryKind = (typeof PROJECT_WORKING_MEMORY_KINDS)[number];
@@ -74,6 +99,7 @@ export interface ProjectWorkingMemoryTransition {
 }
 
 export interface LiveProjectWorkingMemory {
+  readonly origin?: AgentMemoryOrigin;
   readonly schemaVersion: "1.0.0";
   readonly id: string;
   readonly projectId: string;
@@ -269,7 +295,11 @@ function parseTransition(value: unknown): ProjectWorkingMemoryTransition | undef
 
 function parseLive(value: Record<string, unknown>): ResearchResult<LiveProjectWorkingMemory> {
   const required = ["schemaVersion", "id", "projectId", "authorityClass", "kind", "state", "content", "contentHash", "source", "retention", "sensitivity", "outboundPolicy", "semanticConflict", "createdByUserId", "createdAt", "updatedAt", "transitions", "version"];
-  const optional = ["staleReason", "supersedesItemId", "confirmedAt", "expiredAt", "retiredAt"];
+  const optional = ["staleReason", "supersedesItemId", "confirmedAt", "expiredAt", "retiredAt", "origin"];
+  if (value.origin !== undefined) {
+    try { const origin = parseAgentMemoryOrigin(value.origin); if (origin.sources.some(s => s.projectId !== value.projectId) || (value.source as {kind?: string}|undefined)?.kind === "direct_user") return err(researchError("invalid_project_working_memory")); }
+    catch { return err(researchError("invalid_project_working_memory")); }
+  }
   if (!exact(value, required, optional) || value.schemaVersion !== "1.0.0" || value.authorityClass !== "working_memory_non_authoritative") return err(researchError("invalid_project_working_memory"));
   const id = parseResearchIdFor(value.id, "rmem_"); const project = parseResearchIdFor(value.projectId, "rprj_"); const version = parseEntityVersion(value.version);
   const kind = value.kind as ProjectWorkingMemoryKind; const state = value.state as LiveProjectWorkingMemory["state"];
@@ -302,6 +332,7 @@ export function parseProjectWorkingMemory(value: unknown): ResearchResult<Projec
 }
 
 export interface CreateProjectWorkingMemoryCandidateInput {
+  readonly origin?: AgentMemoryOrigin;
   readonly projectId: string;
   readonly kind: ProjectWorkingMemoryKind;
   readonly content: ProjectWorkingMemoryContent;
@@ -324,6 +355,7 @@ export function createProjectWorkingMemoryCandidate(input: CreateProjectWorkingM
   if (input.supersedesItemId !== undefined && !parseResearchIdFor(input.supersedesItemId, "rmem_").ok) return err(researchError("invalid_project_working_memory"));
   const contentHash = hash(content); if (!contentHash.ok) return contentHash;
   const candidate: LiveProjectWorkingMemory = {
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
     schemaVersion: "1.0.0", id: id.value.id, projectId: project.value.id, authorityClass: "working_memory_non_authoritative",
     kind: input.kind, state: "candidate", content, contentHash: contentHash.value, source, retention,
     sensitivity: input.sensitivity, outboundPolicy: input.outboundPolicy, semanticConflict: "semantic_conflict_unchecked",

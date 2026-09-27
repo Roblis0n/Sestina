@@ -150,6 +150,8 @@ export { projectKernelWorkspace, projectWorkspaceReview } from "./kernel-workspa
 export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
 export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns } from "./kernel-runs.js";
+export { migrateAgentProject, type AgentMigrationOptions, type AgentMigrationFaultPoint } from "./agent-migration.js";
+export { inspectRecoveryDiagnostics, rescueProjectMetadata, type RecoveryDiagnosticIssue, type RecoveryDiagnostics, type ProjectMetadataRescue } from "./recovery.js";
 export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseClaimMapping, parseScreeningRules, screeningRuleImpact, validateManagedOutput, CLAIM_VERDICTS, SCREENING_VERDICTS } from "@sestina/research";
 export { normalizeBibliographyDoi } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";

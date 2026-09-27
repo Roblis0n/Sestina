@@ -20,6 +20,7 @@ export type CoreErrorCode =
 export interface CoreError {
   readonly code: CoreErrorCode;
   readonly message: string;
+  readonly recoveryReason?: string;
 }
 
 export type CoreResult<T> =

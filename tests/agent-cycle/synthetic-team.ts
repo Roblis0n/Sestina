@@ -24,8 +24,14 @@ export function syntheticTeamTransport(
           tool_calls?: { id: string; function: { name: string } }[];
         }[];
       };
-      const user = request.messages.filter((m) => m.role === "user").at(-1)!;
-      let context = JSON.parse(user.content);
+      // A source-bound researchContext may follow the task message. Select the
+      // latest actual team projection rather than relying on message position.
+      let context = request.messages.filter((m) => m.role === "user")
+        .map((m) => JSON.parse(m.content))
+        .findLast((value) => value.execution ||
+          (typeof value.goal === "string" && value.goal.startsWith("{") &&
+            JSON.parse(value.goal).execution));
+      if (!context) throw Error("synthetic_team_context_missing");
       if (typeof context.goal === "string" && context.goal.startsWith("{"))
         context = { ...context, ...JSON.parse(context.goal) };
       const names = new Map(

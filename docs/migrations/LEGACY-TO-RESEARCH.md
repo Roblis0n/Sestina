@@ -28,3 +28,39 @@ The importer does not add a migration, dual-write, mark legacy rows, disclose a
 source path, or include unknown raw JSON in reports and errors. Re-running an
 unchanged import skips identical deterministic Research IDs. The same identity
 with changed mapped content fails closed as a conflict.
+
+## S08–S09 local schema upgrade
+
+The current local development cycle adds schema 31 for research branches and
+impact-review records. This is separate from the published preview importer and
+from the frozen legacy-to-schema-25 migration above. A writable Kernel open
+upgrades an existing verified schema-25–30 project through the registered
+material/agent migrations to schema 31. Read-only inspection does not perform
+this upgrade, and an existing open Run service cannot migrate its own live
+SQLite handle.
+
+`migrateAgentProject` acquires the project writer lease and the common maintenance
+fence. It creates and hashes a SQLite snapshot, including committed WAL contents,
+and applies pending migrations only to a staging copy. It verifies the Kernel
+state and material closure and compares the row fingerprints of every existing
+table before publishing. Existing Grant scopes, user decisions, source records,
+Run history and budgets are preserved; old Grants acquire no memory, retention,
+compression or workflow permissions. The schema-31 table is an additional
+projection/execution store within the same project database, not a research
+authority.
+
+The `.agent-migration.json` journal records the verified source/backup/target
+hashes and exchange stage. A partial exchange blocks ordinary storage writes.
+The next writable project open checks the recorded files and either completes
+the verified target or restores the exact original file pair before retrying the
+copied upgrade. It does not replay a Run or send a request. Unknown replacements,
+an altered backup or a future schema fail closed. Do not manually remove the
+journal to force an open.
+
+Verified pre-upgrade snapshots remain under the managed `backups/` directory.
+Privacy-copy inspection also recognizes verified same-project snapshots left
+between file publication and inventory registration by an interrupted process.
+Their removal remains an explicit privacy-cleanup decision. The metadata-only
+rescue described in [backup and restore](../recovery/BACKUP-RESTORE.md#s08s09-local-development-cycle-schemas-2531)
+can report an unverifiable project without manufacturing a usable database or
+granting permission to resurrect an older privacy state.

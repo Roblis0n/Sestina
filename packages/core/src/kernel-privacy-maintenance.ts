@@ -4,10 +4,12 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   MaintenanceGuard,
   hashFile,
+  openDatabase,
+  readSchemaVersion,
   withTransaction,
   type StorageDatabase,
 } from "@sestina/storage";
-import { readKernelSnapshot } from "@sestina/research-store";
+import { readKernelSnapshot, validateKernelDatabase } from "@sestina/research-store";
 import {
   KernelFault,
   kernelHash,
@@ -144,6 +146,28 @@ export async function inspectKernelPrivacyCopies(
   for (const copy of db.all<{location_token:string;content_hash:string}>("SELECT location_token,content_hash FROM research_copy_inventory WHERE project_id=? AND copy_kind='managed_backup' AND (copy_id LIKE 'material-schema-%' OR copy_id LIKE 'agent-schema-%')",projectId)) {
     try { const path=await safeFile(root,copy.location_token);if(await hashFile(path)!==copy.content_hash)throw new KernelFault("corrupt_state");files.push({locationToken:copy.location_token,contentHash:copy.content_hash});const sidecar=copy.location_token+".sha256";files.push({locationToken:sidecar,contentHash:await hashFile(await safeFile(root,sidecar))}); }
     catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")blocked.push(copy.location_token);}
+  }
+  // A process may die after publishing its snapshot but before recording the
+  // inventory row. Recognize only verified same-project, standard snapshots.
+  const backupRoot = join(root, "backups");
+  const backupNames = await readdir(backupRoot).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw error;
+  });
+  for (const name of backupNames.filter(name => /^sestina-v(?:25|26|27|28|29|30|31)-backup-[\w-]+\.sqlite$/.test(name))) {
+    const token = `backups/${name}`;
+    if (files.some(file => file.locationToken === token)) continue;
+    try {
+      const path = await safeFile(root, token), digest = await hashFile(path);
+      const sidecar = await safeFile(root, token + ".sha256");
+      if ((await lstat(sidecar)).size > 128 || (await readFile(sidecar, "utf8")).trim() !== digest) throw new KernelFault("corrupt_state");
+      const saved = await openDatabase({ path, readOnly: true, immutable: true, migrate: false });
+      try {
+        if (![25, 26, 27, 28, 29, 30, 31].includes(readSchemaVersion(saved)) || saved.all("SELECT project_id FROM research_projects").length !== 1 || !saved.get("SELECT project_id FROM research_projects WHERE project_id=?", projectId)) throw new KernelFault("corrupt_state");
+        validateKernelDatabase(saved, projectId, undefined, true);
+      } finally { saved.close(); }
+      files.push({ locationToken: token, contentHash: digest }, { locationToken: token + ".sha256", contentHash: await hashFile(sidecar) });
+    } catch { blocked.push(token); }
   }
   for (const run of db.all<{ run_id: string }>(
     "SELECT run_id FROM research_migration_runs WHERE project_id=?",
@@ -304,7 +328,7 @@ export async function cleanupKernelPrivacyCopies(
       plan.files.length > 10_000 ||
       plan.files.some(
         (file) =>
-          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29|30)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
+          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29|30|31)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
             file.locationToken,
           ),
       )

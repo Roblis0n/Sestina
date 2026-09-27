@@ -59,3 +59,4 @@ export {
 } from "./kernel/workspace-snapshot.js";
 export { clearKernelReadCache } from "./kernel/validated-json.js";
 export { RunRepository } from "./kernel/run-repository.js";
+export { ContinuityRepository, type ContinuityRecord } from "./kernel/continuity-repository.js";

@@ -536,6 +536,8 @@ export type {
 import type { ResearchIdPrefix } from "./identity/research-id.js";
 export * from "./kernel/records.js";
 export * from "./kernel/agent.js";
+export { parseAgentMemoryOrigin } from "./memory/project-working-memory.js";
+export type { AgentMemoryOrigin } from "./memory/project-working-memory.js";
 export * from "./kernel/agent-records.js";
 export * from "./kernel/workflows.js";
 export * from "./kernel/analysis-workflow.js";

@@ -152,6 +152,7 @@ export class TeamExecution {
               a.taskId === task.id &&
               a.goalRevision === f.goalRevision &&
               a.payload.type === "provider" &&
+              (a.payload.input as {purpose?:string}|null)?.purpose !== "context_compaction" &&
               a.payload.stale === false &&
               ["settled", "response_received"].includes(
                 String(a.payload.state),

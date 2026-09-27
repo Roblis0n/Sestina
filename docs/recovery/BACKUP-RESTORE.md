@@ -107,3 +107,46 @@ legacy forensic behavior; it does not authorize writing schema 25.
 完成核验后再打开项目。不要手动删除中断记录或用旧程序打开新数据库。
 
 See [desktop operations and acceptance scope](../../apps/desktop/README.md).
+
+## S08–S09 local development cycle: schemas 25–31
+
+This section describes the current local agent-cycle implementation, not the
+published schema-20 release or a new cross-platform release acceptance claim.
+Schema 31 includes research branches and impact-review records in the same
+SQLite database. Managed recovery bundles include the database, its bound Brief,
+and the complete referenced material/candidate blob closure. Missing, changed,
+oversized or unsafe files prevent a bundle from being accepted.
+
+Kernel restore remains strict. The current project identity and privacy history
+must be verifiable and must match the selected backup. The complete Run, Grant,
+execution-record and continuity ledgers must also match. Restoration cannot roll
+back a later direction, permission revocation, consumed or unknown request,
+branch adoption or impact-review execution. These differences are reported as
+specific recovery reasons; the service does not merge different histories.
+An unreadable privacy ledger is an unknown state, not permission to restore an
+older body. The shipped schema-20 forensic behavior above does not override this
+Kernel rule.
+
+The current desktop application coordinates an active-project backup by stopping
+new work, quiescing execution, closing the writer, backing up under the shared
+maintenance and writer locks, and reopening. Preparing or restoring a backup
+never starts a Provider, replays a tool call or retries an uncertain request.
+An interrupted managed restore keeps its existing `.managed-restore.json`
+journal; use the explicit interrupted-restore recovery action before opening.
+Unknown file replacements are refused and retained.
+
+The Core diagnostic entry `inspectRecoveryDiagnostics({projectRoot, backupId?})`
+classifies database, material, manifest, project-identity, unknown-privacy and
+future-schema failures, as well as privacy-history and execution-history
+conflicts. It inspects a private copy and returns verified structure, counts and
+file hashes. It does not repair the source or treat missing evidence as success.
+
+When normal restoration cannot establish authority, the explicit
+`rescueProjectMetadata({projectRoot, confirmed: true})` action writes only a
+metadata report to a new `.sestina/recovery-rescue/<rescue-id>/metadata.json`
+directory. It contains no research bodies, candidate text, request bodies,
+credentials or arbitrary database JSON, and it is explicitly marked
+`metadataOnly: true` and `formalProject: false`. An unverified project identity
+is omitted. This is a limited diagnostic output, not a repaired research project.
+The output root is fixed and checked for containment and junction/symlink
+replacement; source database, WAL and Brief bytes remain untouched.

@@ -1,6 +1,8 @@
 import { channel } from "node:diagnostics_channel";
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
+import { KernelBranches } from "./kernel-branches.js";
+import { KernelImpact } from "./kernel-impact.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
@@ -311,6 +313,25 @@ export class ResearchDeliberationKernel {
   }
   private materialStore() { return new KernelMaterials(this.database, this.projectId, this.options.materialFaultInjection); }
   async agentRuns(capability: unknown) { this.user(capability); if(this.options.readOnly)throw new KernelFault("authority_required"); const runs=new KernelRuns(this.database,this.projectId);await runs.ensureSchema();this.user(capability);return runs; }
+  researchBranches(capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).list();}
+  researchImpact(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).preview(input);}
+  prepareIncrementalResearch(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).prepare(input);}
+  createResearchBranch(input:unknown,capability:unknown){const actor=this.user(capability);return new KernelBranches(this.database,this.projectId).create(input,actor.actorId);}
+  compareResearchBranch(input:unknown,capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).compare(input);}
+  abandonResearchBranch(input:unknown,capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).abandon(input);}
+  async prepareBranchAdoption(input:unknown,capability:unknown){
+    this.user(capability);const branches=new KernelBranches(this.database,this.projectId),s=branches.selection(input);
+    if(s.prior)return {reviewId:s.prior.reviewId,state:s.prior.state,receiptId:s.prior.receiptId};
+    const candidate=await this.intakeMaterial({requestId:s.key,name:"分支选中修订.md",mode:"text",text:s.text,derivedFromCandidateIds:s.derivedFromCandidateIds},capability);
+    // Recheck after file parsing, before making a current-state canonical preview.
+    const fresh=branches.selection(input);if(fresh.currentRevisionId!==s.currentRevisionId||fresh.text!==s.text)throw new KernelFault("stale_object");
+    const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({branchId:s.branch.id,candidateId:s.input.candidateId,selectedParagraphs:s.input.paragraphs,baseRevision:s.branch.baseRevisionId,currentRevision:s.currentRevisionId,explicitConflictResolution:s.input.resolveConflicts,reason:s.input.reason,preparedMaterialId:candidate.id,preparedTextHash:kernelHash(s.text)}),source:{kind:"host",hostId:"sestina-research-branch",invocationId:s.key},createdAt:s.branch.createdAt};
+    let review=this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`branch:${s.branch.id}`);
+    if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
+    if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,{kind:"append_revision",candidateId:candidate.id,artifactId:s.branch.artifactId,expectedCurrentRevision:s.currentRevisionId,reason:s.input.reason},capability);
+    branches.link(s.branch.id,{key:s.key,candidateId:String(s.input.candidateId),paragraphs:s.input.paragraphs as number[],reviewId:review.id,expectedCurrentRevision:s.currentRevisionId,inputHash:s.inputHash});
+    return {reviewId:review.id,state:"pending",receiptId:null};
+  }
   get schemaVersion() { return requireKernelValue(this.database.get<{v:number}>("SELECT max(version) v FROM migrations WHERE status='completed'")).v; }
   private verifyMaterialSource(input: unknown) {
     const ref = parseMaterialSourceRef(input);
@@ -347,8 +368,18 @@ export class ResearchDeliberationKernel {
     if (preview.projectRevision !== expectedRevision || before.version !== v.expectedVersion) throw new KernelFault("stale_object");
     const at = this.now(), after = parseResearchArtifact({ ...before, version: before.version + 1, tombstone: { source: { actor, authority: "user_recorded", recordedAt: at }, tombstonedAt: at } });
     if (!after.ok) throw new KernelFault("invalid_record");
-    return value(this.#uow.commitCanonical({ projectId: this.projectId, authorityCommandId: commandId, reviewId: null, expectedReviewVersion: null, expectedProjectStateRevision: expectedRevision, effectId: this.#ids.create("rpev_"), effectKind: "privacy_redaction", previewHash, objectVersions: [{kind:"artifact",id:before.id,version:before.version}], actor, authorityCapability: capability, publicReason: v.reason, receiptId:this.#ids.create("rrcp_"), eventId:this.#ids.create("rpev_"),createdAt:at }, repos => {
+    const snapshot = readKernelSnapshot(this.database, this.projectId);
+    const artifacts = new KernelMaterials(this.database, this.projectId).list().artifacts;
+    const affected = new Set([before.id]), candidates = new Set(before.revisions.flatMap(r => r.managedMaterial ? [r.managedMaterial.candidateId] : []));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const artifact of artifacts) for (const r of artifact.revisions) if (r.managedMaterial?.derivedFromCandidateIds?.some(id => candidates.has(id)) && !candidates.has(r.managedMaterial.candidateId)) { candidates.add(r.managedMaterial.candidateId); affected.add(artifact.id); changed = true; }
+    }
+    const memories = projectMemory(snapshot, at).flatMap(p => p.item.state !== "forgotten" && p.item.origin?.sources.some(s => affected.has(s.artifactId)) ? [buildMemoryChange(snapshot, {action:"forget",itemId:p.item.id,expectedVersion:p.item.version,confirmation:"FORGET",publicReason:"user_requested_irreversible_forget"}, actor, at, this.#ids)] : []);
+    return value(this.#uow.commitCanonical({ projectId: this.projectId, authorityCommandId: commandId, reviewId: null, expectedReviewVersion: null, expectedProjectStateRevision: expectedRevision, effectId: this.#ids.create("rpev_"), effectKind: "privacy_redaction", previewHash, objectVersions: [{kind:"artifact",id:before.id,version:before.version},...memories.flatMap(m=>m.objectVersions)], actor, authorityCapability: capability, publicReason: v.reason, receiptId:this.#ids.create("rrcp_"), eventId:this.#ids.create("rpev_"),createdAt:at }, repos => {
       const result = repos.artifacts.compareAndSwap(after.value,before.version); if (!result.ok) throw new KernelFault("invalid_record");
+      for (const memory of memories) { if(!memory.before)throw new KernelFault("invalid_record");const result = repos.workingMemory.compareAndSwap(memory.after, memory.before.version); if(!result.ok) throw new KernelFault("invalid_record"); }
     }));
   }
   private user(capability: unknown): Extract<
@@ -533,6 +564,12 @@ export class ResearchDeliberationKernel {
     const snapshot = readKernelSnapshot(this.database, this.projectId);
     if (snapshot.head.revision !== expectedRevision)
       throw new KernelFault("stale_revision");
+    if (input && typeof input === "object" && "origin" in input) {
+      const v = input as { origin: {runId: string; candidateId: string}; content: unknown; source: unknown };
+      const proposal = new KernelRuns(this.database, this.projectId).memoryProposal(v.origin.runId, v.origin.candidateId);
+      if (kernelHash(v.origin) !== kernelHash(proposal.input.origin) || kernelHash(v.content) !== kernelHash(proposal.input.content) || kernelHash(v.source) !== kernelHash(proposal.input.source)) throw new KernelFault("authority_required");
+      if(projectMemory(snapshot,this.now()).some(p=>p.item.state!=="forgotten"&&p.item.origin?.runId===v.origin.runId&&p.item.origin.candidateId===v.origin.candidateId))throw new KernelFault("idempotency_conflict");
+    }
     const at = this.now(),
       built = buildMemoryChange(snapshot, input, actor, at, this.#ids);
     const receipt = value(
@@ -2152,7 +2189,7 @@ export async function openResearchDeliberationKernel(
 ) {
   let lease: ReturnType<typeof acquireProjectWriteLease> | undefined;
   if (options.exclusiveLease && !options.readOnly) {
-    const inspected = await openKernelProject(projectRoot, true);
+    const inspected = await openKernelProject(projectRoot, false);
     inspected.close();
     lease = acquireProjectWriteLease(
       join(projectRoot, ".sestina", "state.sqlite"),
@@ -2161,6 +2198,7 @@ export async function openResearchDeliberationKernel(
   const db = await openKernelProject(
     projectRoot,
     options.readOnly === true,
+    { writerLeaseOwned: !!lease },
   ).catch((error: unknown) => {
     lease?.release();
     throw error;

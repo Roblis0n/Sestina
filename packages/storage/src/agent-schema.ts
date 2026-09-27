@@ -1,7 +1,8 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 30;
+export const AGENT_SCHEMA_VERSION = 31;
 export const AGENT_TABLE_SQL = {
+  research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_grants: `CREATE TABLE research_agent_grants (run_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), PRIMARY KEY(run_id,revision), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
   research_agent_records: `CREATE TABLE research_agent_records (run_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('task','attempt','event','message','candidate','reservation','checkpoint','direction','usage','host')), record_id TEXT NOT NULL, sequence INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(run_id,kind,record_id), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
@@ -37,4 +38,9 @@ export const migration030: Migration = {
   up() {
     /* No second store or research writer. */
   },
+};
+export const migration031: Migration = {
+  version: 31,
+  name: "031-research-continuity",
+  up(db) { db.exec(AGENT_TABLE_SQL.research_continuity); },
 };

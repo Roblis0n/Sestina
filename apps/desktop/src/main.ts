@@ -518,6 +518,7 @@ async function start() {
           "backup_restore_preview",
           "backup_restore",
           "backup_recover",
+          "diagnose_project", "rescue_metadata",
         ].includes(String(body.action))
       )
         throw new Error("invalid_payload");
@@ -529,6 +530,7 @@ async function start() {
           "pre_upgrade_backup",
           "backup_status",
           "backup_restore_preview",
+          "diagnose_project",
         ].includes(String(body.action))
       ) {
         await confirmFileChange(projectPath);

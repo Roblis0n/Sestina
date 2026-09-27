@@ -243,7 +243,7 @@ it("G10: schema25 recovery uses one-shot session-bound confirmation", async () =
   }
 });
 
-it("G10: a schema25 project can create and verify a managed backup without changing research revision", async () => {
+it("G10: an upgraded project can create and verify a managed backup without changing research revision", async () => {
   const f = await applicationFixture();
   try {
     const revision = f.kernel.brief(session).projectStateRevision;
@@ -252,7 +252,7 @@ it("G10: a schema25 project can create and verify a managed backup without chang
     expect(backup.ok).toBe(true);
     if (!backup.ok) return;
     expect(backup.value).toMatchObject({
-      databaseSchemaVersion: 25,
+      databaseSchemaVersion: 31,
       networkUsed: false,
       integrity: "ok",
     });

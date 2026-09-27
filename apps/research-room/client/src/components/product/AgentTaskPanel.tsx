@@ -27,6 +27,14 @@ import { AgentTaskRoom } from "./AgentTaskRoom.js";
 import { AgentHostPanel } from "./AgentHostPanel.js";
 import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
 import { WorkflowResults } from "./WorkflowResults.js";
+import {
+  AgentContextSelection,
+  type AgentContextDraft,
+} from "./AgentContextSelection.js";
+import { AgentMemoryProposal, AgentRunContext } from "./AgentRunContext.js";
+import { ResearchBranchCompare } from "./ResearchBranchCompare.js";
+import { ImpactReviewPanel } from "./ImpactReviewPanel.js";
+import "../../styles/continuity.css";
 
 export function AgentTaskPanel({
   projectId,
@@ -79,7 +87,11 @@ export function AgentTaskPanel({
     [hostSession, setHostSession] = useState("");
   const [contextExport, setContextExport] = useState(""),
     [proposalImport, setProposalImport] = useState("");
+  const [taskContext, setTaskContext] = useState<AgentContextDraft>(),
+    [adjustContext, setAdjustContext] = useState(false);
+  const [backupId, setBackupId] = useState<string>();
   const alive = useRef(true),
+    backupInFlight = useRef(false),
     current = useRef<string | undefined>(undefined),
     dirty = useRef(false),
     before = useRef<number | undefined>(undefined);
@@ -87,6 +99,8 @@ export function AgentTaskPanel({
     goal.trim() ||
     direction.trim() ||
     selected.length ||
+    taskContext !== undefined ||
+    adjustContext ||
     adjustMaterials ||
     renewLimits,
   );
@@ -259,7 +273,7 @@ export function AgentTaskPanel({
       if (alive.current) setError(explain(e));
     });
     const interval = setInterval(() => {
-      if (current.current)
+      if (current.current && !backupInFlight.current)
         void load().catch((e: unknown) => {
           if (
             e instanceof ResearchRoomApiError &&
@@ -281,9 +295,21 @@ export function AgentTaskPanel({
       }
     };
     window.addEventListener("sestina-before-navigate", leave);
+    const invalidateContext = () => {
+      setCandidate("");
+      setCandidatePage(undefined);
+      void load().catch((e: unknown) => {
+        if (alive.current) setError(explain(e));
+      });
+    };
+    const contextChannel = new BroadcastChannel("sestina-kernel-context");
+    contextChannel.onmessage = invalidateContext;
+    window.addEventListener("sestina-kernel-context", invalidateContext);
     return () => {
       alive.current = false;
       clearInterval(interval);
+      contextChannel.close();
+      window.removeEventListener("sestina-kernel-context", invalidateContext);
       window.removeEventListener("sestina-before-navigate", leave);
     };
   }, [projectId]);
@@ -321,6 +347,9 @@ export function AgentTaskPanel({
             goal,
             materials: await scopeMaterials(),
             budget: { ...budget },
+            ...(taskContext
+              ? { context: taskContext as unknown as LocalJson }
+              : {}),
             ...(mode !== "single"
               ? {
                   collaboration: {
@@ -340,6 +369,7 @@ export function AgentTaskPanel({
       before.current = undefined;
       setGoal("");
       setSelected([]);
+      setTaskContext(undefined);
     });
   const action = (
     name:
@@ -410,6 +440,51 @@ export function AgentTaskPanel({
         )}
       </p>
       <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} />
+      <details>
+        <summary>{say("活动任务备份", "Backup with active tasks")}</summary>
+        <p>
+          {say(
+            "备份先停止新派发，使当前执行到达可核对边界；无法确认的在途请求保持未知。备份后请先查看任务状态，不会自动继续联网。",
+            "Backup first stops new dispatch and brings execution to a verifiable boundary; unresolved in-flight requests remain unknown. Inspect task status afterwards; network activity will not resume automatically.",
+          )}
+        </p>
+        <Button
+          disabled={busy || readOnly}
+          onClick={() => {
+            void perform(async () => {
+              backupInFlight.current = true;
+              try {
+                const result = (await researchRoomApi.kernel(
+                  projectId,
+                  "backup_project",
+                  {},
+                  decodeLocalJson,
+                )) as { backupId: string };
+                if (typeof result.backupId !== "string")
+                  throw Error("invalid_backup");
+                setBackupId(result.backupId);
+              } finally {
+                try {
+                  await researchRoomApi.kernelSession();
+                } finally {
+                  backupInFlight.current = false;
+                }
+              }
+            });
+          }}
+        >
+          {say("创建当前项目一致备份", "Create a consistent project backup")}
+        </Button>
+        {backupId && (
+          <p role="status">
+            {say(
+              "一致备份已创建并核验",
+              "Consistent backup created and verified",
+            )}
+            : {backupId}
+          </p>
+        )}
+      </details>
       <ResearchWorkflowPanel
         key={projectId}
         projectId={projectId}
@@ -568,6 +643,13 @@ export function AgentTaskPanel({
               ? `${provider.model} · ${provider.endpoint}`
               : say("尚未配置模型连接", "No model connection configured")}
           </p>
+          <AgentContextSelection
+            projectId={projectId}
+            en={en}
+            disabled={busy || readOnly}
+            value={taskContext}
+            onChange={setTaskContext}
+          />
           <div className="kernel-form-grid">
             {(
               [
@@ -676,6 +758,27 @@ export function AgentTaskPanel({
             </p>
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
+          <AgentRunContext detail={detail} en={en} />
+          <ResearchBranchCompare
+            projectId={projectId}
+            run={detail.run}
+            materials={materials}
+            en={en}
+            readOnly={readOnly || busy}
+            onReview={onReview}
+          />
+          <ImpactReviewPanel
+            projectId={projectId}
+            runId={detail.run.id}
+            en={en}
+            readOnly={busy || readOnly}
+            onPrepared={(runId) => {
+              current.current = runId;
+              before.current = undefined;
+              setCandidate("");
+              void perform(load);
+            }}
+          />
           {detail.run.scope.workflow && (
             <WorkflowResults
               materials={materials}
@@ -826,6 +929,19 @@ export function AgentTaskPanel({
                     "Use the limits above and renew expiry (expansion requires approval)",
                   )}
                 </label>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={adjustContext}
+                    onChange={(event) => {
+                      setAdjustContext(event.target.checked);
+                    }}
+                  />
+                  {say(
+                    "改用上方研究上下文选择（新增读取、外发或长期保留需批准）",
+                    "Use the research context selection above (new reading, sending or retention requires approval)",
+                  )}
+                </label>
                 <p>
                   {say(
                     "未选择的设置沿用原授权。已用预算不会清零；收紧立即生效。此操作不修改正式 Brief，当前执行将暂停。",
@@ -852,6 +968,13 @@ export function AgentTaskPanel({
                             }
                           : {}),
                       };
+                      if (adjustContext) {
+                        const editable = scope as typeof scope & {
+                          context?: AgentContextDraft;
+                        };
+                        if (taskContext) editable.context = taskContext;
+                        else delete editable.context;
+                      }
                       await researchRoomApi.kernel(
                         projectId,
                         "agent_direction",
@@ -869,6 +992,8 @@ export function AgentTaskPanel({
                       setDirection("");
                       setAdjustMaterials(false);
                       setRenewLimits(false);
+                      setAdjustContext(false);
+                      setTaskContext(undefined);
                       setSelected([]);
                       setHandoff(null);
                     })
@@ -1093,6 +1218,23 @@ export function AgentTaskPanel({
               >
                 {say("进入审议", "Open Review")}
               </Button>
+              {(
+                detail.run.scope as AgentScopeDto & {
+                  context?: AgentContextDraft;
+                }
+              ).context?.retention === "memory_proposals" && (
+                <AgentMemoryProposal
+                  projectId={projectId}
+                  runId={detail.run.id}
+                  candidateId={c.id}
+                  en={en}
+                  disabled={
+                    busy ||
+                    readOnly ||
+                    c.goalRevision !== detail.run.goalRevision
+                  }
+                />
+              )}
             </div>
           ))}
           {candidate && candidatePage && (

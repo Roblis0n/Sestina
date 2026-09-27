@@ -252,10 +252,23 @@ export function parseAgentRecord(input: unknown): AgentRecord {
         "identity",
         "authorization",
         "transcript",
+        "purpose", "contextBundle", "compression",
       ]);
       kernelText(input.body, 1048576);
       if (input.authorization !== "grant_authorized")
         agentFail("invalid_record");
+      if (input.purpose !== undefined && (typeof input.purpose!=="string" || !["research", "context_compaction"].includes(input.purpose))) agentFail("invalid_record");
+      if (input.contextBundle !== undefined) {
+        const b = kernelRecord(input.contextBundle, ["schemaVersion", "runId", "goalRevision", "projectRevision", "goal", "included", "excluded", "sources", "unknowns"]);
+        if (b.schemaVersion !== "1.0.0" || b.runId !== v.runId || b.goalRevision !== v.goalRevision) agentFail("invalid_record");
+        agentInt(b.projectRevision); kernelText(b.goal, 8192);
+        if (!Array.isArray(b.included) || b.included.length > 64 || !Array.isArray(b.excluded) || b.excluded.length > 2048 || !Array.isArray(b.sources) || b.sources.length > 4096 || !Array.isArray(b.unknowns)) agentFail("invalid_record");
+        b.sources.forEach(parseMaterialSourceRef);
+        for (const row of b.included) { const r=kernelRecord(row,["kind","id","version","content","authority","sources"]); agentId(r.id); agentInt(r.version); if (!["memory","constraint"].includes(String(r.kind)) || !["working_memory_non_authoritative","canonical"].includes(String(r.authority)) || !Array.isArray(r.sources)) agentFail("invalid_record"); r.sources.forEach(parseMaterialSourceRef); }
+        for (const row of b.excluded) { const r=kernelRecord(row,["kind","id","reason"]); agentId(r.id); agentId(r.reason); }
+        b.unknowns.forEach(s=>{kernelText(s,4096);});
+      }
+      if (input.compression !== undefined) { const c=kernelRecord(input.compression,["inputHash","inputBytes","outputBytes","method","omitted","summaryAttemptId"]);kernelSha(c.inputHash);agentInt(c.inputBytes);agentInt(c.outputBytes);if(!["unchanged","deterministic"].includes(String(c.method))||!Array.isArray(c.omitted))agentFail("invalid_record");c.omitted.forEach(s=>{kernelText(s,256);});if(c.summaryAttemptId!==null)agentId(c.summaryAttemptId); }
       if (input.transcript !== undefined)
         parsePublicAgentMessages(input.transcript);
     }

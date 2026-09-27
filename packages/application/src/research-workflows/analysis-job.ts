@@ -424,6 +424,11 @@ export class AnalysisJobService {
     await this.active.get(runId)?.done;
     return this.runs.details(runId);
   }
+  async quiesce() {
+    const active=[...this.active];
+    for(const [runId] of active)this.stop(runId,"pause");
+    await Promise.all(active.map(([,execution])=>execution.done));
+  }
   close() {
     if (this.closed) return;
     this.closed = true;

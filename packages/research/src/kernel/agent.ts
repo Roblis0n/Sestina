@@ -117,6 +117,7 @@ export interface AgentProviderIdentity {
   timeoutMs: number;
 }
 export interface AgentScope {
+  context?: AgentContextScope;
   workflow?: WorkflowInput;
   collaboration?: AgentCollaboration;
   toolLimits: typeof AGENT_TOOL_LIMITS | typeof WORKFLOW_TOOL_LIMITS;
@@ -126,6 +127,34 @@ export interface AgentScope {
   candidateRootHandle: string;
   budget: AgentBudget;
   validUntil: string;
+}
+/** Optional, versioned permissions. Absent on old grants means no access. */
+export interface AgentContextScope {
+  schemaVersion: "1.0.0";
+  memories: { id: string; version: number; contentHash: string; outbound: boolean }[];
+  constraints: { kind: "brief" | "decision" | "issue"; id: string; version: number; contentHash: string; outbound: boolean }[];
+  retention: "candidates_only" | "memory_proposals";
+  compression: "deterministic" | "model_summary";
+  maxBytes: number;
+}
+export function parseAgentContext(input: unknown): AgentContextScope {
+  const v = kernelRecord(input, ["schemaVersion", "memories", "constraints", "retention", "compression", "maxBytes"]);
+  if (v.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  if (!["candidates_only", "memory_proposals"].includes(String(v.retention)) || !["deterministic", "model_summary"].includes(String(v.compression))) agentFail("invalid_record");
+  agentInt(v.maxBytes, 262144);
+  if (v.maxBytes < 16384) agentFail("invalid_record");
+  for (const key of ["memories", "constraints"] as const) {
+    const rows = v[key];
+    if (!Array.isArray(rows) || rows.length > 32) agentFail("invalid_record");
+    const identities=new Set<string>();
+    for (const row of rows) {
+      const r = kernelRecord(row, ["id", "version", "contentHash", "outbound", ...(key === "constraints" ? ["kind"] : [])]);
+      agentId(r.id); kernelInteger(r.version); kernelSha(r.contentHash);
+      if(identities.has(r.id))agentFail("invalid_record");identities.add(r.id);
+      if (typeof r.outbound !== "boolean" || (key === "constraints" && !["brief", "decision", "issue"].includes(String(r.kind)))) agentFail("invalid_record");
+    }
+  }
+  return v as unknown as AgentContextScope;
 }
 export interface TaskGrant {
   schemaVersion: typeof AGENT_SCHEMA;
@@ -278,6 +307,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "validUntil",
     "collaboration",
     "workflow",
+    "context",
   ]);
   if (
     ![kernelHash(AGENT_TOOL_LIMITS), kernelHash(WORKFLOW_TOOL_LIMITS)].includes(
@@ -367,6 +397,7 @@ export function parseAgentScope(input: unknown): AgentScope {
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   return {
+    ...(v.context === undefined ? {} : { context: parseAgentContext(v.context) }),
     ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
     materials,
@@ -401,7 +432,13 @@ export function isAgentScopeSubset(
   child: AgentScope,
   parent: AgentScope,
 ): boolean {
+  const childContext=child.context,parentContext=parent.context;
   return (
+    (!childContext || (parentContext !== undefined &&
+      (childContext.retention === "candidates_only" || parentContext.retention === "memory_proposals") &&
+      (childContext.compression === "deterministic" || parentContext.compression === "model_summary") &&
+      childContext.maxBytes <= parentContext.maxBytes &&
+      (["memories", "constraints"] as const).every(key => childContext[key].every(c => parentContext[key].some(p => p.id === c.id && (!("kind" in c) || ("kind" in p && c.kind === p.kind)) && p.version === c.version && p.contentHash === c.contentHash && (!c.outbound || p.outbound)))))) &&
     workflowWithinMaterialScope(child.workflow, child.materials, child.collaboration) &&
     workflowWithinMaterialScope(parent.workflow, parent.materials, parent.collaboration) &&
     kernelHash(child.workflow ?? null) ===

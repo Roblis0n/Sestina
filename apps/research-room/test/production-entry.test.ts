@@ -153,7 +153,7 @@ describe("Research Room production entry", () => {
     expect(created.status).toBe(200);
     await expect(created.json()).resolves.toMatchObject({
       ok: true,
-      value: { schema: 25, mode: "persistent_review", automaticSend: false },
+      value: { schema: 31, mode: "persistent_review", automaticSend: false },
     });
   }, 30_000);
 });

@@ -33,6 +33,7 @@ import {
 } from "@sestina/research";
 import { openLegacyResearchReader as openSestina } from "./legacy-reader.js";
 import { publishKernelBriefFile } from "./kernel-brief-publisher.js";
+import { migrateAgentProject } from "./agent-migration.js";
 
 const DB = "state.sqlite";
 const BRIEF = "research-brief.yaml";
@@ -833,6 +834,7 @@ export async function repairMissingKernelBrief(projectRoot: string) {
 export async function openKernelProject(
   projectRoot: string,
   readOnly = false,
+  options: { readonly writerLeaseOwned?: boolean } = {},
 ): Promise<StorageDatabase> {
   const p = await paths(projectRoot);
   if (await lstat(join(p.data, ".managed-restore.json")).catch(() => undefined))
@@ -840,6 +842,9 @@ export async function openKernelProject(
   const j = await readJournal(p.journal);
   if (j && !["swapped", "rolled_back"].includes(j.stage))
     fail("recovery_required");
+  if (readOnly) {
+    if (await exists(join(p.data, ".agent-migration.json"))) fail("recovery_required");
+  } else await migrateAgentProject({ projectRoot, writerLeaseOwned: options.writerLeaseOwned });
   // Decode and validate before any writable SQLite configuration is applied.
   const inspected = await openDatabase({
     path: p.database,

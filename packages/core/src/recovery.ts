@@ -189,6 +189,28 @@ export interface ProjectStateRestoreResult {
   readonly networkUsed: false;
 }
 
+export interface RecoveryDiagnosticIssue {
+  readonly kind: "database" | "material" | "manifest" | "project_identity" | "privacy_unknown" | "future_schema" | "execution_history" | "privacy_history";
+  readonly reason: string;
+}
+export interface RecoveryDiagnostics {
+  readonly healthy: boolean;
+  readonly metadataOnly: true;
+  readonly issues: readonly RecoveryDiagnosticIssue[];
+  readonly projectId?: string;
+  readonly schemaVersion?: number;
+  readonly sourceFiles: readonly { name: string; bytes: number; sha256: string }[];
+  readonly counts: Readonly<Record<string, number>>;
+}
+export interface ProjectMetadataRescue {
+  readonly rescueId: string;
+  readonly outputDirectory: string;
+  readonly manifestPath: string;
+  readonly metadataOnly: true;
+  readonly formalProject: false;
+  readonly issues: readonly RecoveryDiagnosticIssue[];
+}
+
 export interface ProjectRecoveryConfirmationServiceOptions {
   readonly ttlMs?: number;
   readonly now?: () => number;
@@ -267,17 +289,21 @@ interface ProjectPaths {
 
 class RecoveryFailure extends Error {
   readonly code: CoreErrorCode;
-  constructor(code: CoreErrorCode) {
+  constructor(code: CoreErrorCode, readonly recoveryReason?: string) {
     super(code);
     this.code = code;
   }
 }
 
-function fail(code: CoreErrorCode): never {
-  throw new RecoveryFailure(code);
+function fail(code: CoreErrorCode, recoveryReason?: string): never {
+  throw new RecoveryFailure(code, recoveryReason);
 }
 
 function resultFor<T>(error: unknown): CoreResult<T> {
+  if (error instanceof RecoveryFailure && error.recoveryReason) {
+    const result = coreErr<T>(error.code);
+    if (!result.ok) return { ok: false, error: { ...result.error, recoveryReason: error.recoveryReason } };
+  }
   return coreErr(
     error instanceof RecoveryFailure ? error.code : "infrastructure_failure",
   );
@@ -350,50 +376,50 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     !isRecord(value) ||
     !sameKeys(
       value,
-      [26, 27, 28, 29, 30].includes(Number(value.databaseSchemaVersion)) ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
+      [26, 27, 28, 29, 30, 31].includes(Number(value.databaseSchemaVersion)) ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
         ? [...MANIFEST_KEYS, "kernelIdentity"]
         : MANIFEST_KEYS,
     )
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   const database = value.database;
   const brief = value.brief;
   if (!isRecord(database) || !sameKeys(database, ["sha256", "sizeBytes"]))
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (!isRecord(brief) || !sameKeys(brief, ["sha256", "sizeBytes"]))
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (
     value.schemaVersion !== MANIFEST_SCHEMA_VERSION ||
     value.backupId !== expectedId ||
     !MANAGED_ID.test(expectedId)
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (
     value.kind !== "manual" &&
     value.kind !== "pre_restore" &&
     value.kind !== "pre_upgrade"
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (
     (value.kind === "manual") !== MANUAL_ID.test(expectedId) ||
     (value.kind === "pre_upgrade") !== PRE_UPGRADE_ID.test(expectedId)
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (
     !isUtc(value.createdAt) ||
     typeof value.runtimeVersion !== "string" ||
     value.runtimeVersion.length > 128
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (
     !Number.isSafeInteger(value.databaseSchemaVersion) ||
     Number(value.databaseSchemaVersion) <
       SESTINA_RELEASE_CONTRACT.supportedSchemaMinimum ||
     (Number(value.databaseSchemaVersion) > SCHEMA_VERSION &&
-      ![25, 26, 27, 28, 29, 30].includes(Number(value.databaseSchemaVersion)))
+      ![25, 26, 27, 28, 29, 30, 31].includes(Number(value.databaseSchemaVersion)))
   )
-    fail("state_conflict");
-  if ([25, 26, 27, 28, 29, 30].includes(Number(value.databaseSchemaVersion))) {
+    fail("state_conflict", "backup_manifest_unverifiable");
+  if ([25, 26, 27, 28, 29, 30, 31].includes(Number(value.databaseSchemaVersion))) {
     const identity = value.kernelIdentity;
     if (
       !isRecord(identity) ||
@@ -403,7 +429,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
       !isHash(identity.canonicalHash) ||
       !isHash(identity.privacyHash)
     )
-      fail("state_conflict");
+      fail("state_conflict", "backup_manifest_unverifiable");
   }
   for (const name of [
     "projectId",
@@ -412,21 +438,21 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
   ] as const) {
     const field = value[name];
     if (typeof field !== "string" || field.length < 3 || field.length > 256)
-      fail("state_conflict");
+      fail("state_conflict", "backup_manifest_unverifiable");
   }
   if (
     !isHash(database.sha256) ||
     !isSafeSize(database.sizeBytes, MAX_DATABASE_BYTES)
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   if (!isHash(brief.sha256) || !isSafeSize(brief.sizeBytes, MAX_BRIEF_BYTES))
-    fail("state_conflict");
-  if (!isHash(value.bindingHash)) fail("state_conflict");
-  if ([26, 27, 28, 29, 30].includes(Number(value.databaseSchemaVersion))) {
-    if (!Array.isArray(value.materialFiles) || value.materialFiles.length > 4096 || value.materialFiles.some(b => !isRecord(b) || !sameKeys(b,["digest","bytes"]) || !isHash(b.digest) || !isSafeSize(b.bytes,33554432)) || new Set(value.materialFiles.map((b:unknown)=>isRecord(b)?b.digest:undefined)).size !== value.materialFiles.length) fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
+  if (!isHash(value.bindingHash)) fail("state_conflict", "backup_manifest_unverifiable");
+  if ([26, 27, 28, 29, 30, 31].includes(Number(value.databaseSchemaVersion))) {
+    if (!Array.isArray(value.materialFiles) || value.materialFiles.length > 4096 || value.materialFiles.some(b => !isRecord(b) || !sameKeys(b,["digest","bytes"]) || !isHash(b.digest) || !isSafeSize(b.bytes,33554432)) || new Set(value.materialFiles.map((b:unknown)=>isRecord(b)?b.digest:undefined)).size !== value.materialFiles.length) fail("state_conflict", "backup_manifest_unverifiable");
   }
   const manifest = value as unknown as BundleManifest;
-  if (bindingHash(manifest) !== manifest.bindingHash) fail("state_conflict");
+  if (bindingHash(manifest) !== manifest.bindingHash) fail("state_conflict", "backup_manifest_unverifiable");
   return manifest;
 }
 
@@ -530,15 +556,15 @@ async function validateDatabaseBriefBinding(
   briefText: string,
   manifest: BundleManifest,
 ): Promise<void> {
-  if ([25, 26, 27, 28, 29, 30].includes(manifest.databaseSchemaVersion)) {
-    const binding = await kernelBackupBinding(databasePath, briefText);
+  if ([25, 26, 27, 28, 29, 30, 31].includes(manifest.databaseSchemaVersion)) {
+    const binding = await kernelBackupBinding(databasePath, briefText).catch(() => fail("state_conflict", "backup_database_unverifiable"));
+    if (binding.projectId !== manifest.projectId) fail("state_conflict", "project_identity_mismatch");
     if (
-      binding.projectId !== manifest.projectId ||
       binding.activeBriefId !== manifest.activeBriefId ||
       binding.activeBriefVersionId !== manifest.activeBriefVersionId ||
       kernelHash(binding.kernelIdentity) !== kernelHash(manifest.kernelIdentity)
     )
-      fail("state_conflict");
+      fail("state_conflict", "backup_binding_mismatch");
     if (manifest.materialFiles) {
       const materialDb = await openDatabase({path: databasePath,readOnly:true,immutable:true,migrate:false});
       try { if (kernelHash(materialCopyRefs(materialDb)) !== kernelHash(manifest.materialFiles)) fail("state_conflict"); } finally { materialDb.close(); }
@@ -668,7 +694,7 @@ async function validateBundle(
     entries.length !== expected.length ||
     !entries.every((entry, index) => entry === expected[index])
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   const manifestPath = join(directory, MANIFEST_FILE);
   const databasePath = join(directory, DATABASE_FILE);
   const briefPath = join(directory, BRIEF_FILE);
@@ -684,11 +710,14 @@ async function validateBundle(
   try {
     parsed = JSON.parse(manifestBytes);
   } catch {
-    fail("state_conflict");
+    fail("state_conflict", "backup_manifest_unverifiable");
   }
   const manifest = parseManifest(parsed, backupId);
   if (entries.includes("materials") && !manifest.materialFiles?.length) fail("state_conflict");
-  if (manifest.materialFiles) verifyMaterialClosure(directory, manifest.materialFiles);
+  if (manifest.materialFiles) {
+    try { verifyMaterialClosure(directory, manifest.materialFiles); }
+    catch { fail("state_conflict", "material_closure_unverifiable"); }
+  }
   const databaseHash = await hashFile(databasePath).catch(() =>
     fail("state_conflict"),
   );
@@ -704,13 +733,13 @@ async function validateBundle(
     databaseStat.size !== manifest.database.sizeBytes ||
     databaseSidecar !== `${databaseHash}\n`
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_database_mismatch");
   if (
     briefHash !== manifest.brief.sha256 ||
     briefStat.size !== manifest.brief.sizeBytes ||
     briefSidecar !== `${briefHash}\n`
   )
-    fail("state_conflict");
+    fail("state_conflict", "backup_brief_mismatch");
   await validateDatabaseBriefBinding(
     databasePath,
     briefBuffer.toString("utf8"),
@@ -797,7 +826,7 @@ async function buildBundle(
     const bindingDatabase = join(bindingRoot, DATABASE_FILE);
     await copyFile(databasePath, bindingDatabase);
     const kernelBinding =
-      [25, 26, 27, 28, 29, 30].includes(backup.version)
+      [25, 26, 27, 28, 29, 30, 31].includes(backup.version)
         ? await kernelBackupBinding(
             bindingDatabase,
             briefBuffer.toString("utf8"),
@@ -844,7 +873,7 @@ async function buildBundle(
       await rm(bindingRoot, { recursive: true, force: true });
     }
     let materialFiles: MaterialBlob[] | undefined;
-    if ([26, 27, 28, 29, 30].includes(backup.version)) {
+    if ([26, 27, 28, 29, 30, 31].includes(backup.version)) {
       const materialDb = await openDatabase({path: databasePath, readOnly:true, immutable:true, migrate:false});
       try { materialFiles = materialCopyRefs(materialDb); } finally { materialDb.close(); }
       copyMaterialClosure(paths.dataRoot, temporaryDirectory, materialFiles);
@@ -933,6 +962,125 @@ async function snapshotCurrentToTemporary(
   };
 }
 
+/** Inspect a private read-only copy. Unverifiable identities and text are never
+ * promoted into the rescue metadata, and no repaired project is synthesized. */
+export async function inspectRecoveryDiagnostics(options: {
+  readonly projectRoot: string;
+  readonly backupId?: string;
+}): Promise<CoreResult<RecoveryDiagnostics>> {
+  let temporary: string | undefined;
+  let db: StorageDatabase | undefined;
+  try {
+    const paths = await pathsFor(options.projectRoot);
+    const snapshot = await snapshotCurrentToTemporary(paths);
+    temporary = snapshot.directory;
+    const issues: RecoveryDiagnosticIssue[] = [];
+    const sourceFiles: { name: string; bytes: number; sha256: string }[] = [];
+    const counts: Record<string, number> = {};
+    let projectId: string | undefined;
+    let schemaVersion: number | undefined;
+    const issue = (kind: RecoveryDiagnosticIssue["kind"], reason: string) => {
+      if (!issues.some(i => i.kind === kind && i.reason === reason)) issues.push({ kind, reason });
+    };
+    for (const name of [DATABASE_FILE, `${DATABASE_FILE}-wal`]) {
+      const path = join(snapshot.directory, name);
+      const info = await lstat(path).catch(() => undefined);
+      if (info?.isFile() && !info.isSymbolicLink()) sourceFiles.push({ name, bytes: info.size, sha256: await hashFile(path) });
+    }
+    if (snapshot.briefText !== undefined) sourceFiles.push({ name: BRIEF_FILE, bytes: Buffer.byteLength(snapshot.briefText), sha256: sha256(snapshot.briefText) });
+    try {
+      if (!snapshot.databasePath || !checkDatabaseIntegrity(snapshot.databasePath, "full").ok)
+        throw new Error("database_unverifiable");
+      db = await openDatabase({ path: snapshot.databasePath, readOnly: true, migrate: false });
+      schemaVersion = readSchemaVersion(db);
+      if (schemaVersion > 31) {
+        issue("future_schema", "schema_newer_than_runtime");
+        issue("privacy_unknown", "privacy_schema_unverifiable");
+      } else if (schemaVersion < 25) {
+        issue("database", "kernel_schema_unavailable");
+        issue("privacy_unknown", "privacy_schema_unverifiable");
+      } else {
+        const projects = db.all<{ project_id: string }>("SELECT project_id FROM research_projects");
+        const candidateProjectId = projects[0]?.project_id;
+        if (projects.length !== 1 || !candidateProjectId || !/^rprj_[A-Z0-9]{26}$/.test(candidateProjectId)) {
+          issue("project_identity", "project_identity_unverifiable");
+          issue("privacy_unknown", "privacy_state_unverifiable");
+        } else {
+          try {
+            validateKernelDatabase(db, candidateProjectId, snapshot.briefText, true);
+            projectId = candidateProjectId;
+            for (const table of ["research_privacy_redactions", "research_agent_runs", "research_agent_records", "research_continuity"]) {
+              if (db.get("SELECT name FROM sqlite_schema WHERE type='table' AND name=?", table))
+                counts[table] = db.get<{ n: number }>(`SELECT count(*) n FROM ${table}`)?.n ?? 0;
+            }
+          } catch {
+            issue("database", "kernel_state_unverifiable");
+            issue("privacy_unknown", "privacy_state_unverifiable");
+          }
+          try { for (const ref of materialCopyRefs(db)) verifyMaterialCopy(paths.dataRoot, ref); }
+          catch { issue("material", "material_closure_unverifiable"); }
+        }
+      }
+      if (snapshot.briefText === undefined) issue("manifest", "brief_binding_unavailable");
+    } catch {
+      issue("database", "database_integrity_unverifiable");
+      issue("privacy_unknown", "privacy_state_unverifiable");
+      projectId = undefined;
+    } finally { db?.close(); db = undefined; }
+    if (options.backupId !== undefined) {
+      try {
+        const bundle = await validateBundle(paths, options.backupId);
+        try { await assertKernelRecoveryTarget(paths, bundle); }
+        catch (error) {
+          const reason = error instanceof RecoveryFailure ? error.recoveryReason : undefined;
+          issue(reason === "execution_history_mismatch" ? "execution_history" : reason === "privacy_history_mismatch" ? "privacy_history" : reason === "project_identity_mismatch" ? "project_identity" : "privacy_unknown", reason ?? "restore_target_unverifiable");
+        }
+      } catch (error) {
+        const reason = error instanceof RecoveryFailure ? error.recoveryReason : undefined;
+        issue(reason === "material_closure_unverifiable" ? "material" : reason?.startsWith("backup_database_") ? "database" : reason === "project_identity_mismatch" ? "project_identity" : "manifest", reason ?? "backup_bundle_unverifiable");
+      }
+    }
+    return coreOk({ healthy: issues.length === 0, metadataOnly: true, issues, sourceFiles, counts,
+      ...(projectId === undefined ? {} : { projectId }),
+      ...(schemaVersion === undefined ? {} : { schemaVersion }),
+    });
+  } catch (error) { return resultFor(error); }
+  finally { db?.close(); if (temporary) await rm(temporary, { recursive: true, force: true }); }
+}
+
+export async function rescueProjectMetadata(options: {
+  readonly projectRoot: string;
+  readonly confirmed: boolean;
+}): Promise<CoreResult<ProjectMetadataRescue>> {
+  let lease: ReturnType<typeof acquireProjectWriteLease> | undefined;
+  let guard: MaintenanceGuard | undefined;
+  try {
+    if (!options.confirmed) fail("user_confirmation_required");
+    const paths = await pathsFor(options.projectRoot);
+    const rescueRoot = join(paths.dataRoot, "recovery-rescue");
+    const prior = await lstat(rescueRoot).catch(() => undefined);
+    if (prior && (!prior.isDirectory() || prior.isSymbolicLink())) fail("invalid_input");
+    assertInsideRoot(paths.dataRoot, rescueRoot, "metadata rescue");
+    lease = acquireProjectWriteLease(paths.databasePath);
+    guard = await MaintenanceGuard.acquire({ databasePath: paths.databasePath, scope: "exports", ownerId: "metadata-rescue" });
+    const diagnostic = await inspectRecoveryDiagnostics({ projectRoot: paths.projectRoot });
+    if (!diagnostic.ok) return diagnostic;
+    await mkdir(rescueRoot, { recursive: true });
+    if ((await lstat(rescueRoot)).isSymbolicLink() || await realpath(rescueRoot) !== rescueRoot) fail("invalid_input");
+    const rescueId = `rescue_${Date.now()}_${randomBytes(12).toString("hex")}`;
+    const outputDirectory = join(rescueRoot, rescueId);
+    await mkdir(outputDirectory);
+    const manifestPath = join(outputDirectory, "metadata.json");
+    const handle = await open(manifestPath, "wx", 0o600);
+    try {
+      await handle.writeFile(JSON.stringify({ schemaVersion: "1.0.0", rescueId, createdAt: new Date().toISOString(), formalProject: false, ...diagnostic.value }, null, 2) + "\n");
+      await handle.sync();
+    } finally { await handle.close(); }
+    return coreOk({ rescueId, outputDirectory, manifestPath, metadataOnly: true, formalProject: false, issues: diagnostic.value.issues });
+  } catch (error) { return resultFor(error); }
+  finally { guard?.release(); lease?.release(); }
+}
+
 async function inspectCurrent(
   paths: ProjectPaths,
   kernelRecovery = false,
@@ -984,7 +1132,7 @@ async function inspectCurrent(
     schemaDatabase?.close();
     if (
       kernelRecovery &&
-      [25, 26, 27, 28, 29, 30].includes(schemaVersion ?? 0) &&
+      [25, 26, 27, 28, 29, 30, 31].includes(schemaVersion ?? 0) &&
       snapshot.briefText !== undefined
     ) {
       const binding = await kernelBackupBinding(
@@ -1005,7 +1153,7 @@ async function inspectCurrent(
         schema: {
           status: "recognized",
           version: schemaVersion??28,
-          supportedVersion: 30,
+          supportedVersion: 31,
           supportedMinimum: 25,
         },
       };
@@ -1136,7 +1284,7 @@ export async function inspectProjectRecovery(
         currentBriefBinding: "unavailable",
         schema: {
           status: "unavailable",
-          supportedVersion: options.kernelRecovery ? 30 : SCHEMA_VERSION,
+          supportedVersion: options.kernelRecovery ? 31 : SCHEMA_VERSION,
           supportedMinimum: 16,
         },
         restoreAvailable: false,
@@ -1294,7 +1442,7 @@ async function assertKernelRecoveryTarget(
 ): Promise<void> {
   if (
     !bundle.manifest.kernelIdentity ||
-    ![25, 26, 27, 28, 29, 30].includes(bundle.manifest.databaseSchemaVersion)
+    ![25, 26, 27, 28, 29, 30, 31].includes(bundle.manifest.databaseSchemaVersion)
   )
     fail("state_conflict");
   const snapshot = await snapshotCurrentToTemporary(paths);
@@ -1305,14 +1453,12 @@ async function assertKernelRecoveryTarget(
       snapshot.databasePath,
       snapshot.briefText,
       false,
-    );
+    ).catch(() => fail("state_conflict", "privacy_state_unverifiable"));
     // Unverified/corrupt privacy state cannot authorize resurrecting an old copy.
-    if (
-      binding.projectId !== bundle.manifest.projectId ||
-      binding.kernelIdentity.privacyHash !==
-        bundle.manifest.kernelIdentity.privacyHash
-    )
-      fail("state_conflict");
+    if (binding.projectId !== bundle.manifest.projectId)
+      fail("state_conflict", "project_identity_mismatch");
+    if (binding.kernelIdentity.privacyHash !== bundle.manifest.kernelIdentity.privacyHash)
+      fail("state_conflict", "privacy_history_mismatch");
     const db = await openDatabase({
       path: snapshot.databasePath,
       readOnly: true,
@@ -1324,7 +1470,7 @@ async function assertKernelRecoveryTarget(
       // Compare the already validated local ledgers; no new backup format or
       // parallel authority store is introduced.
       const saved=await openDatabase({path:bundle.databasePath,readOnly:true,immutable:true,migrate:false});
-      try {if(agentRecoveryHash(db)!==agentRecoveryHash(saved))fail("state_conflict");}
+      try {if(agentRecoveryHash(db)!==agentRecoveryHash(saved))fail("state_conflict", "execution_history_mismatch");}
       finally {saved.close();}
       const cleanup = db.get<{ status: string; data: string }>(
         "SELECT status,data FROM research_copy_inventory WHERE project_id=? AND copy_id='kernel-privacy-cleanup'",
@@ -1361,7 +1507,7 @@ async function assertKernelRecoveryTarget(
 
 function agentRecoveryHash(db:StorageDatabase){
   const content=[];
-  for(const [table,order] of [["research_agent_runs","run_id"],["research_agent_grants","run_id,revision"],["research_agent_records","run_id,sequence"]] as const){
+  for(const [table,order] of [["research_agent_runs","run_id"],["research_agent_grants","run_id,revision"],["research_agent_records","run_id,sequence"],["research_continuity","project_id,kind,record_id"]] as const){
     if(!db.get("SELECT name FROM sqlite_schema WHERE type='table' AND name=?",table)){content.push([]);continue;}
     content.push(db.all(`SELECT * FROM ${table} ORDER BY ${order}`));
   }

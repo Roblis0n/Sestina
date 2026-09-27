@@ -1,13 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
 import { RunRepository } from "@sestina/research-store";
 import {
-  backupDatabase,
-  migration027,
-  migration028,
-  migration029,
-  migration030,
-  withTransaction,
+  AGENT_SCHEMA_VERSION,
   type StorageDatabase,
 } from "@sestina/storage";
 import {
@@ -30,6 +24,7 @@ import {
   type TaskGrant,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
+import { researchContext, memoryProposal } from "./kernel-context.js";
 import {
   assertWorkflowScope,
   normalizeWorkflowResult,
@@ -56,52 +51,15 @@ export class KernelRuns {
   ) {
     this.repository = new RunRepository(db, projectId);
   }
-  async ensureSchema() {
-    await new KernelMaterials(this.db, this.projectId).ensureSchema();
-    for (const migration of [
-      migration027,
-      migration028,
-      migration029,
-      migration030,
-    ]) {
-      const version = this.db.get<{ v: number }>(
-        "SELECT max(version) v FROM migrations WHERE status='completed'",
-      )?.v;
-      if (version !== undefined && version >= migration.version) continue;
-      if (version !== migration.version - 1) agentFail("future_schema");
-      const backup = await backupDatabase(this.db, {
-        backupDirectory: join(dirname(this.db.path), "backups"),
-        dataRoot: dirname(this.db.path),
-      });
-      withTransaction(this.db, () => {
-        this.db.withKernelWrite("migration", () => {
-          const current = this.db.get<{ v: number }>(
-            "SELECT max(version) v FROM migrations WHERE status='completed'",
-          )?.v;
-          if (current === migration.version) return;
-          if (current !== migration.version - 1) agentFail("future_schema");
-          migration.up(this.db);
-          this.db.run(
-            "INSERT INTO migrations(version,name,status,runtime_version,backup_path,backup_hash,started_at,finished_at) VALUES(?,?,'completed','agent-cycle-2',?,?,?,?)",
-            migration.version,
-            migration.name,
-            backup.path,
-            backup.hash,
-            this.now(),
-            this.now(),
-          );
-          this.db.run(
-            "INSERT INTO research_copy_inventory(copy_id,project_id,copy_kind,location_token,source_revision,content_hash,status,created_at,data) VALUES(?,?,'managed_backup',?,0,?,'retained',?,?)",
-            `agent-schema-${backup.hash}`,
-            this.projectId,
-            `backups/${basename(backup.path)}`,
-            backup.hash,
-            this.time(),
-            JSON.stringify({ schema: current, purpose: "pre_agent_migration" }),
-          );
-        });
-      });
-    }
+  ensureSchema() {
+    const version = this.db.get<{ v: number }>(
+      "SELECT max(version) v FROM migrations WHERE status='completed'",
+    )?.v;
+    // Existing handles cannot replace their own SQLite file. The project-open
+    // coordinator validates and publishes the upgrade before exposing a writer.
+    if (version !== AGENT_SCHEMA_VERSION) agentFail("future_schema");
+    this.db.assertWritable();
+    return Promise.resolve();
   }
   private time() {
     return new Date(this.now()).toISOString();
@@ -155,6 +113,12 @@ export class KernelRuns {
   list() {
     return this.repository.list();
   }
+  context(runId: string, fence?: AgentFence) {
+    return researchContext(this.db, this.projectId, this.read(runId), this.time(), fence);
+  }
+  memoryProposal(runId: string, candidateId: string) {
+    return memoryProposal(this.db, this.projectId, runId, candidateId, this.candidateText(runId, candidateId));
+  }
   read(runId: string) {
     return this.repository.get(runId);
   }
@@ -172,6 +136,8 @@ export class KernelRuns {
   inspect(runId: string, before?: number) {
     const run = this.read(runId),
       page = this.repository.page(runId, before);
+    const used=this.repository.records(runId,"attempt").filter(a=>a.payload.type==="provider"&&(a.payload.input as {purpose?:string}|null)?.purpose==="research"&&["sent","response_received","settled","unknown"].includes(String(a.payload.state))).at(-1);
+    const usedInput=used?.payload.input as {contextBundle?:unknown;compression?:unknown}|null|undefined;
     const visible: Record<AgentRecord["kind"], readonly string[]> = {
       task: [
         "state",
@@ -229,6 +195,8 @@ export class KernelRuns {
       host: ["hostSessionId", "expiresAt", "bundleId", "executionIdentity"],
     };
     return {
+      context: this.context(runId),
+      contextUsed:used&&usedInput?.contextBundle?{attemptId:used.id,state:used.payload.state,contextBundle:usedInput.contextBundle,compression:usedInput.compression??null}:null,
       run,
       grant: run.grantRevision
         ? this.repository.grant(runId, run.grantRevision)
@@ -553,7 +521,7 @@ export class KernelRuns {
         ...task,
         payload: { ...task.payload, state: "running" },
       });
-      this.event(run, "run_started");
+      this.event(run, "run_started", coordinatorId);
       const fence = {
         runId,
         runEpoch: run.runEpoch,

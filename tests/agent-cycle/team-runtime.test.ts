@@ -625,10 +625,11 @@ it("W15 repeated cross-agent chat without new evidence stops the whole team befo
       send: async (...args) => {
         const response = await base.send(...args),
           messages = JSON.parse(args[0]).messages,
-          last = JSON.parse(
-            messages.filter((m: { role: string }) => m.role === "user").at(-1)
-              .content,
-          ),
+          last = messages.filter((m: { role: string }) => m.role === "user")
+            .map((m: { content: string }) => JSON.parse(m.content))
+            .findLast((value: { execution?: unknown; goal?: string }) => value.execution ||
+              (typeof value.goal === "string" && value.goal.startsWith("{") &&
+                JSON.parse(value.goal).execution)),
           context =
             typeof last.goal === "string" && last.goal.startsWith("{")
               ? JSON.parse(last.goal)

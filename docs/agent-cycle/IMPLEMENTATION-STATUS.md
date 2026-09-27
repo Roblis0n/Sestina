@@ -1,6 +1,69 @@
 # 下一研发周期接续入口
 
-## 当前研发：S07（2026-09-27）；停止边界：S08
+## 当前研发：S08/S09（2026-09-27，已完成本轮本地验收）；停止边界：S10
+
+本轮授权按 W17 → W21 → W22 → W23 连续实施。唯一工作树仍为本仓库，从 S07 `5d9ab5adf4bea33286ba9d59eebc02c6903508cf` 创建 `codex/agent-cycle-s08-s09`。原有未跟踪资料与 `progressive-brief.test.ts` 保持原状。下方 S07 及更早记录为历史证据。
+
+### S08：上下文、研究分支与增量复核
+
+- 入口仍为 `pnpm start` → Research Room → 研究任务。新任务可以分别选择读取哪些已确认记忆、哪些正式约束、是否允许外发、是否允许提出长期记忆候选，以及确定性裁剪或模型摘要。原生可信确认显示完整范围；旧 Grant 不增加 context 权限。记忆被拒绝或未选择不妨碍批准材料任务。
+- 候选可经“预览研究记忆候选”保留真实 Agent/Run/候选身份、目标 hash、来源 revision/digest/locator 和生成方式。保存只是提出候选，仍由用户通过已有确认、修改、停用、遗忘入口治理；Agent 不能伪造 direct_user 或自行确认。记忆默认 private/never_send，确认使用和允许外发分别办理。
+- 实际 RequestBroker 在每次请求及发送边界检查目标、材料、正式约束、来源隐私和 Grant，保存实际发送的 ContextBundle、使用/排除原因及压缩记录。当前目标、已批准约束和源定位保留；工作记忆与模型摘要明确不具有正式研究权威，不因多次重复变成事实。独立模式首轮不读取其他 Agent 派生记忆；跨项目按存储和授权隔离。
+- 确定性裁剪有输入/输出 hash、字节数及删减说明，保留已观察来源与未知状态；模型摘要及一次有界重试走同一 RequestBroker 和父 Run 预算，单独记录 context_compaction 尝试。预算不足或无法满足上下文上限时暂停，不绕行调用另一模型。模型语义质量仍未作真实 Provider 验证。
+- 研究分支绑定开始前的正式快照、材料版本、目标假设、Run 和创建者。两种解释可以分别生成同名候选，身份和来源不互相覆盖。比较显示 base/current/candidate 的段落及结构、正文、引用、方法、隐私冲突；正式稿前进后须重新对照当前版本。
+- 部分采纳先将所选段落合入当前正式稿，保留未选段，再经现有受管材料、append_revision、Review 和原生用户确认提交。长正文保存在受管候选中，Review 引用身份与 hash。每项保留 pending/committed/conflict/not_submitted 和 Receipt；重复请求复用原结果，部分成功后只重新准备冲突项。放弃分支保留已提交回执，不删除被正式成果引用的材料。
+- 影响预览从 SourceRef、Review/Receipt、分析 manifest、记忆和分支重建结构关系。来源版本变化为 stale，隐私/权限失效为 blocked，目标/约束/工具身份变化为 needs_review，缺少依赖为 unknown；不自动宣布结论错误。固定分析复用还核对输入、方法参数、实际执行和结果身份，W19 自然语言规则变化保持保守重筛。
+- 用户选择需复核项后只创建待批准的新任务，其材料范围收窄到选中依赖，继续沿用已有授权、运行服务、总预算和 Review。相同计划去重，结构循环明确阻断；没有自动后台重跑。遗忘首先持久保存隐私事实，再同事务隔离当前和历史 Grant、上下文、checkpoint、消息、候选、记忆和分支；已发送/消费/未知账本保留，不伪称撤回外部内容。
+
+### S09：备份、恢复、受限救援和迁移
+
+- **031-research-continuity** 为当前新增迁移，在同一个项目 SQLite 中保存分支及增量事件；没有引入第二数据库。Agent context/记忆来源/请求快照/continuity 行采用严格版本化解析，校验项目和关联身份；公共 MCP 仍只读。
+- 可写打开旧项目先在副本中迁移、验证，再在维护和写入锁下切换，保存旧数据库和中断日志。重新打开可判定地完成迁移；未来 schema 拒绝写入，旧 Grant 的身份、期限和范围不扩大。原始升级备份纳入隐私副本清理。
+- 研究任务内的“活动任务备份”停止新派发，等待运行和分析到达可核对边界，再关闭写入会话、生成数据库/Brief/受管材料与候选闭包的一致备份并重新打开。已发生但不能确定结果的请求保持 unknown；重开不联网、不重放。备份包含记忆、分支、影响记录、Grant、运行和分析清单；不包含凭证和全局 Host 账户。
+- 恢复继续严格校验当前项目身份、schema、文件 digest、privacyHash、agentRecoveryHash 和 continuity 账本。较新的消费、未知请求、方向、撤销、遗忘和分支采纳不能被旧备份覆盖。本轮未实现不同历史的合并；有差异就说明原因并拒绝普通恢复，不弱化原保护。
+- 设置中的“恢复与数据”支持备份预览、原生确认、处理中断恢复、分类诊断和最小元数据救援。损坏的数据库、材料、manifest、项目身份、未知隐私和未来版本分别报告。在独立受管目录输出已核实的结构/数量/hash，明确 metadataOnly=true、formalProject=false；不输出正文、候选内容或任意数据库 JSON，原件不变。
+- 旧绝对路径只用于定位，不成为写入目的地；固定受管范围、digest、文件身份和 junction/symlink 检查继续执行。本轮 Windows 独立进程故障验证是现场本机证据；其他平台的文件锁、rename、fsync 尚未实际验证。
+
+### 验证状态及22项用例入口
+
+- **`pnpm verify:public` 完整通过，退出码0**：public-unit **376/376**、agent-cycle **173/173**、foundation **396/396**，共 **945项，0失败、0跳过**。生产lint、类型、合同/schema、文档、仓库和架构边界检查均通过；历史安全扫描覆盖接续基点HEAD的213个提交、3234个blob，无失败，不冒称覆盖随后生成的本地提交。机器报告在 `.tmp/agent-cycle/s08-s09-public-verified/`，完整日志为 `.tmp/agent-cycle/s08-s09-public-verified.log`。S07 的904项保持历史身份，不计入本轮结果。
+- Windows 最终本地构建通过，记录在 `.tmp/agent-cycle/s08-s09-build-final.log`。本轮 Electron 44.3.0 / win32-x64 原生检查通过，包括 SQLite事务重开、Kernel草稿重开、真实ASAR程序副本、凭证加密和旧凭证迁移，见 `.tmp/agent-cycle/s08-s09-native-runtime.log`。构建保留既有分包大小和CJS material-parser入口警告，实际材料读取与两组桌面闭环已验证；没有改变原生依赖或进行发布打包。
+- **实际研究连续性流程通过**：真实材料入口创建A/B、有来源记忆提议与用户确认、后续请求实际采用、两个分支同名候选独立保存、v1/base-v2/current三方冲突、只采纳第一段并保留正式第二段、已提交/冲突逐项回执及幂等重试、A/X失效与B/Y复用、未知依赖提示、仅A的用户批准增量任务、遗忘及再次重开。报告 `.tmp/agent-cycle/electron-continuity.json` 为 passed=true、errors=[]，最终完整流程20次本机合成请求，重开0新增请求。
+- **实际恢复流程通过**：活动调用一致备份、终止独立Electron主进程树、重开暂停/未知且不重发、恢复预览和执行、较新消费保护旧备份、真实合成数据库损坏分类、独立目录元数据救援及原字节保全。报告 `.tmp/agent-cycle/electron-continuity-recovery.json` 为 passed=true、errors=[]，7次本机合成请求；救援不含研究正文。恢复/救援的OS确认对话框参数和默认取消按钮实际经过主进程，测试校验后注入指定按钮响应，保存于 nativeConfirmations；没有把该部分称作人工OS按钮点击。任务/记忆/Review的HTML可信窗口实际点击确认。
+- 两组真实构建窗口均覆盖中英文、浅色/深色/高对比、1440/1100宽度、长内容与键盘。连续性另在200%文本下检查真实三方比较和逐项采纳列表，无横向溢出；恢复200%诊断、救援声明和长路径清单已在同一已保存合成项目定向补查通过，未重跑模型/备份/崩溃，见 `.tmp/agent-cycle/electron-continuity-recovery-visual.json`。截图为 `.tmp/agent-cycle/continuity-*.png`，主代理已实际查看确认回执/冲突项、三方比较、遗忘阻断及隐私未知救援。分支原因本地化收尾另经客户端类型和组件lint验证，随后最终构建及完整连续性桌面流程通过。所有模型输出仅用于工程合成验证，不证明真实模型研究质量。
+
+| 计划用例 | 生产路径证据入口及边界 |
+| --- | --- |
+| W17-T01 来源优先 | `research-context.test.ts`：有来源的冲突记忆带 non_authoritative 标识；材料和正式权威保持 Kernel 管理，不自动接受模型解释 |
+| W17-T02 跨项目隔离 | 同文件：同主题另一个项目无法读取/发送私有记忆；旧 scope 无新增权限 |
+| W17-T03 遗忘传播 | `context-privacy.test.ts`：当前及历史 Grant、消息、checkpoint、候选、派生记忆和分支；发送/消费事实保留 |
+| W17-T04 压缩预算 | `research-context.test.ts`：实际 RequestBroker 模型摘要长度重试耗尽父预算，暂停且留存尝试；与确定性压缩分别记录 |
+| W17-T05 旧记忆失效 | `research-context.test.ts`、`context-privacy.test.ts`：目标/方向、来源版本/隐私及独立首轮资格复核，旧历史保留归属 |
+| W21-T01 三方冲突 | `research-branch.test.ts`：v1 候选对照正式 v2，显式确认冲突后生成当前预览 |
+| W21-T02 部分采纳 | 同文件：只合并选段、保留未选正式段、真实 append_revision/Receipt；长段落完整保存 |
+| W21-T03 分支隔离 | `electron-continuity.mjs`：不同 Run/分支生成同名解释，实际核对复合身份、正文blob/hash、来源版本及第一候选未被覆盖 |
+| W21-T04 遗忘后分支 | `context-privacy.test.ts` 和恢复隐私测试：旧分支、运行副本及备份不能复活已遗忘来源 |
+| W21-T05 部分失败 | `research-branch.test.ts`：一项已提交、另一项冲突，保留 Receipt、拒绝旧预览、重新准备未提交项；同意图重试幂等 |
+| W22-T01 局部变化 | `dependency-impact.test.ts`：仅 A 变化，X stale、B/Y reusable、无依赖记忆 unknown；增量草稿只含 A、未自动运行 |
+| W22-T02 结构/语义 | 同文件：来源修订 stale，目标含义变化 needs_review，不直接判定研究错误 |
+| W22-T03 隐私失效 | 同文件及 `context-privacy.test.ts`：来源遗忘阻断复用，digest 相同不能取得授权 |
+| W22-T04 缓存身份 | `analysis-job.test.ts`、`dependency-impact.test.ts`：实际分析输入/参数、目标、模型/工具身份变化重新检查；不凭标题认定复用 |
+| W22-T05 循环抑制 | `dependency-cycles.test.ts` 及影响测试：版本化结构环、相同计划/新请求去重，用户审批前零自动执行 |
+| W23-T01 活动快照 | `active-backup.test.ts`：两个活跃执行均已有候选且调用在途，一致备份后 unknown/暂停、重开零新增请求 |
+| W23-T02 迁移崩溃 | `recovery/agent-migration.test.ts`：独立进程在 staging/迁移031/验证/旧库移走/新库落位五点终止；真实 WAL 发送事实与恢复切换中断 |
+| W23-T03 遗忘恢复 | `context-privacy.test.ts`、既有 `workflow-privacy.test.ts`、`recovery/recovery-boundaries.test.ts`：隐私差异拒绝恢复，隐私未知只救援元数据 |
+| W23-T04 未来 schema | `recovery/recovery-boundaries.test.ts` 及存储/恢复既有回归：拒绝推定身份与隐私权威，不降低版本 |
+| W23-T05 损坏救援 | `recovery/recovery-boundaries.test.ts`：数据库、材料、manifest、项目身份分类，独立受限输出，原字节保全 |
+| W23-T06 跨平台路径 | 同文件及恢复既有路径回归：Windows junction 拒绝、受管相对路径/digest 约束；不冒称其他平台现场通过 |
+| W23-T07 升级权限 | `recovery/agent-migration.test.ts`：旧 Run/Grant 逐项一致、无 context 默认权限；恢复/迁移不调用网络 |
+
+参考仅采用已指定源码中的机制：ZCode runtime-task registry 的任务/generation 归属；MiniMax compaction 的尝试与输入身份、usage；Pi 分支来源及 checkpoint 边界。分别落在现有运行归属、`request-broker.ts`/`context-service.ts`、`kernel-branches.ts` 和恢复校验中。没有复制完整 runtime/harness、引入参考目录运行依赖或新会话数据库；内嵌 Pi 仍为0.87.0。
+
+验收结论：**S08与S09通过本轮Windows本地工程验收**。生产行为已由针对性回归、完整公共门、实际构建桌面闭环及独立进程故障证据支撑。恢复采用严格历史相等策略，不提供不同消费/隐私历史的自动合并；受限救援不等于恢复完整项目。实际图像检查完成，本轮创建的临时Electron执行者已退出，合成项目与日志留在临时证据目录，不进入提交。
+
+停止边界为 **S10 入口**。S05 外部 CLI 受管模型执行与 W20 任意 Python/Notebook 隔离执行仍未通过验收；其他平台的锁/rename/fsync和真实Provider语义质量未验证。未进行真实收费模型调用、私人材料外发、Host 安装升级、全局系统修改、长期后台任务、GitHub 推送或发布。
+
+## 历史研发：S07（2026-09-27）；当时停止边界：S08
 
 本轮用户明确授权连续完成阶段 A（W18、W19）和阶段 B（W20），覆盖此前 S07 入口限制。唯一产品工作树仍为本仓库；从 `909b82cd127ecd1d2ef5dae32f5fe1c8fcfb94c3` 创建 `codex/agent-cycle-s07`，没有切换旧工作树，没有修改原有 `progressive-brief.test.ts` 或未跟踪参考资料。下文 S01–S06 保持历史证据身份；本节是当前事实入口。
 

@@ -122,6 +122,18 @@ function jsonCandidate(f: Fixture, runId: string, name: string) {
   };
 }
 describe("W20 production analysis Job", () => {
+  it("W22 analysis reuse binds the observed manifest and method parameters",async()=>{
+    const f=await agentFixture(false),service=new AnalysisJobService(f.runs);
+    try{
+      const data=await dataRun(f,"impact-analysis");service.start(data.run.id);await service.wait(data.run.id);
+      const output=jsonCandidate(f,data.run.id,"statistics.json").candidate;
+      const target=f.runs.create({requestId:"analysis-reuse",projectSessionId:"analysis-session",goal:data.run.goal,scope:data.scope});
+      expect(f.k.researchImpact({runId:target.id},f.cap).items.find(i=>i.candidateId===output.id)?.status).toBe("reusable");
+      const changed=f.runs.create({requestId:"analysis-new-parameter",projectSessionId:"analysis-session",goal:data.run.goal,scope:{...data.scope,workflow:{...data.scope.workflow!,config:{...data.scope.workflow!.config,method:{...method,seed:1}}}}});
+      const affected=f.k.researchImpact({runId:changed.id},f.cap).items.find(i=>i.candidateId===output.id);
+      expect(affected?.status).toBe("stale");expect(affected?.reasons).toContain("method_parameters_or_mapping_changed");expect(f.runs.budget(changed.id).requests).toBe(0);
+    }finally{service.close();await f.close();}
+  });
   it("fails closed when only a subset of a dataset is approved", async () => {
     const f = await agentFixture(false),
       service = new AnalysisJobService(f.runs);

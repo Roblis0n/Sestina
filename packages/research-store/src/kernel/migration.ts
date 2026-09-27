@@ -31,6 +31,7 @@ import {
   migration028,
   migration029,
   migration030,
+  migration031,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -43,6 +44,7 @@ import {
 import { validateKernelRelations } from "./repositories.js";
 import { validateLegacyRedaction } from "./privacy.js";
 import { RunRepository } from "./run-repository.js";
+import { validateContinuityRelations } from "./continuity-repository.js";
 
 function required<T>(item: T | undefined): T {
   if (item === undefined) throw new KernelFault("corrupt_state");
@@ -551,7 +553,7 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
@@ -564,17 +566,19 @@ export function validateKernelDatabase(
               migration028,
               migration029,
               migration030,
+              migration031,
             ][i]?.name,
       )
     )
       throw new KernelFault(
-        journal.some((r) => r.version > 30) ? "future_schema" : "corrupt_state",
+        journal.some((r) => r.version > 31) ? "future_schema" : "corrupt_state",
       );
     for (const [version, table] of [
       [26, "research_material_candidates"],
       [27, "research_agent_runs"],
       [27, "research_agent_grants"],
       [28, "research_agent_records"],
+      [31, "research_continuity"],
     ] as const)
       if (
         journal.length >= version !==
@@ -604,6 +608,7 @@ export function validateKernelDatabase(
         if (journal.length >= 28) runs.records(run.id);
       }
     }
+    if(journal.length>=31)validateContinuityRelations(db,projectId);
     if (journal.length >= 26) {
       const materialRows = db.all<{
         candidate_id: string;
