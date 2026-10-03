@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { agentFail, kernelHash, type KernelRuns } from "@sestina/core";
+import {
+  agentFail,
+  kernelHash,
+  type KernelRuns,
+  type AgentRun,
+  type AgentFence,
+} from "@sestina/core";
 import type { Message, AssistantMessage } from "@earendil-works/pi-ai";
 import { ToolBroker } from "./tool-broker.js";
 import { RequestBroker, type ManagedAgentTransport } from "./request-broker.js";
@@ -12,14 +18,104 @@ import { prepareScreeningReuse } from "../research-workflows/screening-reuse.js"
 export class AgentRunService {
   private readonly active = new Map<
     string,
-    { runtime: AgentRuntimeAdapter | TeamExecution; done: Promise<void> }
+    {
+      runtime: AgentRuntimeAdapter | TeamExecution;
+      done: Promise<void>;
+      stopEpoch?: number;
+    }
   >();
   private closed = false;
+  private isClosed() {
+    return this.closed;
+  }
+  private readonly cleanupPromises = new WeakMap<
+    AgentRuntimeAdapter | TeamExecution,
+    Promise<void>
+  >();
+  private readonly closeFailures = new Map<string, string>();
+  private cleanup(runtime: AgentRuntimeAdapter | TeamExecution): Promise<void> {
+    let pending = this.cleanupPromises.get(runtime);
+    if (!pending) {
+      pending = Promise.resolve().then(() => runtime.dispose());
+      this.cleanupPromises.set(runtime, pending);
+    }
+    return pending;
+  }
+  private cleanupCode(
+    error: unknown,
+  ):
+    | "host_cleanup_unconfirmed"
+    | "host_cleanup_failed"
+    | "runtime_cleanup_failed" {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? String(error.code)
+        : "";
+    return code === "host_cleanup_unconfirmed" || code === "host_cleanup_failed"
+      ? code
+      : "runtime_cleanup_failed";
+  }
+  private completeAfterCleanup(
+    runId: string,
+    fence: AgentFence,
+    runtime: AgentRuntimeAdapter | TeamExecution,
+    work: Promise<void>,
+    timer?: ReturnType<typeof setInterval>,
+  ): Promise<void> {
+    let executionError: string | null = null;
+    return work
+      .catch((error: unknown) => {
+        executionError =
+          error && typeof error === "object" && "code" in error
+            ? String(error.code)
+            : "runtime_failed";
+      })
+      .then(async () => {
+        let cleanupFailure: ReturnType<AgentRunService["cleanupCode"]> | null =
+          null;
+        try {
+          await this.cleanup(runtime);
+        } catch (error) {
+          cleanupFailure = this.cleanupCode(error);
+        }
+        if (this.closed) {
+          if (cleanupFailure) this.closeFailures.set(runId, cleanupFailure);
+          return;
+        }
+        const current = this.runs.read(runId);
+        const stopEpoch = this.active.get(runId)?.stopEpoch;
+        if (cleanupFailure) {
+          if (
+            (current.runEpoch === fence.runEpoch &&
+              current.activeCoordinatorId === fence.coordinatorId) ||
+            (current.runEpoch === stopEpoch &&
+              ["pause_requested", "cancel_requested"].includes(current.status))
+          )
+            this.runs.runtimeCleanupFailure(
+              runId,
+              current.runEpoch,
+              cleanupFailure,
+            );
+          return;
+        }
+        if (["pause_requested", "cancel_requested"].includes(current.status)) {
+          if (current.runEpoch === stopEpoch) this.runs.finishStop(runId);
+          return;
+        }
+        if (current.runEpoch === fence.runEpoch && current.status === "running")
+          this.runs.finish(fence, executionError);
+      })
+      .finally(() => {
+        if (timer) clearInterval(timer);
+        this.active.delete(runId);
+      });
+  }
   constructor(
     readonly runs: KernelRuns,
     readonly transport: ManagedAgentTransport,
-    private readonly runtimeFactory: () => AgentRuntimeAdapter = () =>
-      new PiRuntimeAdapter(),
+    private readonly runtimeFactory: (
+      run: AgentRun,
+    ) => AgentRuntimeAdapter = () => new PiRuntimeAdapter(),
   ) {}
   start(runId: string) {
     if (this.closed) agentFail("illegal_transition");
@@ -30,44 +126,22 @@ export class AgentRunService {
       draft.scope.collaboration.mode !== "single"
     ) {
       const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`);
-      const runtime = new TeamExecution(
-        this.runs,
-        fence,
-        this.transport,
-        this.runtimeFactory,
+      const runtime = new TeamExecution(this.runs, fence, this.transport, () =>
+        this.runtimeFactory(draft),
       );
-      const done = Promise.resolve()
-        .then(async () => {
-          await prepareScreeningReuse(this.runs, fence);
-          return runtime.execute();
-        })
-        .catch((error: unknown) => {
-          if (this.closed) return;
-          const current = this.runs.read(runId);
-          if (
-            ["pause_requested", "cancel_requested"].includes(current.status)
-          ) {
-            this.runs.finishStop(runId);
-            return;
-          }
-          if (current.runEpoch !== fence.runEpoch) return;
-          this.runs.finish(
-            fence,
-            error && typeof error === "object" && "code" in error
-              ? String(error.code)
-              : "runtime_failed",
-          );
-        })
-        .finally(() => {
-          runtime.dispose();
-          this.active.delete(runId);
-        });
+      const work = Promise.resolve().then(async () => {
+        if (this.isClosed()) return;
+        await prepareScreeningReuse(this.runs, fence);
+        if (this.isClosed()) return;
+        return runtime.execute();
+      });
+      const done = this.completeAfterCleanup(runId, fence, runtime, work);
       this.active.set(runId, { runtime, done });
       return this.runs.read(runId);
     }
     const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`),
       run = this.runs.read(runId),
-      runtime = this.runtimeFactory(),
+      runtime = this.runtimeFactory(run),
       tools = new ToolBroker(this.runs, fence),
       requests = new RequestBroker(tools, this.transport),
       guard = new ProgressGuard();
@@ -78,6 +152,7 @@ export class AgentRunService {
     if (checkpoint)
       tools.restoreSources(checkpoint.payload.sources as unknown[]);
     const timer = setInterval(() => {
+      if (this.isClosed()) return;
       try {
         this.runs.heartbeat(fence);
       } catch {
@@ -85,140 +160,115 @@ export class AgentRunService {
       }
     }, 10000);
     timer.unref();
-    const done = Promise.resolve()
-      .then(async () => {
-        await prepareScreeningReuse(this.runs, fence);
+    const work = Promise.resolve().then(async () => {
+      if (this.isClosed()) return;
+      await prepareScreeningReuse(this.runs, fence);
+      if (this.isClosed()) return;
+      if (
+        run.scope.workflow &&
+        this.runs.workflowRead(runId).counts.unprocessed === 0
+      )
+        return;
+      const records = this.runs.repository.records(runId),
+        latest = records
+          .filter(
+            (r) =>
+              r.kind === "attempt" &&
+              r.goalRevision === run.goalRevision &&
+              r.payload.type === "provider" &&
+              (r.payload.input as { purpose?: string } | null)?.purpose !==
+                "context_compaction" &&
+              r.payload.stale === false &&
+              ["settled", "response_received"].includes(
+                String(r.payload.state),
+              ),
+          )
+          .at(-1);
+      // A received response is a durable fact even if the process died before
+      // the next checkpoint. Reuse its tool IDs; never resend that request.
+      if (latest && latest.id !== checkpoint?.payload.lastAttemptId) {
+        const input = latest.payload.input as { transcript: Message[] };
+        messages = [
+          ...input.transcript,
+          latest.payload.result as AssistantMessage,
+        ];
+        tools.restoreSources(latest.payload.sources as unknown[]);
+        const assistant = messages.at(-1) as AssistantMessage;
+        for (const call of assistant.content)
+          if (call.type === "toolCall") {
+            const result = await tools.call(call.id, call.name, call.arguments);
+            messages.push({
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text: result.text }],
+              isError: false,
+              timestamp: Date.now(),
+            });
+          }
+        this.runs.checkpoint(fence, messages, tools.provenance(), latest.id);
+      }
+      if (messages.at(-1)?.role === "assistant") {
+        const candidates = records.filter(
+          (r) =>
+            r.kind === "candidate" &&
+            r.goalRevision === run.goalRevision &&
+            r.payload.status === "indexed",
+        );
         if (
-          run.scope.workflow &&
-          this.runs.workflowRead(runId).counts.unprocessed === 0
+          candidates.some(
+            (c) =>
+              c.payload.opinion !== null &&
+              String(c.payload.name).endsWith(".md"),
+          )
         )
           return;
-        const records = this.runs.repository.records(runId),
-          latest = records
-            .filter(
-              (r) =>
-                r.kind === "attempt" &&
-                r.goalRevision === run.goalRevision &&
-                r.payload.type === "provider" &&
-                (r.payload.input as {purpose?:string}|null)?.purpose !== "context_compaction" &&
-                r.payload.stale === false &&
-                ["settled", "response_received"].includes(
-                  String(r.payload.state),
-                ),
-            )
-            .at(-1);
-        // A received response is a durable fact even if the process died before
-        // the next checkpoint. Reuse its tool IDs; never resend that request.
-        if (latest && latest.id !== checkpoint?.payload.lastAttemptId) {
-          const input = latest.payload.input as { transcript: Message[] };
-          messages = [
-            ...input.transcript,
-            latest.payload.result as AssistantMessage,
-          ];
-          tools.restoreSources(latest.payload.sources as unknown[]);
-          const assistant = messages.at(-1) as AssistantMessage;
-          for (const call of assistant.content)
-            if (call.type === "toolCall") {
-              const result = await tools.call(
-                call.id,
-                call.name,
-                call.arguments,
-              );
-              messages.push({
-                role: "toolResult",
-                toolCallId: call.id,
-                toolName: call.name,
-                content: [{ type: "text", text: result.text }],
-                isError: false,
-                timestamp: Date.now(),
-              });
-            }
-          this.runs.checkpoint(fence, messages, tools.provenance(), latest.id);
-        }
-        if (messages.at(-1)?.role === "assistant") {
-          const candidates = records.filter(
-            (r) =>
-              r.kind === "candidate" &&
-              r.goalRevision === run.goalRevision &&
-              r.payload.status === "indexed",
+        messages = [
+          ...messages,
+          {
+            role: "user",
+            content:
+              "Continue the approved task from the saved results. Do not repeat completed candidate writes.",
+            timestamp: Date.now(),
+          },
+        ];
+      }
+      await runtime.start({
+        goal: run.goal,
+        materials: run.scope.materials,
+        candidateRootHandle: run.scope.candidateRootHandle,
+        messages,
+        tools,
+        requests,
+        emit: async () => {
+          /* Public operation events are committed by the brokers; no raw stream logging. */
+        },
+        checkpoint: (messages) => {
+          this.runs.checkpoint(
+            fence,
+            JSON.parse(JSON.stringify(messages)) as unknown[],
+            tools.provenance(),
+            requests.lastAttemptId,
           );
-          if (
-            candidates.some(
-              (c) =>
-                c.payload.opinion !== null &&
-                String(c.payload.name).endsWith(".md"),
-            )
-          )
-            return;
-          messages = [
-            ...messages,
-            {
-              role: "user",
-              content:
-                "Continue the approved task from the saved results. Do not repeat completed candidate writes.",
-              timestamp: Date.now(),
-            },
-          ];
-        }
-        await runtime.start({
-          goal: run.goal,
-          materials: run.scope.materials,
-          candidateRootHandle: run.scope.candidateRootHandle,
-          messages,
-          tools,
-          requests,
-          emit: async () => {
-            /* Public operation events are committed by the brokers; no raw stream logging. */
-          },
-          checkpoint: (messages) => {
-            this.runs.checkpoint(
+        },
+        afterTool: (callId, name, error) => {
+          const result = tools.results.get(callId);
+          const signal = guard.observe(
+            name + ":" + (result?.sourceKey ?? ""),
+            kernelHash(result?.text ?? ""),
+            error ? "tool_failed" : null,
+            result?.progressKey ?? null,
+          );
+          if (signal.action !== "continue")
+            this.runs.progress(
               fence,
-              JSON.parse(JSON.stringify(messages)) as unknown[],
-              tools.provenance(),
-              requests.lastAttemptId,
+              signal.action === "pause" ? "stalled" : "repeated_action_warning",
             );
-          },
-          afterTool: (callId, name, error) => {
-            const result = tools.results.get(callId);
-            const signal = guard.observe(
-              name + ":" + (result?.sourceKey ?? ""),
-              kernelHash(result?.text ?? ""),
-              error ? "tool_failed" : null,
-              result?.progressKey ?? null,
-            );
-            if (signal.action !== "continue")
-              this.runs.progress(
-                fence,
-                signal.action === "pause"
-                  ? "stalled"
-                  : "repeated_action_warning",
-              );
-            return signal.action === "pause" ? "pause" : "continue";
-          },
-        });
-      })
-      .then(() => {
-        if (!this.closed) this.runs.finish(fence);
-      })
-      .catch((error: unknown) => {
-        if (this.closed) return;
-        const current = this.runs.read(runId);
-        if (["pause_requested", "cancel_requested"].includes(current.status)) {
-          this.runs.finishStop(runId);
-          return;
-        }
-        if (current.runEpoch !== fence.runEpoch) return;
-        const code =
-          error && typeof error === "object" && "code" in error
-            ? String(error.code)
-            : "runtime_failed";
-        this.runs.finish(fence, code);
-      })
-      .finally(() => {
-        clearInterval(timer);
-        runtime.dispose();
-        this.active.delete(runId);
+          return signal.action === "pause" ? "pause" : "continue";
+        },
       });
+    });
+    const done = this.completeAfterCleanup(runId, fence, runtime, work, timer);
     this.active.set(runId, { runtime, done });
     return run;
   }
@@ -227,13 +277,22 @@ export class AgentRunService {
     return this.runs.details(runId);
   }
   async quiesce() {
-    const active=[...this.active];
-    for(const [runId] of active)this.stop(runId,"pause");
-    await Promise.all(active.map(([,execution])=>execution.done));
+    const active = [...this.active];
+    for (const [runId] of active) this.stop(runId, "pause");
+    await Promise.all(active.map(([, execution]) => execution.done));
   }
   stop(runId: string, kind: "pause" | "cancel" | "revoke") {
-    const result = this.runs.stop(runId, kind),
+    const current = this.runs.read(runId);
+    const pending =
+      current.status === "cancel_requested" ||
+      (current.status === "pause_requested" && kind === "pause");
+    const result = pending ? current : this.runs.stop(runId, kind),
       active = this.active.get(runId);
+    if (
+      active &&
+      ["pause_requested", "cancel_requested"].includes(result.status)
+    )
+      active.stopEpoch = result.runEpoch;
     active?.runtime.cancel();
     if (!active) this.runs.finishStop(runId);
     return result;
@@ -255,12 +314,27 @@ export class AgentRunService {
     return result;
   }
   close() {
+    if (this.isClosed()) return;
     this.closed = true;
     for (const [runId, active] of this.active) {
-      this.runs.stop(runId, "pause");
-      active.runtime.dispose();
-      this.runs.finishStop(runId);
+      const current = this.runs.read(runId);
+      const stopped = ["pause_requested", "cancel_requested"].includes(
+        current.status,
+      )
+        ? current
+        : this.runs.stop(runId, "pause");
+      active.stopEpoch = stopped.runEpoch;
+      // Synchronous close cannot prove asynchronous cleanup before DB closure.
+      // Persist that uncertainty now; asynchronous handlers never touch the DB.
+      this.runs.runtimeCleanupFailure(
+        runId,
+        stopped.runEpoch,
+        "host_cleanup_unconfirmed",
+      );
+      if (active.runtime instanceof TeamExecution) active.runtime.close();
+      void this.cleanup(active.runtime).catch((error: unknown) => {
+        this.closeFailures.set(runId, this.cleanupCode(error));
+      });
     }
-    this.active.clear();
   }
 }

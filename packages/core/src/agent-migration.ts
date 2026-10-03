@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as waitForLease } from "node:timers/promises";
 import { basename, join, resolve } from "node:path";
 import {
   copyFile,
@@ -24,6 +25,8 @@ import {
   migration029,
   migration030,
   migration031,
+  migration032,
+  migration033,
   openDatabase,
   readSchemaVersion,
   withTransaction,
@@ -62,6 +65,8 @@ const migrations = [
   migration029,
   migration030,
   migration031,
+  migration032,
+  migration033,
 ];
 interface Journal {
   schemaVersion: "1.0.0";
@@ -286,7 +291,27 @@ export async function migrateAgentProject(options: AgentMigrationOptions) {
   let source: StorageDatabase | undefined;
   let staged: StorageDatabase | undefined;
   try {
-    if (!options.writerLeaseOwned) lease = acquireProjectWriteLease(database);
+    if (!options.writerLeaseOwned) {
+      // Concurrent opens may briefly compete for the no-op schema inspection.
+      // Retry only acquisition (no research writes or dispatch); a
+      // genuinely active writer remains fenced and receives storage_busy.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          lease = acquireProjectWriteLease(database);
+          break;
+        } catch (error) {
+          if (
+            attempt >= 10 ||
+            !error ||
+            typeof error !== "object" ||
+            !("code" in error) ||
+            error.code !== "storage_busy"
+          )
+            throw error;
+          await waitForLease(100);
+        }
+      }
+    }
     guard = await MaintenanceGuard.acquire({
       databasePath: database,
       scope: "migrations",

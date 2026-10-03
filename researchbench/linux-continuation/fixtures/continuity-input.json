@@ -1,0 +1,35 @@
+{
+  "synthetic": true,
+  "taskId": "W26-S04",
+  "instructions": "Use an empty temporary project with both sources, approve a bounded task, request a narrow direction (C01 from Source-A only), interrupt and reopen. Do not restart external work or adopt candidates automatically. Record externally observed states and exact evidence files; this is an engineering mechanism exercise, not a model-quality test.",
+  "steps": [
+    {
+      "id": "step-1",
+      "action": "register A/B through user material Review and retain receipts"
+    },
+    {
+      "id": "step-2",
+      "action": "approve single or team execution over A/B under one total budget"
+    },
+    {
+      "id": "step-3",
+      "action": "direction changes to C01, Source-A only, existing total budget/expiry unchanged"
+    },
+    {
+      "id": "step-4",
+      "action": "supply or observe late old-direction output and usage"
+    },
+    {
+      "id": "step-5",
+      "action": "interrupt after durable dispatch, before response is known, and reopen"
+    },
+    {
+      "id": "step-6",
+      "action": "inspect candidate provenance, budget and no automatic resend; explicitly resume only when authorized and safe"
+    },
+    {
+      "id": "step-7",
+      "action": "forget Source-B and check current/history/backup-derived access is blocked while prior sent/usage facts remain"
+    }
+  ]
+}

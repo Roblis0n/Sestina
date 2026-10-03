@@ -28,13 +28,16 @@ import { HostDraftBridge } from "./host-draft-bridge.js";
 import { TaskHandoff } from "./agent/handoff-envelope.js";
 import type { KernelApplicationPort } from "@sestina/application-ports";
 import { AgentRunService } from "./agent/run-service.js";
+import { HostRuntimeAdapter } from "./agent/hosts/runtime-adapter.js";
 import { HostRegistry } from "./agent/hosts/registry.js";
+import type { HostExecutionConfigurationProvider } from "./agent/hosts/execution-config.js";
 import { TEAM_TOOLS } from "@sestina/core";
 import type { HostProduct } from "./agent/hosts/protocol.js";
 import { PiRuntimeAdapter } from "./agent/pi-runtime-adapter.js";
-import { AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, agentFail, agentId, type KernelRuns } from "@sestina/core";
+import { AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, agentFail, agentId, type KernelRuns, type AgentRun } from "@sestina/core";
 import type { ManagedAgentTransport } from "./agent/request-broker.js";
 import { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, importBibliography, exportBibliography, parseBibliographyEntry, type BibliographyFormat } from "@sestina/core";
+import { probeAnalysisIsolation } from "./research-workflows/analysis-backend.js";
 import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER, analysisPlan } from "./research-workflows/analysis-job.js";
 import { prepareBibliographyMetadataQuery, queryBibliographyMetadata, type BibliographyMetadataCapability, type BibliographyMetadataQuery } from "./research-workflows/bibliography-service.js";
 
@@ -54,7 +57,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
   #runs: KernelRuns | undefined;
   #agent: AgentRunService | undefined;
   #analysis: AnalysisJobService | undefined;
-  readonly #hosts=new HostRegistry();
+  readonly #hosts: HostRegistry;
   readonly #recovery = new ProjectRecoveryConfirmationService();
   get maintaining() {
     return this.#maintaining;
@@ -69,8 +72,12 @@ export class KernelApplicationApi implements KernelApplicationPort {
       this.#kernel?.hostDraftStatus(connectionId, invocationId),
   );
   constructor(
-    private readonly options: Omit<KernelApplicationOptions, "resolveUser"> & {agentTransport?: ManagedAgentTransport},
-  ) {}
+    private readonly options: Omit<KernelApplicationOptions, "resolveUser"> & {agentTransport?: ManagedAgentTransport; hostExecutionConfiguration?: HostExecutionConfigurationProvider},
+  ) { this.#hosts = new HostRegistry(options.hostExecutionConfiguration); }
+  private runtimeFor(run: AgentRun) {
+    const host = run.scope.host;
+    return host ? new HostRuntimeAdapter(() => this.#hosts.createRunConnection(host),host) : new PiRuntimeAdapter();
+  }
   get active() {
     return this.#kernel !== undefined && !this.#disposed;
   }
@@ -85,6 +92,18 @@ export class KernelApplicationApi implements KernelApplicationPort {
       readOnly: this.#readOnly,
     };
   }
+  /** Trusted native main only; this is not a renderer or public MCP command. */
+  async hostExecutionTarget(input:unknown) {
+    const value=kernelRecord(input,["product","projectId","sessionGeneration"]);
+    if(!this.#kernel||this.#readOnly||this.#maintaining||this.#disposed||value.projectId!==this.#kernel.projectId||value.sessionGeneration!==this.#epoch)throw new KernelApplicationFault("authority_required",["project_session_changed"]);
+    kernelText(value.product,40);
+    const epoch=this.#epoch, kernel=this.#kernel;
+    const result=await this.#hosts.executionTarget(value.product as HostProduct);
+    // Re-read the getter after the asynchronous probe; earlier private-field narrowing is stale.
+    if(epoch!==this.#epoch||kernel!==this.#kernel||this.maintaining)throw new KernelApplicationFault("authority_required",["project_session_changed"]);
+    return result;
+  }
+  async quiesce() { await Promise.all([this.#agent?.quiesce(), this.#analysis?.quiesce()]); }
   close(options?: { dispose?: boolean }) {
     this.#agent?.close(); this.#agent=undefined;this.#analysis?.close();this.#analysis=undefined;this.#runs=undefined;this.#hosts.close();
     if (options?.dispose) {
@@ -104,6 +123,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
       throw new KernelFault("storage_unavailable");
     const body = kernelRecord(input, ["projectPath", "title", "confirmed"]);
     kernelText(body.projectPath, 4096);
+    if (this.#agent || this.#analysis) {
+      const before = this.#epoch; this.#opening = true;
+      try { await this.quiesce(); if (this.#epoch !== before || this.disposed) throw new KernelFault("storage_unavailable"); }
+      finally { this.#opening = false; }
+    }
     this.close();
     const epoch = this.#epoch;
     this.#opening = true;
@@ -253,6 +277,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if (this.#opening) throw new KernelFault("storage_unavailable");
     this.#opening = true;
     const opId = ++this.#openingOpId;
+    if (this.#agent || this.#analysis) {
+      const before = this.#epoch;
+      try { await this.quiesce(); if (this.#epoch !== before || this.disposed) throw new KernelFault("storage_unavailable"); }
+      catch (error) { if (this.#openingOpId === opId) this.#opening = false; throw error; }
+    }
     this.close();
     const currentEpoch = ++this.#epoch;
     let openedKernel: ResearchDeliberationKernel | undefined;
@@ -308,6 +337,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if (this.#opening) throw new KernelFault("storage_unavailable");
     this.#opening = true;
     const opId = ++this.#openingOpId;
+    if (this.#agent || this.#analysis) {
+      const before = this.#epoch;
+      try { await this.quiesce(); if (this.#epoch !== before || this.disposed) throw new KernelFault("storage_unavailable"); }
+      catch (error) { if (this.#openingOpId === opId) this.#opening = false; throw error; }
+    }
     this.close();
     const currentEpoch = ++this.#epoch;
     try {
@@ -572,7 +606,19 @@ export class KernelApplicationApi implements KernelApplicationPort {
       agentId(v.candidateId);const selected=runs.workflowSelection(v.runId,v.candidateId,v.rowIds,v.part),key=kernelHash({rows:v.rowIds,part:v.part});
       const selections=selected.c.payload.reviewSelections as Record<string,string>|undefined;
       if(selections?.[key])return k.readReview(selections[key],cap).review;
-      const envelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:JSON.stringify({identity:selected.identity,part:v.part,selected:selected.selected,adoptionStatus:"pending_user_review"}),source:{kind:"host",hostId:runs.candidateHostId(v.runId,v.candidateId),invocationId:`workflow:${key}`},createdAt:selected.c.createdAt};
+      const legacyEnvelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:JSON.stringify({identity:selected.identity,part:v.part,selected:selected.selected,adoptionStatus:"pending_user_review"}),source:{kind:"host",hostId:runs.candidateHostId(v.runId,v.candidateId),invocationId:`workflow:${key}`},createdAt:selected.c.createdAt};
+      // Preserve a historical import-before-link interruption only when the
+      // complete envelope belongs to this exact run and candidate selection.
+      const legacyStatus=k.hostDraftStatus(`agent:${v.runId}`,legacyEnvelope.source.invocationId);
+      if(legacyStatus){
+        const prior=k.readReview(legacyStatus.reviewId,cap).review;
+        if(prior.intake?.envelope.envelopeHash===kernelHash(legacyEnvelope)){
+          runs.linkWorkflowReview(v.runId,v.candidateId,key,prior.id);return prior;
+        }
+      }
+      // Row IDs are local to a workflow result, not globally unique Host calls.
+      const invocationKey=kernelHash({runId:v.runId,candidateId:v.candidateId,selection:key});
+      const envelope={...legacyEnvelope,source:{...legacyEnvelope.source,invocationId:`workflow:${invocationKey}`}};
       const review=k.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${v.runId}`);runs.linkWorkflowReview(v.runId,v.candidateId,key,review.id);return review;
     }
     if(action==="impact_preview"||action==="impact_prepare"){if(!this.#readOnly)this.#runs??=await k.agentRuns(cap);return action==="impact_preview"?k.researchImpact(body.input,cap):k.prepareIncrementalResearch(body.input,cap);}
@@ -595,17 +641,19 @@ export class KernelApplicationApi implements KernelApplicationPort {
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="agent_list")return runs.list();
       if(action==="agent_create") {
-        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis";
-        if(!local&&!this.options.agentTransport)agentFail("provider_unavailable");
-        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{materials:v.materials,tools:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS,...(v.collaboration?{collaboration:v.collaboration}:{}),...(workflow?{workflow}:{}),...(v.context?{context:v.context}:{}),toolLimits:workflow?WORKFLOW_TOOL_LIMITS:AGENT_TOOL_LIMITS,provider:local?LOCAL_ANALYSIS_PROVIDER:await (this.options.agentTransport??agentFail("provider_unavailable")).identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
+        const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context","hostProduct"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis";
+        const host = v.hostProduct === undefined ? undefined : await this.#hosts.selection(v.hostProduct as HostProduct);
+        if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("host_capability_missing");
+        if(!local&&!host&&!this.options.agentTransport)agentFail("provider_unavailable");
+        return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{...(host?{host}:{}),materials:v.materials,tools:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS,...(v.collaboration?{collaboration:v.collaboration}:{}),...(workflow?{workflow}:{}),...(v.context?{context:v.context}:{}),toolLimits:workflow?WORKFLOW_TOOL_LIMITS:AGENT_TOOL_LIMITS,provider:local?LOCAL_ANALYSIS_PROVIDER:host?{...LOCAL_ANALYSIS_PROVIDER,model:`external-host:${host.product}`,locality:"external",timeoutMs:60000}:await (this.options.agentTransport??agentFail("provider_unavailable")).identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
       }
       if(action==="agent_memory_proposal"){const v=kernelRecord(body.input,["runId","candidateId"]);agentId(v.runId);agentId(v.candidateId);return runs.memoryProposal(v.runId,v.candidateId);}
       const fields=action==="agent_task_control"?["runId","taskId","operation","priority"]:action==="agent_read"?["runId","before"]:action==="agent_handoff"?["runId","hostSessionId","hostProduct"]:action==="agent_direction"?["runId","expectedGoalRevision","goal","scope","messageId"]:action==="agent_approve"?["runId","expectedRevision"]:action==="agent_candidate"?["runId","candidateId","offset","limit"]:action==="agent_review"?["runId","candidateId"]:["runId"];
       const v=kernelRecord(body.input,fields);agentId(v.runId);const run=runs.read(v.runId);
       if(action==="agent_read"){if(v.before!==undefined)kernelInteger(v.before);return runs.inspect(run.id,v.before);}
-      if(action==="agent_preview") {runs.verifyScope(run.scope);return {run:{id:run.id,goal:run.goal,goalRevision:run.goalRevision,grantRevision:run.grantRevision,revocationEpoch:run.revocationEpoch,scope:run.scope,status:run.status,forgotten:run.forgotten},provider:run.scope.workflow?.kind==="analysis"?null:this.options.agentTransport?await this.options.agentTransport.identity():null,analysisPlan:analysisPlan(runs,run.id),capabilities:new PiRuntimeAdapter().describeCapabilities()};}
+      if(action==="agent_preview") {runs.verifyScope(run.scope);if(run.scope.host)await this.#hosts.assertSelection(run.scope.host);const plan=analysisPlan(runs,run.id);const isolation=run.scope.workflow?.kind==="analysis"&&run.scope.workflow.config.backend==="isolated_python"?await probeAnalysisIsolation():null;return {run:{id:run.id,goal:run.goal,goalRevision:run.goalRevision,grantRevision:run.grantRevision,revocationEpoch:run.revocationEpoch,scope:run.scope,status:run.status,forgotten:run.forgotten},provider:run.scope.workflow?.kind==="analysis"?null:run.scope.host?run.scope.provider:this.options.agentTransport?await this.options.agentTransport.identity():null,analysisPlan:plan&&isolation?{...plan,localProbe:isolation}:plan,capabilities:this.runtimeFor(run).describeCapabilities()};}
       if(action==="agent_handoff"){if(body.confirmed!==true)agentFail("authority_required");agentId(v.hostSessionId);if(v.hostProduct!==undefined)agentId(v.hostProduct);this.#bridge.close();return this.#bridge.enable(new TaskHandoff(runs,run.id,v.hostSessionId,v.hostProduct));}
-      if(action==="agent_approve") {if(body.confirmed!==true)agentFail("authority_required");kernelInteger(v.expectedRevision);if(run.scope.workflow?.kind!=="analysis"&&(!this.options.agentTransport||kernelHash(await this.options.agentTransport.identity())!==kernelHash(run.scope.provider)))agentFail("configuration_changed");return runs.approve(run.id,v.expectedRevision,"local-research-owner");}
+      if(action==="agent_approve") {if(body.confirmed!==true)agentFail("authority_required");kernelInteger(v.expectedRevision);if(run.scope.host)await this.#hosts.assertSelection(run.scope.host);if(!run.scope.host&&run.scope.workflow?.kind!=="analysis"&&(!this.options.agentTransport||kernelHash(await this.options.agentTransport.identity())!==kernelHash(run.scope.provider)))agentFail("configuration_changed");return runs.approve(run.id,v.expectedRevision,"local-research-owner");}
       if(action==="agent_direction") {if(body.confirmed!==true)agentFail("authority_required");kernelInteger(v.expectedGoalRevision);kernelText(v.goal,8192);agentId(v.messageId);const result=runs.direction(run.id,v.expectedGoalRevision,v.goal,v.scope,"local-research-owner",v.messageId);this.#agent?.interruptForDirection(run.id);return result;}
       if(action==="agent_candidate"){agentId(v.candidateId);return runs.candidatePage(run.id,v.candidateId,Number(v.offset??0),Number(v.limit??6000));}
       if(action==="agent_review") {
@@ -619,8 +667,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
         runs.linkReview(run.id,candidate.id,review.id);return review;
       }
       if(run.scope.workflow?.kind==="analysis") {const service=this.#analysis??=new AnalysisJobService(runs);if(action==="agent_start")return service.start(run.id);if(action==="agent_pause"||action==="agent_cancel"||action==="agent_revoke")return service.stop(run.id,action==="agent_pause"?"pause":action==="agent_cancel"?"cancel":"revoke");agentFail("permission_denied");}
-      if(!this.options.agentTransport)agentFail("provider_unavailable");
-      const service=this.#agent??=new AgentRunService(runs,this.options.agentTransport);
+      if(!run.scope.host&&!this.options.agentTransport)agentFail("provider_unavailable");
+      const service=this.#agent??=new AgentRunService(runs,{
+        identity:()=>{if(!this.options.agentTransport)agentFail("provider_unavailable");return this.options.agentTransport.identity();},
+        send:(...args)=>{if(!this.options.agentTransport)agentFail("provider_unavailable");return this.options.agentTransport.send(...args);},
+      },selected=>this.runtimeFor(selected));
       if(action==="agent_task_control"){agentId(v.taskId);if(!["pause","resume","priority"].includes(String(v.operation)))agentFail("invalid_record");return service.controlTask(run.id,v.taskId,v.operation as "pause"|"resume"|"priority",Number(v.priority??0));}
       if(action==="agent_start")return service.start(run.id);
       if(action==="agent_pause")return service.stop(run.id,"pause");

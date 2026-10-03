@@ -164,6 +164,7 @@ const command = async (action: string, body: object = {}) => {
 };
 const launch = async () => {
   electron = await _electron.launch({
+    chromiumSandbox: true,
     executablePath:
       executablePath ??
       createRequire(resolve("apps/desktop/package.json"))("electron"),

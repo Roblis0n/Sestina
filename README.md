@@ -66,6 +66,14 @@ Read the [privacy contract](PRIVACY.md), [security policy](SECURITY.md), and
 [data-flow inventory](docs/security/DATA-FLOW.md) before using real research
 material.
 
+## 2026-09-30 Linux local continuation (current source, not a published release)
+
+The local continuation covers W12/W13/W14/W20/W24/W25/W26/W27. The sole current implementation/evidence record is [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md); [Linux instructions](docs/agent-cycle/LINUX-CONTINUATION.md) describe this candidate. The historical Windows preview below remains a distinct released artifact.
+
+Current source adds exact external Host selection through the existing Run/Grant/coordinator and source-linked candidate/Review path, plus a probed Linux x64 single-process Python backend. Host protocol tests and synthetic ports do not establish live accounts, model quality, or desktop-product compatibility. Native external execution remains gated where its tool/configuration boundary cannot be verified; no embedded-Pi fallback is used. Fixed statistics, export-only, and isolated execution remain separate choices. Imported Notebook outputs are unverified; only explicitly selected visible Python cells may run under the isolated profile.
+
+Kernel base schema25, feature migration ceiling32, package.json0.2.0 and candidate distribution0.3.0-g10.<source> have distinct meanings. No production updater, signing or public release is enabled. See the exact support/missing-evidence matrix before use with real research data.
+
 ## Windows desktop preview and current source
 
 The [Windows Desktop Preview `v0.3.0-g10.6b5dd243`](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.6b5dd243)
@@ -198,6 +206,6 @@ see [TRADEMARKS.md](TRADEMARKS.md).
 
 ## Internal desktop candidate
 
-The G10 Electron candidate is available from this source checkout. It uses the schema-25 four-entry research interface and is separate from the published v0.2.0 preview. See [desktop build and operation](apps/desktop/README.md) and the [current verification status](docs/product/restructure/IMPLEMENTATION-STATUS.md). It is not available as a new public Release. Three-platform installation and production signing acceptance are not complete.
+The G10 Electron candidate is available from this source checkout. It uses the schema-25 four-entry research interface and is separate from the published v0.2.0 preview. See [desktop build and operation](apps/desktop/README.md) and the [current verification status](docs/agent-cycle/IMPLEMENTATION-STATUS.md). The local Linux continuation extends supported project migration to32 while retaining Kernel base25. It is not available as a new public Release. Three-platform installation and production signing acceptance are not complete.
 
 The start page includes managed backup/recovery and explicit earlier-settings migration. Settings provides application appearance, OS-encrypted or explicit session-only credentials, installation-specific read-only MCP/Skills configuration, and manual update controls. No trusted update source is configured; checking reports that limitation without sending research data.

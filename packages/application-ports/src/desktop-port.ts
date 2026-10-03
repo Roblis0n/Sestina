@@ -24,6 +24,7 @@ export const DESKTOP_METHODS = [
   "maintenance",
   "repairBrief",
   "showBackupDirectory",
+  "hostExecutionSettings",
   "providerStatus",
   "providerSave",
   "providerDeleteConfig",
@@ -93,4 +94,121 @@ export interface DesktopBridge {
   >;
   onCloseRequested(listener: () => void): () => void;
   onSessionClosed(listener: () => void): () => void;
+}
+
+/** No credentials or filesystem paths are transported to/from this method. */
+export type DesktopHostProduct =
+  "codex-cli" | "pi-cli" | "antigravity" | "claude-code-cli" | "grok-build";
+export interface DesktopHostNetwork {
+  readonly origin: string;
+  readonly maxConnections: number;
+  readonly maxBytes: number;
+  readonly maxDurationMs: number;
+}
+export interface DesktopHostExecutionStatus {
+  readonly product: DesktopHostProduct;
+  readonly configured: boolean;
+  readonly lifetime: "project_session";
+  readonly network: DesktopHostNetwork | null;
+  readonly credentialConfigured: boolean;
+  readonly credentialVariable: string;
+  readonly generation: number | null;
+  readonly requestedModel: string | null;
+}
+export type DesktopHostExecutionRequest = {
+  readonly projectId: string;
+  readonly sessionGeneration: number;
+  readonly product: DesktopHostProduct;
+} & (
+  | { readonly action: "status" | "clear" }
+  | {
+      readonly action: "configure";
+      readonly network: DesktopHostNetwork | null;
+      readonly useCredential: boolean;
+      readonly requestedModel: string | null;
+    }
+);
+export function decodeDesktopHostExecutionStatus(
+  value: unknown,
+): DesktopHostExecutionStatus {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw Error("invalid_payload");
+  const v = value as Record<string, unknown>;
+  if (
+    Object.keys(v).some(
+      (k) =>
+        ![
+          "product",
+          "configured",
+          "lifetime",
+          "network",
+          "credentialConfigured",
+          "credentialVariable",
+          "generation",
+          "requestedModel",
+        ].includes(k),
+    ) ||
+    ![
+      "codex-cli",
+      "pi-cli",
+      "antigravity",
+      "claude-code-cli",
+      "grok-build",
+    ].includes(String(v.product)) ||
+    typeof v.configured !== "boolean" ||
+    typeof v.credentialConfigured !== "boolean" ||
+    v.lifetime !== "project_session" ||
+    ![
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "XAI_API_KEY",
+    ].includes(String(v.credentialVariable)) ||
+    (v.generation !== null &&
+      (!Number.isSafeInteger(v.generation) || Number(v.generation) < 1))
+  )
+    throw Error("invalid_payload");
+  if (
+    v.network === null
+      ? v.requestedModel !== null
+      : typeof v.requestedModel !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(v.requestedModel) ||
+        /^(?:auto|default|automatic)$/i.test(v.requestedModel)
+  )
+    throw Error("invalid_payload");
+  if (v.network !== null) {
+    if (!v.network || typeof v.network !== "object" || Array.isArray(v.network))
+      throw Error("invalid_payload");
+    const n = v.network as Record<string, unknown>;
+    if (
+      Object.keys(n).some(
+        (k) =>
+          !["origin", "maxConnections", "maxBytes", "maxDurationMs"].includes(
+            k,
+          ),
+      ) ||
+      typeof n.origin !== "string"
+    )
+      throw Error("invalid_payload");
+    const url = new URL(n.origin);
+    if (
+      url.protocol !== "https:" ||
+      url.origin !== n.origin ||
+      url.username ||
+      url.password
+    )
+      throw Error("invalid_payload");
+    for (const [key, max] of [
+      ["maxConnections", 8],
+      ["maxBytes", 16777216],
+      ["maxDurationMs", 300000],
+    ] as const)
+      if (
+        !Number.isSafeInteger(n[key]) ||
+        Number(n[key]) < 1 ||
+        Number(n[key]) > max
+      )
+        throw Error("invalid_payload");
+  }
+  return structuredClone(value) as DesktopHostExecutionStatus;
 }

@@ -11,6 +11,7 @@ const state = JSON.parse(
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath: createRequire(join(root, "apps/desktop/package.json"))(
     "electron",
   ),

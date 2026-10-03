@@ -1,4 +1,5 @@
 const codes = new Set([
+  "host_execution_boundary_unverified", "host_not_connected", "host_resume_requires_reconciliation", "host_cleanup_unconfirmed", "host_cleanup_failed", "host_execution_failed", "analysis_dependency_missing", "analysis_isolation_unavailable", "analysis_resource_limit", "context_limit_requires_selection",
   "task_ineligible", "task_yielded", "worker_failed", "participant_limit_exceeded", "derivation_limit_exceeded", "dependency_cycle_or_missing", "message_scope_denied", "recipient_missing", "host_version_unsupported", "host_capability_missing", "host_probe_timeout", "host_probe_failed", "host_disconnected", "host_command_rejected", "waiting_execution_boundary", "cancel_unconfirmed",
   "invalid_record",
   "corrupt_state",

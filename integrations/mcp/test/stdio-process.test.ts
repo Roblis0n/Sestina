@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { access, mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, mkdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,24 @@ import {
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const serverEntry = join(packageRoot, "dist", "main.js");
 const installPrefix = "Sestina MCP RI37 安装 空格-";
+
+async function runtimeNpmCli(): Promise<string> {
+  const executableDirectory = dirname(await realpath(process.execPath));
+  // Official Node distributions place npm beside node.exe on Windows and
+  // under the sibling lib directory on Unix. Stay bound to this runtime,
+  // never substitute a PATH-selected npm or install a missing prerequisite.
+  const prefixes = process.platform === "win32"
+    ? [executableDirectory, resolve(executableDirectory, "../lib")]
+    : [resolve(executableDirectory, "../lib"), executableDirectory];
+  for (const prefix of prefixes) {
+    try {
+      return await realpath(join(prefix, "node_modules/npm/bin/npm-cli.js"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+  throw new Error("npm_cli_missing_from_current_node_distribution");
+}
 
 interface CapturedProcess {
   readonly child: ChildProcess;
@@ -527,17 +545,11 @@ describe.sequential("@sestina/mcp real stdio process", () => {
     });
   });
 
-  it("packs, installs offline, and runs the installed binary from a Windows Unicode path", async () => {
+  it(`packs, installs offline, and runs the installed binary from a ${process.platform}/${process.arch} Unicode path`, async () => {
     const installRoot = await mkdtemp(join(tmpdir(), installPrefix));
     const fixture = await createProjectFixture();
     try {
-      const npmCli = join(
-        dirname(process.execPath),
-        "node_modules",
-        "npm",
-        "bin",
-        "npm-cli.js",
-      );
+      const npmCli = await runtimeNpmCli();
       const npmCache = join(installRoot, ".npm-cache");
       await access(npmCli);
       const pack = spawnCommand(

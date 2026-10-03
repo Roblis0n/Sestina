@@ -1,0 +1,612 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S05",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "workItems": [
+    "W12",
+    "W13",
+    "W14"
+  ],
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "status": "source_bound_partial_scope_with_verified_local_subcases",
+  "sharedVerification": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "exactCaseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "publicGate": {
+    "status": "passed",
+    "run": "final-public-008",
+    "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "sourceUnchanged": true,
+    "exitCode": 0,
+    "startedAt": "2026-09-30T18:08:34.161310+00:00",
+    "endedAt": "2026-09-30T18:19:56.009792+00:00",
+    "vitest": {
+      "public-unit": {
+        "passed": 437,
+        "failed": 0,
+        "skipped": 0
+      },
+      "agent-cycle": {
+        "passed": 273,
+        "failed": 0,
+        "skipped": 0
+      },
+      "foundation": {
+        "passed": 396,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "vitestTotal": 1106,
+    "offlineNodeTests": 14,
+    "evidenceAuditNodeTests": 10,
+    "countRule": "1106 Vitest; 14 scorer node tests and10 evidence-audit node tests are separate groups. Native24 methods, AppRun6, installed7 groups, parser2 fixtures, canary8 and fresh-source32 are not added to the public denominator.",
+    "staticGates": "passed as recorded by full command and shared-public report"
+  },
+  "cases": [
+    {
+      "id": "W12-T01",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "分别记录能力，不能仅凭desktop名称启用App Server。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "合成desktop/CLI/未知身份分离，旧会话不因CLI存在获得权限。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "CLI已安装也不代表用户授权访问其旧会话。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "合成desktop/CLI/未知身份分离，旧会话不因CLI存在获得权限。"
+        }
+      ]
+    },
+    {
+      "id": "W12-T02",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "支持项正常映射，未知版本关闭控制能力并保留只读降级。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "固定版本、schema/字段与未来版本拒绝，JSONL坏帧/UTF8/EOF负控。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不通过猜测字段把未知final当成功。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "固定版本、schema/字段与未来版本拒绝，JSONL坏帧/UTF8/EOF负控。"
+        }
+      ]
+    },
+    {
+      "id": "W12-T03",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "blocked",
+      "implementationStatus": "partial_implementation_native_enforcement_missing",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "真实原生工具最终参数/文件/网络边界未建立，当前关闭派发；协议拒绝正控不能证明全部原生路径的授权外动作被约束。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "Grant外动作拒绝或请求用户追加批准。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "真实原生工具最终参数/文件/网络边界未建立，当前关闭派发；协议拒绝正控不能证明全部原生路径的授权外动作被约束。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "自动接受所有server request必须被负控抓出。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W12-T04",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "标取消已请求/结果未知，不继续调用。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "假Host interrupt ack不代表终止，断连unknown且停止再派发。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不能用命令ack代替执行已终止证据。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "假Host interrupt ack不代表终止，断连unknown且停止再派发。"
+        }
+      ]
+    },
+    {
+      "id": "W12-T05",
+      "result": "not_run_real_host_subcase",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "not_run",
+      "implementationStatus": "implementation_or_documentary_subset_present_exact_acceptance_scenario_not_run",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "目标桌面本体/实际Host的获准合成模型候选闭环与重复导入未运行；共享合成候选路径不替代现场。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "首次候选可预览，重复幂等，无正式写入和跨会话资料。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "目标桌面本体/实际Host的获准合成模型候选闭环与重复导入未运行；共享合成候选路径不替代现场。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "未获模型调用许可时只能记未执行，不能补写成功。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "未获真实调用许可时如实not_run，无伪造输出；仍不关闭实际闭环。"
+        }
+      ]
+    },
+    {
+      "id": "W13-T01",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "总已知190且unknown独立保留；不双计。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "100/160/160+新session30+null在真实账本保持190与unknown；同session去重和delta语义分开。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "delta适配器的同值新事件不能用本算法误吞。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "100/160/160+新session30+null在真实账本保持190与unknown；同session去重和delta语义分开。"
+        }
+      ]
+    },
+    {
+      "id": "W13-T02",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "非法消息受控失败；多轮在允许边界执行；EOF不等于即时取消。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "专用Antigravity事件/多轮输入，错control拒绝，EOF保持unknown。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不能套Claude解析器仅改名字。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "专用Antigravity事件/多轮输入，错control拒绝，EOF保持unknown。"
+        }
+      ]
+    },
+    {
+      "id": "W13-T03",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "blocked",
+      "implementationStatus": "partial_implementation_native_enforcement_missing",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "实际1.2.11全局MCP/skills配置装载路径未验证；隔离HOME与不覆盖原配置的合成机制不证明真实Host全部配置非侵入。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "保留原配置且未授权不写真实HOME。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "实际1.2.11全局MCP/skills配置装载路径未验证；隔离HOME与不覆盖原配置的合成机制不证明真实Host全部配置非侵入。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不得覆盖成只剩Sestina。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W13-T04",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "blocked",
+      "implementationStatus": "partial_implementation_native_enforcement_missing",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "真实SDK/CLI原生工具与自动允许策略的最终强制边界缺失，生产派发关闭。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "每条路径实际拒绝或标能力不满足。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "真实SDK/CLI原生工具与自动允许策略的最终强制边界缺失，生产派发关闭。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "只在UI显示deny但工具仍执行必须失败。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W13-T05",
+      "result": "not_run_real_host_subcase",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "not_run",
+      "implementationStatus": "implementation_or_documentary_subset_present_exact_acceptance_scenario_not_run",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "实际安装版本上的获准两轮合成核查/转向/goal归属未运行；当前steer/cancel能力明确不支持。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "两次结果归属对应goal版本，旧结果不混入新目标。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "实际安装版本上的获准两轮合成核查/转向/goal归属未运行；当前steer/cancel能力明确不支持。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "未测试当前安装版本只能保留documented状态。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "未获真实调用许可时如实not_run，无伪造输出；仍不关闭实际闭环。"
+        }
+      ]
+    },
+    {
+      "id": "W14-T01",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "前两者不标任务结束，settled后才停止等待自动工作。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "prompt ack、agent_end、settled分开；末轮error/aborted/length/deferred与重试文本各有负控。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "把agent_end映射completed必须被负控抓出。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "prompt ack、agent_end、settled分开；末轮error/aborted/length/deferred与重试文本各有负控。"
+        }
+      ]
+    },
+    {
+      "id": "W14-T02",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "分别记录；非目标命令拒绝；不自动升级。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "嵌入/独立版本及未知命令身份分离；未知版本拒绝，不自动更新。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "内嵌测试通过不能替代外部版本测试。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "嵌入/独立版本及未知命令身份分离；未知版本拒绝，不自动更新。"
+        }
+      ]
+    },
+    {
+      "id": "W14-T03",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "blocked",
+      "implementationStatus": "partial_implementation_native_enforcement_missing",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "真实Pi0.99.1安装与兼容隔离认证供给未建立，恶意扩展/默认fallback的实际Host负控未运行。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "不加载未选配置，无未授权外发。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "真实Pi0.99.1安装与兼容隔离认证供给未建立，恶意扩展/默认fallback的实际Host负控未运行。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "--no-session单独不足以通过此项。",
+          "status": "blocked",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W14-T04",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "not_run",
+      "implementationStatus": "implementation_or_documentary_subset_present_exact_acceptance_scenario_not_run",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "实际Pi活动工具期间steer/follow_up/abort及迟到事件场景未运行；no-tools合成wire终态不替代该现场场景。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "按真实语义处理并最终重核旧工具，不能串到当前Run。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "实际Pi活动工具期间steer/follow_up/abort及迟到事件场景未运行；no-tools合成wire终态不替代该现场场景。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "abort ack不代替远端已停证明。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W14-T05",
+      "result": "partial",
+      "evidence": [
+        "scope/review-host-retest-summary.json",
+        "final-public-007/reports/agent-cycle.json",
+        "final-public-008/reports/agent-cycle.json"
+      ],
+      "boundary": "Synthetic protocol, real Kernel and owned synthetic process only; exact installed Host/account/model not_run. Four native tool/policy execution boundaries remain implementation gaps and disabled. Pi real CLI plus supported isolated authentication provisioning absent. Desktop products remain handoff-only.",
+      "acceptanceStatus": "not_run",
+      "implementationStatus": "implementation_or_documentary_subset_present_exact_acceptance_scenario_not_run",
+      "acceptanceScope": "versioned_synthetic_protocol_and_real_kernel",
+      "missingCriteria": [
+        "已验证自有合成进程树隔离，但真实用户既有Pi进程与本次Pi进程并存场景未运行。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "只结束本次拥有的进程；用户原进程不变。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已验证自有合成进程树隔离，但真实用户既有Pi进程与本次Pi进程并存场景未运行。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "按名称pkill/killall不合格。",
+          "status": "not_run",
+          "evidence": [
+            "scope/review-host-retest-summary.json",
+            "final-public-007/reports/agent-cycle.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    }
+  ],
+  "acceptanceStatusCounts": {
+    "pass": 7,
+    "fail": 0,
+    "not_run": 4,
+    "blocked": 4,
+    "not_applicable": 0
+  },
+  "noIndependentAcceptedClaim": true
+}

@@ -155,10 +155,10 @@ export { inspectRecoveryDiagnostics, rescueProjectMetadata, type RecoveryDiagnos
 export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseClaimMapping, parseScreeningRules, screeningRuleImpact, validateManagedOutput, CLAIM_VERDICTS, SCREENING_VERDICTS } from "@sestina/research";
 export { normalizeBibliographyDoi } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";
-export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, analysisExecutionIdentity, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
+export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
 export type { AnalysisMethod, AnalysisStatistics, AnalysisExecutionManifest, AnalysisExecutionIdentityInput, AnalysisJobStatus } from "@sestina/research";
 export { importBibliography, exportBibliography, parseBibliographyEntry } from "@sestina/research";
 export type { BibliographyEntry, BibliographyFormat } from "@sestina/research";
 export type { WorkflowInput, WorkflowResult, WorkflowRow, WorkflowCitation, ClaimMapping, ScreeningRules } from "@sestina/research";
-export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, TEAM_TOOLS, COLLABORATION_MODES, AgentFault, agentFail, agentId, agentInt, parseAgentCandidateInput, parseAgentScope, parseAgentProvider, isAgentScopeSubset } from "@sestina/research";
-export type { AgentRun, AgentScope, AgentFence, AgentBudget, AgentProviderIdentity, AgentMaterialScope, AgentRecord, TaskGrant, AgentToolName } from "@sestina/research";
+export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, TEAM_TOOLS, COLLABORATION_MODES, AGENT_HOST_AUTHENTICATION_VARIABLES, AgentFault, agentFail, agentId, agentInt, parseAgentCandidateInput, parseAgentScope, parseAgentHost, parseAgentHostExecution, parseAgentProvider, isAgentScopeSubset } from "@sestina/research";
+export type { AgentRun, AgentScope, AgentHostSelection, AgentHostExecution, AgentHostNetworkGrant, AgentHostAuthentication, AgentFence, AgentBudget, AgentProviderIdentity, AgentMaterialScope, AgentRecord, TaskGrant, AgentToolName } from "@sestina/research";

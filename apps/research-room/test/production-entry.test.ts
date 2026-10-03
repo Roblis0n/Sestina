@@ -84,6 +84,8 @@ describe("Research Room production entry", () => {
       windowsHide: true,
     });
 
+    const testHome = await mkdtemp(join(tmpdir(), "sestina-production-home-"));
+    projectRoots.push(testHome);
     const port = await availablePort();
     const child = spawn(process.execPath, [
       join(repositoryRoot, "apps", "research-room", "dist", "main.js"),
@@ -91,6 +93,7 @@ describe("Research Room production entry", () => {
       String(port),
     ], {
       cwd: repositoryRoot,
+      env: { ...process.env, HOME: testHome, USERPROFILE: testHome, XDG_CONFIG_HOME: join(testHome, "config"), LOCALAPPDATA: join(testHome, "local") },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -153,7 +156,7 @@ describe("Research Room production entry", () => {
     expect(created.status).toBe(200);
     await expect(created.json()).resolves.toMatchObject({
       ok: true,
-      value: { schema: 31, mode: "persistent_review", automaticSend: false },
+      value: { schema: 33, mode: "persistent_review", automaticSend: false },
     });
   }, 30_000);
 });

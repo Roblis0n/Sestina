@@ -834,7 +834,10 @@ export async function repairMissingKernelBrief(projectRoot: string) {
 export async function openKernelProject(
   projectRoot: string,
   readOnly = false,
-  options: { readonly writerLeaseOwned?: boolean } = {},
+  options: {
+    readonly writerLeaseOwned?: boolean;
+    readonly readonlyImmutable?: boolean;
+  } = {},
 ): Promise<StorageDatabase> {
   const p = await paths(projectRoot);
   if (await lstat(join(p.data, ".managed-restore.json")).catch(() => undefined))
@@ -849,6 +852,7 @@ export async function openKernelProject(
   const inspected = await openDatabase({
     path: p.database,
     readOnly: true,
+    immutable: readOnly && options.readonlyImmutable === true,
     migrate: false,
   });
   try {

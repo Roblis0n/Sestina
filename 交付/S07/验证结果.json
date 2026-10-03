@@ -1,0 +1,348 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S07",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "workItems": [
+    "W20"
+  ],
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "status": "source_bound_partial_scope_with_verified_local_subcases",
+  "sharedVerification": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "exactCaseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "publicGate": {
+    "status": "passed",
+    "run": "final-public-008",
+    "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "sourceUnchanged": true,
+    "exitCode": 0,
+    "startedAt": "2026-09-30T18:08:34.161310+00:00",
+    "endedAt": "2026-09-30T18:19:56.009792+00:00",
+    "vitest": {
+      "public-unit": {
+        "passed": 437,
+        "failed": 0,
+        "skipped": 0
+      },
+      "agent-cycle": {
+        "passed": 273,
+        "failed": 0,
+        "skipped": 0
+      },
+      "foundation": {
+        "passed": 396,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "vitestTotal": 1106,
+    "offlineNodeTests": 14,
+    "evidenceAuditNodeTests": 10,
+    "countRule": "1106 Vitest; 14 scorer node tests and10 evidence-audit node tests are separate groups. Native24 methods, AppRun6, installed7 groups, parser2 fixtures, canary8 and fresh-source32 are not added to the public denominator.",
+    "staticGates": "passed as recorded by full command and shared-public report"
+  },
+  "cases": [
+    {
+      "id": "W20-T01",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "与固定golden结果一致，处理规则显式。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "Linux实际golden和真实Job缺失/去重/分组结果；exit0不等于科研正确。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "忽略缺失/重复仍exit0的代码不能算正确。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "Linux实际golden和真实Job缺失/去重/分组结果；exit0不等于科研正确。"
+        }
+      ]
+    },
+    {
+      "id": "W20-T02",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "显示外来未验证输出，不作为本次结果。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "可见Notebook代码与旧outputs分离，隐藏单元拒绝；安装态新结果与未执行导出分别标注。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "execution_count非空也不证明本次运行。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "可见Notebook代码与旧outputs分离，隐藏单元拒绝；安装态新结果与未执行导出分别标注。"
+        }
+      ]
+    },
+    {
+      "id": "W20-T03",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "实际后端阻断或终止，正常窄分析仍成功。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "实际Linux读HOME/写外部/网络/clone/thread/硬资源负控和窄分析正控，缺隔离不裸跑。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "无后端时不得回退裸Python。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "实际Linux读HOME/写外部/网络/clone/thread/硬资源负控和窄分析正控，缺隔离不裸跑。"
+        }
+      ]
+    },
+    {
+      "id": "W20-T04",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "只终止本Job及其子进程，记录部分结果。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "实际无关Python进程存活，取消只终止自有namespace，部分文件与清理事实保留。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "killall python不合格。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "实际无关Python进程存活，取消只终止自有namespace，部分文件与清理事实保留。"
+        }
+      ]
+    },
+    {
+      "id": "W20-T05",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "旧结果保留旧版本归属，新结果需要新Job。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "真实输入版本改变产生新Job/manifest；旧结果保留旧归属，不改图注冒重算。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不得只改图注日期伪装已重算。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "真实输入版本改变产生新Job/manifest；旧结果保留旧归属，不改图注冒重算。"
+        }
+      ]
+    },
+    {
+      "id": "W20-T06",
+      "result": "pass_scoped_linux_synthetic",
+      "evidence": [
+        "scope/review-os-isolation-tests.json",
+        "scope/review-selected-tests.json",
+        "scope/review-FREV01-after.json",
+        "scope/review-privacy.json",
+        "final-public-007/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+        "final-public-008/reports/agent-cycle.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Real constrained Linux/x64 backend plus exact installed synthetic JSON/CSV/visible-Notebook UI/Review/reopen; zero Provider calls. This does not establish other-OS backend, native picker acceptance, real model/scientific value, third-party dependencies or GPU.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_and_verified_linux_x64_backend_only",
+      "acceptanceScope": "actual_linux_x64_synthetic_execution_only",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "生成明确未执行/缺依赖说明，不安装、不编造表格。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "缺依赖不安装、明确失败或未执行；合法标准库环境正控；缺必需文件即使exit0仍失败。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "已有被授权环境可正常执行。",
+          "status": "pass",
+          "evidence": [
+            "scope/review-os-isolation-tests.json",
+            "scope/review-selected-tests.json",
+            "scope/review-FREV01-after.json",
+            "scope/review-privacy.json",
+            "final-public-007/reports/agent-cycle.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "缺依赖不安装、明确失败或未执行；合法标准库环境正控；缺必需文件即使exit0仍失败。"
+        }
+      ]
+    }
+  ],
+  "acceptanceStatusCounts": {
+    "pass": 6,
+    "fail": 0,
+    "not_run": 0,
+    "blocked": 0,
+    "not_applicable": 0
+  },
+  "noIndependentAcceptedClaim": true
+}

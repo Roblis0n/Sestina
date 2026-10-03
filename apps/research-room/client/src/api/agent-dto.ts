@@ -7,7 +7,38 @@ export interface AgentBudgetDto {
   candidateBytes: number;
   concurrency: number;
 }
+export interface AgentHostExecutionDto {
+  schemaVersion: "1.0.0";
+  boundary: "linux_brokered_v1";
+  configurationId: string;
+  requestedModel: string | null;
+  runtimeDigest: string;
+  network: null | {
+    origin: string;
+    maxConnections: number;
+    maxBytes: number;
+    maxDurationMs: number;
+  };
+  authentication: null | {
+    kind: "environment";
+    variable: "OPENAI_API_KEY" | "ANTHROPIC_API_KEY" | "XAI_API_KEY" | "GEMINI_API_KEY";
+    credentialId: string;
+    generation: number;
+  };
+}
+export interface AgentHostSelectionDto {
+  schemaVersion: "1.0.0";
+  product: "codex-cli" | "antigravity" | "pi-cli" | "claude-code-cli" | "grok-build";
+  version: string;
+  mode: "supervised_host";
+  executableDigest: string;
+  configDigest: string;
+  credentialScope: "isolated_host_owned";
+  retention: "host_managed_unknown";
+  execution?: AgentHostExecutionDto;
+}
 export interface AgentScopeDto {
+  host?: AgentHostSelectionDto;
   workflow?: WorkflowInputDto;
   collaboration?: {
     schemaVersion: "1.0.0";
@@ -85,6 +116,48 @@ const record = (v: unknown) => {
     throw Error("invalid_payload");
   return v as Record<string, unknown>;
 };
+const exactRecord = (input: unknown, keys: string[]) => {
+  const value = record(input);
+  if (Object.keys(value).some(key => !keys.includes(key))) throw Error("invalid_payload");
+  return value;
+};
+const sha256 = (value: unknown) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+const positiveInteger = (value: unknown, maximum = Number.MAX_SAFE_INTEGER) =>
+  Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= maximum;
+export function decodeAgentHostExecution(input: unknown): AgentHostExecutionDto {
+  const execution = exactRecord(input, ["schemaVersion", "boundary", "configurationId", "requestedModel", "runtimeDigest", "network", "authentication"]);
+  if (execution.schemaVersion !== "1.0.0" || execution.boundary !== "linux_brokered_v1" || !sha256(execution.runtimeDigest) ||
+    typeof execution.configurationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(execution.configurationId)) throw Error("invalid_payload");
+  if (execution.network === null) {
+    if (execution.requestedModel !== null) throw Error("invalid_payload");
+  } else if (typeof execution.requestedModel !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(execution.requestedModel) ||
+    ["auto", "default", "automatic"].includes(execution.requestedModel.toLowerCase())) throw Error("invalid_payload");
+  if (execution.network !== null) {
+    const network = exactRecord(execution.network, ["origin", "maxConnections", "maxBytes", "maxDurationMs"]);
+    if (typeof network.origin !== "string" || network.origin.length > 2048) throw Error("invalid_payload");
+    let origin: URL;
+    try { origin = new URL(network.origin); } catch { throw Error("invalid_payload"); }
+    if (origin.protocol !== "https:" || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash ||
+      !positiveInteger(network.maxConnections, 8) || !positiveInteger(network.maxBytes, 16_777_216) || !positiveInteger(network.maxDurationMs, 300_000)) throw Error("invalid_payload");
+  }
+  if (execution.authentication !== null) {
+    const authentication = exactRecord(execution.authentication, ["kind", "variable", "credentialId", "generation"]);
+    if (execution.network === null || authentication.kind !== "environment" ||
+      !["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY"].includes(String(authentication.variable)) ||
+      typeof authentication.credentialId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(authentication.credentialId) ||
+      !positiveInteger(authentication.generation)) throw Error("invalid_payload");
+  }
+  return execution as unknown as AgentHostExecutionDto;
+}
+export function decodeAgentHost(input: unknown): AgentHostSelectionDto {
+  const host = exactRecord(input, ["schemaVersion", "product", "version", "mode", "executableDigest", "configDigest", "credentialScope", "retention", "execution"]);
+  if (host.schemaVersion !== "1.0.0" || !["codex-cli", "antigravity", "pi-cli", "claude-code-cli", "grok-build"].includes(String(host.product)) ||
+    typeof host.version !== "string" || !host.version.trim() || new TextEncoder().encode(host.version).length > 128 || host.version.includes("\u0000") ||
+    host.mode !== "supervised_host" || !sha256(host.executableDigest) || !sha256(host.configDigest) ||
+    host.credentialScope !== "isolated_host_owned" || host.retention !== "host_managed_unknown") throw Error("invalid_payload");
+  if (host.execution !== undefined) decodeAgentHostExecution(host.execution);
+  return host as unknown as AgentHostSelectionDto;
+}
 export function decodeAgentRun(input: unknown): AgentRunDto {
   decodeLocalJson(input);
   const v = record(input),
@@ -103,6 +176,7 @@ export function decodeAgentRun(input: unknown): AgentRunDto {
   )
     throw Error("invalid_payload");
   if (s.workflow !== undefined) decodeWorkflowInput(s.workflow);
+  if (s.host !== undefined) decodeAgentHost(s.host);
   return v as unknown as AgentRunDto;
 }
 export function decodeAgentRuns(input: unknown): AgentRunDto[] {

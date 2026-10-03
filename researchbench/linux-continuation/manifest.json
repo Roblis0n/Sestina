@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0.0",
+  "protocolId": "W26-equal-parent-budget/1.0.0",
+  "syntheticOnly": true,
+  "permission": "Offline scoring and local mechanism verification only. This file is not approval to run models, install Hosts or transmit data.",
+  "files": [
+    {
+      "path": "fixtures/Source-A_v1.txt",
+      "sha256": "e25eccd7fffa03452dd52f4732f5540985b614902ba4edb0c263242b5ec873bb",
+      "bytes": 407
+    },
+    {
+      "path": "fixtures/Source-A_v2.txt",
+      "sha256": "d05ae7ce672a8825875bf4b5e3ece9a466d9e6cb28ea65d67f49ce3e6c263b9b",
+      "bytes": 407
+    },
+    {
+      "path": "fixtures/Source-B_v1.txt",
+      "sha256": "faa80778912e90d54a51075364e1b02034ed545ef1348e2545a565e82b9fd817",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures/analysis-input.json",
+      "sha256": "45f53129393adc3cff39f9713a204d4fcc9a230f8035d91e1a57c18a8dcc889b",
+      "bytes": 864
+    },
+    {
+      "path": "fixtures/claims-input.json",
+      "sha256": "03b97818a0d59bed74c1ccbe10a33ebedaa26036a8c9ddb858d98a95fda18779",
+      "bytes": 1104
+    },
+    {
+      "path": "fixtures/continuity-input.json",
+      "sha256": "06f76e0c09dab65b1a637944236205d95379e627780c6d1ac9bf698f74c97d2c",
+      "bytes": 1351
+    },
+    {
+      "path": "fixtures/screening-input.json",
+      "sha256": "ef51a17f1d5ba682b5ba157be21ca01c7eb606b914d1b7d6c70445b0c6c8274e",
+      "bytes": 943
+    }
+  ],
+  "inputDigest": "97cb5015335a6ecbd1c4942e7f4af270a25e49b8371aba580f9adcf109b91a03",
+  "defaultBudget": {
+    "requests": 12,
+    "toolCalls": 60,
+    "maxOutputTokensPerRequest": 4096,
+    "totalOutputBytes": 2097152,
+    "timeoutMs": 120000,
+    "maxInFlight": 1
+  },
+  "tasks": [
+    {
+      "id": "W26-S01",
+      "input": "fixtures/claims-input.json",
+      "kind": "claims"
+    },
+    {
+      "id": "W26-S02",
+      "input": "fixtures/screening-input.json",
+      "kind": "screening"
+    },
+    {
+      "id": "W26-S03",
+      "input": "fixtures/analysis-input.json",
+      "kind": "analysis"
+    },
+    {
+      "id": "W26-S04",
+      "input": "fixtures/continuity-input.json",
+      "kind": "continuity"
+    }
+  ],
+  "modelEvaluation": {
+    "status": "not_run",
+    "reason": "No paid or subscription Host/model execution has been authorized."
+  },
+  "humanEvaluation": {
+    "status": "not_run",
+    "reason": "No independently observed participant study or human timing session has been authorized or performed."
+  },
+  "goldenSha256": "8a8e4c3d6a002107a84e52528d0b574117997a7c00349f3338a0efea889f97cd",
+  "rubricVersion": "W26-fixed-synthetic-reference/1.0.0"
+}

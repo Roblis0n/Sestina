@@ -1,34 +1,75 @@
-import { agentFail, kernelRecord, kernelText } from "@sestina/core";
+import {
+  agentFail,
+  kernelHash,
+  kernelRecord,
+  kernelText,
+  parseAgentHost,
+} from "@sestina/core";
 import {
   discoverHostPaths,
   probeHost,
   OwnedHostConnection,
   releaseHostProbe,
+  type HostInstallation,
 } from "./connection.js";
 import { hostProfile, type HostProduct } from "./protocol.js";
+import {
+  installationIdentity,
+  ProcessHostRunConnection,
+} from "./process-run.js";
+import type { HostExecutionConfigurationProvider } from "./execution-config.js";
+import type { HostRunIdentity, HostRunPort } from "./runtime-adapter.js";
 const products: HostProduct[] = [
   "chatgpt-desktop",
   "codex-app",
   "codex-cli",
   "antigravity",
   "pi-cli",
+  "claude-code-cli",
+  "grok-build",
 ];
 export class HostRegistry {
   private paths: Partial<Record<HostProduct, string>> = {};
   private entries = new Map<HostProduct, ReturnType<typeof hostProfile>>();
   private connections = new Map<HostProduct, OwnedHostConnection>();
+  private installations = new Map<HostProduct, HostInstallation>();
+  private identities = new Map<HostProduct, HostRunIdentity>();
+  constructor(
+    private readonly executionConfiguration?: HostExecutionConfigurationProvider,
+  ) {}
   async discover() {
     this.paths = { ...this.paths, ...(await discoverHostPaths()) };
     return this.list();
   }
   list() {
-    return products.map((product) => ({
-      ...(this.entries.get(product) ?? hostProfile(product, null)),
-      installation: this.paths[product] ? "found" : "unknown",
-      connected: this.connections.get(product)?.connected ?? false,
-      runnable: "context_candidate_handoff",
-      executable: this.paths[product] ?? null,
-    }));
+    return products.map((product) => {
+      const profile = this.entries.get(product) ?? hostProfile(product, null);
+      const execution = this.identities.get(product)?.execution;
+      return {
+        ...profile,
+        installation: this.paths[product] ? "found" : "unknown",
+        connected: this.connections.get(product)?.connected ?? false,
+        connectionState: this.connections.get(product)?.connected
+          ? "handshake_verified"
+          : this.installations.has(product)
+            ? "probe_only"
+            : "unknown",
+        runnable:
+          execution?.boundary === "linux_brokered_v1"
+            ? "supervised_host"
+            : "context_candidate_handoff",
+        executionBoundary: execution?.boundary ?? "unverified",
+        limitations: [
+          "account_dependent_model_calls_not_run",
+          "host_retention_and_encrypted_request_contents_unknown",
+          ...(!execution?.network ? ["no_model_egress_configured"] : []),
+          ...(execution?.boundary !== "linux_brokered_v1"
+            ? ["host_execution_boundary_unverified"]
+            : []),
+        ],
+        executable: this.paths[product] ?? null,
+      };
+    });
   }
   async connect(input: unknown) {
     const v = kernelRecord(input, ["product", "executable"]);
@@ -41,15 +82,64 @@ export class HostRegistry {
     const probe = await probeHost(product, executable);
     this.paths[product] = executable;
     this.entries.set(product, probe.profile);
-    if (product === "antigravity") {
-      await releaseHostProbe(probe.root);
-      return this.list();
-    }
-    const connection = new OwnedHostConnection(probe.installation, probe.root);
-    await connection.connect();
-    this.connections.set(product, connection);
-    // Handshake verifies installation/connection only, not model execution.
+    this.installations.set(product, probe.installation);
+    // Metadata is probed in the same no-network/no-secret confinement; no model startup.
+    await releaseHostProbe(probe.root);
+    this.identities.set(
+      product,
+      await installationIdentity(
+        probe.installation,
+        this.executionConfiguration,
+      ),
+    );
     return this.list();
+  }
+  async selection(product: HostProduct): Promise<HostRunIdentity> {
+    if (
+      !products.includes(product) ||
+      ["chatgpt-desktop", "codex-app"].includes(product)
+    )
+      agentFail("host_capability_missing");
+    let installation = this.installations.get(product);
+    if (!installation) {
+      const executable = this.paths[product];
+      if (!executable) agentFail("host_not_connected");
+      const probe = await probeHost(product, executable);
+      installation = probe.installation;
+      this.installations.set(product, installation);
+      this.entries.set(product, probe.profile);
+      await releaseHostProbe(probe.root);
+    }
+    const identity = await installationIdentity(
+      installation,
+      this.executionConfiguration,
+    );
+    this.identities.set(product, identity);
+    return identity;
+  }
+  async executionTarget(product: HostProduct) {
+    const hostIdentity = await this.selection(product);
+    const installation = this.installations.get(product);
+    if (!installation) agentFail("host_not_connected");
+    return { installation: structuredClone(installation), hostIdentity };
+  }
+  async assertSelection(expected: HostRunIdentity): Promise<void> {
+    parseAgentHost(expected);
+    if (
+      kernelHash(await this.selection(expected.product)) !==
+      kernelHash(expected)
+    )
+      agentFail("configuration_changed");
+  }
+  async createRunConnection(expected: HostRunIdentity): Promise<HostRunPort> {
+    await this.assertSelection(expected);
+    const installation = this.installations.get(expected.product);
+    if (!installation) agentFail("host_not_connected");
+    return new ProcessHostRunConnection(
+      installation,
+      expected,
+      this.executionConfiguration,
+    );
   }
   disconnect(product: HostProduct) {
     const result = this.connections.get(product)?.disconnect();

@@ -27,6 +27,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     output: { type: "string" },
+    arch: { type: "string" },
     "core-only": { type: "boolean", default: false },
     profile: { type: "string", default: "candidate" },
     version: { type: "string", default: "0.3.0" },
@@ -36,7 +37,8 @@ const { values, positionals } = parseArgs({
 });
 if (positionals.length > 1) throw Error("unexpected_packaging_argument");
 const target = positionals[0] ?? process.platform;
-const architecture = target === "darwin" ? "arm64" : "x64";
+const architecture = values.arch ?? (target === process.platform ? process.arch : target === "darwin" ? "arm64" : "x64");
+if (!["win32-x64", "darwin-arm64", "linux-x64"].includes(`${target}-${architecture}`)) throw Error("unsupported_desktop_architecture");
 if (!["win32", "darwin", "linux"].includes(target))
   throw new Error("unsupported_desktop_target");
 const git = (...args) =>
@@ -167,7 +169,7 @@ const identity = {
   buildNode: process.versions.node,
   packageManager: JSON.parse(await readFile(join(root, "package.json"), "utf8"))
     .packageManager,
-  buildCommand: `pnpm desktop:package ${target} --profile ${distribution.profile} --version ${distribution.baseVersion}${values.tag ? ` --tag ${values.tag} --release-config <explicit-local-config>` : ""}`,
+  buildCommand: `pnpm desktop:package ${target} --arch ${architecture} --profile ${distribution.profile} --version ${distribution.baseVersion}${values.tag ? ` --tag ${values.tag} --release-config <explicit-local-config>` : ""}`,
   migrationSourceSha256: sha(
     execFileSync(
       "git",
@@ -176,6 +178,9 @@ const identity = {
     ),
   ),
   schema: 25,
+  minimumReadableKernelSchema: 25,
+  maximumProjectSchema: 33,
+  featureMigrationSourceSha256: sha(execFileSync("git",["show",`${sourceCommit}:packages/storage/src/agent-schema.ts`],{cwd:root,windowsHide:true})),
   platform: target,
   arch: architecture,
   logoSha256: sha(
@@ -282,12 +287,13 @@ if (values["core-only"]) {
 }
 const targets =
   target === "win32"
-    ? Platform.WINDOWS.createTarget(["nsis"], Arch.x64)
+    ? Platform.WINDOWS.createTarget(["nsis"], architecture === "arm64" ? Arch.arm64 : Arch.x64)
     : target === "darwin"
-      ? Platform.MAC.createTarget(["dmg"], Arch.arm64)
-      : Platform.LINUX.createTarget(["AppImage"], Arch.x64);
+      ? Platform.MAC.createTarget(["dmg"], architecture === "arm64" ? Arch.arm64 : Arch.x64)
+      : Platform.LINUX.createTarget(["AppImage"], architecture === "arm64" ? Arch.arm64 : Arch.x64);
 const artifacts = await build({
   targets,
+  publish: "never",
   config: {
     appId: distribution.appId,
     productName: distribution.productName,
@@ -362,6 +368,7 @@ const artifacts = await build({
       target: "AppImage",
       category: "Office",
       executableName: distribution.executableName,
+      icon: join(root, "apps/research-room/client/public/sestina-logo.png"),
     },
   },
 });

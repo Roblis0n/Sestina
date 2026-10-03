@@ -2,11 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AnalysisJobService,
   LOCAL_ANALYSIS_PROVIDER,
+  probeAnalysisIsolation,
 } from "@sestina/application";
 import {
   WORKFLOW_TOOL_LIMITS,
   openResearchDeliberationKernel,
   type AgentScope,
+  kernelBytesHash,
 } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
 
@@ -33,7 +35,8 @@ async function dataRun(
   id: string,
   text = JSON.stringify(sample),
   format: "json" | "csv" = "json",
-  backend: "trusted_statistics" | "export_only" = "trusted_statistics",
+  backend: "trusted_statistics" | "export_only" | "isolated_python" = "trusted_statistics",
+  execution?: {kind:"python"|"notebook";source:string;digest:string;expectedArtifacts:string[]},
 ) {
   const candidate = await f.k.intakeMaterial(
     { requestId: `intake-${id}`, name: `${id}.${format}`, mode: "text", text },
@@ -94,6 +97,7 @@ async function dataRun(
         format,
         method,
         backend,
+        ...(execution ? {execution} : {}),
         dataDictionary: {
           subject: "Participant identifier",
           group: "Study group",
@@ -407,3 +411,33 @@ describe("W20 production analysis Job", () => {
     }
   });
 });
+
+
+describe("W20 Linux actual Job integration",()=>{
+  it("runs isolated Python through the same approved job, candidate and review chain",async()=>{
+    const f=await agentFixture(false),service=new AnalysisJobService(f.runs);
+    try {
+      const data=await dataRun(f,"isolated-job",JSON.stringify(sample),"json","isolated_python");
+      service.start(data.run.id);const result=await service.wait(data.run.id);
+      const capability=await probeAnalysisIsolation();
+      if(capability.support!=="supported") {
+        const refused=jsonCandidate(f,data.run.id,"analysis-result.json").value;
+        expect(refused.executionStatus).toBe("not_executed");expect(refused.manifest.exitCode).toBeNull();expect(refused.manifest.artifacts.some((a:{name:string})=>a.name==="statistics.json")).toBe(false);return;
+      }
+      expect(result.run.status,result.run.lastError??"").toBe("completed");
+      expect(jsonCandidate(f,data.run.id,"statistics.json").value.mean).toBe(9);
+      const reproduction=jsonCandidate(f,data.run.id,"reproduction.json").value;
+      expect(reproduction.manifest).toMatchObject({status:"completed",exitCode:0,identity:{backend:"sestina-linux-single-process/1.0.0",permissions:{network:false,subprocesses:false}}});
+      expect(reproduction.manifest.identity.environment.isolationProfileDigest).toMatch(/^[a-f0-9]{64}$/);
+      const attempts=result.records.filter(r=>r.kind==="attempt"&& (r.payload.input as {name?:string}|null)?.name==="analysis_job");
+      expect(attempts).toHaveLength(1);expect(attempts[0]?.payload.state).toBe("settled");
+      expect((attempts[0]?.payload.result as {outcome:{executionEvidence?:unknown}}).outcome.executionEvidence).toBeDefined();
+      expect(result.budget.requests).toBe(0);
+    } finally {service.close();await f.close();}
+  });
+});
+
+ it("F-REV-01 custom exit0 cannot complete a missing approved deliverable",async()=>{
+  const f=await agentFixture(false),service=new AnalysisJobService(f.runs);
+  try {const source="pass\n";const data=await dataRun(f,"custom-missing",JSON.stringify(sample),"json","isolated_python",{kind:"python",source,digest:kernelBytesHash(source),expectedArtifacts:["result.txt"]});service.start(data.run.id);const result=await service.wait(data.run.id);const capability=await probeAnalysisIsolation();if(capability.support!=="supported"){const refused=jsonCandidate(f,data.run.id,"analysis-result.json").value;expect(refused.executionStatus).toBe("not_executed");expect(refused.manifest.exitCode).toBeNull();return;}expect(result.run.status).not.toBe("completed");expect(result.run.lastError).toBe("expected_output_missing");const output=jsonCandidate(f,data.run.id,"analysis-result.json").value;expect(output.executionStatus).toBe("failed");expect(output.manifest.exitCode).toBe(0);}finally{service.close();await f.close();}
+ });

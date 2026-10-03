@@ -16,7 +16,7 @@ export const RESEARCH_CONTENT_BOUNDARY = Object.freeze({
 });
 
 export interface ResearchContextPayload {
-  readonly source?: { readonly schema: 25; readonly projectStateRevision: number; readonly canonicalHash: string };
+  readonly source?: { readonly schema: number; readonly projectStateRevision: number; readonly canonicalHash: string };
   readonly schemaVersion: typeof MCP_RESEARCH_CONTEXT_SCHEMA_VERSION;
   readonly contentBoundary: typeof RESEARCH_CONTENT_BOUNDARY;
   readonly projectId: string;

@@ -120,6 +120,7 @@ const killOwnTree = async (pid) => {
 };
 const launch = async () => {
   app = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: createRequire(join(root, "apps/desktop/package.json"))(
       "electron",
     ),
@@ -573,7 +574,11 @@ try {
     "real_database_corruption_classified_metadata_only_rescue_in_separate_directory_preserves_original_bytes",
   );
   for (const en of [false, true]) {
-    if (en) await page.getByRole("button", { name: "EN", exact: true }).click();
+    if (en) {
+      await page.getByRole("button", { name: "EN", exact: true }).click();
+      // Locators resolve lazily, so refresh the translated summary before reuse.
+      recovery = await openDetails("Backups and recovery");
+    }
     for (const theme of ["light", "dark", "high_contrast"]) {
       await page
         .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })

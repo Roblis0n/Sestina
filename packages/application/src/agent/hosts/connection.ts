@@ -1,8 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { mkdtemp, mkdir, readFile, access, rm } from "node:fs/promises";
+import { mkdtemp, access, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, dirname, delimiter, extname, resolve } from "node:path";
+import { join, delimiter, isAbsolute } from "node:path";
 import { agentFail, agentId } from "@sestina/core";
+import { resolveHostCommandTarget } from "./installation-target.js";
+import { createHostLaunchPlan } from "./launch-plan.js";
+import {
+  hostExecutionIsolationIdentity,
+  hostRuntimeAssetsIdentity,
+  prepareHostExecutionCommand,
+} from "./execution-isolation.js";
 import {
   HostJsonLines,
   CodexProtocol,
@@ -17,6 +24,7 @@ export interface HostInstallation {
   product: HostProduct;
   executable: string;
   args: string[];
+  runtimeReadPaths?: string[];
   version: string | null;
 }
 const probeRoots = new Set<string>();
@@ -33,8 +41,6 @@ export async function releaseHostProbe(root: string) {
 export function isolatedHostEnvironment(root: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const key of [
-    "PATH",
-    "Path",
     "SystemRoot",
     "WINDIR",
     "COMSPEC",
@@ -44,7 +50,8 @@ export function isolatedHostEnvironment(root: string): NodeJS.ProcessEnv {
     if (process.env[key]) env[key] = process.env[key];
   return {
     ...env,
-    ELECTRON_RUN_AS_NODE: "1",
+    PATH: "/usr/bin:/bin",
+    LANG: "C.UTF-8",
     HOME: root,
     USERPROFILE: root,
     APPDATA: join(root, "appdata"),
@@ -53,70 +60,80 @@ export function isolatedHostEnvironment(root: string): NodeJS.ProcessEnv {
     TMP: root,
     CODEX_HOME: join(root, "codex"),
     PI_CODING_AGENT_DIR: join(root, "pi"),
+    CLAUDE_CONFIG_DIR: join(root, "claude"),
+    XDG_CONFIG_HOME: join(root, "xdg"),
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    DISABLE_AUTOUPDATER: "1",
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
     PI_TELEMETRY_DISABLED: "1",
+    PI_TELEMETRY: "0",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     DO_NOT_TRACK: "1",
     NO_PROXY: "*",
   };
-}
-/** No shell interpolation, no auth-file copying, no discovery of private sessions. */
-async function commandTarget(product: HostProduct, executable: string) {
-  const path = resolve(executable);
-  await access(path);
-  if (product === "pi-cli" && [".cmd", ".ps1"].includes(extname(path))) {
-    const root = join(
-      dirname(path),
-      "node_modules",
-      "@earendil-works",
-      "pi-coding-agent",
-    );
-    const meta = JSON.parse(
-      await readFile(join(root, "package.json"), "utf8"),
-    ) as { name: string; bin: { pi: string } };
-    if (
-      meta.name !== "@earendil-works/pi-coding-agent" ||
-      meta.bin.pi !== "dist/bundle/cli.js"
-    )
-      agentFail("host_version_unsupported");
-    return { executable: process.execPath, args: [join(root, meta.bin.pi)] };
-  }
-  if (![".exe", ""].includes(extname(path)))
-    agentFail("host_version_unsupported");
-  return { executable: path, args: [] };
 }
 async function capture(
   executable: string,
   args: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
+  runtimeReadPaths: string[] = [],
 ): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(executable, args, {
+  const root = await mkdtemp(join(cwd, "capture-"));
+  const installation: HostInstallation = {
+    product: "pi-cli",
+    executable,
+    args: args.filter((a) => isAbsolute(a)),
+    version: null,
+    runtimeReadPaths,
+  };
+  const isolation = await hostExecutionIsolationIdentity();
+  if (isolation.kind !== "linux_brokered_v1")
+    agentFail("host_execution_boundary_unavailable");
+  const command = await prepareHostExecutionCommand({
+    installation,
+    args: args.filter((a) => !isAbsolute(a)),
+    root,
+    env,
+    runtimeReadPaths: [],
+    runtimeAssetsDigest: await hostRuntimeAssetsIdentity(installation, []),
+    proxy: false,
+    runtimeDigest: isolation.runtimeDigest,
+    timeoutMs: 15000,
+  });
+  return new Promise<string>((resolve, reject) => {
+    const child = spawn(command.executable, command.args, {
       cwd,
       env,
       windowsHide: true,
       stdio: "pipe",
     });
     let text = "";
+    let failure: Error | undefined;
     const timer = setTimeout(() => {
-      child.kill();
-      reject(Error("host_probe_timeout"));
+      failure = Error("host_probe_timeout");
+      child.kill("SIGKILL");
     }, 15000);
     child.stdout.on("data", (b: Buffer) => {
       text += b.toString("utf8");
       if (Buffer.byteLength(text) > 1048576) {
-        child.kill();
-        reject(Error("frame_too_large"));
+        failure = Error("frame_too_large");
+        child.kill("SIGKILL");
       }
     });
     child.stderr.resume();
-    child.once("error", reject);
+    child.once("error", () => {
+      failure = Error("host_probe_failed");
+    });
     child.once("close", (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve(text);
+      if (failure) reject(failure);
+      else if (code === 0) resolve(text);
       else reject(Error("host_probe_failed"));
     });
     child.stdin.end();
-  });
+  }).finally(() => rm(root, { recursive: true, force: true }));
 }
 export async function discoverHostPaths(): Promise<
   Partial<Record<HostProduct, string>>
@@ -127,12 +144,16 @@ export async function discoverHostPaths(): Promise<
       ? {
           "codex-cli": ["codex.exe"],
           "pi-cli": ["pi.ps1", "pi.cmd"],
-          antigravity: ["agy.exe", "antigravity.exe"],
+          antigravity: ["agy.exe"],
+          "claude-code-cli": ["claude.exe"],
+          "grok-build": ["grok.exe"],
         }
       : {
           "codex-cli": ["codex"],
           "pi-cli": ["pi"],
-          antigravity: ["agy", "antigravity"],
+          antigravity: ["agy"],
+          "claude-code-cli": ["claude"],
+          "grok-build": ["grok"],
         };
   for (const [product, commands] of Object.entries(names))
     for (const directory of (process.env.PATH ?? "").split(delimiter)) {
@@ -151,36 +172,56 @@ export async function discoverHostPaths(): Promise<
   return found;
 }
 export async function probeHost(product: HostProduct, executable: string) {
-  if (!["codex-cli", "pi-cli", "antigravity"].includes(product))
+  if (
+    ![
+      "codex-cli",
+      "pi-cli",
+      "antigravity",
+      "claude-code-cli",
+      "grok-build",
+    ].includes(product)
+  )
     agentFail("host_capability_missing");
-  const target = await commandTarget(product, executable),
+  const target = await resolveHostCommandTarget(product, executable),
     root = await mkdtemp(join(tmpdir(), "sestina-host-probe-")),
-    env = isolatedHostEnvironment(root);
+    env = isolatedHostEnvironment("/work");
   probeRoots.add(root);
-  const versionText = await capture(
-    target.executable,
-    [...target.args, "--version"],
-    root,
-    env,
-  );
-  const version =
-    /\b\d+\.\d+\.\d+(?:-[\w.]+)?\b/.exec(versionText)?.[0] ?? null;
-  const help = await capture(
-    target.executable,
-    [...target.args, "--help"],
-    root,
-    env,
-  );
-  const identity =
-    product === "pi-cli"
-      ? /--mode[\s\S]*rpc/.test(help)
-      : product === "codex-cli"
-        ? /Codex|codex/.test(help) && help.includes("app-server")
-        : /Antigravity|antigravity|agy/.test(help);
-  if (!identity) agentFail("host_version_unsupported");
-  const installation: HostInstallation = { product, ...target, version };
-  const profile = hostProfile(product, version);
-  return { installation, profile, root, helpVerified: true };
+  try {
+    const versionText = await capture(
+      target.executable,
+      [...target.args, "--version"],
+      root,
+      env,
+      target.runtimeReadPaths,
+    );
+    const version =
+      /\b\d+\.\d+\.\d+(?:-[\w.]+)?\b/.exec(versionText)?.[0] ?? null;
+    const help = await capture(
+      target.executable,
+      [...target.args, "--help"],
+      root,
+      env,
+      target.runtimeReadPaths,
+    );
+    const identity =
+      product === "pi-cli"
+        ? /--mode[\s\S]*rpc/.test(help)
+        : product === "codex-cli"
+          ? /Codex|codex/.test(help) && help.includes("app-server")
+          : product === "antigravity"
+            ? /Antigravity|antigravity|agy/.test(help) &&
+              help.includes("--output-format")
+            : product === "claude-code-cli"
+              ? /Claude|claude/.test(help) && help.includes("--input-format")
+              : /Grok|grok/.test(help) && /agent|--single/.test(help);
+    if (!identity) agentFail("host_version_unsupported");
+    const installation: HostInstallation = { product, ...target, version };
+    const profile = hostProfile(product, version);
+    return { installation, profile, root, helpVerified: true };
+  } catch (error) {
+    await releaseHostProbe(root);
+    throw error;
+  }
 }
 /** Owns exactly its child handle. Losing the handle never authorizes PID/name takeover. */
 export class OwnedHostConnection {
@@ -213,36 +254,37 @@ export class OwnedHostConnection {
   }
   async connect() {
     if (this.child) agentFail("illegal_transition");
-    for (const dir of ["sessions", "codex", "pi", "appdata", "local"])
-      await mkdir(join(this.root, dir), { recursive: true });
-    const args =
-      this.installation.product === "codex-cli"
-        ? ["app-server", "--listen", "stdio://"]
-        : [
-            "--mode",
-            "rpc",
-            "--no-session",
-            "--no-tools",
-            "--no-extensions",
-            "--no-skills",
-            "--no-prompt-templates",
-            "--no-themes",
-            "--session-dir",
-            join(this.root, "sessions"),
-          ];
-    this.child = spawn(
-      this.installation.executable,
-      [...this.installation.args, ...args],
-      {
-        cwd: this.root,
-        env: isolatedHostEnvironment(this.root),
-        windowsHide: true,
-        stdio: "pipe",
-      },
-    );
+    const args = createHostLaunchPlan(
+      this.installation.product,
+      this.installation.version ?? "",
+      "/work",
+    ).args;
+    const isolation = await hostExecutionIsolationIdentity();
+    if (isolation.kind !== "linux_brokered_v1")
+      agentFail("host_execution_boundary_unavailable");
+    const command = await prepareHostExecutionCommand({
+      installation: this.installation,
+      args,
+      root: this.root,
+      env: isolatedHostEnvironment("/work"),
+      runtimeReadPaths: [],
+      runtimeAssetsDigest: await hostRuntimeAssetsIdentity(
+        this.installation,
+        [],
+      ),
+      proxy: false,
+      runtimeDigest: isolation.runtimeDigest,
+      timeoutMs: 300000,
+    });
+    this.child = spawn(command.executable, command.args, {
+      cwd: this.root,
+      env: isolatedHostEnvironment("/work"),
+      windowsHide: true,
+      stdio: "pipe",
+    });
     this.child.stdout.on("data", (bytes: Buffer) => {
       try {
-        for (const wire of this.frames.push(bytes)) {
+        for (const wire of this.frames.read(bytes)) {
           const observations = this.protocol.receive(wire);
           for (const o of observations) {
             if (o.reply) this.write(o.reply);
@@ -339,3 +381,26 @@ export class OwnedHostConnection {
     return this.protocol.disconnected();
   }
 }
+
+export * from "./lifecycle.js";
+
+export * from "./launch-plan.js";
+export * from "./runtime-adapter.js";
+
+export {
+  hostExecutableDigest,
+  installationIdentity,
+  ProcessHostRunConnection,
+} from "./process-run.js";
+
+export * from "./execution-config.js";
+export {
+  hostExecutionIsolationIdentity,
+  hostExecutionSeccompFilter,
+} from "./execution-isolation.js";
+export { HostConnectBroker, hostTlsServerName } from "./connect-broker.js";
+export { hostAuthenticationRecipe } from "./authentication.js";
+
+export { resolveHostCommandTarget } from "./installation-target.js";
+
+export { assertHostPublicOutput } from "./public-output.js";

@@ -154,7 +154,7 @@ export async function inspectKernelPrivacyCopies(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
   });
-  for (const name of backupNames.filter(name => /^sestina-v(?:25|26|27|28|29|30|31)-backup-[\w-]+\.sqlite$/.test(name))) {
+  for (const name of backupNames.filter(name => /^sestina-v(?:25|26|27|28|29|30|31|32)-backup-[\w-]+\.sqlite$/.test(name))) {
     const token = `backups/${name}`;
     if (files.some(file => file.locationToken === token)) continue;
     try {
@@ -163,7 +163,7 @@ export async function inspectKernelPrivacyCopies(
       if ((await lstat(sidecar)).size > 128 || (await readFile(sidecar, "utf8")).trim() !== digest) throw new KernelFault("corrupt_state");
       const saved = await openDatabase({ path, readOnly: true, immutable: true, migrate: false });
       try {
-        if (![25, 26, 27, 28, 29, 30, 31].includes(readSchemaVersion(saved)) || saved.all("SELECT project_id FROM research_projects").length !== 1 || !saved.get("SELECT project_id FROM research_projects WHERE project_id=?", projectId)) throw new KernelFault("corrupt_state");
+        if (![25, 26, 27, 28, 29, 30, 31, 32].includes(readSchemaVersion(saved)) || saved.all("SELECT project_id FROM research_projects").length !== 1 || !saved.get("SELECT project_id FROM research_projects WHERE project_id=?", projectId)) throw new KernelFault("corrupt_state");
         validateKernelDatabase(saved, projectId, undefined, true);
       } finally { saved.close(); }
       files.push({ locationToken: token, contentHash: digest }, { locationToken: token + ".sha256", contentHash: await hashFile(sidecar) });
@@ -328,7 +328,7 @@ export async function cleanupKernelPrivacyCopies(
       plan.files.length > 10_000 ||
       plan.files.some(
         (file) =>
-          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29|30|31)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
+          !/^(?:kernel-migrations\/[a-f0-9-]{36}\/(?:backup|original|staging)\/|backups\/(?:manual|forensic)\/|backups\/sestina-v(?:25|26|27|28|29|30|31|32)[^/]+\.sqlite(?:\.sha256)?$|materials\/blobs\/[a-f0-9]{64}$|materials\/publications\/[a-f0-9]{64}\.json$|\.brief-publish-[a-f0-9-]{36}\.tmp$)/.test(
             file.locationToken,
           ),
       )

@@ -37,6 +37,9 @@ for (const key of [
   "lockSha256",
   "electron",
   "schema",
+  "minimumReadableKernelSchema",
+  "maximumProjectSchema",
+  "featureMigrationSourceSha256",
   "platform",
   "arch",
   "logoSha256",
@@ -62,6 +65,12 @@ if (
   !/^[a-f0-9]{40}$/.test(identity.sourceCommit)
 )
   throw new Error("candidate_identity_invalid");
+if (
+  identity.minimumReadableKernelSchema !== 25 ||
+  identity.maximumProjectSchema !== 33 ||
+  !/^[a-f0-9]{64}$/.test(identity.featureMigrationSourceSha256)
+)
+  throw Error("desktop_schema_identity_invalid");
 if (JSON.stringify(identity.update) !== JSON.stringify(manifest.update))
   throw Error("desktop_update_identity_mismatch");
 if (
@@ -97,6 +106,7 @@ if (
 for (const [field, path] of [
   ["lockSha256", "pnpm-lock.yaml"],
   ["migrationSourceSha256", "packages/storage/src/kernel-schema.ts"],
+  ["featureMigrationSourceSha256", "packages/storage/src/agent-schema.ts"],
   ["logoSha256", "apps/research-room/client/public/sestina-logo.png"],
 ]) {
   if (identity[field] !== sha(git("show", `${expectedSource}:${path}`)))
@@ -123,18 +133,67 @@ const companion =
   /^dist\/companion\/(?:index\.js|main\.js|runtime\.js|package\.json|runtime-identity\.json|NODE-LICENSE\.txt|node(?:\.exe)?|sestina-mcp(?:\.cmd)?|skills\/(?:agent-corrector|sestina-research-integrity)\/(?:SKILL\.md|agents\/openai\.yaml|references\/(?:drift-rubrics|intervention-contract|task-anchor)\.md))$/;
 const native =
   /^dist\/node_modules\/(?:@primno\/dpapi\/(?:package\.json|LICENSE|dist\/index\.js|prebuilds\/win32-(?:x64|arm64)\/@primno\+dpapi\.node)|node-gyp-build\/(?:package\.json|LICENSE|index\.js|node-gyp-build\.js)|@napi-rs\/keyring(?:-(?:darwin-arm64|linux-x64-gnu))?\/(?:package\.json|LICENSE|README\.md|index\.js|keytar\.js|keyring\.[a-z0-9-]+\.node))$/;
+const addedResources = new Set([
+  "dist/agent-runtime-summary.json",
+  "dist/material-parser-worker.cjs",
+  "dist/trusted-preview-preload.cjs",
+  "dist/trusted-preview.html",
+  "dist/third-party/pi-0.87.0-LICENSE",
+  "dist/third-party/typebox-1.3.27-LICENSE",
+  ...[
+    "LICENSE_FOXIT",
+    "LICENSE_LIBERATION",
+    "FoxitDingbats.pfb",
+    "FoxitFixed.pfb",
+    "FoxitFixedBold.pfb",
+    "FoxitFixedBoldItalic.pfb",
+    "FoxitFixedItalic.pfb",
+    "FoxitSerif.pfb",
+    "FoxitSerifBold.pfb",
+    "FoxitSerifBoldItalic.pfb",
+    "FoxitSerifItalic.pfb",
+    "FoxitSymbol.pfb",
+    "LiberationSans-Bold.ttf",
+    "LiberationSans-BoldItalic.ttf",
+    "LiberationSans-Italic.ttf",
+    "LiberationSans-Regular.ttf",
+  ].map((name) => `dist/standard_fonts/${name}`),
+]);
+const candidateHelper =
+  "dist/companion/skills/sestina-research-integrity/scripts/candidate.mjs";
+const canvasTarget = {
+  linux: "linux-x64-gnu",
+  darwin: "darwin-arm64",
+  win32: "win32-x64-msvc",
+}[identity.platform];
+const canvasResources = new Set([
+  ...[
+    "LICENSE",
+    "package.json",
+    "index.js",
+    "js-binding.js",
+    "load-image.js",
+    "geometry.js",
+    "node-canvas.js",
+  ].map((name) => `dist/node_modules/@napi-rs/canvas/${name}`),
+  `dist/node_modules/@napi-rs/canvas-${canvasTarget}/package.json`,
+  `dist/node_modules/@napi-rs/canvas-${canvasTarget}/skia.${canvasTarget}.node`,
+]);
+const isCompanion = (path) => companion.test(path) || path === candidateHelper;
+const isNative = (path) => native.test(path) || canvasResources.has(path);
 for (const file of manifest.files) {
   if (
     !/^(?:dist\/(?:main\.cjs|preload\.cjs|assets\.json|identity\.json|(?:renderer|runtime)-inputs\.json|client\/(?:index\.html|sestina-logo\.png|assets\/[a-zA-Z0-9_.-]+))|package\.json|LICENSE|THIRD-PARTY-NOTICES\.md)$/.test(
       file.path,
     ) &&
-    !companion.test(file.path) &&
-    !native.test(file.path)
+    !addedResources.has(file.path) &&
+    !isCompanion(file.path) &&
+    !isNative(file.path)
   )
     throw new Error("desktop_unapproved_content");
-  const bytes = companion.test(file.path)
+  const bytes = isCompanion(file.path)
     ? await readFile(join(resources, file.path.slice(5)))
-    : native.test(file.path)
+    : isNative(file.path)
       ? await readFile(join(resources, "native", file.path.slice(5)))
       : asar.extractFile(archive, normalize(file.path));
   if (bytes.length !== file.size || sha(bytes) !== file.sha256)

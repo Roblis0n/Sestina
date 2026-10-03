@@ -129,6 +129,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const launchedAt = performance.now();
 let initializedMs;
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath: createRequire(join(root, "apps/desktop/package.json"))(
     "electron",
   ),
@@ -181,6 +182,31 @@ const select = async () => {
   }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
 };
+const clickTrustedChoice = async (modal, selector, name) => {
+  const marker = `synthetic-trusted-click:${name}:${selector}`;
+  let crashed = false;
+  modal.once("crash", () => { crashed = true; });
+  await modal.evaluate(({ selector, marker }) => {
+    document.querySelector(selector).addEventListener("click", (event) => {
+      if (event.isTrusted) console.info(marker);
+    }, { capture: true, once: true });
+  }, { selector, marker });
+  const [closed, clicked, action] = await Promise.allSettled([
+    modal.waitForEvent("close", { timeout: 15000 }),
+    modal.waitForEvent("console", { predicate: (message) => message.text() === marker, timeout: 15000 }),
+    modal.locator(selector).click(),
+  ]);
+  if (closed.status === "rejected") throw closed.reason;
+  if (clicked.status === "rejected") throw clicked.reason;
+  assert.equal(crashed, false);
+  assert.equal(modal.isClosed(), true);
+  if (action.status === "rejected")
+    assert.match(String(action.reason), /^Error: locator\.click: Target page, context or browser has been closed\b/);
+  assert.equal(page.isClosed(), false);
+  assert.equal(app.process().exitCode, null);
+  assert.equal(app.process().signalCode, null);
+  assert.equal(await page.evaluate(() => Boolean(window.sestinaDesktop)), true);
+};
 const trusted = async (
   button,
   expected,
@@ -195,7 +221,7 @@ const trusted = async (
   await expect(modal.locator("pre")).toContainText(expected);
   await expect(modal.locator("#confirm")).toBeEnabled();
   await shot(name, modal);
-  await modal.locator(cancel ? "#cancel" : "#confirm").click();
+  await clickTrustedChoice(modal, cancel ? "#cancel" : "#confirm", name);
   await expect
     .poll(async () => {
       try {
@@ -244,7 +270,7 @@ const appearance = async (theme, en = false) => {
 const helper = async (...args) =>
   new Promise((resolve, reject) => {
     const child = spawn(
-      join(root, "apps/desktop/dist/companion/node.exe"),
+      join(root, "apps/desktop/dist/companion", process.platform === "win32" ? "node.exe" : "node"),
       [
         join(
           root,
@@ -301,7 +327,7 @@ try {
   const source = await readFile(
     join(
       root,
-      "Sestina_下一轮研发详细计划包_20260922/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/合成夹具/Source-A_v1.txt",
+      "tests/fixtures/agent-cycle/Source-A_v1.txt",
     ),
     "utf8",
   );

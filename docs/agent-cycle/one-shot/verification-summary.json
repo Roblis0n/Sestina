@@ -1,0 +1,1208 @@
+{
+  "schemaVersion": "1.0.0",
+  "updatedAt": "2026-09-30T18:26:35Z",
+  "scope": [
+    "W12",
+    "W13",
+    "W14",
+    "W20",
+    "W24",
+    "W25",
+    "W26",
+    "W27"
+  ],
+  "excluded": [
+    "W28"
+  ],
+  "claimRule": "Implemented source, synthetic protocol, actual local process, real Host/model, scientific value, native install and public release are separate. Counts from reruns are never added to a public-gate denominator.",
+  "historical": {
+    "date": "2026-09-27",
+    "platform": "Windows x64",
+    "publicTests": 945,
+    "publicUnit": 376,
+    "agentCycle": 173,
+    "foundation": 396,
+    "currentRerun": false,
+    "rawReportsIncludedInInput": false,
+    "sourceReportHead": "5d9ab5adf4bea33286ba9d59eebc02c6903508cf",
+    "inputSnapshotHead": "950e1321a0f2e79d32235a1f5743fbfabe1240b2"
+  },
+  "finalGates": {
+    "public": {
+      "status": "passed",
+      "run": "final-public-008",
+      "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+      "sourceUnchanged": true,
+      "exitCode": 0,
+      "startedAt": "2026-09-30T18:08:34.161310+00:00",
+      "endedAt": "2026-09-30T18:19:56.009792+00:00",
+      "vitest": {
+        "public-unit": {
+          "passed": 437,
+          "failed": 0,
+          "skipped": 0
+        },
+        "agent-cycle": {
+          "passed": 273,
+          "failed": 0,
+          "skipped": 0
+        },
+        "foundation": {
+          "passed": 396,
+          "failed": 0,
+          "skipped": 0
+        }
+      },
+      "vitestTotal": 1106,
+      "offlineNodeTests": 14,
+      "evidenceAuditNodeTests": 10,
+      "countRule": "1106 Vitest; 14 scorer node tests and10 evidence-audit node tests are separate groups. Native24 methods, AppRun6, installed7 groups, parser2 fixtures, canary8 and fresh-source32 are not added to the public denominator.",
+      "staticGates": "passed as recorded by full command and shared-public report"
+    },
+    "native": {
+      "status": "passed_linux_extract_and_run_scoped",
+      "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+      "platform": "Linux x64",
+      "mode": "exact AppImage --appimage-extract-and-run",
+      "groups": [
+        {
+          "name": "packaged-security",
+          "status": "passed",
+          "exit_code": 0
+        },
+        {
+          "name": "apprun-security",
+          "status": "passed",
+          "exit_code": 0
+        },
+        {
+          "name": "installed-desktop-tests",
+          "status": "passed",
+          "exit_code": 0,
+          "counts": {
+            "numTotalTests": 24,
+            "numPassedTests": 24,
+            "numFailedTests": 0,
+            "numPendingTests": 0,
+            "numTodoTests": 0
+          }
+        },
+        {
+          "name": "installed-cutover",
+          "status": "passed",
+          "exit_code": 0
+        },
+        {
+          "name": "installed-create",
+          "status": "passed",
+          "exit_code": 0
+        },
+        {
+          "name": "installed-reopen",
+          "status": "passed",
+          "exit_code": 0
+        },
+        {
+          "name": "installed-analysis",
+          "status": "passed",
+          "exit_code": 0
+        }
+      ],
+      "normalFuseLaunch": {
+        "status": "blocked_environment",
+        "actualAppImageExit": 1,
+        "diagnosticHarnessExit": 0,
+        "reason": "libfuse.so.2 absent and /dev/fuse absent in native DISPLAY=:0 environment",
+        "evidence": "normal-direct/result.json",
+        "noFUSEMountAcceptance": true,
+        "nativeDeviceProbe": "FUSE-NATIVE-PREREQUISITES.json",
+        "device": {
+          "path": "/dev/fuse",
+          "exists": false,
+          "readable": false,
+          "writable": false,
+          "errorType": "FileNotFoundError",
+          "errno": 2
+        }
+      },
+      "credentialLimits": {
+        "credentialEncryptionAvailable": false,
+        "legacyCredentialMigration": false,
+        "evidence": "../native-runs/b69da96c-native-1/desktop-runtime/stdout-stderr.log",
+        "scope": "Same native Linux environment development-runtime observation, not final-artifact encrypted-keyring or legacy credential migration acceptance"
+      },
+      "noClaimFor": [
+        "Windows",
+        "macOS",
+        "real Host/model",
+        "human value",
+        "real older-installer upgrade"
+      ],
+      "report": "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json",
+      "scopeLimits": [
+        "Synthetic data and local fixture services only; no real model or Host account quality/paid invocation proof",
+        "Picker and OS message-box answers are test fixtures, not native-dialog acceptance; trusted material/task previews use real trusted UI clicks",
+        "Unsigned local Linux x64 candidate; no release signing, publication, Windows/macOS acceptance, encrypted-keyring acceptance or FUSE-mounted launch acceptance",
+        "AppRun refusal tests use exact shipped script bytes but mocked namespace/app executables; actual packaged sandbox security is established separately"
+      ],
+      "launcherIcon": {
+        "packagedAssetPassed": true,
+        "packagedIconSha256": "593661e38f3ef0ae664a4cf6e2eeedfba3e43d51b31a19c20e93b62e82570137",
+        "originalLogoMatch": true,
+        "imageInspected": true,
+        "nativeObservation": {
+          "appHeaderLogo": "Sestina logo visible",
+          "desktopDockIcon": "generic unregistered-app icon observed; OS integration not accepted",
+          "evidence": "icon-observation/native-desktop.jpg",
+          "sha256": "9de2a114d43694fbb77cbb7cf029d4cc4ce5a8c10697b7eb1f06b9017f36dabd",
+          "originalCapture": true
+        },
+        "evidence": "launcher-icon/result.json"
+      },
+      "documentParserSupplement": {
+        "passed": true,
+        "fixtureCount": 2,
+        "formalAdoption": false,
+        "evidence": "DOCUMENT-PARSER-SUPPLEMENT.json"
+      }
+    },
+    "package": {
+      "status": "passed_exact_local_artifact_closure",
+      "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+      "installer": {
+        "name": "Sestina-0.3.0-g10.53d83a29-linux-x64.AppImage",
+        "bytes": 186340797,
+        "sha256": "0b4a304eeca70790b77bb9e90bf8d6418594df27c9752e3c3b8cacc4124467f4"
+      },
+      "manifestSha256": "0748f860a883d1131b4ece755c6fc6982232db1a0b56ac519bcd8513e4978f98",
+      "coreSha256": "e32780554de37c9e904fed65682014a61389c5fb26c5756d4d6cad3a095ad421",
+      "asarSha256": "21a87760fe6f17733503a9e3a8011de50fc283e483f6cceb0899bf226b754d51",
+      "verifiedFiles": 67,
+      "sourceNoticeSha256": "139e981dfef8dbb1180cdac8bac720cbaacda089b6ebe2d49d06d93fc5868cd1",
+      "installedNoticeSha256": "139e981dfef8dbb1180cdac8bac720cbaacda089b6ebe2d49d06d93fc5868cd1",
+      "fullNativeTransitiveLicenseClosure": "not_established; missing upstream Cargo.lock/SBOM constraints retained in notice",
+      "report": "release-review/exact-appimage-resource-closure-53d83a29.json",
+      "licenseAcceptance": {
+        "status": "partial_not_public_distribution_compliance_certified",
+        "knownNotices": "Native known components, AppImage runtime and all six historical Ubuntu compatibility libraries included; exact source archives accompany handoff.",
+        "nativeTransitiveSBOM": "not_complete",
+        "compatibilityLibraries": "Exact official binary/source package identities established; libindicator GPL3, appindicator mixed package/library terms. Project source remains Apache-2.0; component terms and combination/relink/distribution review remain distinct and unresolved.",
+        "sourceDscSignaturesVerified": false,
+        "sourceArchiveChecksumsMatchDsc": true,
+        "workOrders": [
+          "followups/native-sbom.md",
+          "followups/compatibility-library-licenses.md"
+        ]
+      },
+      "outerInventoryReport": "release-review/exact-appimage-outer-53d83a29.json",
+      "outerCounts": {
+        "files": 112,
+        "directories": 24,
+        "containedSymlinks": 2
+      }
+    },
+    "independentReview": {
+      "status": "confirmed_findings_repaired_and_scoped_retests_recorded",
+      "closed": [
+        "F-REV-01",
+        "F-REV-02/02b",
+        "F-REV-03",
+        "F-REV-04",
+        "F-REV-05",
+        "workflow_review cross-run idempotency collision",
+        "REL-01 resource allowlist",
+        "REL-02 feature source hash",
+        "REL-03 sandbox-switch boundary"
+      ],
+      "scope": "Independent AI source/probe review, not human security audit, legal certification or complete product acceptance"
+    },
+    "legacyPlatform": {
+      "status": "failed_retired_writer_410",
+      "run": "final-platform-001",
+      "sourceUnchanged": false,
+      "notReenabled": true
+    }
+  },
+  "evidence": [
+    {
+      "id": "scope_review-selected-tests_json",
+      "report": "scope/review-selected-tests.json",
+      "sha256": "880ab4978d138d161c1e066d9649908b2e4793875a4c7336a9ef0bad990db21f",
+      "kind": "synthetic_production_regression",
+      "command": "node node_modules/vitest/vitest.mjs run --config tests/agent-cycle/vitest.config.ts tests/agent-cycle/linux-continuation-contracts.test.ts tests/agent-cycle/analysis-job.test.ts tests/agent-cycle/recovery/agent-migration.test.ts tests/agent-cycle/recovery/recovery-boundaries.test.ts tests/agent-cycle/context-privacy.test.ts tests/agent-cycle/workflow-privacy.test.ts tests/agent-cycle/task-grant.test.ts",
+      "result": "36 passed / 0 failed / 0 skipped; 7 files",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-os-isolation-tests_json",
+      "report": "scope/review-os-isolation-tests.json",
+      "sha256": "d7808e3e62dc33a14adcc5ddb71965a8ac7604198c7a6a2269c2a13465e5155f",
+      "kind": "actual_linux_synthetic_os_boundary",
+      "command": "node node_modules/vitest/vitest.mjs run --config tests/agent-cycle/vitest.config.ts tests/agent-cycle/analysis-isolation.test.ts",
+      "result": "15 passed / 0 failed / 0 skipped; supported Linux/x64 profile",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-host-retest-summary_json",
+      "report": "scope/review-host-retest-summary.json",
+      "sha256": "62949cda9cca15135a807361b7667c37f65006d179631a906027f95451aaea68",
+      "kind": "synthetic_protocol_and_owned_process_with_production_kernel",
+      "command": "Independent reviewer probe commands recorded in the separate report; production reproduction tests are in tests/agent-cycle/host-*.test.ts",
+      "result": "F-REV-03/04/05 closed; 6 files / 54 tests passed",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-FREV01-before_json",
+      "report": "scope/review-FREV01-before.json",
+      "sha256": "611726867ebad4fcb4d402dd5ae97fb651abdcecabaa30de8910a522793e86ed",
+      "kind": "actual_linux_synthetic_production_path",
+      "command": "Independent review bundle: review-build.mjs then review-probe.mjs before repair",
+      "result": "Confirmed failure: missing promised output incorrectly completed",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-FREV01-after_json",
+      "report": "scope/review-FREV01-after.json",
+      "sha256": "47d90d7bdd919f61af352e9c23c19523231dddf991542334abc1013802440860",
+      "kind": "actual_linux_synthetic_production_path",
+      "command": "Same independent probe with explicit expectedArtifacts after repair",
+      "result": "Missing output now failed/expected_output_missing; no fabricated result",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-boundaries_json",
+      "report": "scope/review-boundaries.json",
+      "sha256": "7987de0a16f45f42a5143358f790121342cc569eb294c14df77da0df4624642d",
+      "kind": "actual_linux_synthetic_production_path",
+      "command": "Independent review-boundary-build.mjs then review-boundary-probe.mjs",
+      "result": "Old grants cannot expand to Host/code; Forget between probes prevents user code dispatch",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_review-privacy_json",
+      "report": "scope/review-privacy.json",
+      "sha256": "19886e5e81ce1c5ad13ebf5195c87f1dc96917d1874e232f3fb22a0258c51c09",
+      "kind": "actual_linux_synthetic_production_path",
+      "command": "Independent review-privacy-build.mjs then review-privacy-probe.mjs",
+      "result": "Custom positive output; Forget removes code/output copies; old backup blocked; reopened privacy retained",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_w26-offline-verification_json",
+      "report": "scope/w26-offline-verification.json",
+      "sha256": "b7d9b3d80a85aa6ec0a391995df02eeefdca74fd302d3822849b6f6bba545516",
+      "kind": "offline_evaluation_harness",
+      "command": "node researchbench/linux-continuation/verify-offline.mjs",
+      "result": "5 input/reference checks plus14 scorer tests pass; no model/Host/product semantic execution",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "scope_w26-not-run-score_json",
+      "report": "scope/w26-not-run-score.json",
+      "sha256": "c6eab9bb4ce2c442e4bd912a47210decbffdafbea732067ebd071ccc3960ec48",
+      "kind": "offline_evaluation_harness",
+      "command": "node researchbench/linux-continuation/evaluate.mjs --record researchbench/linux-continuation/record-template.json",
+      "result": "not_run / null metrics as intended",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "review_host_usage_final",
+      "report": "scope/review-host-usage-final.json",
+      "sha256": "fd28d036a4310fc6b357896ef979bf54d91668e08895b7e277ae5ea5f4036bea",
+      "kind": "synthetic_host_with_real_kernel",
+      "command": "Original independent review-host-usage-build.mjs then review-host-usage-probe.mjs after repair",
+      "result": "Known320; unknownRequests1; usageUnknown true; original session/attempt retained",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state",
+      "runtimeNode": "24.19.0 (reviewer); separate from integrator pinned24.13.0 final gate"
+    },
+    {
+      "id": "legacy_platform_001",
+      "report": "final-platform-001/record.json",
+      "sha256": "afcc9df9971fc44a11d934e6870bf99dec9166f0419deb36bb24f2a7fb47f61e",
+      "kind": "actual_legacy_gate_failed",
+      "command": "pnpm verify:platform linux x64",
+      "result": "exit1; retired-writer410; source changed during command",
+      "runtimeNode": "v24.13.0",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "native_desktop_21_of_23_failed",
+      "report": "desktop-preflight/native-runs/e101473a-final-1/desktop-tests.json",
+      "sha256": "95dc8596468bbc9f7e2a2f4e801b3c87bcbf6c445965c11a93df5a066cad4c54",
+      "kind": "actual_nonfinal_native_failure",
+      "command": "Exact native runner command/identity recorded in companion summary; no final pass claimed",
+      "result": "21 passed /2 failed /0 skipped",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "final-public-007_record_json",
+      "report": "final-public-007/record.json",
+      "sha256": "9ac65567f7fd805b7dcfb023c0a87688d3fff5c1e34251f142ca7eef130116c0",
+      "kind": "actual_full_public_gate",
+      "command": "Full pnpm verify:public; exact command in record",
+      "result": "All listed suites and static gates passed at unchanged source",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "final-public-007_reports_shared-public_json",
+      "report": "final-public-007/reports/shared-public.json",
+      "sha256": "a284c538436a94dba2a1b948ff2bdfa5eaa6de7aaa8d82350beae40520b62698",
+      "kind": "actual_full_public_gate",
+      "command": "scripts/run-public-shared-gates.mjs",
+      "result": "Exact report hashes and source binding",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-3be4abf6_FINAL-NATIVE-MATRIX_json",
+      "report": "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+      "sha256": "3bdc41f1600dc617e9ee9910dcac31376d1322e45911570a2a38808472b6c70c",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed runner commands in installed-summary.json",
+      "result": "Seven installed groups passed; FUSE and credentials remain separately limited",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-3be4abf6_installed-summary_json",
+      "report": "desktop-preflight/packaged-final-3be4abf6/installed-summary.json",
+      "sha256": "3e81def48a8e3dd8e36567cbb486ae458d2c976eefe1651825fdf3d997a73fd5",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact recorded per-group commands",
+      "result": "Installed synthetic lifecycle/security/analysis",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-3be4abf6_installed-desktop-tests_json",
+      "report": "desktop-preflight/packaged-final-3be4abf6/installed-desktop-tests.json",
+      "sha256": "2e2a1b4b08b1a4746f3fd7ca6a1ac41fc592e26ec708aaf5145100c059f3cedf",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed desktop test command in summary",
+      "result": "24 passed, zero failed/skipped",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-3be4abf6_installed-analysis-result_json",
+      "report": "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json",
+      "sha256": "b18ad4bf76c77c9e04c75ab03635a57b74053aaae920956f274536959e0cfb17",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed analysis command in summary",
+      "result": "JSON/CSV/Notebook candidate-to-Review and reopen; zero Provider requests",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-3be4abf6_task-copy-provenance_json",
+      "report": "desktop-preflight/packaged-final-3be4abf6/task-copy-provenance.json",
+      "sha256": "ec430ca6c1bd0361bc26068fc46e77874a41faeb4234cae64d5a6b2b49402707",
+      "kind": "installed_test_adapter_provenance",
+      "command": "Read-only hash binding of explicit installed launcher copies",
+      "result": "Behavior/security assertions retained; copy changes disclosed",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_exact-appimage-resource-closure-3be4abf6_json",
+      "report": "release-review/exact-appimage-resource-closure-3be4abf6.json",
+      "sha256": "c6e5e01df98d358f03cf1bcc8de9e7c96103c4af2366691377d258858b466a10",
+      "kind": "actual_artifact_independent_byte_audit",
+      "command": "Independent ASAR/core/resource checker recorded with artifact",
+      "result": "67 resource closure; exact source notice and SHA; complete native license closure not established",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "fresh_internal_deny_policy",
+      "report": "release-review/fresh-validation-9fbc8be0-INTERNAL-DENY1/fresh-rebuild-result.json",
+      "sha256": "eb889ed3359bcc4fbb6a48197e79c456fa88324fecae61febb2affb9c944aba6",
+      "kind": "fresh_isolated_source_copy_with_explicit_proposed_policy",
+      "command": "Five exact commands in referenced report",
+      "result": "offline frozen install+build+32 selected tests passed; unchanged lock; not final source ZIP verification",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "final-public-008_record_json",
+      "report": "final-public-008/record.json",
+      "sha256": "786da487dba02bedf0966afbb6a0057cf33e3206480f0ec330b750620cf0758a",
+      "kind": "actual_full_public_gate",
+      "command": "Full pnpm verify:public; exact command in record",
+      "result": "All listed suites and static gates passed at unchanged source",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "final-public-008_reports_shared-public_json",
+      "report": "final-public-008/reports/shared-public.json",
+      "sha256": "189fd368345be60d5990a4eda635e8a8846c2afffc3d0d5a3d6e4da82ae83973",
+      "kind": "actual_full_public_gate",
+      "command": "scripts/run-public-shared-gates.mjs",
+      "result": "Exact report hashes and source binding",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_FINAL-NATIVE-MATRIX_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json",
+      "sha256": "2708d107abd7c77af846ea72108585115cccf3cf3e91621d362aff604e754f3a",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed runner commands in installed-summary.json",
+      "result": "Seven installed groups passed; FUSE and credentials remain separately limited",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_installed-summary_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/installed-summary.json",
+      "sha256": "bc37b2fa6c0eca85afaaa9204c17e25143f7b58ab809f930079d083981e93554",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact recorded per-group commands",
+      "result": "Installed synthetic lifecycle/security/analysis",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_installed-desktop-tests_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/installed-desktop-tests.json",
+      "sha256": "a45aca95a8f3e6df888d02599193203dcd9dcb29c1802c1eef481c5d79d7bdf9",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed desktop test command in summary",
+      "result": "24 passed, zero failed/skipped",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_installed-analysis-result_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json",
+      "sha256": "fc54c602c60a3f434cd99f12004af77f9b27a2fb15f29985cef878d9c8f1db3b",
+      "kind": "actual_installed_appimage_linux",
+      "command": "Exact installed analysis command in summary",
+      "result": "JSON/CSV/Notebook candidate-to-Review and reopen; zero Provider requests",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_task-copy-provenance_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/task-copy-provenance.json",
+      "sha256": "b2b0832716d1dad586599f259b670e1af6ae9dc74d37d59ea11111289a797a76",
+      "kind": "installed_test_adapter_provenance",
+      "command": "Read-only hash binding of explicit installed launcher copies",
+      "result": "Behavior/security assertions retained; copy changes disclosed",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_exact-appimage-resource-closure-53d83a29_json",
+      "report": "release-review/exact-appimage-resource-closure-53d83a29.json",
+      "sha256": "8efb2611e7dd2f4bc525844c44e8a40a8dd3d5d244ec57734af5f849584e798d",
+      "kind": "actual_artifact_independent_byte_audit",
+      "command": "Independent ASAR/core/resource checker recorded with artifact",
+      "result": "67 resource closure; exact source notice and SHA; complete native license closure not established",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "workflow-review-identity_red_log",
+      "report": "workflow-review-identity/red.log",
+      "sha256": "b379b41ce95d7368339436ed4d0c33d88bfba245a849578977b7211588261091",
+      "kind": "regression_red",
+      "command": "Exact failing test command recorded in log",
+      "result": "Independent public API reproduced idempotency_conflict",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "workflow-review-identity_green_log",
+      "report": "workflow-review-identity/green.log",
+      "sha256": "cb399c33daa9d89772cef1445044a3e9f91bc273cbd1444c115da7a6c293c346",
+      "kind": "regression_green",
+      "command": "Exact test command recorded in log",
+      "result": "Workflow Review regression green",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "workflow-review-identity_expanded_log",
+      "report": "workflow-review-identity/expanded.log",
+      "sha256": "9f53d8eaf07ad0f763d940ddc66e81baa8ab7b300f86b00c48640c50b68821a3",
+      "kind": "regression_green",
+      "command": "Exact expanded command recorded in log",
+      "result": "Expanded same-selection/legacy/crash coverage as recorded",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "workflow-review-identity_source-review_json",
+      "report": "workflow-review-identity/source-review.json",
+      "sha256": "642c5de4f6a1e3c4d314b93f0cef4dc5a824c837bff748b250b12bc914da664a",
+      "kind": "independent_bounded_source_review",
+      "command": "Read-only; no added execution",
+      "result": "No confirmed defect within stated reviewed change",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "analysis_readonly-dual-evidence_json",
+      "report": "analysis/readonly-dual-evidence.json",
+      "sha256": "aae4d61085e3f0011ceee557d1d74755c3a0d380f5ea56875c08cb0a3055ab1b",
+      "kind": "read_only_mcp_regression_closure",
+      "command": "Commands and source/report hashes in evidence",
+      "result": "Immutable checkpoint plus stable live WAL; rejects missing SHM/race; no canonical write",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "analysis_migration-retry-review-evidence_json",
+      "report": "analysis/migration-retry-review-evidence.json",
+      "sha256": "51f7e422f464bd2376cc8fe03b04deceb726118035a9f38d687a8d97e82fc649",
+      "kind": "migration_lease_boundary",
+      "command": "Pinned Node commands in evidence",
+      "result": "Bounded acquisition-only retry; no live owner bypass or migration replay",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_GREEN-artifact-closure_log",
+      "report": "release-review/GREEN-artifact-closure.log",
+      "sha256": "af160c28e1ab060555b7358dfb752dbc861d8ef30ee38a1327c61d7d3fcaaa50",
+      "kind": "synthetic_archive_negative_controls",
+      "command": "Test command in log",
+      "result": "Synthetic ASAR/resource allowlist and source-hash negative controls",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_RED-artifact-closure_log",
+      "report": "release-review/RED-artifact-closure.log",
+      "sha256": "99af1882ded04d8cccf1d6420b7c55baa51e920610d5a8a95420cc07862f7d84",
+      "kind": "synthetic_archive_negative_controls_red",
+      "command": "Test command in log",
+      "result": "Original verifier failures preserved",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "evidence-audit_report_json",
+      "report": "evidence-audit/report.json",
+      "sha256": "c4db8658794ccfc1bf5927712f108a555abfdbeebfbc87c2edc1a8bb51c4ca50",
+      "kind": "offline_audit_normal_and_negative_controls",
+      "command": "Exact commands and scope in referenced report",
+      "result": "10 node tests; mixed adoption/time/provenance fixtures and fake live-proof rejection",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "host-evidence-boundary_targeted_json",
+      "report": "host-evidence-boundary/targeted.json",
+      "sha256": "d43f947a416bfa9ea35545663ba44b3c99d6707d66ba4c1a9e2a32cf553f474d",
+      "kind": "actual_application_and_synthetic_protocol_boundary",
+      "command": "Exact commands and scope in referenced report",
+      "result": "2 passed; Grok API alone not Host, platform evidence remains distinct",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_packaging-canary_report_json",
+      "report": "release-review/packaging-canary/report.json",
+      "sha256": "1644117c9517234321b8c0f4877ebc77ad4f54de9e26f7f5a7d1191a491ae639",
+      "kind": "real_electron_builder_isolated_staging_canary",
+      "command": "Exact commands and scope in referenced report",
+      "result": "8 expected outcomes; exclusion/integrity boundaries, not universal secret scanner or signed-origin authentication",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_packaging-canary_portable-run-final_report_json",
+      "report": "release-review/packaging-canary/portable-run-final/report.json",
+      "sha256": "0acc41db7c88a582b632f8936ce5905ac38a7373164e0b58ef3e446a5884663d",
+      "kind": "portable_real_packaging_canary_replay",
+      "command": "Exact commands and scope in referenced report",
+      "result": "Portable reproduction report; exact source/selection and result preserved",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-core-reproducibility-final_json",
+      "report": "desktop-core-reproducibility-final.json",
+      "sha256": "1691b7aa7cf9f31af65f711bb3eec9c204b2736f74a6ddfa5688405b24672a80",
+      "kind": "two_actual_core_builds",
+      "command": "Exact commands and scope in referenced report",
+      "result": "Final core byte-identical; 63 runtime files match b69; whole AppImage reproducibility not claimed",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_exact-appimage-outer-53d83a29_json",
+      "report": "release-review/exact-appimage-outer-53d83a29.json",
+      "sha256": "1d93f81070e9298d0f602630defcc8b7ee6b0dc4ee6c2bb3de7e5270c4bf1f7e",
+      "kind": "independent_actual_outer_appimage_inventory",
+      "command": "Exact commands and scope in referenced report",
+      "result": "112 files,24 directories,2 contained symlinks; exact icon source bytes",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_fresh-validation-53d83a29-PRISTINE_fresh-rebuild-result_json",
+      "report": "release-review/fresh-validation-53d83a29-PRISTINE/fresh-rebuild-result.json",
+      "sha256": "262a6bfc9c585984c180659e9ece7287ef72a6ad4c881f78544cca35679d836c",
+      "kind": "fresh_pristine_source_zip_rebuild",
+      "command": "Exact commands and scope in referenced report",
+      "result": "Install/build plus32 selected tests pass without policy patch or source mutation",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "release-review_compat-library-license-review_exact-compat-library-manifest_json",
+      "report": "release-review/compat-library-license-review/exact-compat-library-manifest.json",
+      "sha256": "ae89959c60e2a93c5c88ffdb9384a3229041ce57ecfe9161414e31cb7d5d071f",
+      "kind": "exact_component_identity_not_legal_certification",
+      "command": "Exact commands and scope in referenced report",
+      "result": "Six historical Ubuntu library hashes and source-package versions verified; combination/relink obligations unresolved",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_FUSE-NATIVE-PREREQUISITES_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/FUSE-NATIVE-PREREQUISITES.json",
+      "sha256": "736ef005d54f2b3dcbe469fab72a1681e4bc807a717f439619a7e2f720b65c10",
+      "kind": "actual_native_environment_prerequisite_probe",
+      "command": "Exact commands and scope in referenced report",
+      "result": "libfuse.so.2 and /dev/fuse absent; device ENOENT/not readable/not writable",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    },
+    {
+      "id": "desktop-preflight_packaged-final-53d83a29_DOCUMENT-PARSER-SUPPLEMENT_json",
+      "report": "desktop-preflight/packaged-final-53d83a29/DOCUMENT-PARSER-SUPPLEMENT.json",
+      "sha256": "5ab290f1428f55fcc99f65acf4a7fdc820f9f1d4a504d665577f23f281a42ed7",
+      "kind": "actual_packaged_pdf_docx_parser_smoke",
+      "command": "Exact commands and scope in referenced report",
+      "result": "Two synthetic PDF/DOCX candidates parsed; no formal adoption/model run",
+      "rawReportLocation": "separate_local_verification_evidence_not_committed_runtime_state"
+    }
+  ],
+  "realHostModel": {
+    "status": "not_run",
+    "reason": "No account/subscription/paid model execution authorization; actual identities and supported authenticated isolated profiles also require validation."
+  },
+  "researchSemanticValue": {
+    "status": "not_evaluated"
+  },
+  "humanTime": {
+    "status": "not_run"
+  },
+  "publication": {
+    "status": "not_authorized_not_performed"
+  },
+  "implementationStatusAuthority": "../IMPLEMENTATION-STATUS.md",
+  "recordKind": "source_bound_evidence_snapshot_not_duplicate_live_status",
+  "sourceSnapshot": {
+    "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "headAtDocumentationSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "testedTree": "f48e76786656a38a9da73e1ff5c6663a604a007d",
+    "trackedBytesSha256": "1004e86b15102e99e27971065e597e2a043760a3978cb69a67d11246d8278da7",
+    "lockSha256": "d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08",
+    "scope": "Runtime and artifact identify the exact tested commit. Later documentation-only source/archive identity is separately attested by the final delivery manifest."
+  },
+  "fullSelectedScopeAcceptance": "partial; four native Host enforcement gaps, actual Pi CLI/auth/model, desktop-product interfaces, non-Linux code/runtime, real semantic/human value, ordinary FUSE, OS dock integration, native encrypted keyring, real older-installer upgrade and complete native/compatibility redistribution review remain unaccepted",
+  "preservedRuns": [
+    {
+      "run": "public-002",
+      "status": "failed_nonfinal",
+      "reports": [
+        {
+          "path": "public-002/public-unit.json",
+          "passed": 376,
+          "total": 376,
+          "sha256": "2070b1026868be125f9e94389fdea8891dee546e2479fc37d969a5da4e37a74d"
+        },
+        {
+          "path": "public-002/agent-cycle.json",
+          "passed": 232,
+          "total": 232,
+          "sha256": "2dd23a45dfc4d706eace5c7560cf1e2b494822625ea01755a0f0f54050f1ebe5"
+        },
+        {
+          "path": "public-002/foundation.json",
+          "passed": 394,
+          "total": 396,
+          "sha256": "463ba42f12e4b7bbd528065e9d62b4c8b39fa764072c2e9751b80a230f786933"
+        }
+      ]
+    },
+    {
+      "run": "final-platform-001",
+      "recordSha256": "afcc9df9971fc44a11d934e6870bf99dec9166f0419deb36bb24f2a7fb47f61e",
+      "sourceCommit": "6e9150e394cd56634d26787110bce5aff9de8a61",
+      "exitCode": 1,
+      "sourceUnchanged": false,
+      "startedAt": "2026-09-30T15:11:39.378521+00:00",
+      "endedAt": "2026-09-30T15:17:17.343529+00:00",
+      "reports": []
+    },
+    {
+      "run": "final-public-001",
+      "recordSha256": "ff24d26b6c8a5f97ed884f14b354c6ca17fdeaaa27ecfc14b1f076756cb7d20b",
+      "sourceCommit": "be5bd39350f055230af074d17389d189c12dd7b5",
+      "exitCode": 1,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T15:08:23.474964+00:00",
+      "endedAt": "2026-09-30T15:08:24.414983+00:00",
+      "reports": []
+    },
+    {
+      "run": "final-public-002",
+      "recordSha256": "2bbc01cc9f1b3435cab5b85b4f5c517addb2058ed7a4ef27736326e15fd69806",
+      "sourceCommit": "6e9150e394cd56634d26787110bce5aff9de8a61",
+      "exitCode": 1,
+      "sourceUnchanged": false,
+      "startedAt": "2026-09-30T15:11:21.095485+00:00",
+      "endedAt": "2026-09-30T15:21:44.878385+00:00",
+      "reports": [
+        {
+          "path": "final-public-002/reports/agent-cycle.json",
+          "total": 251,
+          "passed": 251,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "b5b5b1b6155a78fe9045e1db5d94b6ad26bca1f0c3bb168962336cc3156813d1"
+        },
+        {
+          "path": "final-public-002/reports/foundation.json",
+          "total": 396,
+          "passed": 395,
+          "failed": 1,
+          "skipped": 0,
+          "sha256": "f977b053a55883edf2339317241d8ed8a157729728688c79f30c41507db8e538"
+        },
+        {
+          "path": "final-public-002/reports/public-unit.json",
+          "total": 376,
+          "passed": 376,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "bc9d5388dadc110b5df2304725e3612abb48df9e25cef2aceabdfdd98bd16fe6"
+        }
+      ]
+    },
+    {
+      "run": "final-public-003",
+      "recordSha256": "c7531e9558c9f40fedafd93a560781abeb42f28644716d0af26650fc6bc0c723",
+      "sourceCommit": "c7eb4a2892cb1145c9b8b278272c99dfcc5bd8e2",
+      "exitCode": 1,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T15:47:09.981250+00:00",
+      "endedAt": "2026-09-30T15:47:10.472088+00:00",
+      "reports": []
+    },
+    {
+      "run": "final-public-004",
+      "recordSha256": "4c930461b9182ae7d7b43363dafa2fb6619de832329703d1208223ccbd0900c7",
+      "sourceCommit": "c7eb4a2892cb1145c9b8b278272c99dfcc5bd8e2",
+      "exitCode": 1,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T15:47:47.555525+00:00",
+      "endedAt": "2026-09-30T15:50:33.827837+00:00",
+      "reports": [
+        {
+          "path": "final-public-004/reports/public-unit.json",
+          "total": 436,
+          "passed": 435,
+          "failed": 1,
+          "skipped": 0,
+          "sha256": "f79fad685ea2c09635d8dea3593815c87e2fefac8aa2bbfe14513c8f4427469b"
+        }
+      ]
+    },
+    {
+      "run": "final-public-005",
+      "recordSha256": "702d248784828d1acd0b8f3f72c5ef19ccfd605b10e63f94f894e8633803c8aa",
+      "sourceCommit": "b69da96c6838cfb0ad9b6555735329bf4512a7ee",
+      "exitCode": 0,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T16:56:11.816491+00:00",
+      "endedAt": "2026-09-30T17:06:58.434458+00:00",
+      "reports": [
+        {
+          "path": "final-public-005/reports/agent-cycle.json",
+          "total": 271,
+          "passed": 271,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "f37c1159c0738328259451b49fb001be038d9424f75fc1938162b7a4305cbdfe"
+        },
+        {
+          "path": "final-public-005/reports/foundation.json",
+          "total": 396,
+          "passed": 396,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "7344db8ccdb6296744acb31153e4ee75fddcc80ff5b144f4c11cd927f1c0464c"
+        },
+        {
+          "path": "final-public-005/reports/public-unit.json",
+          "total": 436,
+          "passed": 436,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "acdf9056717ea4f08718aee036433ac908b637d64b00a70b93696e8708d90f3d"
+        }
+      ]
+    },
+    {
+      "run": "final-public-006",
+      "recordSha256": "cf53f1983a66eb563eda34e54e3395c91e9f768616d4a0e0d26ea9d4deedd920",
+      "sourceCommit": "9fbc8be0edfa3535054809d85059576645b0ddab",
+      "exitCode": 1,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T17:10:10.929735+00:00",
+      "endedAt": "2026-09-30T17:21:06.299765+00:00",
+      "reports": [
+        {
+          "path": "final-public-006/reports/agent-cycle.json",
+          "total": 271,
+          "passed": 271,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "1bfc80c17a23779f1e9b93cbffef723e39fa829fe491e4930df6a3c960a38af5"
+        },
+        {
+          "path": "final-public-006/reports/foundation.json",
+          "total": 396,
+          "passed": 396,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "7eb39f12405995d88ba5312ef30092b4a46f7e74491812922e94f6e1fd683e41"
+        },
+        {
+          "path": "final-public-006/reports/public-unit.json",
+          "total": 437,
+          "passed": 437,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "214a1660212931addc9ea7d5f5404ebae20b7998de21377601effd9bbdc0f117"
+        }
+      ]
+    },
+    {
+      "run": "final-public-007",
+      "recordSha256": "9ac65567f7fd805b7dcfb023c0a87688d3fff5c1e34251f142ca7eef130116c0",
+      "sourceCommit": "3be4abf68f12831fdef7e5b2c8594a1db489ed11",
+      "exitCode": 0,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T17:23:51.880558+00:00",
+      "endedAt": "2026-09-30T17:35:06.694944+00:00",
+      "reports": [
+        {
+          "path": "final-public-007/reports/agent-cycle.json",
+          "total": 271,
+          "passed": 271,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "c375e1ab5f1a21735de5a102b443c53c0c85207d85043653f94a93d67908355e"
+        },
+        {
+          "path": "final-public-007/reports/foundation.json",
+          "total": 396,
+          "passed": 396,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "54e5b6125036475dca7be7af6b935e467e0b7a7483ba1421852bc7cf3b63b5fd"
+        },
+        {
+          "path": "final-public-007/reports/public-unit.json",
+          "total": 437,
+          "passed": 437,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "edc0f15969bfb7b229f7e28d866cd2fc01db3ecba48d5f8ff345eb585f3765f8"
+        }
+      ]
+    },
+    {
+      "run": "final-public-008",
+      "recordSha256": "786da487dba02bedf0966afbb6a0057cf33e3206480f0ec330b750620cf0758a",
+      "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+      "exitCode": 0,
+      "sourceUnchanged": true,
+      "startedAt": "2026-09-30T18:08:34.161310+00:00",
+      "endedAt": "2026-09-30T18:19:56.009792+00:00",
+      "reports": [
+        {
+          "path": "final-public-008/reports/agent-cycle.json",
+          "total": 273,
+          "passed": 273,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "98546f49f3b61ba78aaaedc8c83bec4f9230913d3f90c80d77e15117ae0288e8"
+        },
+        {
+          "path": "final-public-008/reports/foundation.json",
+          "total": 396,
+          "passed": 396,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "2c812e04093a2b0f505817d4dbd9b0a2f2b696fdbda946686cddcc71a62ba59c"
+        },
+        {
+          "path": "final-public-008/reports/public-unit.json",
+          "total": 437,
+          "passed": 437,
+          "failed": 0,
+          "skipped": 0,
+          "sha256": "2c42eeed21e34e39068f6556dba4704540b3c7a8fcdfb4ee98ef163c6fb4277f"
+        }
+      ]
+    }
+  ],
+  "preservedNativeRuns": [
+    {
+      "run": "b69da96c-label-probe",
+      "report": "desktop-preflight/native-runs/b69da96c-label-probe/summary.json",
+      "sha256": "1f2fb1be160788582afdaf105080da0c9131cdbeecdf53f7e15ba16df7223efa",
+      "sourceCommit": "b69da96c6838cfb0ad9b6555735329bf4512a7ee",
+      "passed": true,
+      "checks": [],
+      "scope": "Original source-bound result; not silently relabelled as current artifact"
+    },
+    {
+      "run": "b69da96c-native-1",
+      "report": "desktop-preflight/native-runs/b69da96c-native-1/summary.json",
+      "sha256": "d6b41ab5216308eafb316eb3394b3196899d8842044619fe9638ad99f6a7bbf6",
+      "sourceCommit": "b69da96c6838cfb0ad9b6555735329bf4512a7ee",
+      "passed": false,
+      "checks": [
+        {
+          "name": "desktop-security-smoke",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "desktop-runtime",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-agent",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-team",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-analysis-isolation",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "desktop-tests",
+          "status": "passed",
+          "exitCode": 0
+        }
+      ],
+      "scope": "Original source-bound result; not silently relabelled as current artifact"
+    },
+    {
+      "run": "c7eb4a28-retry-1",
+      "report": "desktop-preflight/native-runs/c7eb4a28-retry-1/summary.json",
+      "sha256": "645c70e1209d56b39b1a1ba3ad44f7070c52e9b39810e31114d18acba42bb79a",
+      "sourceCommit": "c7eb4a2892cb1145c9b8b278272c99dfcc5bd8e2",
+      "passed": false,
+      "checks": [
+        {
+          "name": "desktop-security-smoke",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "desktop-runtime",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-agent",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "electron-team",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "electron-analysis-isolation",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "desktop-tests",
+          "status": "passed",
+          "exitCode": 0
+        }
+      ],
+      "scope": "Original source-bound result; not silently relabelled as current artifact"
+    },
+    {
+      "run": "e101473a-final-1",
+      "report": "desktop-preflight/native-runs/e101473a-final-1/summary.json",
+      "sha256": "5c067ca093ae5f2245582973b6fb44c473a1a5e2fa086393b609063b83624c66",
+      "sourceCommit": "e101473a6abde485bf717d7033ccef310fa61ea2",
+      "passed": false,
+      "checks": [
+        {
+          "name": "desktop-security-smoke",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "desktop-runtime",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-journey",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-states",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-recovery",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-agent",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-team",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "electron-workflows",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-analysis-isolation",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "electron-continuity",
+          "status": "passed",
+          "exitCode": 0
+        },
+        {
+          "name": "electron-continuity-recovery",
+          "status": "failed",
+          "exitCode": 1
+        },
+        {
+          "name": "desktop-tests",
+          "status": "failed",
+          "exitCode": 1
+        }
+      ],
+      "scope": "Original source-bound result; not silently relabelled as current artifact"
+    },
+    {
+      "run": "packaged-final-3be4abf6",
+      "report": "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+      "sha256": "3bdc41f1600dc617e9ee9910dcac31376d1322e45911570a2a38808472b6c70c",
+      "sourceCommit": "3be4abf68f12831fdef7e5b2c8594a1db489ed11",
+      "installerSha256": "541405e1e1ce14268cc0a33cf741b28074c7175a4732fcca2d8fea7845ba2aff",
+      "passedExtractAndRun": true,
+      "normalFuseLaunch": {
+        "status": "blocked_environment",
+        "actualAppImageExit": 1,
+        "diagnosticHarnessExit": 0,
+        "reason": "libfuse.so.2 absent",
+        "evidence": "normal-direct/result.json",
+        "noFUSEMountAcceptance": true
+      },
+      "scope": "Earlier exact artifact bytes; any later installer independently revalidated"
+    },
+    {
+      "run": "packaged-final-9fbc8be0",
+      "report": "desktop-preflight/packaged-final-9fbc8be0/FINAL-NATIVE-MATRIX.json",
+      "sha256": "dae3d70702ceb919305c0c056792ad49e35f759e3580288f73f0b2f7fed2cef1",
+      "sourceCommit": "9fbc8be0edfa3535054809d85059576645b0ddab",
+      "installerSha256": "bea1ef3d1b4419dbe48e22b1e321c7a41445a74ece38430d23f8febd7ec1122f",
+      "passedExtractAndRun": true,
+      "normalFuseLaunch": {
+        "status": "blocked_environment",
+        "actualAppImageExit": 1,
+        "diagnosticHarnessExit": 0,
+        "reason": "libfuse.so.2 absent",
+        "evidence": "normal-direct/result.json",
+        "noFUSEMountAcceptance": true
+      },
+      "scope": "Earlier exact artifact bytes; any later installer independently revalidated"
+    }
+  ],
+  "freshSourceInternalRebuild": {
+    "status": "passed_internal_candidate_with_explicit_deny_patch_not_final_source_archive",
+    "report": "release-review/fresh-validation-9fbc8be0-INTERNAL-DENY1/fresh-rebuild-result.json",
+    "reportSha256": "eb889ed3359bcc4fbb6a48197e79c456fa88324fecae61febb2affb9c944aba6",
+    "baseSourceCommit": "9fbc8be0edfa3535054809d85059576645b0ddab",
+    "proposedPolicy": {
+      "scope": "INTERNAL 9f source plus proposed deny-policy change, not a pristine 9f archive rebuild",
+      "path": "pnpm-workspace.yaml",
+      "approvedDelta": {
+        "@google/genai": false,
+        "protobufjs": false
+      },
+      "originalSha256": "a3626bf78e2cde1d2c4f940f2241995ef2c5a3f2a249f30f1cf6e73b42f0902f",
+      "proposedSha256": "d55d7e0eac6ceb8078d13761f35eb2b87bbf96cb5fec1b2cef3131f82c2e0348",
+      "diffSha256": "ee8dfccf38f66b630e6c2f1a2b0dd1cce8ce8054fab7eccc79fdbca67b42fae4",
+      "lockfileSha256": "d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08",
+      "dependencyVersionsChanged": false,
+      "hooksAutoApproved": false
+    },
+    "freshHome": true,
+    "reusedPackages": 506,
+    "downloadedPackages": 0,
+    "selectedPassedTests": 32,
+    "fullPublicGate": false,
+    "gitHistoryDependentChecks": "excluded from standalone ZIP and separately require reconstructed Git; no deleted assertions",
+    "networkBoundary": "offline dependency resolution, not proof of lifecycle-script OS no-egress"
+  },
+  "acceptanceStatusCounts": {
+    "pass": 30,
+    "fail": 0,
+    "not_run": 5,
+    "blocked": 9,
+    "not_applicable": 0
+  },
+  "acceptanceRule": "Explicit review of each original expected result and negative control; descriptive currentResult and implementationStatus remain separate. A verified subset never makes a whole unexecuted/blocked specification pass. A pass carries its explicit original-test scope; no real Host, scientific-value or other-OS upgrade.",
+  "additionalTargetedVerification": {
+    "offlineAuditNodeTests": 10,
+    "hostBoundaryVitest": 2,
+    "realPackagingCanaryExpectedOutcomes": 8,
+    "countRule": "Do not add these reruns to public007/008 Vitest counts; final unified gate reports its own denominator. Existing14 scoring node tests remain separate."
+  },
+  "deliveryArchiveStatus": "Final documentation-only source archive and final handoff member verification are recorded separately by the delivery manifest; current runtime and pristine internal-source evidence do not pre-claim those later bytes.",
+  "freshSourcePristineRebuild": {
+    "status": "passed_pristine_internal53d_source_zip",
+    "report": "release-review/fresh-validation-53d83a29-PRISTINE/fresh-rebuild-result.json",
+    "sourceZipSha256": "74e2221a3d76e1b68354d905d2d587963d819574e3f9219657b1ce0cd5996c05",
+    "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "policyPatch": false,
+    "installBuildCommandsPassed": 5,
+    "targetedTestsPassed": 32,
+    "unexpectedSourceMutations": [],
+    "confinedDependencySymlinks": 1484,
+    "gitDiscoveryRefused": true,
+    "excludedGitDependentCases": 9,
+    "scope": "Pristine source ZIP, fresh HOME, real install/build and selected tests; Git-dependent cases are separately run in the source repository. Final later documentation archive is separate."
+  },
+  "runtimeCoreReproducibility": {
+    "report": "desktop-core-reproducibility-final.json",
+    "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "coreSha256": "e32780554de37c9e904fed65682014a61389c5fb26c5756d4d6cad3a095ad421",
+    "coreByteIdentical": true,
+    "runtimeFileCountComparedToB69": 63,
+    "runtimeDifferences": [],
+    "wholeInstallerReproducibilityClaim": false
+  },
+  "licenseAcceptance": {
+    "status": "partial_not_public_distribution_compliance_certified",
+    "knownNotices": "Native known components, AppImage runtime and all six historical Ubuntu compatibility libraries included; exact source archives accompany handoff.",
+    "nativeTransitiveSBOM": "not_complete",
+    "compatibilityLibraries": "Exact official binary/source package identities established; libindicator GPL3, appindicator mixed package/library terms. Project source remains Apache-2.0; component terms and combination/relink/distribution review remain distinct and unresolved.",
+    "sourceDscSignaturesVerified": false,
+    "sourceArchiveChecksumsMatchDsc": true,
+    "workOrders": [
+      "followups/native-sbom.md",
+      "followups/compatibility-library-licenses.md"
+    ]
+  }
+}

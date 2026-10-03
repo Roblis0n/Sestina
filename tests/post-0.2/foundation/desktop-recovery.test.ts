@@ -252,7 +252,7 @@ it("G10: an upgraded project can create and verify a managed backup without chan
     expect(backup.ok).toBe(true);
     if (!backup.ok) return;
     expect(backup.value).toMatchObject({
-      databaseSchemaVersion: 31,
+      databaseSchemaVersion: 33,
       networkUsed: false,
       integrity: "ok",
     });

@@ -1,3 +1,5 @@
+> 2026-09-30 local Linux continuation: see the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md) and [Linux operation guide](../../docs/agent-cycle/LINUX-CONTINUATION.md). This task has a locally built unsigned Linux x64 AppImage and real sandboxed extracted-artifact evidence; older no-Linux-evidence statements below retain their historical scope. Kernel base schema25 and maximum project migration32 are distinct. Live external Hosts, other OSes and real research value are not fully accepted.
+
 # Sestina desktop distribution
 
 This Electron application uses the schema-25 Research Room and shared application

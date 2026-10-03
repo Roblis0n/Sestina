@@ -33,6 +33,7 @@ if (!installed && !development) throw Error("installed_executable_required");
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath:
     installed ??
     createRequire(resolve("apps/desktop/package.json"))("electron"),

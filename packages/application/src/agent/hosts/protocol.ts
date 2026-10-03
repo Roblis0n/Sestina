@@ -1,7 +1,13 @@
 import { agentFail, agentId, agentInt, kernelText } from "@sestina/core";
 import { handoffCapabilities, type HostCapabilities } from "../host-adapter.js";
 export type HostProduct =
-  "chatgpt-desktop" | "codex-app" | "codex-cli" | "antigravity" | "pi-cli";
+  | "chatgpt-desktop"
+  | "codex-app"
+  | "codex-cli"
+  | "antigravity"
+  | "pi-cli"
+  | "claude-code-cli"
+  | "grok-build";
 export type Wire = Record<string, unknown>;
 export interface HostObservation {
   type:
@@ -22,6 +28,8 @@ export interface HostObservation {
   mode?: "delta" | "cumulative";
   sequence?: number;
   reply?: Wire;
+  /** Whole current-turn public response, replacing previously streamed fragments. */
+  replace?: boolean;
 }
 function object(v: unknown): Wire {
   if (!v || typeof v !== "object" || Array.isArray(v))
@@ -40,10 +48,29 @@ export class HostJsonLines {
   constructor(
     private readonly maxBytes = 1048576,
     private readonly maxFrames = 64,
-  ) {}
+  ) {
+    if (
+      !Number.isSafeInteger(maxBytes) ||
+      maxBytes < 1 ||
+      maxBytes > 1048576 ||
+      !Number.isSafeInteger(maxFrames) ||
+      maxFrames < 1 ||
+      maxFrames > 256
+    )
+      agentFail("invalid_record");
+  }
+  /** Consume all complete input, using bounded batches independent of OS chunks. */
+  *read(bytes: Uint8Array): Generator<Wire> {
+    let batch = this.push(bytes);
+    while (batch.length) {
+      yield* batch;
+      batch = this.push(new Uint8Array(0));
+    }
+  }
+  /** One bounded batch; callers must drain complete buffered frames (or use read). */
   push(bytes: Uint8Array): Wire[] {
     if (this.closed) agentFail("stream_closed");
-    if (bytes.byteLength > this.maxBytes * this.maxFrames)
+    if (this.pending.length + bytes.byteLength > this.maxBytes * this.maxFrames)
       agentFail("queue_limit_exceeded");
     this.pending = Buffer.concat([this.pending, bytes]);
     const result: Wire[] = [];
@@ -51,7 +78,7 @@ export class HostJsonLines {
       const lf = this.pending.indexOf(10);
       if (lf < 0) break;
       if (lf > this.maxBytes) agentFail("frame_too_large");
-      if (result.length >= this.maxFrames) agentFail("queue_limit_exceeded");
+      if (result.length >= this.maxFrames) break;
       const line = this.pending.subarray(0, lf);
       this.pending = this.pending.subarray(lf + 1);
       if (!line.length) continue;
@@ -65,7 +92,8 @@ export class HostJsonLines {
         agentFail("adapter_protocol_error");
       }
     }
-    if (this.pending.length > this.maxBytes) agentFail("frame_too_large");
+    if (this.pending.length > this.maxBytes && this.pending.indexOf(10) < 0)
+      agentFail("frame_too_large");
     return result;
   }
   end() {
@@ -73,19 +101,21 @@ export class HostJsonLines {
     if (this.pending.length) agentFail("incomplete_frame");
   }
 }
+export const HOST_PROTOCOL_VERSIONS: Partial<
+  Record<HostProduct, readonly string[]>
+> = {
+  "codex-cli": ["0.155.0-alpha.16.4", "0.159.0-alpha.7"],
+  "pi-cli": ["0.84.4", "0.87.0", "0.99.1"],
+  antigravity: ["1.2.11"],
+  "claude-code-cli": ["2.1.285"],
+  "grok-build": ["1.0.44"],
+};
 export function hostProfile(product: HostProduct, version: string | null) {
   const capabilities = handoffCapabilities();
+  const desktop = product === "chatgpt-desktop" || product === "codex-app";
   const known =
-    product === "codex-cli"
-      ? version === "0.155.0-alpha.16.4"
-      : product === "pi-cli"
-        ? ["0.84.4", "0.87.0"].includes(version ?? "")
-        : false;
-  if (
-    product === "codex-cli" ||
-    product === "pi-cli" ||
-    product === "antigravity"
-  ) {
+    HOST_PROTOCOL_VERSIONS[product]?.includes(version ?? "") ?? false;
+  if (!desktop) {
     for (const key of [
       "start",
       "events",
@@ -98,22 +128,26 @@ export function hostProfile(product: HostProduct, version: string | null) {
         support: known ? "supported" : "unknown",
         evidence: known ? "probed_synthetic" : "documented",
         version: version ?? "unknown",
-        testEvidence: "tests/agent-cycle/host-adapters.test.ts",
+        testEvidence: "tests/agent-cycle/host-managed-lifecycle.test.ts",
       };
   }
   if (product === "antigravity") {
     capabilities.steer.support = "unsupported";
     capabilities.cancel.support = "unsupported";
   }
+  if (product === "claude-code-cli") capabilities.steer.support = "unsupported";
   return {
     product,
     version,
-    mode: "handoff" as const,
+    platform: process.platform,
+    observedAt: "2026-09-30",
+    mode: known ? ("supervised_host" as const) : ("handoff" as const),
     capabilities,
     modelValidation: "not_run" as const,
     controlledExecution: false,
     credentialOwner: "external_host" as const,
     recipient: "host_managed_unknown" as const,
+    executionEvidence: "not_run" as const,
   };
 }
 export class CodexProtocol {
@@ -123,6 +157,9 @@ export class CodexProtocol {
   private pending = new Map<number, string>();
   private session: string | null = null;
   private turn: string | null = null;
+  get sessionId() {
+    return this.session;
+  }
   constructor(readonly version: string) {
     if (
       hostProfile("codex-cli", version).capabilities.start.support !==
@@ -146,8 +183,13 @@ export class CodexProtocol {
     if (sessionId === "latest") agentFail("host_session_mismatch");
     this.session = sessionId;
   }
-  start(cwd: string) {
+  authenticateApiKey(apiKey: string) {
+    kernelText(apiKey, 16384);
+    return this.request("account/login/start", { type: "apiKey", apiKey });
+  }
+  start(cwd: string, model?: string) {
     return this.request("thread/start", {
+      ...(model ? { model } : {}),
       cwd,
       approvalPolicy: "untrusted",
       sandbox: "read-only",
@@ -198,13 +240,25 @@ export class CodexProtocol {
       if (!method) agentFail("adapter_protocol_error");
       this.pending.delete(Number(v.id));
       if (v.error) return [{ type: "error", code: "host_command_rejected" }];
+      if (
+        method === "account/login/start" &&
+        object(v.result).type !== "apiKey"
+      )
+        agentFail("host_authentication_unavailable");
       if (method === "thread/start" || method === "thread/resume")
         this.bindSession(String(object(object(v.result).thread).id));
-      return [{ type: "accepted" }];
+      if (method === "turn/start" && object(v.result).turn) {
+        const turn = object(object(v.result).turn);
+        agentId(turn.id);
+        this.turn = turn.id;
+      }
+      return [{ type: "accepted", sessionId: this.session ?? undefined }];
     }
     const method = String(v.method),
       p = object(v.params ?? {});
     if (p.threadId !== undefined && p.threadId !== this.session)
+      agentFail("host_session_mismatch");
+    if (p.turnId !== undefined && this.turn && p.turnId !== this.turn)
       agentFail("host_session_mismatch");
     if (v.id !== undefined) {
       // TaskGrant exposes no arbitrary shell/file/network tool. Every such request
@@ -237,6 +291,13 @@ export class CodexProtocol {
       kernelText(p.delta, 262144, true);
       return [{ type: "text", text: p.delta }];
     }
+    if (method === "item/completed") {
+      const item = object(p.item);
+      if (item.type !== "agentMessage") return [];
+      if (item.phase !== undefined && item.phase !== "final_answer") return [];
+      kernelText(item.text, 262144, true);
+      return [{ type: "text", text: item.text, replace: true }];
+    }
     if (method === "thread/tokenUsage/updated") {
       const usage = object(p.tokenUsage);
       return [
@@ -267,6 +328,7 @@ export class PiRpcProtocol {
   state: "idle" | "running" | "cancel_requested" | "settled" | "unknown" =
     "idle";
   private serial = 0;
+  private outcome: "completed" | "failed" | "cancelled" | "unknown" = "unknown";
   private pending = new Map<string, string>();
   sessionId: string | null = null;
   constructor(readonly version: string) {
@@ -292,6 +354,7 @@ export class PiRpcProtocol {
       if (this.state === "cancel_requested" || this.state === "unknown")
         agentFail("illegal_transition");
       this.state = "running";
+      if (type === "prompt") this.outcome = "unknown";
     }
     const id = `rpc-${++this.serial}`;
     this.pending.set(id, type);
@@ -336,11 +399,18 @@ export class PiRpcProtocol {
     }
     if (v.type === "agent_start") {
       if (this.state !== "cancel_requested") this.state = "running";
-      return [{ type: "started" }];
+      this.outcome = "unknown";
+      return [{ type: "started" }, { type: "text", text: "", replace: true }];
+    }
+    if (v.type === "message_start" && object(v.message).role === "assistant") {
+      this.outcome = "unknown";
+      return [{ type: "text", text: "", replace: true }];
     }
     if (v.type === "agent_settled") {
+      const code =
+        this.state === "cancel_requested" ? "cancelled" : this.outcome;
       this.state = "settled";
-      return [{ type: "settled" }];
+      return [{ type: "settled", code }];
     }
     if (v.type === "message_update") {
       const e = object(v.assistantMessageEvent);
@@ -351,16 +421,37 @@ export class PiRpcProtocol {
     }
     if (v.type === "message_end") {
       const m = object(v.message);
-      if (m.role === "assistant")
-        return [
-          {
-            type: "usage",
-            mode: "delta",
-            sessionId: this.sessionId ?? undefined,
-            sequence: ++this.usageSequence,
-            tokens: tokens(m.usage ? object(m.usage).totalTokens : null),
-          },
-        ];
+      if (m.role === "assistant") {
+        this.outcome =
+          m.stopReason === "stop"
+            ? "completed"
+            : m.stopReason === "aborted"
+              ? "cancelled"
+              : ["error", "length"].includes(String(m.stopReason))
+                ? "failed"
+                : "unknown";
+        const observations: HostObservation[] = [];
+        if (Array.isArray(m.content)) {
+          const text = m.content
+            .map((raw) => object(raw))
+            .filter((part) => part.type === "text")
+            .map((part) => {
+              kernelText(part.text, 262144, true);
+              return part.text;
+            })
+            .join("");
+          kernelText(text, 262144, true);
+          observations.push({ type: "text", text, replace: true });
+        }
+        observations.push({
+          type: "usage",
+          mode: "delta",
+          sessionId: this.sessionId ?? undefined,
+          sequence: ++this.usageSequence,
+          tokens: tokens(m.usage ? object(m.usage).totalTokens : null),
+        });
+        return observations;
+      }
     }
     return [];
   }
@@ -376,10 +467,16 @@ export class PiRpcProtocol {
 export class AntigravityProtocol {
   private session: string | null = null;
   private running = false;
+  state: "idle" | "running" | "cancel_requested" | "settled" | "unknown" =
+    "idle";
+  get sessionId() {
+    return this.session;
+  }
   prompt(text: string) {
     kernelText(text, 262144);
     if (this.running) agentFail("waiting_execution_boundary");
     this.running = true;
+    this.state = "running";
     return { event: "user", message: { content: text } };
   }
   receive(raw: unknown): HostObservation[] {
@@ -404,11 +501,30 @@ export class AntigravityProtocol {
     }
     agentInt(p.num_turns);
     kernelText(p.response, 262144, true);
-    if (!["SUCCESS", "ERROR", "CANCELLED"].includes(String(p.status)))
+    if (
+      ![
+        "SUCCESS",
+        "ERROR",
+        "CANCELED",
+        "INTERRUPTED",
+        "INVALID",
+        "WAITING",
+        "RUNNING",
+      ].includes(String(p.status))
+    )
       agentFail("adapter_protocol_error");
     this.running = false;
+    this.state = [
+      "SUCCESS",
+      "ERROR",
+      "CANCELED",
+      "INTERRUPTED",
+      "INVALID",
+    ].includes(String(p.status))
+      ? "settled"
+      : "unknown";
     return [
-      { type: "text", text: p.response },
+      { type: "text", text: p.response, replace: true },
       {
         type: "usage",
         mode: "cumulative",
@@ -424,3 +540,5 @@ export class AntigravityProtocol {
   }
 }
 export type HostCapabilityMap = HostCapabilities;
+
+export { ClaudeCodeProtocol, GrokBuildProtocol } from "./extended-protocols.js";

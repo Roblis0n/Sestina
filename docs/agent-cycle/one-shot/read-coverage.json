@@ -1,0 +1,522 @@
+{
+  "rootScopeRead": [
+    {
+      "path": "00_先读我_给dot的执行指令.txt",
+      "sha256": "04e747ecc02f0f7e30b85e7535ecc98b5c6af0f2e2ca3b83705d007ee661f137",
+      "bytes": 11176,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/AGENTS.md",
+      "sha256": "3d7eedb010ade334179ee93d23b90c5cec6ff864dd1b93577b5a439acd50bef9",
+      "bytes": 4898,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/README.md",
+      "sha256": "2c9a1560f9aa3dfdf445c8aa48b9a4359892675828b6c24d072de465296b72c6",
+      "bytes": 11656,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/PRIVACY.md",
+      "sha256": "e7c1e6ea1142345215dd36447b264a07b64e4f0b2f499f7dd8f8e5939ed6cfa8",
+      "bytes": 8302,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/SECURITY.md",
+      "sha256": "23975e3b81e3b7220d0957e339310ad9b83d058e5f7e4f42334da80145ac4405",
+      "bytes": 7528,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/docs/product/CURRENT-PRODUCT-DEFINITION.md",
+      "sha256": "8aa94ef212e7a0cc51680fe2054a39f9ab53b4691c53d4684ea8dbfe10c56f81",
+      "bytes": 5956,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "01_核心工程/Sestina/docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+      "sha256": "e64439a5ff9230ba49e8df1537c88d6253b73517b37e53aec880051176018201",
+      "bytes": 61509,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/00_先读我.md",
+      "sha256": "224a16c6bb80fabb4c60f8211e15e6b273347d165e515272d45f4ab04fd3ebd1",
+      "bytes": 1818,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/01_总纲与执行约束/01_产品目标与范围.md",
+      "sha256": "b4eb98eeff477e58b1d89b69500c0b7ead8a3cae60182c8fa1108b8045003573",
+      "bytes": 7066,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/01_总纲与执行约束/02_执行Agent总约束.md",
+      "sha256": "36e0f330a2cd57afcc259033b4ff6ce48146cbd82a2932193b58c6eacfd4e3ca",
+      "bytes": 6934,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/01_总纲与执行约束/需求追踪.json",
+      "sha256": "ea7cf502aac56953b65d0578986ace63d19f18aff5d0825eaf0c277afeedbee3",
+      "bytes": 8072,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/01_总纲与执行约束/04_全需求追踪与共同根因.md",
+      "sha256": "ae4e6a4f6b8d2b04354f0b936d952c62057558a4a69b1ad05926941a5cef3444",
+      "bytes": 6361,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/01_总纲与执行约束/03_契约变更决策.md",
+      "sha256": "7e0fc6667dc1baaa1bf190d58dc2041f87bfa3cfe0d423eb7cacf719e1e13eab",
+      "bytes": 6996,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/06_接口细化_迁移_方向重绑.md",
+      "sha256": "b4e0015980dd2c1af73a7f6a72712402dde7c90cb7ccb4b860705fdddda3c25b",
+      "bytes": 8743,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/02_数据记录与消息形状.md",
+      "sha256": "5367483f03bba6025c44a50f3fe1689d5204df18b53f5d667d68621f1b8162e8",
+      "bytes": 7075,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/01_分层架构与接口所有权.md",
+      "sha256": "435f01362b15ec11eeefbc9d2ac72fd1a647a7b0e737447fb3c5999709727908",
+      "bytes": 6159,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/04_授权_隐私_执行隔离.md",
+      "sha256": "24681ae2091aef6fc363eb546a9a5b2202172c806ade54c7cd9af7810029970c",
+      "bytes": 5844,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/05_默认参数与错误协议.md",
+      "sha256": "ff08b2a4a95ad51e957d2988c40a4b6da9fde2e854304895116c23291eb8121f",
+      "bytes": 3968,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/02_公共技术契约/03_运行状态_并发_预算.md",
+      "sha256": "5c2a42d823e4fc82777964074b6ca19ac8bc6e3da66e87ef4f18066cd23807d9",
+      "bytes": 6174,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W27_安装发布_平台支持_文档统一.md",
+      "sha256": "441afa641d1116d920946e9cbfad1f314311411b7b7c66ef261c07f493ec4132",
+      "bytes": 8376,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W25_GrokBuild_采用证据_扩展队列.md",
+      "sha256": "d9bfdb84a8706ece4911ed9d7654aee85b7cd650b63f53fae748bb376c8c8379",
+      "bytes": 8456,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W24_Claude后续接入.md",
+      "sha256": "ad28b0d7e1755bc43efa955c8f65db262c0c61bbfa1e888c0ea97f12202a74c4",
+      "bytes": 7822,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W14_本机Pi接入与测试.md",
+      "sha256": "27b319469585c35d4be4c19b68c7577f09b62f9c283aee27a8bfe8ca68672aef",
+      "bytes": 7933,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W12_ChatGPT桌面接入与测试.md",
+      "sha256": "0f81233420edbf989345ae443bdc498fec06f6d4b5bda246682a3084cbaf0120",
+      "bytes": 8161,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W20_研究分析执行_可复核产物.md",
+      "sha256": "aa8e92cd8d1dbc34343ac3271e4c931ad64c522cd839d1d3801ff46f435305cc",
+      "bytes": 8055,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W13_Antigravity接入与测试.md",
+      "sha256": "3b1a1e628ee59f0f4bf09fe089da4c3c9fe84ed016d5de390c314fd451c68779",
+      "bytes": 8148,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/03_分项工作计划/W26_独立审查_科研价值_成本评估.md",
+      "sha256": "4876481ec4b6b616f656000091a0911e041a07edf91680d815ff79633e2da5ba",
+      "bytes": 9207,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/04_阶段路线图/S11_独立价值评估与发布交付.md",
+      "sha256": "412cf51be633d66af79b500834689eb035379c05017f66063c4f3d5d6030c552",
+      "bytes": 3580,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/04_阶段路线图/S10_按采用证据扩展 Host.md",
+      "sha256": "2eefa266ee30f51dd3a240327d31abac4307fbf6bc98cdca10fd086eaa98680a",
+      "bytes": 3400,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/04_阶段路线图/S05_首批三 Host 分层接入.md",
+      "sha256": "4d285489954063c22825817690be35ab6a005dc17efcbec099f82614984e3ac9",
+      "bytes": 3690,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/05_交给Agent的提示词/S05_执行提示词.md",
+      "sha256": "681f2326d934940201b81612952fccfaa030fdf72175be3ed66022537a894e65",
+      "bytes": 10090,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/05_交给Agent的提示词/S10_执行提示词.md",
+      "sha256": "fa96a0f74d0f96ac88319271f209bb89214c58b63bba5cbc8dd27c6ea6f98a28",
+      "bytes": 9140,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/05_交给Agent的提示词/S11_执行提示词.md",
+      "sha256": "1eb047070075f6a4a1e7f022f4dd6bc832296a606988ffe8012d8f2018b57601",
+      "bytes": 9499,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/00_验证策略与证据等级.md",
+      "sha256": "b3268026ecf759f697573453950585090463eca8e64c72588a6124bf9d27fb9a",
+      "bytes": 3931,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/01_首批三Host本机测试规程.md",
+      "sha256": "26f6549b02b8abbd28cfcf036187c6c8130571602476262b70238c274b15ad98",
+      "bytes": 2508,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/02_真实模型试用授权模板.md",
+      "sha256": "f618632d31c8c729d2383cd025caa692a1d9a50c6919e0d00ba7196f636d26e5",
+      "bytes": 1359,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/工作项索引.json",
+      "sha256": "0bd654fecc9aeb4d0fc72f0b321628993fd5010572a83801e4cef937da0f720d",
+      "bytes": 10717,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/06_验证与交接/回归用例目录.json",
+      "sha256": "d541dd3c3b4357edaeaa51149512e05f034324956882f59a4eb93019055584da",
+      "bytes": 16285,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/当前计划/Sestina_下一轮研发详细计划包_20260922/07_证据与决策/Host接入路线与采用证据.md",
+      "sha256": "2e807aa748afa1fee4259d55bb98623cc379181138102e71af8da9a44846facb",
+      "bytes": 4434,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    },
+    {
+      "path": "02_plan/交接/历史验收摘要_本次未重跑.json",
+      "sha256": "6ceef1cc4da0fd05cd90fb81ff917dfa27a95179bd2123197051a9a79d003fcc",
+      "bytes": 2212,
+      "readScope": "complete_text_or_all_structured_records",
+      "reader": "scope lead"
+    }
+  ],
+  "accepted18Authority": {
+    "report": "accepted-authority.md",
+    "coverage": "accepted-authority-coverage.json",
+    "acceptedPlanCount": 18,
+    "allManifestHashesMatch": true,
+    "files": [
+      {
+        "zip_member": "00_先读我_给dot的执行指令.txt",
+        "bytes": 11176,
+        "lines": 74,
+        "sha256_raw": "04e747ecc02f0f7e30b85e7535ecc98b5c6af0f2e2ca3b83705d007ee661f137",
+        "read_coverage": "full_text",
+        "archive_content_executed": false
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/README.md",
+        "bytes": 10908,
+        "lines": 182,
+        "sha256_raw": "c555d2a588e956700d5776a52c1c53a1acc0fcc5291930c20d24f810ff62fa00",
+        "read_coverage": "full_text",
+        "archive_content_executed": false
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+        "bytes": 61509,
+        "lines": 281,
+        "sha256_raw": "e64439a5ff9230ba49e8df1537c88d6253b73517b37e53aec880051176018201",
+        "read_coverage": "full_text",
+        "archive_content_executed": false
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/00-MASTER-REFACTOR-PLAN.md",
+        "bytes": 24668,
+        "lines": 411,
+        "sha256_raw": "bb336561845b0ba89b477e2b2dd5afd92a303dcba704bf08bc08f054da80173d",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "bb336561845b0ba89b477e2b2dd5afd92a303dcba704bf08bc08f054da80173d",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/01-REVIEW-CANONICAL-TRANSITION.md",
+        "bytes": 28527,
+        "lines": 406,
+        "sha256_raw": "b9ce0a1020d4015127b63bcb77822c817e7dfebbe0a4e43aa6247f8cb4e0e801",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "b9ce0a1020d4015127b63bcb77822c817e7dfebbe0a4e43aa6247f8cb4e0e801",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/02-AUTHORITY-PROVIDER-DECOUPLING.md",
+        "bytes": 22195,
+        "lines": 329,
+        "sha256_raw": "05d9bee34406e7f448249f210bc19c09c7019b554aba95917bf0ed6a7b6b881f",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "05d9bee34406e7f448249f210bc19c09c7019b554aba95917bf0ed6a7b6b881f",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/03-PROJECT-STATE-REVISION-AND-MANIFEST.md",
+        "bytes": 22454,
+        "lines": 362,
+        "sha256_raw": "ad71e3043d85aaecaa28d060788b08caf7552dd230e3246925ee15fdf90c8128",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "ad71e3043d85aaecaa28d060788b08caf7552dd230e3246925ee15fdf90c8128",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/04-PERSISTENT-REVIEW-AND-SEMANTIC-CLAIMS.md",
+        "bytes": 23880,
+        "lines": 370,
+        "sha256_raw": "e08fbc773c1bb6d16bcc4fa42819818e9584e46ba1825239bbd6b59e3afe294c",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "e08fbc773c1bb6d16bcc4fa42819818e9584e46ba1825239bbd6b59e3afe294c",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/05-PROGRESSIVE-RESEARCH-BRIEF.md",
+        "bytes": 19788,
+        "lines": 316,
+        "sha256_raw": "144ed7637a89f5795e5f6c9b0c7d50c548776a453b2f1d3434d0b43bacdee042",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "144ed7637a89f5795e5f6c9b0c7d50c548776a453b2f1d3434d0b43bacdee042",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/06-TASK-ORIENTED-IA-AND-PRODUCTION-UI.md",
+        "bytes": 28172,
+        "lines": 446,
+        "sha256_raw": "4dd823d28424646f88db2373c89d3b1712e858684495987321af91ada810979a",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "4dd823d28424646f88db2373c89d3b1712e858684495987321af91ada810979a",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/07-APPEAL-SECOND-OPINION-AND-DELIBERATION.md",
+        "bytes": 18832,
+        "lines": 292,
+        "sha256_raw": "4962b41a18d0a58e8ceaf833250cf5121fbfb0ac0084af703ee7122ffe6985bd",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "4962b41a18d0a58e8ceaf833250cf5121fbfb0ac0084af703ee7122ffe6985bd",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/08-GOVERNED-MEMORY-SIMPLIFICATION.md",
+        "bytes": 19423,
+        "lines": 326,
+        "sha256_raw": "27982270c362e96736095cfa07fde7340cdce7f74ea4d705c9b8ed9c3d827177",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "27982270c362e96736095cfa07fde7340cdce7f74ea4d705c9b8ed9c3d827177",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/09-HOST-PILOT-AND-AGENT-CORRECTOR-INTEGRATION.md",
+        "bytes": 21650,
+        "lines": 341,
+        "sha256_raw": "5ad49cad2857f02490003c52ef026586caf510a9112f64701c6f89ee7d7607a7",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "5ad49cad2857f02490003c52ef026586caf510a9112f64701c6f89ee7d7607a7",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/10-RELEASE-IDENTITY-AND-LOCAL-LIFECYCLE.md",
+        "bytes": 23325,
+        "lines": 370,
+        "sha256_raw": "6eabe4d64753a2984214081e57a0aedd6d7f737b6c6b3eea45de8dd080c26334",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "6eabe4d64753a2984214081e57a0aedd6d7f737b6c6b3eea45de8dd080c26334",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/11-DATA-MIGRATION-COMPATIBILITY-AND-ROLLBACK.md",
+        "bytes": 21825,
+        "lines": 352,
+        "sha256_raw": "4f7915e8e56b1acc13557e8fad8a220831751c94fee345adb3d47e9304f520fa",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "4f7915e8e56b1acc13557e8fad8a220831751c94fee345adb3d47e9304f520fa",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/12-PRIVACY-SECURITY-AND-THREAT-MODEL.md",
+        "bytes": 23631,
+        "lines": 379,
+        "sha256_raw": "b1532217c736c9dc8839b4957f739e4e960be19c370bc9e400c957f719581ab0",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "b1532217c736c9dc8839b4957f739e4e960be19c370bc9e400c957f719581ab0",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/13-TEST-EVAL-AND-PRODUCTION-VERIFICATION.md",
+        "bytes": 26563,
+        "lines": 348,
+        "sha256_raw": "0cdf8b9af19da282383c74a3da8d05c5d382a064c072b36d13efbb09949051e9",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "0cdf8b9af19da282383c74a3da8d05c5d382a064c072b36d13efbb09949051e9",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/14-IMPLEMENTATION-DEPENDENCY-AND-CHANGE-MAP.md",
+        "bytes": 22000,
+        "lines": 346,
+        "sha256_raw": "63accd74c58bca96bc94b26f7eda87ff56201750e9891b2e4d21db2693ab5c8f",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "63accd74c58bca96bc94b26f7eda87ff56201750e9891b2e4d21db2693ab5c8f",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/15-TERMINOLOGY-DOCS-AND-CLAIM-MIGRATION.md",
+        "bytes": 24262,
+        "lines": 307,
+        "sha256_raw": "811975a919a07262295aa00937b01ea2a0cc304c02bed4c50db4282faebd3c01",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "811975a919a07262295aa00937b01ea2a0cc304c02bed4c50db4282faebd3c01",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/16-CROSS-PLAN-CONSISTENCY-AND-DECISION-LOG.md",
+        "bytes": 24009,
+        "lines": 317,
+        "sha256_raw": "ea4a295d9d7cd42d58ca3c672ef0a45a3f76aefc3a011c475cb6de080efdec9c",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "ea4a295d9d7cd42d58ca3c672ef0a45a3f76aefc3a011c475cb6de080efdec9c",
+        "manifest_hash_mode": "raw_file_bytes",
+        "manifest_hash_match": true
+      },
+      {
+        "zip_member": "01_核心工程/Sestina/docs/product/restructure/Sestina-v0.2.0-完整重构计划集/FILE-MANIFEST.md",
+        "bytes": 9417,
+        "lines": 146,
+        "sha256_raw": "bc7ee47c72caf95262d10857c4feac72a4796781cb8946f755e28a0376a53259",
+        "read_coverage": "full_text",
+        "archive_content_executed": false,
+        "manifest_declared_hash": "c655de8c60abbff60b13e66386dbf8411c8179fd4607d0e919d9da0ca934b80a",
+        "manifest_hash_mode": "normalized_self_hash",
+        "sha256_normalized": "c655de8c60abbff60b13e66386dbf8411c8179fd4607d0e919d9da0ca934b80a",
+        "manifest_hash_match": true
+      }
+    ]
+  },
+  "productionSourceReview": "Targeted entrypoint review, not exhaustive repository audit.",
+  "specificationAuditTestsExecuted": false,
+  "currentVerification": "verification-summary.json",
+  "additionalBoundedSourceReview": {
+    "report": "workflow-review-identity/source-review.json",
+    "scope": "workflow_review identity/recovery patch only; no new execution claim"
+  }
+}

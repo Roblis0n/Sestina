@@ -116,7 +116,97 @@ export interface AgentProviderIdentity {
   maxOutputTokens: number;
   timeoutMs: number;
 }
+export const AGENT_HOST_AUTHENTICATION_VARIABLES = [
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "XAI_API_KEY",
+  "GEMINI_API_KEY",
+] as const;
+export interface AgentHostNetworkGrant {
+  origin: string;
+  maxConnections: number;
+  maxBytes: number;
+  maxDurationMs: number;
+}
+/** An opaque authorization identity, never a credential value or value hash. */
+export interface AgentHostAuthentication {
+  kind: "environment";
+  variable: (typeof AGENT_HOST_AUTHENTICATION_VARIABLES)[number];
+  credentialId: string;
+  generation: number;
+}
+export interface AgentHostExecution {
+  schemaVersion: "1.0.0";
+  boundary: "linux_brokered_v1";
+  /** Fresh trusted identity on every configuration, including auth-free ones. */
+  configurationId: string;
+  /** Requested identifier only; this does not establish the remote model used. */
+  requestedModel: string | null;
+  runtimeDigest: string;
+  network: AgentHostNetworkGrant | null;
+  authentication: AgentHostAuthentication | null;
+}
+export function parseAgentHostExecution(input: unknown): AgentHostExecution {
+  const execution = kernelRecord(input, ["schemaVersion", "boundary", "configurationId", "requestedModel", "runtimeDigest", "network", "authentication"]);
+  if (execution.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  if (execution.boundary !== "linux_brokered_v1") agentFail("permission_denied");
+  kernelText(execution.configurationId, 128);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(execution.configurationId)) agentFail("invalid_record");
+  kernelSha(execution.runtimeDigest);
+  if (execution.network === null) {
+    if (execution.requestedModel !== null) agentFail("invalid_record");
+  } else {
+    kernelText(execution.requestedModel, 128);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(execution.requestedModel) || ["auto", "default", "automatic"].includes(execution.requestedModel.toLowerCase()))
+      agentFail("invalid_record");
+  }
+  if (execution.network !== null) {
+    const network = kernelRecord(execution.network, ["origin", "maxConnections", "maxBytes", "maxDurationMs"]);
+    kernelText(network.origin, 2048);
+    let origin: URL;
+    try { origin = new URL(network.origin); } catch { return agentFail("invalid_record"); }
+    // Store only the exact canonical HTTPS origin; paths, credentials and query
+    // strings cannot be hidden in an authorization destination. DNS and socket
+    // policy remain the runtime's responsibility and must be checked at send.
+    if (origin.protocol !== "https:" || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash)
+      agentFail("invalid_record");
+    for (const [key, maximum] of [["maxConnections", 8], ["maxBytes", 16_777_216], ["maxDurationMs", 300_000]] as const) {
+      kernelInteger(network[key]);
+      if (network[key] > maximum) agentFail("invalid_record");
+    }
+  }
+  if (execution.authentication !== null) {
+    const authentication = kernelRecord(execution.authentication, ["kind", "variable", "credentialId", "generation"]);
+    if (execution.network === null || authentication.kind !== "environment" || !AGENT_HOST_AUTHENTICATION_VARIABLES.includes(authentication.variable as AgentHostAuthentication["variable"]))
+      agentFail("permission_denied");
+    kernelText(authentication.credentialId, 128);
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(authentication.credentialId)) agentFail("invalid_record");
+    kernelInteger(authentication.generation);
+  }
+  return execution as unknown as AgentHostExecution;
+}
+export interface AgentHostSelection {
+  schemaVersion: "1.0.0";
+  product: "codex-cli" | "antigravity" | "pi-cli" | "claude-code-cli" | "grok-build";
+  version: string;
+  mode: "supervised_host";
+  executableDigest: string;
+  configDigest: string;
+  credentialScope: "isolated_host_owned";
+  retention: "host_managed_unknown";
+  /** Absence on a legacy Grant confers no network or authentication rights. */
+  execution?: AgentHostExecution;
+}
+export function parseAgentHost(input: unknown): AgentHostSelection {
+  const h = kernelRecord(input, ["schemaVersion", "product", "version", "mode", "executableDigest", "configDigest", "credentialScope", "retention", "execution"]);
+  if (h.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  if (!["codex-cli", "antigravity", "pi-cli", "claude-code-cli", "grok-build"].includes(String(h.product)) || h.mode !== "supervised_host" || h.credentialScope !== "isolated_host_owned" || h.retention !== "host_managed_unknown") agentFail("permission_denied");
+  kernelText(h.version, 128); kernelSha(h.executableDigest); kernelSha(h.configDigest);
+  if (h.execution !== undefined) parseAgentHostExecution(h.execution);
+  return h as unknown as AgentHostSelection;
+}
 export interface AgentScope {
+  host?: AgentHostSelection;
   context?: AgentContextScope;
   workflow?: WorkflowInput;
   collaboration?: AgentCollaboration;
@@ -308,6 +398,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "collaboration",
     "workflow",
     "context",
+    "host",
   ]);
   if (
     ![kernelHash(AGENT_TOOL_LIMITS), kernelHash(WORKFLOW_TOOL_LIMITS)].includes(
@@ -362,6 +453,7 @@ export function parseAgentScope(input: unknown): AgentScope {
   agentId(v.candidateRootHandle);
   kernelTime(v.validUntil);
   const provider = parseAgentProvider(v.provider);
+  if (v.host !== undefined && provider.locality !== "external") agentFail("permission_denied");
   let collaboration: AgentCollaboration | undefined;
   if (v.collaboration !== undefined) {
     const c = kernelRecord(v.collaboration, [
@@ -394,9 +486,11 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single"))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   return {
+    ...(v.host === undefined ? {} : { host: parseAgentHost(v.host) }),
     ...(v.context === undefined ? {} : { context: parseAgentContext(v.context) }),
     ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
@@ -447,6 +541,9 @@ export function isAgentScopeSubset(
       (parent.collaboration !== undefined &&
         child.collaboration.participants <= parent.collaboration.participants &&
         child.collaboration.mode === parent.collaboration.mode)) &&
+    // Execution destination, credential generation and limits are one exact
+    // authorization binding; even a lower limit requires fresh approval.
+    kernelHash(child.host ?? null) === kernelHash(parent.host ?? null) &&
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&

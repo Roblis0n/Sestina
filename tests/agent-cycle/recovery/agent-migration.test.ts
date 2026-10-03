@@ -24,7 +24,7 @@ async function oldFixture() {
   withTransaction(f.k.database, () =>
     f.k.database.withKernelWrite("migration", () => {
       f.k.database.exec("DROP TABLE research_continuity");
-      f.k.database.run("DELETE FROM migrations WHERE version=31");
+      f.k.database.run("DELETE FROM migrations WHERE version>=31");
     }),
   );
   f.k.close();
@@ -38,7 +38,7 @@ it("W23 opening an S07 project upgrades a verified copy before exposing writable
     try {
       expect(
         db.get<{ v: number }>("SELECT max(version) v FROM migrations")?.v,
-      ).toBe(31);
+      ).toBe(33);
     } finally {
       db.close();
     }
@@ -69,6 +69,8 @@ afterAll(async () => {
 it.each([
   "staged",
   "migration_31",
+  "migration_32",
+  "migration_33",
   "validated",
   "old_database_moved",
   "database_installed",
@@ -85,7 +87,7 @@ it.each([
       expect((await killAtCheckpoint(driver, [f.root, point])).point).toBe(
         point,
       );
-      if (["staged", "migration_31", "validated"].includes(point))
+      if (["staged", "migration_31", "migration_32", "migration_33", "validated"].includes(point))
         expect(
           await readFile(join(f.root, ".sestina", "state.sqlite")),
         ).toEqual(original);

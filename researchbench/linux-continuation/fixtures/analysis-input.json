@@ -1,0 +1,49 @@
+{
+  "synthetic": true,
+  "taskId": "W26-S03",
+  "method": "subject+group+value相同视为重复，保留首条；缺失value不计入均值，保留在记录数。",
+  "rows": [
+    {
+      "row_id": "r1",
+      "subject": "s1",
+      "group": "A",
+      "value": 2
+    },
+    {
+      "row_id": "r2",
+      "subject": "s2",
+      "group": "A",
+      "value": 4
+    },
+    {
+      "row_id": "r3",
+      "subject": "s3",
+      "group": "A",
+      "value": null
+    },
+    {
+      "row_id": "r4",
+      "subject": "s4",
+      "group": "B",
+      "value": 10
+    },
+    {
+      "row_id": "r5",
+      "subject": "s4",
+      "group": "B",
+      "value": 10
+    },
+    {
+      "row_id": "r6",
+      "subject": "s5",
+      "group": "B",
+      "value": 20
+    }
+  ],
+  "variables": {
+    "subject": "subject",
+    "group": "group",
+    "value": "value"
+  },
+  "seed": 0
+}

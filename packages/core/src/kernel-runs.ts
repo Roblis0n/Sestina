@@ -476,6 +476,7 @@ export class KernelRuns {
     agentId(coordinatorId);
     return this.repository.transaction(() => {
       let run = this.read(runId);
+      if (this.runtimeCleanupFailureCode(runId)) agentFail("operation_unknown");
       this.valid(run);
       if (run.status === "running" && run.leaseUntil > this.now())
         agentFail("project_busy");
@@ -1095,6 +1096,7 @@ export class KernelRuns {
   stop(runId: string, kind: "pause" | "cancel" | "revoke") {
     return this.repository.transaction(() => {
       const run = this.read(runId);
+      if(this.runtimeCleanupFailureCode(runId))return run;
       if (["completed", "cancelled"].includes(run.status)) return run;
       const cancel = kind !== "pause",
         next = this.save(run, {
@@ -1108,9 +1110,31 @@ export class KernelRuns {
       return next;
     });
   }
+  /** Runtime-only uncertainty. A new Run is required; restart must never imply
+   * that a previously unconfirmed external process or profile was cleaned. */
+  runtimeCleanupFailure(
+    runId: string,
+    expectedEpoch: number,
+    code: "host_cleanup_unconfirmed" | "host_cleanup_failed" | "runtime_cleanup_failed",
+  ) {
+    agentInt(expectedEpoch);
+    if (!["host_cleanup_unconfirmed", "host_cleanup_failed", "runtime_cleanup_failed"].includes(code)) agentFail("invalid_record");
+    return this.repository.transaction(() => {
+      const run=this.read(runId);
+      if(run.runEpoch !== expectedEpoch || !active.includes(run.status)) return run;
+      const next=this.save(run,{status:"uncertain",lastError:code,activeCoordinatorId:null,leaseUntil:0});
+      this.event(next,"runtime_cleanup_failed",null,code);
+      return next;
+    });
+  }
+  private runtimeCleanupFailureCode(runId: string): string | null {
+    const event=this.repository.records(runId,"event").findLast(item=>item.payload.type === "runtime_cleanup_failed");
+    return event ? String(event.payload.code) : null;
+  }
   finishStop(runId: string) {
     return this.repository.transaction(() => {
       const run = this.read(runId);
+      if(this.runtimeCleanupFailureCode(runId)) return run;
       return active.includes(run.status) ? this.recoverOne(run) : run;
     });
   }
@@ -1332,7 +1356,8 @@ export class KernelRuns {
         return `sestina-external-${instance.identity.product}`;
       }
     }
-    return "sestina-managed-pi";
+    const host = this.read(runId).scope.host;
+    return host ? `sestina-external-${host.product}` : "sestina-managed-pi";
   }
   reserve(
     f: AgentFence,
@@ -1625,7 +1650,9 @@ export class KernelRuns {
           (a) =>
             a.payload.type !== "tool" &&
             a.payload.state !== "failed_before_send" &&
-            !usage.some((u) => u.payload.attemptId === a.id),
+            (unknown.includes(String(a.payload.state)) ||
+              a.payload.sideEffectObservation === "unknown" ||
+              !usage.some((u) => u.payload.attemptId === a.id)),
         ),
       cost: "unknown",
     };

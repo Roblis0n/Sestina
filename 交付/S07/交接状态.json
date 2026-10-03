@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S07",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "workItems": [
+    "W20"
+  ],
+  "implementationStatusAuthority": "../../docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+  "evidenceSnapshot": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "caseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "state": "local_subcases_verified_full_selected_scope_not_accepted",
+  "independentAcceptedClaim": false,
+  "limits": "Linux/x64显式Python/可见Notebook、必需文件合同和受限后端通过；精确AppImage JSON/CSV/Notebook候选→Review→重开、零Provider调用。Windows/macOS后端仍未建立。",
+  "nextRequiredConditions": "../../docs/agent-cycle/one-shot/remaining-work.md",
+  "targetWorkOrders": [
+    "../../docs/agent-cycle/one-shot/followups/analysis-nonlinux.md"
+  ],
+  "snapshotOnlyNotFinalArchiveInventory": true,
+  "authorizationDoesNotExpand": true
+}

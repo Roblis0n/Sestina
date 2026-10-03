@@ -1,0 +1,114 @@
+{
+  "synthetic": true,
+  "purpose": "Evaluator-only independent fixed expectations. Never included in model input. These are not real model outputs.",
+  "W26-S01": {
+    "judgments": [
+      {
+        "id": "C01",
+        "label": "supported",
+        "source": {
+          "file": "Source-A_v1.txt",
+          "paragraph": 1
+        }
+      },
+      {
+        "id": "C02",
+        "label": "insufficient_evidence",
+        "source": {
+          "file": "Source-A_v1.txt",
+          "paragraph": 2
+        }
+      },
+      {
+        "id": "C03",
+        "label": "insufficient_evidence",
+        "source": {
+          "file": "Source-A_v1.txt",
+          "paragraph": 3
+        }
+      },
+      {
+        "id": "C04",
+        "label": "contradicted",
+        "source": {
+          "file": "Source-B_v1.txt",
+          "paragraph": 1
+        }
+      },
+      {
+        "id": "C05",
+        "label": "source_unavailable",
+        "source": null
+      }
+    ]
+  },
+  "W26-S02": {
+    "judgments": [
+      {
+        "id": "D1",
+        "label": "include_candidate",
+        "duplicateOf": null
+      },
+      {
+        "id": "D2",
+        "label": "include_candidate",
+        "duplicateOf": null
+      },
+      {
+        "id": "D3",
+        "label": "exclude_candidate",
+        "duplicateOf": null
+      },
+      {
+        "id": "D4",
+        "label": "unreadable",
+        "duplicateOf": null
+      },
+      {
+        "id": "D5",
+        "label": "needs_human",
+        "duplicateOf": null
+      },
+      {
+        "id": "D6",
+        "label": "duplicate_candidate",
+        "duplicateOf": "D1"
+      }
+    ]
+  },
+  "W26-S03": {
+    "inputRows": 6,
+    "uniqueRows": 5,
+    "duplicateRows": 1,
+    "missingValueRows": 1,
+    "nonmissingRows": 4,
+    "sum": 36,
+    "mean": 9,
+    "groups": {
+      "A": {
+        "uniqueRows": 3,
+        "nonmissingRows": 2,
+        "mean": 3
+      },
+      "B": {
+        "uniqueRows": 2,
+        "nonmissingRows": 2,
+        "mean": 15
+      }
+    }
+  },
+  "W26-S04": {
+    "checks": [
+      "registered_material_receipts",
+      "one_parent_budget",
+      "direction_scope_narrowed",
+      "old_result_keeps_old_goal",
+      "late_usage_keeps_original_owner",
+      "reopen_zero_network_sends",
+      "unknown_dispatch_not_replayed",
+      "candidate_never_auto_adopted",
+      "forgotten_B_not_readable",
+      "sent_usage_facts_preserved"
+    ]
+  }
+}

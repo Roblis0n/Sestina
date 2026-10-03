@@ -45,5 +45,5 @@ export interface AgentRuntimeAdapter {
   pause(): { status: "requested" };
   cancel(): { status: "requested" };
   resume(context: RuntimeContext): Promise<void>;
-  dispose(): void;
+  dispose(): void | Promise<void>;
 }

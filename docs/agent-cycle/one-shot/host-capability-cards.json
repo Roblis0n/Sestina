@@ -1,0 +1,248 @@
+{
+  "schemaVersion": "1.0.0",
+  "claimRule": "A supported protocol is not native execution containment, account availability, or model quality. Unknown platform arrays are not platform exclusion claims.",
+  "cards": [
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "chatgpt-desktop",
+      "adapterVersionPin": null,
+      "documentedPlatforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "mode": "handoff",
+      "transport": null,
+      "executionBoundary": "no_adapter_protocol_verified",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "not_established",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://learn.chatgpt.com/docs/app"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/desktop-interfaces.md"
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "codex-app",
+      "adapterVersionPin": null,
+      "documentedPlatforms": null,
+      "mode": "handoff",
+      "transport": null,
+      "executionBoundary": "no_adapter_protocol_verified",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "not_established",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://learn.chatgpt.com/docs/app"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/desktop-interfaces.md"
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "codex-cli",
+      "adapterVersionPin": "0.159.0-alpha.7",
+      "documentedPlatforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "mode": "supervised_host",
+      "transport": "app-server stdio JSONL",
+      "executionBoundary": "unverified_native_tools",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "probed_synthetic",
+      "installedVersionObserved": "0.159.0-alpha.7",
+      "installedHelpObserved": true,
+      "sources": [
+        "https://learn.chatgpt.com/docs/codex/cli",
+        "https://learn.chatgpt.com/docs/app-server"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/codex-cli.md",
+      "nativeExecutionImplementationGap": true
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "antigravity",
+      "adapterVersionPin": "1.2.11",
+      "documentedPlatforms": [
+        "macOS",
+        "Windows",
+        "Linux"
+      ],
+      "mode": "supervised_host",
+      "transport": "stream-json stdin/stdout",
+      "executionBoundary": "unverified_native_tools",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "probed_synthetic",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://www.antigravity.google/docs/cli/install/",
+        "https://www.antigravity.google/docs/cli/headless/",
+        "https://www.antigravity.google/docs/changelog"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/antigravity.md",
+      "nativeExecutionImplementationGap": true
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "pi-cli",
+      "adapterVersionPin": "0.99.1",
+      "documentedPlatforms": null,
+      "mode": "supervised_host",
+      "transport": "RPC JSONL",
+      "executionBoundary": "documented_tool_free_configuration_not_os_sandbox",
+      "realResearchDispatch": "linux_namespace_probe_and_no_tools_pin_required; account_model_not_validated",
+      "protocolEvidence": "probed_synthetic",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://github.com/earendil-works/pi/tree/v0.99.1/packages/coding-agent",
+        "https://github.com/earendil-works/pi/blob/v0.99.1/packages/coding-agent/docs/security.md"
+      ],
+      "processTreeIsolation": {
+        "linux": "verified_synthetic_owned_pid_namespace",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/pi-cli.md",
+      "actualCliExecution": "not_run",
+      "authenticatedIsolatedProfileProvisioning": "not_established_not_implemented",
+      "existingSubscriptionInherited": false
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "claude-code-cli",
+      "adapterVersionPin": "2.1.285",
+      "documentedPlatforms": null,
+      "mode": "supervised_host",
+      "transport": "stream-json subprocess controls",
+      "executionBoundary": "unverified_managed_policy_hooks",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "probed_synthetic",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://github.com/anthropics/claude-code/releases/tag/v2.1.285",
+        "https://code.claude.com/docs/en/cli-reference",
+        "https://code.claude.com/docs/en/agent-sdk/claude-code-features"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/claude-code.md",
+      "nativeExecutionImplementationGap": true
+    },
+    {
+      "observedAt": "2026-09-30",
+      "localTestPlatform": "linux-x64",
+      "windowsAcceptance": "not_run",
+      "macosAcceptance": "not_run",
+      "modelValidation": "not_run",
+      "credentialOwner": "external_host",
+      "retention": "host_managed_unknown",
+      "networkEgressControl": "unverified",
+      "formalResearchAuthority": "user_only",
+      "product": "grok-build",
+      "adapterVersionPin": "1.0.44",
+      "documentedPlatforms": [
+        "macOS",
+        "Linux",
+        "WSL",
+        "Windows"
+      ],
+      "mode": "supervised_host",
+      "transport": "ACP v1 stdio JSON-RPC",
+      "executionBoundary": "unverified_native_tools",
+      "realResearchDispatch": "blocked",
+      "protocolEvidence": "probed_synthetic",
+      "installedVersionObserved": null,
+      "installedHelpObserved": false,
+      "sources": [
+        "https://docs.x.ai/build/overview",
+        "https://docs.x.ai/build/cli/headless-scripting",
+        "https://x.ai/build/changelog"
+      ],
+      "processTreeIsolation": {
+        "linux": "available_backend_but_native_tool_boundary_unverified",
+        "darwin": "unverified_blocked",
+        "win32": "unverified_blocked"
+      },
+      "remainingWorkOrder": "followups/grok-build.md",
+      "nativeExecutionImplementationGap": true
+    }
+  ]
+}

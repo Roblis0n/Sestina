@@ -44,7 +44,7 @@ export async function runReadonlyContext(
         json,
         record,
         diagnostics
-          ? "Schema 25 project verified read-only; no backup, repair or research write was performed."
+          ? `Kernel project verified read-only (database schema ${context.source.schema}); no backup, repair or research write was performed.`
           : JSON.stringify(record, null, 2),
       );
       return EXIT_CODES.success;

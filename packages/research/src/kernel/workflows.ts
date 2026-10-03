@@ -3,6 +3,8 @@ import {
   kernelText,
   kernelInteger,
   kernelHash,
+  kernelSha,
+  kernelBytesHash,
 } from "./records.js";
 import { agentFail, agentId, agentInt } from "./agent.js";
 import {
@@ -177,14 +179,24 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
       "method",
       "backend",
       "dataDictionary",
+      "execution",
     ]);
     workflowKey(c.sourceKey);
     if (
       !["json", "csv"].includes(String(c.format)) ||
-      !["trusted_statistics", "export_only"].includes(String(c.backend))
+      !["trusted_statistics", "export_only", "isolated_python"].includes(String(c.backend))
     )
       agentFail("invalid_record");
     parseAnalysisMethod(c.method);
+    if (c.execution !== undefined) {
+      if (c.backend !== "isolated_python") agentFail("permission_denied");
+      const execution = kernelRecord(c.execution, ["kind", "source", "digest", "expectedArtifacts"]);
+      if (!["python", "notebook"].includes(String(execution.kind))) agentFail("invalid_record");
+      kernelText(execution.source, 131072); kernelSha(execution.digest);
+      if (!Array.isArray(execution.expectedArtifacts) || execution.expectedArtifacts.length < 1 || execution.expectedArtifacts.length > 4 || new Set(execution.expectedArtifacts).size !== execution.expectedArtifacts.length || execution.expectedArtifacts.some(name=>!["statistics.json","result.json","result.csv","result.txt"].includes(String(name)))) agentFail("invalid_record");
+      if (kernelBytesHash(execution.source) !== execution.digest) agentFail("source_changed");
+      if (execution.kind === "notebook") inspectAnalysisNotebook(execution.source);
+    }
     if (
       !c.dataDictionary ||
       typeof c.dataDictionary !== "object" ||

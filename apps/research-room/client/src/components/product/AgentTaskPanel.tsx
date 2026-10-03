@@ -36,6 +36,48 @@ import { ResearchBranchCompare } from "./ResearchBranchCompare.js";
 import { ImpactReviewPanel } from "./ImpactReviewPanel.js";
 import "../../styles/continuity.css";
 
+export function AgentHostScopeDisclosure({ host, en }: {
+  host: NonNullable<AgentScopeDto["host"]>;
+  en: boolean;
+}) {
+  const execution = host.execution, network = execution?.network, authentication = execution?.authentication;
+  const say = (zh: string, english: string) => en ? english : zh;
+  return (
+    <section aria-label={say("Host 执行授权", "Host execution authorization")}>
+      <h3>{say("Host 执行授权", "Host execution authorization")}</h3>
+      <dl style={{ overflowWrap: "anywhere" }}>
+        <div><dt>{say("所选 Host", "Selected Host")}</dt><dd>{host.product} · {host.version}</dd></div>
+        {execution && <>
+          <div><dt>{say("执行边界", "Execution boundary")}</dt><dd>{execution.boundary}</dd></div>
+          <div><dt>{say("配置引用", "Configuration reference")}</dt><dd>{execution.configurationId}</dd></div>
+          <div><dt>{say("请求模型（未经验证）", "Requested model (unverified)")}</dt><dd>{execution.requestedModel ?? say("未配置模型请求", "No model request configured")}</dd></div>
+          <div><dt>{say("运行时摘要", "Runtime digest")}</dt><dd>{execution.runtimeDigest}</dd></div>
+        </>}
+        <div>
+          <dt>{say("Host 网络目标", "Host network origin")}</dt>
+          <dd>{network?.origin ?? say("未授予网络权限", "No network permission granted")}</dd>
+        </div>
+        {network && <div>
+          <dt>{say("网络上限（连接数／字节／毫秒）", "Network limits (connections / bytes / milliseconds)")}</dt>
+          <dd>{network.maxConnections} / {network.maxBytes} / {network.maxDurationMs}</dd>
+        </div>}
+        <div>
+          <dt>{say("凭证引用（不是密钥）", "Credential reference (not the key)")}</dt>
+          <dd>{authentication?.credentialId ?? say("未授予身份验证权限", "No authentication permission granted")}</dd>
+        </div>
+        {authentication && <>
+          <div><dt>{say("凭证环境变量", "Credential environment variable")}</dt><dd>{authentication.variable}</dd></div>
+          <div><dt>{say("凭证代次", "Credential generation")}</dt><dd>{authentication.generation}</dd></div>
+        </>}
+      </dl>
+      <p>{say(
+        "配置、网络上限或凭证引用变化后需要重新授权。内部模型调用、token、费用与远端留存仍未知。",
+        "Configuration, network limits or credential reference changes require fresh approval. Internal model calls, tokens, costs and remote retention remain unknown.",
+      )}</p>
+    </section>
+  );
+}
+
 export function AgentTaskPanel({
   projectId,
   en,
@@ -63,6 +105,7 @@ export function AgentTaskPanel({
     >("single"),
     [participants, setParticipants] = useState(3),
     [hostProduct, setHostProduct] = useState("chatgpt-desktop");
+  const [executionHost,setExecutionHost] = useState("");
   const [budget, setBudget] = useState<AgentBudgetDto>({
       requests: 12,
       tools: 60,
@@ -168,6 +211,10 @@ export function AgentTaskPanel({
         ? String(e.code)
         : "operation_failed";
     const text: Record<string, string> = {
+      host_execution_boundary_unverified: say("该 Host 的工具或文件隔离边界尚未验证，未启动模型。可使用候选交接，或完成能力卡所列隔离接入。", "This Host's tool/file boundary is unverified; no model was started. Use candidate handoff or complete the isolation steps in its capability card."),
+      host_not_connected: say("请先探测已安装 Host，并重新准备任务授权。", "Probe the installed Host first, then prepare task approval again."),
+      host_resume_requires_reconciliation: say("外部会话恢复需要核对原会话，不能自动重发未知请求。", "Reconcile the exact external session before resuming; unknown requests are not resent."),
+      host_cleanup_unconfirmed: say("本次 Host 进程停止尚未确认，保留未知状态。", "Stopping this Host process is unconfirmed; its state remains unknown."),
       confirmation_declined: say(
         "已取消批准，任务尚未获准执行。",
         "Approval cancelled. The task has no execution permission.",
@@ -345,6 +392,7 @@ export function AgentTaskPanel({
           input: {
             requestId: crypto.randomUUID(),
             goal,
+            ...(executionHost ? {hostProduct:executionHost} : {}),
             materials: await scopeMaterials(),
             budget: { ...budget },
             ...(taskContext
@@ -439,7 +487,9 @@ export function AgentTaskPanel({
           "Choose a goal, materials and collaboration mode, then approve the total scope. Participants read sources, discuss and save candidates. You make research decisions in Review.",
         )}
       </p>
-      <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} />
+      <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} onExecutionSelect={setExecutionHost} />
+      <p>{say("新任务执行身份：", "New task execution identity: ")}{executionHost || "Pi embedded 0.87.0"}</p>
+      {executionHost && <><p>{say("外部 Host 当前仅单参与者。不会回退为内嵌 Pi；账号、隔离或能力缺失会明确停止。", "External Hosts currently require a single participant. No embedded Pi fallback; missing authentication, isolation or capabilities stops execution.")}</p><Button onClick={()=>{setExecutionHost("");}}>{say("改用内嵌 Pi", "Use embedded Pi")}</Button></>}
       <details>
         <summary>{say("活动任务备份", "Backup with active tasks")}</summary>
         <p>
@@ -701,7 +751,7 @@ export function AgentTaskPanel({
             )}
           </p>
           <Button
-            disabled={!provider || !goal.trim() || !selected.length}
+            disabled={(!provider && !executionHost) || !goal.trim() || !selected.length || Boolean(executionHost && mode !== "single")}
             onClick={() => void create()}
           >
             {say("保存任务草稿", "Save task draft")}
@@ -830,6 +880,7 @@ export function AgentTaskPanel({
               en ? "en" : "zh-CN",
             )}
           </p>
+          {detail.run.scope.host && <AgentHostScopeDisclosure host={detail.run.scope.host} en={en} />}
           <Button
             variant="quiet"
             onClick={() => {

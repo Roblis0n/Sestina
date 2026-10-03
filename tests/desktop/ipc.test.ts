@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createSecretBackend } from "../../packages/secrets/src/index.js";
 import { OPENAI_COMPATIBLE_API_KEY_REF } from "../../packages/application/src/index.js";
+import { AGENT_SCHEMA_VERSION } from "../../packages/storage/src/index.js";
 it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preserves a local draft", async () => {
   const root = await mkdtemp(join(tmpdir(), "sestina-desktop-ipc-"));
   const projectPath = join(root, "合成项目 with spaces");
@@ -42,6 +43,7 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
   }
   const installedExecutable = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE;
   const electron = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: installedExecutable ?? requireDesktop("electron"),
     args: [
       ...(installedExecutable ? [] : [resolve("apps/desktop")]),
@@ -268,8 +270,16 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
       cwd: root,
       stderr: "pipe",
     });
+    let companionStderr = "";
+    transport.stderr?.on("data", (data: Buffer) => {
+      companionStderr = (companionStderr + data.toString()).slice(-16384);
+    });
     try {
-      await client.connect(transport);
+      try {
+        await client.connect(transport);
+      } catch (error) {
+        throw new Error(`Synthetic companion connection failed: ${companionStderr}`, { cause: error });
+      }
       const tools = await client.listTools();
       expect(tools.tools.map((t: { name: string }) => t.name)).toContain(
         "get_research_context",
@@ -365,7 +375,8 @@ it("real Electron IPC keeps renderer isolated, rejects forged inputs, and preser
       action: "backup",
     });
     expect(backup.ok).toBe(true);
-    expect(backup.value.databaseSchemaVersion).toBe(25);
+    // Current agent migrations extend the historical Kernel schema-25 baseline.
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const recovery = await invoke("maintenance", {
       ...maintenance,
       action: "backup_status",
@@ -425,6 +436,7 @@ it("a crashed renderer cannot keep the application waiting for an unreachable cl
   delete env.ELECTRON_RUN_AS_NODE;
   const installed = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE;
   const electron = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: installed ?? requireDesktop("electron"),
     args: [
       ...(installed ? [] : [resolve("apps/desktop")]),

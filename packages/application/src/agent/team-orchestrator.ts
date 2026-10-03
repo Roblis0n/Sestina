@@ -1,5 +1,6 @@
 import {
   kernelHash,
+  agentFail,
   type KernelRuns,
   type AgentFence,
   type AgentRecord,
@@ -17,6 +18,39 @@ export class TeamExecution {
     { runtime: AgentRuntimeAdapter; done: Promise<void> }
   >();
   private stopped = false;
+  private closed = false;
+  private cleanupFailure:
+    | "host_cleanup_unconfirmed"
+    | "host_cleanup_failed"
+    | "runtime_cleanup_failed"
+    | null = null;
+  private readonly cleanupPromises = new WeakMap<
+    AgentRuntimeAdapter,
+    Promise<void>
+  >();
+  private cleanup(runtime: AgentRuntimeAdapter): Promise<void> {
+    let pending = this.cleanupPromises.get(runtime);
+    if (!pending) {
+      pending = Promise.resolve().then(() => runtime.dispose());
+      this.cleanupPromises.set(runtime, pending);
+    }
+    return pending;
+  }
+  private recordCleanupFailure(error: unknown) {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? String(error.code)
+        : "";
+    this.cleanupFailure =
+      code === "host_cleanup_unconfirmed" || code === "host_cleanup_failed"
+        ? code
+        : "runtime_cleanup_failed";
+  }
+  /** Synchronous shutdown fences all later database access; dispose is awaited by quiesce otherwise. */
+  close() {
+    this.closed = true;
+    this.cancel();
+  }
   private wake: (() => void) | undefined;
   private failures = new Map<string, string>();
   private guards = new Map<string, ProgressGuard>();
@@ -34,9 +68,15 @@ export class TeamExecution {
     this.wake?.();
     return { status: "requested" as const };
   }
-  dispose() {
+  async dispose() {
     this.cancel();
-    for (const item of this.instances.values()) item.runtime.dispose();
+    const results = await Promise.allSettled(
+      [...this.instances.values()].map((item) => this.cleanup(item.runtime)),
+    );
+    for (const result of results)
+      if (result.status === "rejected")
+        this.recordCleanupFailure(result.reason);
+    if (this.cleanupFailure) agentFail(this.cleanupFailure);
   }
   controlTask(taskId: string, pause: boolean) {
     if (pause) this.instances.get(taskId)?.runtime.cancel();
@@ -44,6 +84,7 @@ export class TeamExecution {
   }
   async execute() {
     const timer = setInterval(() => {
+      if (this.closed) return;
       try {
         this.runs.heartbeat(this.fence);
       } catch {
@@ -108,21 +149,13 @@ export class TeamExecution {
         this.wake = undefined;
       }
       await Promise.all([...this.instances.values()].map((i) => i.done));
-      const current = this.runs.read(this.fence.runId);
-      if (current.runEpoch !== this.fence.runEpoch) {
-        if (["pause_requested", "cancel_requested"].includes(current.status))
-          this.runs.finishStop(current.id);
-        return;
-      }
-      this.runs.finish(
-        this.fence,
-        this.failures.size
-          ? ([...this.failures.values()][0] ?? "worker_failed")
-          : null,
-      );
+      if (this.closed) return;
+      if (this.cleanupFailure) agentFail(this.cleanupFailure);
+      if (this.failures.size)
+        agentFail([...this.failures.values()][0] ?? "worker_failed");
+      // The parent settles the Run only after every owned runtime is disposed.
     } finally {
       clearInterval(timer);
-      for (const item of this.instances.values()) item.runtime.dispose();
     }
   }
   private launch(task: AgentRecord, f: AgentFence) {
@@ -152,7 +185,8 @@ export class TeamExecution {
               a.taskId === task.id &&
               a.goalRevision === f.goalRevision &&
               a.payload.type === "provider" &&
-              (a.payload.input as {purpose?:string}|null)?.purpose !== "context_compaction" &&
+              (a.payload.input as { purpose?: string } | null)?.purpose !==
+                "context_compaction" &&
               a.payload.stale === false &&
               ["settled", "response_received"].includes(
                 String(a.payload.state),
@@ -291,11 +325,13 @@ export class TeamExecution {
             return signal.action === "pause" ? "pause" : "continue";
           },
         });
+        if (this.closed) return;
         const current = this.runs.repository.record(f.runId, "task", task.id);
         if (current?.payload.state === "running")
           this.runs.updateTask(f, { state: "awaiting_user", waiting: "user" });
       })
       .catch((error: unknown) => {
+        if (this.closed) return;
         const run = this.runs.read(f.runId),
           current = this.runs.repository.record(f.runId, "task", task.id);
         if (
@@ -314,10 +350,20 @@ export class TeamExecution {
           /* Original fenced outcome remains authoritative. */
         }
       })
-      .finally(() => {
-        runtime.dispose();
-        this.instances.delete(task.id);
-        this.wake?.();
+      .finally(async () => {
+        try {
+          await this.cleanup(runtime);
+        } catch (error) {
+          this.recordCleanupFailure(error);
+          this.failures.set(
+            task.id,
+            this.cleanupFailure ?? "runtime_cleanup_failed",
+          );
+          this.cancel();
+        } finally {
+          this.instances.delete(task.id);
+          this.wake?.();
+        }
       });
     this.instances.set(task.id, { runtime, done });
   }

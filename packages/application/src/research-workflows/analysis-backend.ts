@@ -6,6 +6,9 @@ import {
   iterateAnalysisStatistics,
   parseAnalysisDataset,
   parseAnalysisMethod,
+  createIsolatedAnalysisCode,
+  approvedAnalysisCode,
+  computeAnalysisStatistics,
   type AnalysisMethod,
   type AnalysisStatistics,
 } from "@sestina/core";
@@ -30,9 +33,15 @@ export interface AnalysisBackendResult {
   statistics: AnalysisStatistics | null;
   outputText: string | null;
   outputDigest: string | null;
-  exitCode: null;
-  backend: "sestina-fixed-statistics/1.0.0" | "sestina-export-only/1.0.0";
-  environment: { runtime: "node"; version: string; dependencies: "none" };
+  exitCode: number | null;
+  backend:
+    | "sestina-fixed-statistics/1.0.0"
+    | "sestina-export-only/1.0.0"
+    | "sestina-linux-single-process/1.0.0";
+  environment: Record<string, string>;
+  artifacts?: IsolationArtifact[];
+  isolationEvidence?: IsolationEvidence;
+  executionEvidence?: import("./analysis-isolation-linux.js").LinuxIsolationResult["executionEvidence"];
   processedRows: number;
   inputRows: number | null;
   unprocessedRows: number | null;
@@ -161,6 +170,179 @@ export async function runTrustedAnalysis(input: {
       reason,
       safeLog: [
         `Fixed statistics stopped: ${reason}. No completed output was published.`,
+      ],
+    };
+  }
+}
+
+import {
+  runLinuxIsolatedCode,
+  ANALYSIS_ISOLATION_PROFILE,
+  type IsolationArtifact,
+  type IsolationEvidence,
+} from "./analysis-isolation-linux.js";
+export {
+  probeAnalysisIsolation,
+  ANALYSIS_ISOLATION_PROFILE,
+  ANALYSIS_ISOLATION_DIGEST,
+  ANALYSIS_OUTPUT_NAMES,
+  type IsolationEvidence,
+} from "./analysis-isolation-linux.js";
+
+/** Production execution uses the same locally verified profile for probes and
+ * user code. It never dispatches Python without the OS isolation launcher. */
+export async function runIsolatedAnalysis(input: {
+  text: string;
+  format: string;
+  method: AnalysisMethod;
+  code?: string;
+  notebook?: string;
+  signal?: AbortSignal;
+  beforeExecute?: () => void;
+  expectedRuntimeIdentityDigest?: string;
+  limits?: Partial<typeof ANALYSIS_LIMITS>;
+}): Promise<AnalysisBackendResult> {
+  const empty: AnalysisBackendResult = {
+    status: "not_executed",
+    reason: null,
+    statistics: null,
+    outputText: null,
+    outputDigest: null,
+    exitCode: null,
+    backend: "sestina-linux-single-process/1.0.0",
+    environment: {
+      runtime: "python",
+      version: "unverified",
+      dependencies: "standard_library_only",
+    },
+    processedRows: 0,
+    inputRows: null,
+    unprocessedRows: null,
+    safeLog: [],
+    artifacts: [],
+  };
+  let boundaryError: unknown;
+  try {
+    if (input.format !== "json" && input.format !== "csv")
+      return { ...empty, reason: "invalid_analysis_input" };
+    if (input.code !== undefined && input.notebook !== undefined)
+      return { ...empty, reason: "ambiguous_execution_source" };
+    const method = parseAnalysisMethod(input.method);
+    const limits = { ...ANALYSIS_LIMITS, ...input.limits };
+    for (const [key, value] of Object.entries(limits)) {
+      if (
+        !Object.hasOwn(ANALYSIS_LIMITS, key) ||
+        !Number.isSafeInteger(value) ||
+        value < 1 ||
+        value > ANALYSIS_LIMITS[key as keyof typeof ANALYSIS_LIMITS]
+      )
+        return { ...empty, reason: "invalid_resource_limits" };
+    }
+    if (Buffer.byteLength(input.text) > limits.maxInputBytes)
+      return { ...empty, reason: "input_limit_exceeded" };
+    const custom = input.code !== undefined || input.notebook !== undefined;
+    const code =
+      input.notebook !== undefined
+        ? approvedAnalysisCode(method, {
+            kind: "notebook",
+            source: input.notebook,
+            digest: createHash("sha256").update(input.notebook).digest("hex"),
+          })
+        : (input.code ?? createIsolatedAnalysisCode(method));
+    if (Buffer.byteLength(code) > ANALYSIS_ISOLATION_PROFILE.maxCodeBytes)
+      return { ...empty, reason: "code_limit_exceeded" };
+    // Parsing the data for the known algorithm is independent of process success.
+    const expected = custom
+      ? null
+      : computeAnalysisStatistics(
+          parseAnalysisDataset(input.text, input.format, method),
+          method,
+        );
+    if (
+      expected &&
+      (expected.inputRows > limits.maxRows ||
+        expected.groups.length > limits.maxGroups)
+    )
+      return { ...empty, reason: "analysis_limit_exceeded" };
+    const executed = await runLinuxIsolatedCode({
+      text: input.text,
+      format: input.format,
+      code,
+      signal: input.signal,
+      beforeExecute: () => {
+        try {
+          input.beforeExecute?.();
+        } catch (error) {
+          boundaryError = error;
+          throw error;
+        }
+      },
+      timeoutMs: limits.timeoutMs,
+      maxOutputBytes: limits.maxOutputBytes,
+      expectedRuntimeIdentity: input.expectedRuntimeIdentityDigest,
+    });
+    const result: AnalysisBackendResult = {
+      ...empty,
+      status: executed.status,
+      reason: executed.reason,
+      exitCode: executed.exitCode,
+      environment: executed.evidence.environment,
+      artifacts: executed.artifacts,
+      isolationEvidence: executed.evidence,
+      executionEvidence: executed.executionEvidence,
+      safeLog: executed.safeLog,
+    };
+    if (executed.status !== "completed" || custom || expected === null)
+      return result;
+    const artifact = executed.artifacts.find(
+      (item) => item.name === "statistics.json",
+    );
+    if (!artifact)
+      return { ...result, status: "failed", reason: "expected_output_missing" };
+    const observed: unknown = JSON.parse(artifact.text);
+    // Compare the actual subprocess result to an independently computed fixed
+    // algorithm, without replacing or fabricating the subprocess's output.
+    if (JSON.stringify(observed) !== JSON.stringify(expected)) {
+      // Python and JS may order object keys differently; compare canonical data.
+      const canonical = (value: unknown): string =>
+        JSON.stringify(value, (_key, item: unknown) =>
+          item && typeof item === "object" && !Array.isArray(item)
+            ? Object.fromEntries(
+                Object.entries(item).sort(([a], [b]) => a.localeCompare(b)),
+              )
+            : item,
+        );
+      if (canonical(observed) !== canonical(expected))
+        return {
+          ...result,
+          status: "failed",
+          reason: "analysis_result_mismatch",
+          safeLog: [
+            ...result.safeLog,
+            "Process output did not match the independent method check.",
+          ],
+        };
+    }
+    return {
+      ...result,
+      statistics: observed as AnalysisStatistics,
+      outputText: artifact.text,
+      outputDigest: artifact.digest,
+      processedRows: expected.processedRows,
+      inputRows: expected.inputRows,
+      unprocessedRows: expected.unprocessedRows,
+    };
+  } catch (error) {
+    if (boundaryError !== undefined && error === boundaryError) throw error;
+    return {
+      ...empty,
+      status: "failed",
+      reason:
+        error instanceof AnalysisWorkflowError
+          ? error.reason
+          : "invalid_analysis_output",
+      safeLog: [
+        "Analysis input or result validation failed; no unverified statistics were substituted.",
       ],
     };
   }

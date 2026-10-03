@@ -1,3 +1,7 @@
+# Current-source applicability note: 2026-09-30
+
+The current local continuation is recorded only in [agent-cycle status](../agent-cycle/IMPLEMENTATION-STATUS.md). It preserves the accepted App/Kernel/user-authority target and extends the existing task lifecycle, not a CLI-only replacement. The published Windows preview v0.3.0-g10.6b5dd243 is historical and distinct from this local candidate. The older v0.2.0 shipped-baseline statements below describe their original scope; they are not evidence that the Windows preview never shipped. Feature migration ceiling32 is not the base Kernel schema25. Current capability and validation boundaries are in [Linux continuation](../agent-cycle/LINUX-CONTINUATION.md).
+
 # Product definition
 
 Sestina is a **local, interactive research application**. Its purpose is to

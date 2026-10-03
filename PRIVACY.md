@@ -1,3 +1,11 @@
+# Current local candidate privacy addendum (2026-09-30)
+
+The delegated-task path authorizes bounded future actions through one TaskGrant; it does not preapprove research adoption. Local reading, sending to a Host, and long-term memory remain separate. External supervised Hosts receive only approved, version-bound context after final fence/source/configuration checks. Their internal model requests, retries, usage and retention are not represented as fully controlled; no existing account tokens or global configuration are copied. Missing tool/process boundaries fail closed. Hidden protocol reasoning is discarded before the governed ledger.
+
+Optional Linux x64 analysis uses a verified OS namespace/seccomp/resource-limited single process, no network/threads/subprocesses/host HOME, read-only input and four fixed writable output slots. No bare-Python fallback or runtime package installer exists. Selected code, approved inputs, manifests and candidate outputs are local research data; they participate in the existing backup/forget closure. Prior Notebook outputs never become current execution proof. Schema32 adds version-gated contracts to existing governed tables; old grants do not gain new capabilities. Startup/reopen never resumes external execution automatically.
+
+The following sections preserve older published-preview and schema25 context. Current details: [Linux continuation](docs/agent-cycle/LINUX-CONTINUATION.md).
+
 # Privacy
 
 The published v0.2.0 preview privacy contract is machine-readable through:

@@ -86,6 +86,7 @@ delete env.ELECTRON_RUN_AS_NODE;
 const launchedAt = performance.now();
 let initializedMs;
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath: createRequire(join(root, "apps/desktop/package.json"))(
     "electron",
   ),
@@ -93,7 +94,8 @@ const app = await _electron.launch({
   env,
 });
 const records = [],
-  errors = [];
+  errors = [],
+  hostProbes = [];
 app.process().stderr.on("data", (d) => errors.push(String(d)));
 let page;
 const shot = async (name, target = page) => {
@@ -138,6 +140,31 @@ const select = async () => {
   }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
 };
+const clickTrustedChoice = async (modal, selector, name) => {
+  const marker = `synthetic-trusted-click:${name}:${selector}`;
+  let crashed = false;
+  modal.once("crash", () => { crashed = true; });
+  await modal.evaluate(({ selector, marker }) => {
+    document.querySelector(selector).addEventListener("click", (event) => {
+      if (event.isTrusted) console.info(marker);
+    }, { capture: true, once: true });
+  }, { selector, marker });
+  const [closed, clicked, action] = await Promise.allSettled([
+    modal.waitForEvent("close", { timeout: 15000 }),
+    modal.waitForEvent("console", { predicate: (message) => message.text() === marker, timeout: 15000 }),
+    modal.locator(selector).click(),
+  ]);
+  if (closed.status === "rejected") throw closed.reason;
+  if (clicked.status === "rejected") throw clicked.reason;
+  assert.equal(crashed, false);
+  assert.equal(modal.isClosed(), true);
+  if (action.status === "rejected")
+    assert.match(String(action.reason), /^Error: locator\.click: Target page, context or browser has been closed\b/);
+  assert.equal(page.isClosed(), false);
+  assert.equal(app.process().exitCode, null);
+  assert.equal(app.process().signalCode, null);
+  assert.equal(await page.evaluate(() => Boolean(window.sestinaDesktop)), true);
+};
 const trusted = async (
   button,
   expected,
@@ -152,7 +179,7 @@ const trusted = async (
   await expect(modal.locator("pre")).toContainText(expected);
   await expect(modal.locator("#confirm")).toBeEnabled();
   await shot(name, modal);
-  await modal.locator(cancel ? "#cancel" : "#confirm").click();
+  await clickTrustedChoice(modal, cancel ? "#cancel" : "#confirm", name);
   await expect
     .poll(async () => {
       try {
@@ -204,7 +231,7 @@ const appearance = async (theme, en = false) => {
 const helper = async (...args) =>
   new Promise((resolve, reject) => {
     const child = spawn(
-      join(root, "apps/desktop/dist/companion/node.exe"),
+      join(root, "apps/desktop/dist/companion", process.platform === "win32" ? "node.exe" : "node"),
       [
         join(
           root,
@@ -288,37 +315,71 @@ try {
   const hosts = await command("agent_hosts");
   for (const product of ["codex-cli", "pi-cli"]) {
     const h = hosts.find((h) => h.product === product);
-    assert.ok(h.executable);
+    assert.ok(h);
     const region = page.getByRole("region", {
       name: product === "codex-cli" ? "Codex CLI" : "Pi CLI",
       exact: true,
     });
+    if (!h.executable) {
+      assert.equal(h.installation, "unknown");
+      assert.equal(h.connected, false);
+      await expect(region).toContainText("安装待确认");
+      await expect(region).not.toContainText("隔离协议已连接");
+      hostProbes.push({ product, version: h.version, status: "unmet_installation_prerequisite", handshake: "not_run", modelCalls: 0 });
+      records.push(`${product}_not_installed_real_host_handshake_unproven`);
+      continue;
+    }
     const [modal] = await Promise.all([
       app.waitForEvent("window"),
       region
-        .getByRole("button", { name: "探测并连接（不调用模型）", exact: true })
+        .getByRole("button", { name: "探测可用协议（不调用模型）", exact: true })
         .click(),
     ]);
     await expect(modal.locator("pre")).toContainText(
       JSON.stringify(h.executable).slice(1, -1),
     );
-    await modal.locator("#confirm").click();
-    await expect(region).toContainText("隔离协议已连接", { timeout: 30000 });
+    await clickTrustedChoice(modal, "#confirm", `host-${product}`);
+    // Version/help discovery is deliberately not a native-tools handshake.
+    // Only the reviewed no-tools Pi entry may establish a live connection.
+    await expect.poll(async () =>
+      (await command("agent_hosts")).find((host) => host.product === product)
+        .connectionState,
+    { timeout: 30000 }).toBe(product === "codex-cli" ? "probe_only" : "handshake_verified");
+    const probed = (await command("agent_hosts")).find((host) => host.product === product);
+    assert.equal(probed.product, product);
+    assert.equal(probed.installation, "found");
+    assert.equal(typeof probed.version, "string");
+    assert.ok(probed.version.length > 0);
+    await expect(region).toContainText(probed.version);
+    if (product === "codex-cli") {
+      assert.equal(probed.connected, false);
+      assert.equal(probed.executionBoundary, "unverified");
+      assert.equal(probed.runnable, "context_candidate_handoff");
+      assert.ok(probed.limitations.includes("host_execution_boundary_unverified"));
+      await expect(region).toContainText("未连接");
+      await expect(region).not.toContainText("隔离协议已连接");
+      await expect(region.getByRole("button", { name: "断开本次连接", exact: true })).toHaveCount(0);
+    } else {
+      assert.equal(probed.connected, true);
+      assert.equal(probed.executionBoundary, "no_tools");
+      await expect(region).toContainText("隔离协议已连接");
+    }
+    hostProbes.push({ product, version: probed.version, connectionState: probed.connectionState, connected: probed.connected, executionBoundary: probed.executionBoundary, modelCalls: 0 });
     await region.getByText("查看逐项协议能力与证据", { exact: true }).click();
     await shot("team-host-" + product);
-    await region
-      .getByRole("button", { name: "断开本次连接", exact: true })
-      .click();
+    if (probed.connected)
+      await region
+        .getByRole("button", { name: "断开本次连接", exact: true })
+        .click();
     await expect(region).toContainText("未连接");
   }
-  records.push(
-    "five_product_identities_real_codex_pi_no_model_handshakes_disconnect_antigravity_unknown",
-  );
+  assert.equal(requests, 0);
+  records.push("available_host_probes_no_model_calls_unmet_host_evidence_preserved");
   await page.getByText("外部助手接入与能力", { exact: true }).click();
   await page.getByLabel("协作方式", { exact: true }).selectOption("open");
   await page.getByLabel("同时在途模型请求上限", { exact: true }).fill("2");
-  await page.getByLabel("模型请求总次数", { exact: true }).fill("90");
-  await page.getByLabel("工具调用总次数", { exact: true }).fill("160");
+  await page.getByRole("group", { name: "建立任务", exact: true }).getByLabel("模型请求总次数", { exact: true }).fill("90");
+  await page.getByRole("group", { name: "建立任务", exact: true }).getByLabel("工具调用总次数", { exact: true }).fill("160");
   await page
     .getByLabel("待核查论断或任务目标", { exact: true })
     .fill("公开核查样本 A 和 B，保留相关与因果解释的争议");
@@ -510,7 +571,7 @@ try {
   await writeFile(
     join(out, "electron-team.json"),
     JSON.stringify(
-      { passed: true, initializedMs, area, records, requests, errors },
+      { passed: true, scope: "synthetic_team_workflow_and_available_host_probes", realHostAcceptance: "not_established", semanticQuality: "synthetic_only", initializedMs, area, records, requests, errors, hostProbes },
       null,
       2,
     ),
@@ -535,6 +596,7 @@ try {
         records,
         requests,
         errors,
+        hostProbes,
       },
       null,
       2,

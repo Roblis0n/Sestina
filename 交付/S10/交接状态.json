@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S10",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "workItems": [
+    "W24",
+    "W25"
+  ],
+  "implementationStatusAuthority": "../../docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+  "evidenceSnapshot": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "caseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "state": "local_subcases_verified_full_selected_scope_not_accepted",
+  "independentAcceptedClaim": false,
+  "limits": "Claude Code/Grok Build专用版本协议、共享调度/候选和采用来源登记已提供；原生工具/机器hooks边界未成立，派发关闭。人数不具统一可比口径。",
+  "nextRequiredConditions": "../../docs/agent-cycle/one-shot/remaining-work.md",
+  "targetWorkOrders": [
+    "../../docs/agent-cycle/one-shot/followups/claude-code.md",
+    "../../docs/agent-cycle/one-shot/followups/grok-build.md"
+  ],
+  "snapshotOnlyNotFinalArchiveInventory": true,
+  "authorizationDoesNotExpand": true
+}

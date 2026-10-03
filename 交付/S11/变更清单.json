@@ -1,0 +1,1969 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S11",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "baselineCommit": "950e1321a0f2e79d32235a1f5743fbfabe1240b2",
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "snapshotOnlyNotFinalArchiveInventory": true,
+  "rule": "Dated raw-byte snapshot versus delivered baseline; inherited CRLF-only changes omitted; own manifest excluded. Final delivery member manifest is generated afterward and is the artifact inventory authority.",
+  "fileCount": 163,
+  "files": [
+    {
+      "path": "PRIVACY.md",
+      "action": "modify",
+      "beforeSha256": "e7c1e6ea1142345215dd36447b264a07b64e4f0b2f499f7dd8f8e5939ed6cfa8",
+      "afterSha256": "af45e67c842ae2db2abe6b84ef525f4fda0a6b8ab244b0af8950609d829ae71d",
+      "bytes": 9741,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "README.md",
+      "action": "modify",
+      "beforeSha256": "2c9a1560f9aa3dfdf445c8aa48b9a4359892675828b6c24d072de465296b72c6",
+      "afterSha256": "b572daec0775a52d9f8cad1211c94f8748613dd6e5cf9b18a70d9ad88b534aa1",
+      "bytes": 13099,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "SECURITY.md",
+      "action": "modify",
+      "beforeSha256": "23975e3b81e3b7220d0957e339310ad9b83d058e5f7e4f42334da80145ac4405",
+      "afterSha256": "ccad542c3ce4b7e216e7412e725b515e06a9df7827e2d2aad9d04e7bf744fa00",
+      "bytes": 8576,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/cli/src/commands/context.ts",
+      "action": "modify",
+      "beforeSha256": "84082fbe6c768fdabb8d6e89c4159f23e9e4f6db82cacc55a7d2bb84d0eeb9f6",
+      "afterSha256": "a4f0e65a1f5de1ea1dc7c3b2dfec82b6bef28529e64ec53b821db474b0eef0a3",
+      "bytes": 2980,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/desktop/README.md",
+      "action": "modify",
+      "beforeSha256": "7e1f990bd5cc9ab689a9076865f48da4093eb13ca0c825384b93b9e2bb49a4d5",
+      "afterSha256": "208ac1d629472228a6711e4e43e5da08ce69959f3d40949461d4874fc8141d7b",
+      "bytes": 16411,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/desktop/src/main.ts",
+      "action": "modify",
+      "beforeSha256": "be80c888bb125c0b69d4e438380bcf1f8cd1a4013d6a31e05b04444a6f01d915",
+      "afterSha256": "226ad1f643b4fa043f232ad19d2891fedbaaafeab10721987c11b7470d921b60",
+      "bytes": 38387,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/desktop/src/native-copy.ts",
+      "action": "modify",
+      "beforeSha256": "547192701855a2b1c553b50fe55809286f2db3123e3a5909ac5bb6b7fbe2f026",
+      "afterSha256": "9d2a7cbd933e1bc370af7d864ba6bb4cc91b00274b9822c7e806be72f22bbdb8",
+      "bytes": 13868,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/client/src/api/agent-dto.ts",
+      "action": "modify",
+      "beforeSha256": "a15bb3b2faa1f22dcedf2dccd6803ca0359820167515221a0261c98bafa64239",
+      "afterSha256": "180727bc38de9ffcddc023977e48ef20a22b3924b7778211e0b81348da4ea146",
+      "bytes": 3392,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/client/src/api/workflow-dto.ts",
+      "action": "modify",
+      "beforeSha256": "4875d83fc399d711fff1495e8b378b5d4080cfda712e385698ebaea5f4258f28",
+      "afterSha256": "f6f2d850e61a3f888928f43b65ee081ab2a19ff7af6c32d8276938b73209e4a7",
+      "bytes": 6483,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/client/src/components/product/AgentHostPanel.tsx",
+      "action": "modify",
+      "beforeSha256": "2d9e634c685c89a710bd6b12f72d2ca9c9610ddaae5db3af468e2253383af5fc",
+      "afterSha256": "48dff2c4637f221c380c6f26de30c735a20253ff9060394ae3ad6f6618fb7993",
+      "bytes": 7782,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/client/src/components/product/AgentTaskPanel.tsx",
+      "action": "modify",
+      "beforeSha256": "2bdecc31f38fba4d173095f75bdfedfc184194509e10506b4bae48363c5762b3",
+      "afterSha256": "9f2bfb971728519d0ca52791d5ac086445ceab84db4b31629b0f952cdf696ae5",
+      "bytes": 49483,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/client/src/components/product/ResearchWorkflowPanel.tsx",
+      "action": "modify",
+      "beforeSha256": "9a98c65dada2afa7e58593acbdc75e0d621ff719c0544187a4dceaf332c49de9",
+      "afterSha256": "e494508d43900063257c02a8297ac88d708351865fdc71c7b99f6107e042cdd2",
+      "bytes": 40791,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "apps/research-room/test/production-entry.test.ts",
+      "action": "modify",
+      "beforeSha256": "52cf0e7ecfb7fa79dddcaf0541fd205f11f57647af772f51822a89947caf0d5e",
+      "afterSha256": "07b13c868d02c22c3ab27cc230546366724465b5068402a82bc25fcc667d5024",
+      "bytes": 6084,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+      "action": "modify",
+      "beforeSha256": "e64439a5ff9230ba49e8df1537c88d6253b73517b37e53aec880051176018201",
+      "afterSha256": "0daabf8748f38346bca2335538bbabe554e1df85045cf084a3bd06578654a15c",
+      "bytes": 68450,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/LINUX-CONTINUATION.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "7d88639c0f0e141f67facfe71e2fd0b7f0d39c3a38c9f3e559839e898a4eb0b6",
+      "bytes": 5672,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/README.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "65dd0c8a61928c2c86f61744cd9d33d4ce2d2cb1a21ab12883af8a415247d1a9",
+      "bytes": 1990,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/decisions.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8d8b3deb357157f0f34c4c644eb5ffd6913d30fdabecb2aff686df3c7ce76a5f",
+      "bytes": 9045,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/analysis-nonlinux.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "87736cee77db0a8f4ca03e36bc308fd77b499eb8f4f56d3c12e18e813c2d1150",
+      "bytes": 1552,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/antigravity.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "739623b054b192ae0c07d4965a3e4b1c9204a61f72dfb370c001d21b8405a1f8",
+      "bytes": 2061,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/claude-code.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "59f6d5008218c6e64e80c4768ffd497cd1fc56461f3dad7a90596227bf910ae0",
+      "bytes": 2126,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/codex-cli.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "d6ca2658111ffc526eaf20e1ed16c131d80170c18b76c69fd6a88abf29860175",
+      "bytes": 2218,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/compatibility-library-licenses.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8d1a59b4c8af426dcdfa449380cca6375c87def032a4cb4974ff670430cb8804",
+      "bytes": 1777,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/desktop-interfaces.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3ad88c6a5a762056980d5fc8ffb70cf0058f8b81fa618a10c0081b6138ca819e",
+      "bytes": 1450,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/desktop-other-platforms.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "25dd97a134070f1ee86e9ef1da0f692d01efe86c6c28e3c671581d5dea2c2b69",
+      "bytes": 1257,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/grok-build.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "fc56a00c703ef7a6fa7b34324dcb34bd832db9ba7b3e2918155c9725470e1591",
+      "bytes": 2176,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/installed-upgrade.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "ea3a5a2cbd388eca5de4996645ee20019ecedcc18eb731aa9eef49027797bc3d",
+      "bytes": 1426,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/linux-fuse.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "82b7209a596e78ae331b81071417058606faf88d7cbfd0670ec90d21ae9d690a",
+      "bytes": 1220,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/linux-keyring.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3a34ffe497a28ab887e73118e432f12508c7abfedbd1004536e4140c9cf59bb9",
+      "bytes": 1315,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/linux-shell-integration.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "a756b14577ef7882f7fa568a0d299eb0541551e9a4e958a25db831fc4d25a971",
+      "bytes": 890,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/native-sbom.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "9c520db33bb56e54a7822fa2c1e82e625d42f1cc93c1a68d8bb249a921cb6c48",
+      "bytes": 1446,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/pi-cli.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4726508f8bf8c02176d7ca6adc520a2a3101e9d282c534a63ef2886a2edb8b2c",
+      "bytes": 1871,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/followups/real-value.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "77c8daf3898ee88c734e6a238185dc3090b203e0956d69f94111cd897dd2cd84",
+      "bytes": 1562,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/host-adoption-register.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "a8e3d3384ce79e72b7f4483c05ccbd28bd8fbdafe6fee1677ade3bf047daa268",
+      "bytes": 3352,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/host-capability-cards.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "a6856b8e9b5afb7dfca2055ade16ea0c7c3f5bec71302ec583b759a5fef00463",
+      "bytes": 9125,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/independent-review.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "9947c0b8f9492e5022f32907cc22738cab85c88d13904a28915b67984a26500e",
+      "bytes": 7061,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/legacy-platform-gate.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "72bd1376f0b44d635f4659d201e820dbec063d519eb874eed220a5031f3263ca",
+      "bytes": 2011,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/read-coverage.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "2c1737e798f08be509ac2e67a3c6a09bac005c906376cfab260b9f6537ce77b2",
+      "bytes": 25264,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/remaining-work.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4a7165a7f49b328b5c25f0c84dcd679af47ed862694e58097578e58ead8122dc",
+      "bytes": 3652,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/requirements-and-tests.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "d9c13a794f4e846513a49185083ac88ebc333f6c2562543187c297012cc5533f",
+      "bytes": 8462,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/support-matrix.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "27cd8cc60d392737ae449290db939c4a4c75c36389e648f311ad8b174c78fc15",
+      "bytes": 7589,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/traceability.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3c5436fdd7ce5c149754bd688daead2b2f5c60141a76778fb7ffd3e868fcdf40",
+      "bytes": 312659,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/agent-cycle/one-shot/verification-summary.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "a4d8258ed3c76932dcfa61ab35f600d5d9b30b3c083017c75b7535d6d184ea72",
+      "bytes": 55577,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/i18n/README.zh-CN.md",
+      "action": "modify",
+      "beforeSha256": "e0657985833adc881ca1eb50febac13f57f5c61d21750b76eec1192bba23e1a3",
+      "afterSha256": "e33e68b070a54a534f17468fab4cc95d4e9e7e53ea05f4a7ddbd56b020ceef48",
+      "bytes": 7843,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/product/CURRENT-PRODUCT-DEFINITION.md",
+      "action": "modify",
+      "beforeSha256": "8aa94ef212e7a0cc51680fe2054a39f9ab53b4691c53d4684ea8dbfe10c56f81",
+      "afterSha256": "62dea3a0135472cbbfd7b08e6eb9983938d37986735c3092cb70947e07d95b4a",
+      "bytes": 6563,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/release/THIRD-PARTY-NOTICES.md",
+      "action": "modify",
+      "beforeSha256": "4d4d6f5018a220b437fe192f2d8d07cda33b97cd30f376aa9b2f4b3320a10284",
+      "afterSha256": "139e981dfef8dbb1180cdac8bac720cbaacda089b6ebe2d49d06d93fc5868cd1",
+      "bytes": 288874,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "docs/security/MCP-THREAT-MODEL.md",
+      "action": "modify",
+      "beforeSha256": "6ec5d35635f340e32d67edc7104166dc5b1e37c972f6c97f5d3d2cecaf19a853",
+      "afterSha256": "4b43c7b295c6898798a00139f1e57676d9d906cd62dec58a0d5efe9aa5077e93",
+      "bytes": 9481,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "integrations/mcp/src/security/content-boundary.ts",
+      "action": "modify",
+      "beforeSha256": "d1c9a5774f6698836b88defa94a083f8902987ebb7be6aaf13e3c5a13b1a3bf3",
+      "afterSha256": "7645e5d33372bce8abd4f44e50bd0de6423256290bcec0585062b6b4b090f8c7",
+      "bytes": 6318,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "integrations/mcp/test/stdio-process.test.ts",
+      "action": "modify",
+      "beforeSha256": "b08dcf5c2a376d80f9ba00424fa00740334b53f227d2f1bc1eca74e132631350",
+      "afterSha256": "0d7c0e6936de3fffadf7c1cbeb72fdc08829c556e604363f0d0a06c841fa2e5c",
+      "bytes": 22215,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/connection.ts",
+      "action": "modify",
+      "beforeSha256": "6ad781edbb4693d3e7d09af2a3435277d93a9968c01e666939a40e7d9aee817a",
+      "afterSha256": "c86a10660a8704cd5c9b770c80e3637d9c76f54a44c57781c8a0d70fb4835d9a",
+      "bytes": 11712,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/extended-protocols.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "933522a3680607edfaeb4b507d2c2c738b6d4b8a80717d5c4bfa6ab0e4134c3d",
+      "bytes": 19369,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/launch-plan.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "6b2b9110e013bf6c9a7499b157270772c9afcdae4a6150cf1779e5b729825aa0",
+      "bytes": 2529,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/lifecycle.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "862db68ca99d4357661fe12842c1121e9671e75ffcf90ed6de6b69612ec12592",
+      "bytes": 10929,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/process-isolation.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "eafad1f15da483a4dedc345c097927ebd9e550b376eff3d5737ad51b8c09d46b",
+      "bytes": 2232,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/process-run.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "9dafd25f559ad67d6b94c03287a8bc91feedd56518736ce6c4cc4a0a895f21fc",
+      "bytes": 8037,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/protocol.ts",
+      "action": "modify",
+      "beforeSha256": "996259d6949bbd0021a8d21e4c4d82fb4a6c3c89c456ac0d6152684a2e2b09a6",
+      "afterSha256": "de31aa40920e2aee4c3b963364a24bf8f0ce351d9f1c60964d9257192eea85c3",
+      "bytes": 17583,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/registry.ts",
+      "action": "modify",
+      "beforeSha256": "b1dab9844466dcd182ee75374fd84666254d4e86014ba9a7e2993667da452fbc",
+      "afterSha256": "7b3dfb95036bb28146c81cce8a45ffdd6dce4467117bee568be99ddcceba7d8a",
+      "bytes": 4950,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/hosts/runtime-adapter.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "c6ddeec0bd8f4cb192e064b0ad8125c241ee3ea4be93510c5fca7d2d8893f0ba",
+      "bytes": 11888,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/run-service.ts",
+      "action": "modify",
+      "beforeSha256": "b8b5272436c1201e5420429656e0e2d2b18291180c103d92d5f121d5b38dc65d",
+      "afterSha256": "116110cca0ad3b2dd1bb8664dc25012601caa4879a46528657e05bde873ed1ca",
+      "bytes": 11950,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/runtime-port.ts",
+      "action": "modify",
+      "beforeSha256": "dfb37e239482ffeca81bd1497e36ced5f19e458d27766ac3cdbeec1f47993255",
+      "afterSha256": "06681a2a4a46d666c435945ec8e5d855d1b8b9a183f8a0755f70b432dba9ec6c",
+      "bytes": 1346,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/agent/team-orchestrator.ts",
+      "action": "modify",
+      "beforeSha256": "8cc75d5e191c6f7544c53e1c6a426221986dda0a1ebb0d0bb6c5e8315b947595",
+      "afterSha256": "2f7064a526a75da0d8ea76923c470a0c10dc0b1860850c0a5f51c099f138caec",
+      "bytes": 14344,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/kernel-api.ts",
+      "action": "modify",
+      "beforeSha256": "04d0af6fc35607bedbf6a6e9fbd6dac40247465345dac911666e006bca24aa60",
+      "afterSha256": "1f19649d12a5f01e37d63b07b1f7c95926cf8a2e61db2bac61f7517045da3989",
+      "bytes": 46565,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/research-workflows/analysis-backend.ts",
+      "action": "modify",
+      "beforeSha256": "cdc7499b18a2451c5fc6f690e0d3122b9153822b7d3dcaa95947c8c52dfba7ea",
+      "afterSha256": "75e6773a4cbd06311d9aded68ac73d61eaee9075178d83be68d79f5f421667ae",
+      "bytes": 11886,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/research-workflows/analysis-isolation-linux.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "134608bf157a529591c2320c8aeb8b54072e717b1744d0848e9dc05fea91dfa6",
+      "bytes": 23926,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/research-workflows/analysis-job.ts",
+      "action": "modify",
+      "beforeSha256": "131485c503766720d5f42337617c352b56a30afcfda38b78a4a9e9dcb7e90019",
+      "afterSha256": "a87e153fcc23ea0147e9651b68ceaee6960c1633e356a4984122730a063ac8cd",
+      "bytes": 17964,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/application/src/safe-errors.ts",
+      "action": "modify",
+      "beforeSha256": "1d7f530b7c7cafc3e583738ba12ad69ab4d43ce209076baa08ff45f3cf7c315d",
+      "afterSha256": "901f46639d0dcd34d65c111767846bb2c17174b633aa3d14fec03ce1875bdca9",
+      "bytes": 4763,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/agent-migration.ts",
+      "action": "modify",
+      "beforeSha256": "40b8b5012d061cd662920cc78d04e6683b7d375cee0f94cd4973c28f383812f8",
+      "afterSha256": "6409bee5b5bcc09a0e5cd7ec1288bdeba61bdd56f60fd3d6bf1b9adb568ae2e1",
+      "bytes": 15538,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/index.ts",
+      "action": "modify",
+      "beforeSha256": "65b11211b4cfbfa74178521e3d220a4a00175ce18d34c01d06b1d19fadead9ba",
+      "afterSha256": "3ea47694b20fe8155d6fd1cead4b3ffad19deaa0cfbe53bdb6456fd544447218",
+      "bytes": 9137,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/kernel-migration.ts",
+      "action": "modify",
+      "beforeSha256": "68442e38bd9fc8de6d0dcbc6efa2c076b1e06557c9b2d41186a55d5c895f2c6b",
+      "afterSha256": "7ef0ef60d9245486e9324bd4b1d78f4b7e143c90e6f6f79074972851ee97e1d5",
+      "bytes": 32588,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/kernel-privacy-maintenance.ts",
+      "action": "modify",
+      "beforeSha256": "0bc32ddd8a237362703a2134197e38f82e574c804d3ffe4e03fab55541a817ac",
+      "afterSha256": "d87d8dd3d634c4dee9b9f7b74f0a4da245914cd3da2c0f4418452c133d018871",
+      "bytes": 20317,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/kernel-readonly-context.ts",
+      "action": "modify",
+      "beforeSha256": "e54f1cc64c6e9aa13ddefa7a09d6203aeda96664be571cba741a645bba443e65",
+      "afterSha256": "5d96de81db3f4fe7657ace1c02412ed5158fb947cddbf47734e3bafc55232af0",
+      "bytes": 6784,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/kernel-runs.ts",
+      "action": "modify",
+      "beforeSha256": "4a8a8b2280ab4d8c5b5693810a50ee162ee99ac6586a7bebf9cb5400278af257",
+      "afterSha256": "8fbf3c6f9614337827a7c62c895229907c73fea82b589d7b6b03e94ba47f2f4d",
+      "bytes": 72125,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/kernel-workflows.ts",
+      "action": "modify",
+      "beforeSha256": "1b852ca1ec3735f15520863b47d1d68df27e39b33d4cd7a753481695da817d79",
+      "afterSha256": "5237d52f6a84b5b5a7476e9e672583e5ce6e2eb90a935345784962840a988aea",
+      "bytes": 26321,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/core/src/recovery.ts",
+      "action": "modify",
+      "beforeSha256": "23045731d4ddc9421b5b0927a56c50af52fa254f9f99c7f62d2a3a2fca114d79",
+      "afterSha256": "0527e2a27314ca09cf42b65761261a8d0c22c4a4838d7f0c1bed6c1169ba5d58",
+      "bytes": 82383,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/research-store/src/kernel/migration.ts",
+      "action": "modify",
+      "beforeSha256": "168db374c37550a0171bd2467c724be16ee038921d91d0f86321447ced27d9e2",
+      "afterSha256": "8939925512c722a03ebb78c88d6eee4bcfe8510918452a1d42318caf248b482c",
+      "bytes": 27139,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/research/src/kernel/agent.ts",
+      "action": "modify",
+      "beforeSha256": "4687e37a62cb04d54700f7c9b03a20361cf10a9e07ab480778a09e0d4ab1c37c",
+      "afterSha256": "b0b160305e5a867e3fc114187a6cb39dcdbbb2e030c60462a39d7f617dd9826f",
+      "bytes": 19066,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/research/src/kernel/analysis-workflow.ts",
+      "action": "modify",
+      "beforeSha256": "831ad34e1c379cc25c75ff5cb27951055c842b055f1f90151176655b11f6fb52",
+      "afterSha256": "0b8a6a9fcc785d85d3f6c20d1b1ce1db478982ee26b4fa068c60d9b65f798f46",
+      "bytes": 33286,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/research/src/kernel/workflows.ts",
+      "action": "modify",
+      "beforeSha256": "31e475ff2f2fac043256862bd95be503023c64f3358189486ddb050c26b6d393",
+      "afterSha256": "2ec5b7e3d45a78a0f13b534c459750209a8d817491412b93db854000a8c13fd6",
+      "bytes": 11917,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/storage/src/agent-schema.ts",
+      "action": "modify",
+      "beforeSha256": "6b5b719d07e42742e5ce361393693cb0441ebe3d573d40e41dedb6f83e401d20",
+      "afterSha256": "8d12097b520a21543e68759ad78b9c6cb286e79ab1048b045aa5f8f606f3ac89",
+      "bytes": 2929,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "packages/storage/src/index.ts",
+      "action": "modify",
+      "beforeSha256": "8e7ae91d96279f8ca75d9af074aa573f800d666d548011fee1734d55d445385d",
+      "afterSha256": "a8c3442df438c8570e0f7d9856289dbb2035ef83db2bf7c08ef899b79169944d",
+      "bytes": 6803,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "patches/app-builder-lib@26.15.3.patch",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "486dde70233f684f55e6cb046310d86e26336bb21caab5584280de1e31f86cc1",
+      "bytes": 3089,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "action": "modify",
+      "beforeSha256": "dd9b510beb69b590aeab1bfd7b34d6a5c5baea8904c03aa0215a0ac289f870ac",
+      "afterSha256": "d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08",
+      "bytes": 193128,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "pnpm-workspace.yaml",
+      "action": "modify",
+      "beforeSha256": "3ebb4e88025d4f3ff550e2b473c83a348feddc6ff3b335252ea6e00be8a887f7",
+      "afterSha256": "d55d7e0eac6ceb8078d13761f35eb2b87bbf96cb5fec1b2cef3131f82c2e0348",
+      "bytes": 477,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/AUDIT.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "f71f7d956dce77c8cf3f82ee381078078b630ee07e9fb50b92807316e783fb78",
+      "bytes": 3098,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/PROTOCOL.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "d64f9819491f3e9a8d1dd0ed011a3b3d28e86553561ab1819e31c8aec3dfb688",
+      "bytes": 5278,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/README.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "bd7cb993db1cb9a9802e4626fea18f9704181469b7602cf402985c7da8c65884",
+      "bytes": 5633,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/audit-evidence.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "b26a18553c6f5954a8d314fe09f3826cc16f05cd87e2b49e875b1229c8dbb579",
+      "bytes": 8119,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/evaluate.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "21462b137d375c3a214491f2aa34e1d56b3c02a2bd21e41949bd68467ccc9815",
+      "bytes": 1316,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/Source-A_v1.txt",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "e25eccd7fffa03452dd52f4732f5540985b614902ba4edb0c263242b5ec873bb",
+      "bytes": 407,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/Source-A_v2.txt",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "d05ae7ce672a8825875bf4b5e3ece9a466d9e6cb28ea65d67f49ce3e6c263b9b",
+      "bytes": 407,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/Source-B_v1.txt",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "faa80778912e90d54a51075364e1b02034ed545ef1348e2545a565e82b9fd817",
+      "bytes": 453,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/analysis-input.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "45f53129393adc3cff39f9713a204d4fcc9a230f8035d91e1a57c18a8dcc889b",
+      "bytes": 864,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/claims-input.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "03b97818a0d59bed74c1ccbe10a33ebedaa26036a8c9ddb858d98a95fda18779",
+      "bytes": 1104,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/continuity-input.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "06f76e0c09dab65b1a637944236205d95379e627780c6d1ac9bf698f74c97d2c",
+      "bytes": 1351,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/fixtures/screening-input.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "ef51a17f1d5ba682b5ba157be21ca01c7eb606b914d1b7d6c70445b0c6c8274e",
+      "bytes": 943,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/golden.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8a8e4c3d6a002107a84e52528d0b574117997a7c00349f3338a0efea889f97cd",
+      "bytes": 2389,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/manifest.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4214aaf91e931185bdfeb2c561caf29812eeb9ef08e823f3f2bbb8cf69a0c6d4",
+      "bytes": 2565,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/record-template.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "b058fd3357d2ee67f31d163c45938033305fb9e2f46b897bacefca6f268b1acd",
+      "bytes": 1259,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/score.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "bb364ef1998df427cd4cbe459935df8d8b1be41779c1d0d68c9076affe71c293",
+      "bytes": 13288,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/tests/evidence-audit.test.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3cf40486191d87c20c495cd7cd5229d9d04954d7c6322d6891f86cace13e1b78",
+      "bytes": 9021,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/tests/scoring.test.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "edb72660abcdde67ca8431abc4f967a94fc63d7fb7de6a815571d6308961752d",
+      "bytes": 8321,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "researchbench/linux-continuation/verify-offline.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8c54678f65eda5f7aecef23f1a94caa990193253784fb17255814a3b5742110f",
+      "bytes": 6289,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/check-installed-desktop.mjs",
+      "action": "modify",
+      "beforeSha256": "4a638fd6d0c9d1b4e4581bdc8dd1c3f7bb62879a8d315fc30645f8ba52abef8e",
+      "afterSha256": "ed5d06e8914ff5dfa615b35716e2c65ca2a14a077ec1985b63c8a8fdfbc0efbd",
+      "bytes": 3896,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/package-desktop.mjs",
+      "action": "modify",
+      "beforeSha256": "c81a40f789bbdcec91ce547cdb4613f3df15e315035961e09807d2b82d5919d2",
+      "afterSha256": "75a584e7550ac335a01b839d10bbb20d896ac53dd95915fe589aab2b7c0b1816",
+      "bytes": 13126,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/run-public-shared-gates.mjs",
+      "action": "modify",
+      "beforeSha256": "a6c944c0c1ff4ffbb50aa8645875683a2b470273a22fd08e06e3e05a9242e7de",
+      "afterSha256": "eb460a37d323472a298177c6a8d45da4f1a3b6f1432865d8f315d8fcaa7fd6d5",
+      "bytes": 9359,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/verify-desktop-artifact.mjs",
+      "action": "modify",
+      "beforeSha256": "5343d19364f5144593f577b19401b1a8f088332a417d59547c3878aed6068845",
+      "afterSha256": "8c7ad085149bbd5a9f4fb15c7a3b086cd62fecbd3cb88029267e752c2b306bfa",
+      "bytes": 11416,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/verify-desktop-runtime.mjs",
+      "action": "modify",
+      "beforeSha256": "0961d7bf581a8dbff004526d115f436073ccfc80e89e71f2e58e1ef17cdb55be",
+      "afterSha256": "3f3c5fb7558e54d78adeebe209076d521faf8d8aa702e43dee328244df40ce75",
+      "bytes": 2804,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "scripts/verify-desktop-upgrade.mjs",
+      "action": "modify",
+      "beforeSha256": "3d2d9a1092970095b94eb56edb430e150ddbad961dd38a13c81567cddd6648e9",
+      "afterSha256": "fd6892bd018e8fd36941479964cf27193e8225aca3075f4e97fd4ad83962384f",
+      "bytes": 3384,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/agent-migration-retry.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "efd44c01bfdcf7e079af538d438960d1e433a9bf53c6a90681376e9a7741d6de",
+      "bytes": 2792,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/analysis-isolation.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "76db4a799fc4be3deeca6623212625afbd9106aaec53ef352c8ac3768571b86f",
+      "bytes": 16002,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/analysis-job.test.ts",
+      "action": "modify",
+      "beforeSha256": "1a9ed7ac1eaa962e2c66416a28ec2876333aebc9806e8671bcd1e9d9dd23c787",
+      "afterSha256": "4af0e57d912f8f2a9ece8e687e11d729bd8a19f6a77aa4aa63c9364b2cf5d79b",
+      "bytes": 17888,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-agent.mjs",
+      "action": "modify",
+      "beforeSha256": "3656fe7f2be7d9aa398a59e25c9d6922941eaea976ff33a168476c948f0b5370",
+      "afterSha256": "bcd4fd8993cbe4a7428bfc5c76b1f430b47a13387602052c508c22c2120a7768",
+      "bytes": 24661,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-analysis-isolation.mjs",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "541c6d8a2828ee08961098df0a39dfb147215ecf4c883b79c15623fd61b5cbdc",
+      "bytes": 42932,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-continuity-recovery.mjs",
+      "action": "modify",
+      "beforeSha256": "9613f13b8ec3436fdef23e2f497f5af2d3b752090a0f4ce0fcfe08d0ba4d122e",
+      "afterSha256": "7e392d437e41e1ef3122cb2b76f853988ca4f9f92407c463a212da39b190b819",
+      "bytes": 25730,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-continuity.mjs",
+      "action": "modify",
+      "beforeSha256": "a56cfe78776e6cde7909c17c010fe2551a48030cd576062e4af719db66c66803",
+      "afterSha256": "fe394f73d0ec6db4a46c9fb93fe24aa952691b4aa695caac9e787b4ed9781cb9",
+      "bytes": 37391,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-journey.mjs",
+      "action": "modify",
+      "beforeSha256": "7c565a24358da8d9c7c9d24fef9506f19016c8ff7169d230b7af053ef5d4ea1a",
+      "afterSha256": "11d8535873e97ea1400a9cb0da9260e49486cac5be0db1df1247edfbff913b03",
+      "bytes": 9469,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-recovery.mjs",
+      "action": "modify",
+      "beforeSha256": "8e6e49144797cd2e4aef6793c28ede403f2a29cdd03c05ef1099b614ae45098e",
+      "afterSha256": "b5546f7b32dfdd96fb8eb22a242caffa9ac681eb067512ea337bd4bbb51aa114",
+      "bytes": 7259,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-states.mjs",
+      "action": "modify",
+      "beforeSha256": "2410e7d9ac38b2ce6c95191fd53349ebde05b46ef83247aa19c92ff7dd60ba2c",
+      "afterSha256": "aac1d26739801223af23314108eb2418de99c55850f767c12d0aed5f988b8a21",
+      "bytes": 14233,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-team.mjs",
+      "action": "modify",
+      "beforeSha256": "a645969ffdf68e52ee8eb3a00157dc11f4aac30c5e42b7fd005944c2a171d9d2",
+      "afterSha256": "de4aaf303d5c94e0608825ad278884aad65b4e12c4d5522308cd085fbff623f3",
+      "bytes": 24145,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/electron-workflows.mjs",
+      "action": "modify",
+      "beforeSha256": "42be68afab5dda058d57054320be1ba1556fc11fae847f060ceeb2a751985878",
+      "afterSha256": "31dc73781313eddb09873ba2f10e5f11edff21888f889df71c9d38f698a098dd",
+      "bytes": 32152,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-application-routing.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "0f97ec7ae30ac10e33c5c109de6f7780641c4205e368a8525ffed3e2d5dc12b0",
+      "bytes": 3451,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-evidence-boundary.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "46dd805ae30325aa727fbad7168aaec844444c163e90d8777f3d09b0ad64c6d0",
+      "bytes": 7368,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-managed-extended.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "5e3e53d4a4bf3e2ea2f4d04191fa3a48394fbbf1c2b25c48a348c96baf320962",
+      "bytes": 12533,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-managed-lifecycle.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4f05fc2edba86dc8570ba3b95df11ef8ad80ff6d94507a478753c88410646f55",
+      "bytes": 10764,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-managed-process.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "9cdf22cb951626a3cd502f61365818c97143cf96d354a3a927f1773e0933a799",
+      "bytes": 4975,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/host-managed-runtime.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4409f698017055ac497c38c18235266bb7f4ddcb1df133021303ffb2eff11c2b",
+      "bytes": 15097,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/linux-continuation-contracts.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8acc47cf81700613d55d4f6a3b5540445ec7aaceb05512269c5d82eb2cd60ee0",
+      "bytes": 2613,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/readonly-schema-continuation.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8e6568b40d83099f4a0e234c903a51e1b469ccbeb5c865d986a334aefc0f2db7",
+      "bytes": 9222,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/recovery/agent-migration.test.ts",
+      "action": "modify",
+      "beforeSha256": "4bb1329638985a9e370898249c3ab008e2f46ce4ff77698358761254b2f3901a",
+      "afterSha256": "c5175aff8c0ace793b19d2d592120ffe1063ce62209494a9683e008453f8d42c",
+      "bytes": 6693,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/recovery/recovery-boundaries.test.ts",
+      "action": "modify",
+      "beforeSha256": "398feae05c77e215b4684b763f1d75c3effc38ccc52138837ae15b1ee298e798",
+      "afterSha256": "414df61a1c25d94ae29943aa893e64ff95c039a8ff69cf4d409394faa9bf5aec",
+      "bytes": 7079,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/runtime-cleanup.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "2ceffe4cf96f007590dabdfc981c028d4751fc79745efc9d34291c63520b2c73",
+      "bytes": 11686,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/agent-cycle/workflow-review-identity.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "dbfb389f5e708f6ce2136bea684c4480adf9d761ca0dd9c8e957109ead1a1240",
+      "bytes": 12977,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-cutover.ts",
+      "action": "modify",
+      "beforeSha256": "2314af1e57026d311ed75be59e89d3a15dffa389c13d82da26791f42af756f97",
+      "afterSha256": "dc08f79c837feaf80528b73e5b5576c9cc7aabf7c347ec17ef77033103ce9211",
+      "bytes": 5404,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-journeys.ts",
+      "action": "modify",
+      "beforeSha256": "3bfd9134d01c463981202555efb39b8fa0e0040eff0bb74ee4e1aab71b5bf1d9",
+      "afterSha256": "51f90a89c33099b4cabf50a0d39188a29beddc1f802ea54f4ed8cba11862884a",
+      "bytes": 24524,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-performance.ts",
+      "action": "modify",
+      "beforeSha256": "1879dc1657b8a83d526eec86c9e6fbedc93362116db29dae0dbecbe95883bea3",
+      "afterSha256": "1e1c3237eca0468b6362e4ef246f6813d7a8d004a1ede7832b8842b318d4d003",
+      "bytes": 9166,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-reinstall.ts",
+      "action": "modify",
+      "beforeSha256": "851b9f4875510cb58c22eabbe5e08462ebbe7638d4e00245bbe18bfe68fa8c41",
+      "afterSha256": "f71c35bf9124981e2b4a545933a414281e29914b352c10d930eed101378e61e8",
+      "bytes": 6528,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-resources.ts",
+      "action": "modify",
+      "beforeSha256": "29c5b3cb4b39e767c872cb4c77d4def54d712c9d44a92e5f650022086b6f42bd",
+      "afterSha256": "bcebb630250b7f34fd5ccc87bb2d3d896456e1c929d2e619509031dde8e6e10d",
+      "bytes": 8904,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/installed-visual.ts",
+      "action": "modify",
+      "beforeSha256": "4cf20c2f63ed14b864f20505afc10247b228cdeda37d5591fdb3877b9fcdc49b",
+      "afterSha256": "ef04387a05bb3f87a6299a3e0b168d412536d00e9a63b1a25e47d4066cfc8999",
+      "bytes": 12803,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/ipc.test.ts",
+      "action": "modify",
+      "beforeSha256": "93cc6f003d570c0ae8c34d8fb3661d2c280a9a4fd0186fc65d183bf27fbcd329",
+      "afterSha256": "15b5514ca23805e1336239ac069578f68bab0f8093ade7304313ff4e72a2e37d",
+      "bytes": 16466,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/layout.test.ts",
+      "action": "modify",
+      "beforeSha256": "586d90fb15ea5d02e679beb2ca7ebf70e95376d6430f50ca7b98b85b69130edb",
+      "afterSha256": "9748d390a97570770e9549f554d3d9084a95b02b9af6e2d994a6140976230f9d",
+      "bytes": 2707,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/desktop/terminology.test.ts",
+      "action": "modify",
+      "beforeSha256": "1caddea1f82a2fe29c1d50f2956341874a5becf170d2055ab30503f917201650",
+      "afterSha256": "49fad259ff4de2ddcb7f3874ae7f8a8cb72d942d831c82eab19235ff6979f7dc",
+      "bytes": 7637,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/fixtures/agent-cycle/Source-A_v1.txt",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "e25eccd7fffa03452dd52f4732f5540985b614902ba4edb0c263242b5ec873bb",
+      "bytes": 407,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/post-0.2/foundation/desktop-recovery.test.ts",
+      "action": "modify",
+      "beforeSha256": "14daa4a9158f8e93a4de859e71a46b4f8a80abdcd18fd7dc81288cc57b8fa4f5",
+      "afterSha256": "534b5a9c5a4669f101472cee5319eb9c7b1fadae0c466f14382d92e4b1235ec0",
+      "bytes": 11986,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/post-0.2/foundation/kernel-start.test.ts",
+      "action": "modify",
+      "beforeSha256": "c493dc27366a0f99bd6de28309946462c1baa58e1d24369d42873ecebb889942",
+      "afterSha256": "e2c2958a10c968af29ce871cd9d639ee846573fa606d376e52b70a0ecfe6dd3c",
+      "bytes": 2852,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "tests/repository/desktop-artifact-closure.test.ts",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "5217f9c81bb4963731956412cbc3f68b9ab43df431093bfecc6d5e5617799b6c",
+      "bytes": 8065,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S05/交接状态.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3e91ed9e823ed3ef8f88db84b0144cf5e68b93f3bb4f3a3612ff5a5a5da05380",
+      "bytes": 1288,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S05/变更清单.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "7579aaa4925cdbaad9a6ac45aa7e55556cb7d8518e73619684273ab696187103",
+      "bytes": 15954,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S05/完成摘要.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "3dbc6a99cb72cd053cb0c98716a3f70153dbaf4a15667743c253e1013a2b1a81",
+      "bytes": 1065,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S05/范围与例外.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "05eb3f2b6a1b287c546ad47fa949c83f6f1d5a118bfa86de37376f015388ac72",
+      "bytes": 897,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S05/验证结果.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "8f6e111b2c58076c0e633549417e5c58db36d81baefc9cd8b340875d3a32d484",
+      "bytes": 28711,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S07/交接状态.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "c4b108dfe4e7a4c1482676bb0d399d6fe2c9df756b9efda292573f32c06eb022",
+      "bytes": 1084,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S07/变更清单.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "ffce0693c18c2b0bbd862537ddb44a87edc6dd3c2e3c151f197b5bb728a4efb5",
+      "bytes": 11924,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S07/完成摘要.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "1f2bf157f64869b9a38aee19da50dbd079f749896d7dc6743b8354cb351ff53f",
+      "bytes": 1057,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S07/范围与例外.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "f907befdc715045710f2ef55534eeb8229c3127957047986665c9fe4bb0d5e8a",
+      "bytes": 889,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S07/验证结果.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "d7bef1219d6149dc64ef7444cf8d69b537448a8c850350cfddd292831c3e24ef",
+      "bytes": 16164,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S10/交接状态.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "7dcfda0923d1940154756359aa7c6718c5c7341c17ee0236856d8a5f37f05c98",
+      "bytes": 1143,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S10/变更清单.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "88774f0a50ddc1ad5a4f95d6ad7de1247acd4da8fde68d68a4974cfb05b4c102",
+      "bytes": 15504,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S10/完成摘要.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "4c6ee65ef2f337b8c1f3d97b8cd92a0c3c068a0eb1c88610fc7d5d834d00a3de",
+      "bytes": 1054,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S10/范围与例外.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "c06f7f44bc2e57f09c22b19ee9732ba16710c69a237242ee069753018392b507",
+      "bytes": 886,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S10/验证结果.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "185a150fd9330dbcd9faa30aa52c028194d784d906827a9236754edaa080883d",
+      "bytes": 22352,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S11/交接状态.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "a58e32c0d867d52bcc183c114bb544e8dddf01384f2da0485cf49639db2ad2cc",
+      "bytes": 1646,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S11/完成摘要.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "77b6612b483b29f3f6e3d787576666bddae320c76c054b4faac0964c8875a8a8",
+      "bytes": 1123,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S11/范围与例外.md",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "474e7f6816e3b174a6bf8386f182468683895341a8f950630daea7286082a2ba",
+      "bytes": 955,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    },
+    {
+      "path": "交付/S11/验证结果.json",
+      "action": "create",
+      "beforeSha256": null,
+      "afterSha256": "874bbf46b3604a38df52ee63e96596d59ff714e0aa19f58b4829c935999bddcd",
+      "bytes": 25151,
+      "workItemIds": [
+        "W26",
+        "W27"
+      ],
+      "reason": "Selected target implementation or necessary shared regression, privacy/recovery, verification and delivery closure; exact diff remains authoritative."
+    }
+  ]
+}

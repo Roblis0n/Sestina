@@ -116,6 +116,8 @@ for (const project of [
   "apps/desktop/tsconfig.json",
   "packages/application/tsconfig.json",
   "packages/application-ports/tsconfig.json",
+  "integrations/mcp/tsconfig.json",
+  "apps/cli/tsconfig.json",
 ]) {
   run(`typecheck ${project}`, tsc, ["--noEmit", "-p", project]);
 }
@@ -134,6 +136,7 @@ run("public-preview, resilience, privacy, and authority tests", vitest, [
   "packages/storage/test/migrations-018.test.ts",
   "packages/storage/test/migration-019.test.ts",
   "packages/storage/test/migration-020.test.ts",
+  "integrations/mcp/test",
   "packages/secrets/test",
   "packages/pilot/test",
   "apps/cli/test/version.test.ts",
@@ -154,10 +157,16 @@ run("public-preview, resilience, privacy, and authority tests", vitest, [
   "tests/repository/desktop-distribution.test.ts",
   "tests/repository/desktop-closeout.test.ts",
   "tests/repository/desktop-release-closure.test.ts",
+  "tests/repository/desktop-artifact-closure.test.ts",
   "tests/repository/installed-resource-metrics.test.ts",
   "--maxWorkers=1",
   "--no-file-parallelism",
 ]);
+
+run("W26 offline evaluation contract", resolve(root,"researchbench/linux-continuation/verify-offline.mjs"));
+runNode("W26 scoring tests (node:test, separate from Vitest counts)", ["--test", resolve(root,"researchbench/linux-continuation/tests/scoring.test.mjs")]);
+runNode("W25/W26 adoption and evidence audit (node:test, separate)", ["--test", resolve(root,"researchbench/linux-continuation/tests/evidence-audit.test.mjs")]);
+run("Current adoption register audit", resolve(root,"researchbench/linux-continuation/audit-evidence.mjs"), ["--adoption", resolve(root,"docs/agent-cycle/one-shot/host-adoption-register.json")]);
 
 run(
   "G0 frozen contracts",

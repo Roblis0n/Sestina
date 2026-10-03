@@ -47,7 +47,8 @@ export type WorkflowInputDto = {
         sourceKey: string;
         format: "json" | "csv";
         method: AnalysisMethodDto;
-        backend: "trusted_statistics" | "export_only";
+        backend: "trusted_statistics" | "export_only" | "isolated_python";
+        execution?: {kind:"python"|"notebook";source:string;digest:string;expectedArtifacts:string[]};
         dataDictionary: Record<string, string>;
       };
     }
@@ -115,7 +116,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     v.kind === "analysis" &&
     (typeof config.sourceKey !== "string" ||
       !["json", "csv"].includes(String(config.format)) ||
-      !["trusted_statistics", "export_only"].includes(String(config.backend)))
+      !["trusted_statistics", "export_only", "isolated_python"].includes(String(config.backend)))
   )
     throw Error("invalid_workflow_projection");
   return v as unknown as WorkflowInputDto;

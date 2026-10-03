@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0.0",
+  "observedAt": "2026-09-30",
+  "ranking": null,
+  "rankingReason": "No common-period common-population comparable five-host dataset. Engineering order is not an adoption ranking.",
+  "records": [
+    {
+      "product": "Codex",
+      "metric": "weekly_active_users",
+      "value": 5000000,
+      "bound": "greater_than",
+      "publishedAt": "2026-06-02",
+      "measurementPeriod": "not precisely specified; current at publication",
+      "population": "Codex across surfaces; not CLI-only or desktop-only",
+      "geography": "unspecified",
+      "paidOnly": false,
+      "publisher": "OpenAI",
+      "method": "first-party disclosure; detailed counting method not stated",
+      "source": "https://openai.com/index/codex-for-knowledge-work/",
+      "comparability": "not same window or surface as other records"
+    },
+    {
+      "product": "Google Antigravity",
+      "metric": "weekly_active_users",
+      "value": 2400000,
+      "bound": "greater_than",
+      "publishedAt": "2026-07-22",
+      "measurementPeriod": "not precisely specified; Q2 earnings remarks",
+      "population": "Antigravity platform; not CLI-only",
+      "geography": "unspecified",
+      "paidOnly": false,
+      "publisher": "Google / Alphabet",
+      "method": "first-party earnings disclosure; detailed counting method not stated",
+      "source": "https://blog.google/company-news/inside-google/message-ceo/alphabet-earnings-q2-2026/",
+      "comparability": "different observation date and population; no current cross-product rank"
+    },
+    {
+      "product": "Claude Code",
+      "metric": "weekly_active_users_growth_multiple",
+      "value": 2,
+      "bound": "reported_doubled",
+      "publishedAt": "2026-02-12",
+      "measurementPeriod": "since 2026-01-01",
+      "population": "Claude Code users",
+      "geography": "unspecified",
+      "paidOnly": null,
+      "publisher": "Anthropic",
+      "method": "first-party relative disclosure; absolute denominator absent",
+      "source": "https://www.anthropic.com/news/anthropic-raises-30-billion-series-g-funding-380-billion-post-money-valuation",
+      "comparability": "relative growth is not absolute users; revenue/business subscriptions not substituted"
+    },
+    {
+      "product": "Independent Pi CLI",
+      "metric": "weekly_active_users",
+      "value": null,
+      "bound": "unknown",
+      "publishedAt": null,
+      "measurementPeriod": null,
+      "population": "independent Pi CLI",
+      "geography": null,
+      "paidOnly": null,
+      "publisher": null,
+      "method": "No comparable first-party absolute active-user count established in this research pass",
+      "source": "https://github.com/earendil-works/pi",
+      "comparability": "unknown; stars and package downloads are not users"
+    },
+    {
+      "product": "Grok Build",
+      "metric": "weekly_active_users",
+      "value": null,
+      "bound": "unknown",
+      "publishedAt": null,
+      "measurementPeriod": null,
+      "population": "Grok Build coding agent",
+      "geography": null,
+      "paidOnly": null,
+      "publisher": null,
+      "method": "No comparable first-party absolute active-user count established in this research pass",
+      "source": "https://docs.x.ai/build/overview",
+      "comparability": "unknown; Grok chatbot users and API requests are excluded"
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import type { KernelRuns } from "./kernel-runs.js";
 import {
   createAnalysisExecutionManifest,
   createAnalysisPythonScript,
+  approvedAnalysisCode,
   kernelBytesHash,
   parseAnalysisMethod,
   type AnalysisExecutionManifest,
@@ -326,6 +327,7 @@ function normalizeAnalysisResult(
       inputRows: number | null;
       processedRows: number;
       unprocessedRows: number | null;
+      executionEvidence?: {startedAt:string;endedAt:string;codeDigest:string;inputDigest:string;runtimeExecutableDigest:string;profileDigest:string};
     };
   };
   const manifest = createAnalysisExecutionManifest(observation.manifest),
@@ -344,11 +346,11 @@ function normalizeAnalysisResult(
     identity.goalRevision !== run.goalRevision ||
     kernelHash(identity.method) !== kernelHash(method) ||
     identity.codeDigest !==
-      kernelBytesHash(createAnalysisPythonScript(method)) ||
+      kernelBytesHash(w.config.backend === "isolated_python" ? approvedAnalysisCode(method,w.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined) : createAnalysisPythonScript(method)) ||
     identity.backend !==
       (w.config.backend === "export_only"
         ? "sestina-export-only/1.0.0"
-        : "sestina-fixed-statistics/1.0.0") ||
+        : w.config.backend === "isolated_python" ? "sestina-linux-single-process/1.0.0" : "sestina-fixed-statistics/1.0.0") ||
     identity.backend !== outcome.backend ||
     manifest.status !== outcome.status
   )
@@ -392,7 +394,12 @@ function normalizeAnalysisResult(
     )
       agentFail("result_unproven");
   }
-  if (manifest.status === "completed") {
+  if (w.config.backend === "isolated_python" && manifest.status === "completed") {
+    const observed = outcome.executionEvidence;
+    if (!observed) agentFail("result_unproven");
+    if (observed.codeDigest !== identity.codeDigest || observed.inputDigest !== identity.inputSnapshotDigest || observed.runtimeExecutableDigest !== identity.environment.runtimeExecutableDigest || observed.profileDigest !== identity.environment.isolationProfileDigest || !Number.isFinite(Date.parse(observed.startedAt)) || !Number.isFinite(Date.parse(observed.endedAt)) || Date.parse(observed.endedAt) < Date.parse(observed.startedAt)) agentFail("result_unproven");
+  }
+  if (manifest.status === "completed" && !(w.config.backend === "isolated_python" && w.config.execution !== undefined)) {
     if (
       !outcome.statistics ||
       outcome.outputText === null ||
@@ -417,12 +424,16 @@ function normalizeAnalysisResult(
     outcome.outputDigest !== null
   )
     agentFail("result_unproven");
+  if (manifest.status === "completed" && w.config.backend === "isolated_python" && w.config.execution !== undefined) {
+    const execution = w.config.execution as {expectedArtifacts:string[]};
+    if (manifest.exitCode !== 0 || execution.expectedArtifacts.some(name=>!manifest.artifacts.some(artifact=>artifact.name===name))) agentFail("result_unproven");
+  }
   const row = {
     id: "analysis-result",
     status: manifest.status,
     reason:
       outcome.reason ??
-      "Fixed descriptive statistics completed; interpretation and adoption require user review.",
+      (w.config.backend === "isolated_python" ? "Isolated process result; execution does not establish scientific validity. User review required." : "Fixed descriptive statistics completed; interpretation and adoption require user review."),
     citations: sources.map((ref) => ({
       sourceKey: sourceKey(ref),
       sourceRef: ref,

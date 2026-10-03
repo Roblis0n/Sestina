@@ -59,6 +59,7 @@ const report = JSON.parse(
 assert.equal(code, 0, JSON.stringify(report));
 assert.equal(report.passed, true);
 const previous = await _electron.launch({
+  chromiumSandbox: true,
   executablePath: join(
     report.restoredProgram,
     desktopExecutable(report.current, "win32"),

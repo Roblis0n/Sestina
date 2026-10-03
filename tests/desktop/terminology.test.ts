@@ -6,7 +6,7 @@ import { confirmationCopy } from "../../apps/desktop/src/native-copy.js";
 
 // Deliberately limited to new transport and desktop code. Historical readers,
 // immutable samples and canonical DecisionStatus.accepted are not renamed.
-function oldPermissionLiterals(source: string) {
+function oldPermissionLiterals(source: string, path = "candidate.ts") {
   const tree = ts.createSourceFile(
     "candidate.ts",
     source,
@@ -14,6 +14,31 @@ function oldPermissionLiterals(source: string) {
     true,
   );
   const violations: string[] = [];
+  const hostProtocol = [
+    "packages/application/src/agent/hosts/protocol.ts",
+    "packages/application/src/agent/hosts/extended-protocols.ts",
+  ].includes(path.replaceAll("\\", "/"));
+  function isTypedTransportAcknowledgement(node: ts.Node): boolean {
+    if (!hostProtocol || !ts.isStringLiteralLike(node) || node.text !== "accepted") return false;
+    const property = node.parent;
+    if (ts.isPropertyAssignment(property) && property.name.getText(tree) === "type") {
+      const object = property.parent;
+      if (!ts.isObjectLiteralExpression(object) || !object.properties.every((item) =>
+        ts.isPropertyAssignment(item) && ["type", "sessionId"].includes(item.name.getText(tree)),
+      )) return false;
+      if (!ts.isArrayLiteralExpression(object.parent) || !ts.isReturnStatement(object.parent.parent)) return false;
+      let method: ts.Node | undefined = object.parent.parent;
+      while (method && !ts.isMethodDeclaration(method)) method = method.parent;
+      return Boolean(method && ts.isMethodDeclaration(method) && method.type?.getText(tree) === "HostObservation[]");
+    }
+    // The exact transport event union is not a research DecisionStatus.
+    return ts.isLiteralTypeNode(property)
+      && ts.isUnionTypeNode(property.parent)
+      && ts.isPropertySignature(property.parent.parent)
+      && property.parent.parent.name.getText(tree) === "type"
+      && ts.isInterfaceDeclaration(property.parent.parent.parent)
+      && property.parent.parent.parent.name.text === "HostObservation";
+  }
   function visit(node: ts.Node) {
     if (
       ts.isStringLiteralLike(node) &&
@@ -23,6 +48,7 @@ function oldPermissionLiterals(source: string) {
         "modified_accepted",
         "accepted",
       ].includes(node.text)
+      && !isTypedTransportAcknowledgement(node)
     )
       violations.push(node.text);
     ts.forEachChild(node, visit);
@@ -50,6 +76,14 @@ it("distinguishes executable old permission labels from comments and historical 
   ).toEqual([]);
 });
 
+it("exempts only typed Host transport acknowledgements, never research authority labels", () => {
+  const path = "packages/application/src/agent/hosts/extended-protocols.ts";
+  expect(oldPermissionLiterals('class Wire { parse(): HostObservation[] { return [{type: "accepted", sessionId: "synthetic"}]; } }', path)).toEqual([]);
+  expect(oldPermissionLiterals('const researchAction = "accepted"; commit(researchAction);', path)).toEqual(["accepted"]);
+  expect(oldPermissionLiterals('class Wire { parse(): HostObservation[] { return [{type: "accepted", authority: true}]; } }', path)).toEqual(["accepted"]);
+  expect(oldPermissionLiterals('class Wire { parse(): HostObservation[] { return [{type: "accepted"}]; } }', "packages/application/src/research-action.ts")).toEqual(["accepted"]);
+});
+
 it("keeps the new desktop and shared application paths free of old permission drivers", async () => {
   const checked: string[] = [];
   async function scan(directory: string) {
@@ -58,7 +92,7 @@ it("keeps the new desktop and shared application paths free of old permission dr
       if (entry.isDirectory()) await scan(path);
       else if (entry.name.endsWith(".ts")) {
         expect(
-          oldPermissionLiterals(await readFile(path, "utf8")),
+          oldPermissionLiterals(await readFile(path, "utf8"), path),
           path,
         ).toEqual([]);
         checked.push(path);

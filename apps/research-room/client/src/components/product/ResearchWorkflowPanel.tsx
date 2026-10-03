@@ -68,9 +68,12 @@ export function ResearchWorkflowPanel({
     exclude: "",
   });
   const [format, setFormat] = useState<"json" | "csv">("json"),
-    [backend, setBackend] = useState<"trusted_statistics" | "export_only">(
+    [backend, setBackend] = useState<"trusted_statistics" | "export_only" | "isolated_python">(
       "trusted_statistics",
     );
+  const [executionKind,setExecutionKind] = useState<"python"|"notebook">("python");
+  const [executionOutput,setExecutionOutput] = useState("result.txt");
+  const [executionSource,setExecutionSource] = useState("");
   const [method, setMethod] = useState<AnalysisMethodDto>({
     schemaVersion: "1.0.0",
     id: "descriptive-statistics",
@@ -231,6 +234,7 @@ export function ResearchWorkflowPanel({
             format,
             method,
             backend,
+            ...(backend === "isolated_python" && executionSource.trim() ? {execution:{kind:executionKind,source:executionSource,expectedArtifacts:[executionOutput],digest:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(executionSource)))).map(byte=>byte.toString(16).padStart(2,"0")).join("")}} : {}),
             dataDictionary: Object.fromEntries(
               Object.entries(dictionary).map(([key, value]) => [
                 method.variables[key as keyof typeof dictionary],
@@ -805,8 +809,8 @@ export function ResearchWorkflowPanel({
           <>
             <p>
               {say(
-                "本机提供固定的记录计数、去重、缺失统计、总和、均值和分组汇总。任意 Python / Notebook 执行尚不可用；导出脚本不代表已经运行。",
-                "This computer provides fixed counts, deduplication, missing-value counts, sums, means and grouped summaries. Arbitrary Python / Notebook execution is unavailable; exporting code does not mean it ran.",
+                "固定算子提供计数、去重、缺失、总和、均值和分组汇总。Linux 受限执行另行检查实际隔离能力，只执行明确选定的 Python 或 Notebook 可见代码单元；导出模式不执行代码。",
+                "Fixed operators provide counts, deduplication, missing values, sums, means and groups. Linux isolated execution separately verifies OS capabilities and runs explicitly selected Python or visible Notebook code cells. Export mode does not execute code.",
               )}
             </p>
             <label>
@@ -908,6 +912,7 @@ export function ResearchWorkflowPanel({
                     "Run fixed statistics (local, no network)",
                   )}
                 </option>
+                <option value="isolated_python">{say("Linux 受限 Python / Notebook（执行前验证隔离）", "Linux isolated Python / Notebook (preflight required)")}</option>
                 <option value="export_only">
                   {say(
                     "仅准备脚本与 Notebook，保持未执行",
@@ -916,6 +921,13 @@ export function ResearchWorkflowPanel({
                 </option>
               </select>
             </label>
+            {backend === "isolated_python" && <section aria-label={say("已选执行代码", "Selected execution code")}>
+              <p>{say("仅 Linux x64 经现场验证的单进程后端；禁止网络、子进程和临时文件。只可写 statistics.json、result.json、result.csv、result.txt 四个输出槽。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Verified Linux x64 single-process backend only: no network, subprocesses or temporary files. Four writable slots: statistics.json, result.json, result.csv, result.txt. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
+              <label>{say("必需输出文件", "Required output file")}<select value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+              <label>{say("代码类型", "Code type")}<select value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
+              <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>
+              <p>{say("Notebook 旧输出不作为执行证据；隐藏代码单元会被拒绝。执行成功不代表科研方法正确。", "Prior Notebook output is not execution evidence; hidden code cells are rejected. Successful execution does not establish scientific validity.")}</p>
+            </section>}
             <label>
               <input
                 type="checkbox"

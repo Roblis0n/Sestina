@@ -16,6 +16,7 @@ const executablePath = createRequire(join(root, "apps/desktop/package.json"))(
   "electron",
 );
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath,
   args: [join(root, "apps/desktop"), "--user-data-dir=" + profile],
   env,

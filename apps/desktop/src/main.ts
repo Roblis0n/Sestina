@@ -39,6 +39,7 @@ import {
 import { LegacySettingsMigration } from "./legacy-settings.js";
 import { withSessionSecrets } from "./session-secrets.js";
 import { showTrustedPreview } from "./trusted-preview.js";
+import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
 // research renderer cannot configure this installed module search location.
@@ -123,7 +124,34 @@ async function start() {
       ? createKernelOpenAICompatibleProvider(snapshot)
       : undefined;
   };
-  const api = new KernelApplicationApi({
+  // This provider owns only explicitly entered Host session keys. It never reads
+  // the persistent Provider account configuration or an external Host HOME.
+  const hostExecutionSettings: DesktopHostExecutionSettings = new DesktopHostExecutionSettings({
+    session: () => ({ ...api.status(), navigation }),
+    target: input => api.hostExecutionTarget(input),
+    beforeChange: () => api.quiesce(),
+    credential: async signal => {
+      const cancellation = new AbortController();
+      const abort = () => { cancellation.abort(); };
+      signal.addEventListener("abort", abort, { once: true });
+      if (signal.aborted) cancellation.abort();
+      credentialRequests.add(cancellation);
+      try { return await requestCredential(language, cancellation.signal); }
+      finally { credentialRequests.delete(cancellation); signal.removeEventListener("abort", abort); }
+    },
+    confirm: async (detail, signal) => {
+      if (signal.aborted || window.isDestroyed()) throw Error("session_changed");
+      const en = language === "en";
+      const result = await dialog.showMessageBox(window, {
+        type: "warning", title: "Sestina", ...hostExecutionConfirmationText(detail, en),
+        buttons: [en ? "Cancel" : "取消", detail.action === "clear" ? en ? "Clear session configuration" : "清除会话配置" : en ? "Use for this project session" : "仅本次项目会话使用"],
+        defaultId: 0, cancelId: 0, noLink: true, signal,
+      });
+      return result.response === 1;
+    },
+  });
+  const api: KernelApplicationApi = new KernelApplicationApi({
+    hostExecutionConfiguration: hostExecutionSettings,
     agentTransport: createManagedAgentTransport(getProvider(0)),
     exclusiveLease: true,
     provider: () => loadProvider(0),
@@ -159,6 +187,7 @@ async function start() {
   let activeProjectPath: string | undefined;
   const credentialRequests = new Set<AbortController>();
   function closeResources() {
+    hostExecutionSettings.clear();
     secretSession.clear();
     for (const request of credentialRequests) request.abort();
     credentialRequests.clear();
@@ -249,6 +278,7 @@ async function start() {
         const failure = await shell.openPath(path);
         if (failure) throw Error("update_installer_failed");
       }
+      await api.quiesce();
       allowClose = true;
       closeResources();
       api.dispose();
@@ -263,6 +293,7 @@ async function start() {
       if (basename(executable) !== basename(process.execPath))
         throw Error("update_rollback_invalid");
       app.relaunch({ execPath: executable, args: [`--user-data-dir=${data}`] });
+      await api.quiesce();
       allowClose = true;
       closeResources();
       app.quit();
@@ -418,7 +449,7 @@ async function start() {
     pickMaterial: async (body) => {
       const before = api.status();
       if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
-      const picked = await dialog.showOpenDialog(window, { title: language === "en" ? "Add research material" : "添加研究材料", properties: ["openFile"], filters: [{ name: language === "en" ? "Research materials" : "研究材料", extensions: ["txt", "md", "markdown", "pdf", "docx", "csv", "jsonl"] }] });
+      const picked = await dialog.showOpenDialog(window, { title: language === "en" ? "Add research material" : "添加研究材料", properties: ["openFile"], filters: [{ name: language === "en" ? "Research materials" : "研究材料", extensions: ["txt", "md", "markdown", "pdf", "docx", "csv", "jsonl", "json", "bib", "ris", "ipynb"] }] });
       if (picked.canceled || !picked.filePaths[0]) return { cancelled: true };
       if (api.status().sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
       const selected = picked.filePaths[0], stat = await lstat(selected);
@@ -563,6 +594,7 @@ async function start() {
       await confirmFileChange(projectPath, true);
       return api.repairBrief({ projectPath, confirmed: true });
     },
+    hostExecutionSettings: body => hostExecutionSettings.execute(body),
     providerStatus: async (body) => ({
       ...(await getProvider(body.second ? 1 : 0).status()),
       credentialPersistence: secretSession.sessionOnly()
@@ -723,6 +755,8 @@ async function start() {
       version: app.getVersion(),
       runtime: process.versions.electron,
       schema: 25,
+      minimumReadableKernelSchema: 25,
+      maximumProjectSchema: 33,
       published: current.channel === "stable" ? "not_checked" : false,
       update: "not_checked",
     }),
@@ -787,9 +821,10 @@ async function start() {
         ? updater.install()
         : updater.recoverProgram();
     },
-    closeWindow: () => {
+    closeWindow: async () => {
       if (api.maintaining || updater.busy)
         throw new Error("maintenance_in_progress");
+      await api.quiesce();
       allowClose = true;
       closeResources();
       api.dispose();
@@ -822,6 +857,7 @@ async function start() {
         pickDirectory: ["initialPath"],
         integration: ["action", "projectId", "sessionGeneration"],
         repairBrief: ["projectPath", "confirmed"],
+        hostExecutionSettings: ["action", "projectId", "sessionGeneration", "product", "network", "useCredential", "requestedModel"],
         providerStatus: ["second"],
         providerSave: ["second", "input"],
         pickMaterial: ["projectId", "sessionGeneration", "requestId"],

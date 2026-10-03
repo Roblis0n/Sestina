@@ -2,6 +2,8 @@ import { useState } from "react";
 import { researchRoomApi } from "../../api/client.js";
 import { decodeLocalJson } from "../../api/kernel-dto.js";
 import { Button } from "../primitives/Button.js";
+import type { DesktopHostProduct } from "@sestina/application-ports";
+import { AgentHostExecutionSettings } from "./AgentHostExecutionSettings.js";
 interface HostCard {
   product: string;
   version: string | null;
@@ -17,10 +19,12 @@ export function AgentHostPanel({
   projectId,
   en,
   onSelect,
+  onExecutionSelect,
 }: {
   projectId: string;
   en: boolean;
   onSelect: (product: string) => void;
+  onExecutionSelect?: (product: string) => void;
 }) {
   const [hosts, setHosts] = useState<HostCard[]>([]),
     [error, setError] = useState(""),
@@ -32,6 +36,8 @@ export function AgentHostPanel({
     "codex-cli": "Codex CLI",
     antigravity: "Antigravity",
     "pi-cli": "Pi CLI",
+    "claude-code-cli": "Claude Code CLI",
+    "grok-build": "Grok Build",
   };
   const say = (zh: string, english: string) => (en ? english : zh);
   const capabilityNames: Record<string, string> = {
@@ -128,8 +134,8 @@ export function AgentHostPanel({
           </p>
           <p>
             {say(
-              "可用：选定上下文交接、候选导入。受管执行未开放；外部工具、网络、留存和真实模型调用尚未验证。",
-              "Available: selected context handoff and candidate intake. Managed execution is unavailable; external tools, network, retention and model calls remain unverified.",
+              "可用：选定上下文交接、候选导入。任务执行按所选 Host 的能力与隔离检查决定；外部留存和真实模型调用尚未验证。",
+              "Available: selected context handoff and candidate intake. Execution depends on this Host’s capability and isolation checks; external retention and model calls remain unverified.",
             )}
           </p>
           <Button
@@ -139,7 +145,7 @@ export function AgentHostPanel({
           >
             {say("选择用于候选交接", "Select for candidate handoff")}
           </Button>
-          {["codex-cli", "pi-cli", "antigravity"].includes(h.product) && (
+          {["codex-cli", "pi-cli", "antigravity", "claude-code-cli", "grok-build"].includes(h.product) && (
             <Button
               disabled={busy || (!h.executable && !path)}
               onClick={() =>
@@ -150,11 +156,13 @@ export function AgentHostPanel({
               }
             >
               {say(
-                "探测并连接（不调用模型）",
-                "Probe and connect (no model call)",
+                "探测可用协议（不调用模型）",
+                "Probe available protocol (no model call)",
               )}
             </Button>
           )}
+          {h.version && ["codex-cli", "pi-cli", "antigravity", "claude-code-cli", "grok-build"].includes(h.product) && <AgentHostExecutionSettings key={`${projectId}:${h.product}`} projectId={projectId} product={h.product as DesktopHostProduct} en={en} onChanged={() => act("agent_hosts")} />}
+          {h.version && onExecutionSelect && <Button disabled={busy || !h.executable} onClick={()=>{onExecutionSelect(h.product);}}>{say("选为任务执行 Host（需单独授权与能力核验）", "Select execution Host (separate approval and capability check)")}</Button>}
           {h.connected && (
             <Button
               disabled={busy}
@@ -162,7 +170,7 @@ export function AgentHostPanel({
                 void act("agent_host_disconnect", { product: h.product })
               }
             >
-              {say("断开本次连接", "Disconnect this connection")}
+              {say("断开探测连接（不会取消研究任务）", "Disconnect probe (does not cancel research tasks)")}
             </Button>
           )}
           <details>

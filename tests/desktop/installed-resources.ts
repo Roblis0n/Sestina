@@ -45,6 +45,7 @@ await writeFile(
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const app = await _electron.launch({
+  chromiumSandbox: true,
   executablePath,
   args: [`--user-data-dir=${profile}`],
   env,

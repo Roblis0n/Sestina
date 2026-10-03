@@ -1,0 +1,54 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": "../..",
+    "paths": {
+      "@sestina/core": [
+        "packages/core/src/index.ts"
+      ],
+      "@sestina/research": [
+        "packages/research/src/index.ts"
+      ],
+      "@sestina/research-store": [
+        "packages/research-store/src/index.ts"
+      ],
+      "@sestina/storage": [
+        "packages/storage/src/index.ts"
+      ],
+      "@sestina/schema": [
+        "packages/schema/src/index.ts"
+      ],
+      "@sestina/review": [
+        "packages/review/src/index.ts"
+      ],
+      "@sestina/secrets": [
+        "packages/secrets/src/index.ts"
+      ],
+      "@sestina/application": [
+        "packages/application/src/index.ts"
+      ],
+      "@sestina/application-ports": [
+        "packages/application-ports/src/index.ts"
+      ]
+    },
+    "jsx": "react-jsx",
+    "lib": [
+      "ES2024",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "./host-code-continuation*.test.ts",
+    "./host-execution*.test.ts",
+    "./host-managed-process.test.ts",
+    "./readonly-schema-continuation.test.ts",
+    "./recovery/host-execution-format.test.ts",
+    "./recovery/schema32-compatibility-fixture.ts",
+    "./recovery/agent-migration.test.ts",
+    "./recovery/recovery-boundaries.test.ts"
+  ]
+}

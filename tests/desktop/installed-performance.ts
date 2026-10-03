@@ -65,6 +65,7 @@ const timed = async (name: string, action: () => Promise<any>) => {
 };
 const launch = async (profile: string) => {
   electron = await _electron.launch({
+    chromiumSandbox: true,
     executablePath,
     args: [`--user-data-dir=${profile}`],
     env,

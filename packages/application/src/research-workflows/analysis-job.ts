@@ -3,6 +3,7 @@ import {
   agentFail,
   kernelBytesHash,
   createAnalysisPythonScript,
+  approvedAnalysisCode,
   createAnalysisNotebook,
   createAnalysisExecutionManifest,
   parseAnalysisMethod,
@@ -14,6 +15,8 @@ import {
 import { ToolBroker } from "../agent/tool-broker.js";
 import {
   runTrustedAnalysis,
+  runIsolatedAnalysis,
+  probeAnalysisIsolation,
   analysisBackendCapabilities,
   type AnalysisBackendResult,
 } from "./analysis-backend.js";
@@ -33,6 +36,7 @@ const PERMISSIONS = Object.freeze({
   network: false,
   subprocesses: false,
 } as const);
+import { ANALYSIS_ISOLATION_PROFILE, ANALYSIS_ISOLATION_DIGEST, ANALYSIS_OUTPUT_NAMES } from "./analysis-isolation-linux.js";
 const CSV_PARSER = "csv-parse/6.1.0+sestina/1";
 const CSV_HEADER_NOTE =
   "CSV record numbers include the first record; fields use 1-based column positions. Header semantics are not inferred.";
@@ -41,21 +45,22 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     workflow = run.scope.workflow;
   if (workflow?.kind !== "analysis") return null;
   const method = parseAnalysisMethod(workflow.config.method),
-    code = createAnalysisPythonScript(method);
+    code = workflow.config.backend === "isolated_python"
+      ? approvedAnalysisCode(method, workflow.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined)
+      : createAnalysisPythonScript(method);
   return {
     method,
     code,
     codeDigest: kernelBytesHash(code),
-    capabilities: analysisBackendCapabilities(),
+    capabilities: workflow.config.backend === "isolated_python" ? {backend:"sestina-linux-single-process/1.0.0",arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:"linux/x64"} : analysisBackendCapabilities(),
     backend: workflow.config.backend,
     executionStatus: "prepared",
+    ...(workflow.config.backend === "isolated_python" ? {isolationProfile:ANALYSIS_ISOLATION_PROFILE,isolationProfileDigest:ANALYSIS_ISOLATION_DIGEST,outputSlots:ANALYSIS_OUTPUT_NAMES,capabilityValidation:"required_at_execution"} : {}),
     permissions: PERMISSIONS,
     expectedArtifacts: [
       "analysis.py",
       "analysis.ipynb",
-      ...(workflow.config.backend === "trusted_statistics"
-        ? ["statistics.json"]
-        : []),
+      ...(workflow.config.execution ? (workflow.config.execution as {expectedArtifacts:string[]}).expectedArtifacts : workflow.config.backend === "trusted_statistics" || workflow.config.backend === "isolated_python" ? ["statistics.json"] : []),
     ],
     reproductionPackage: "reproduction.json",
   };
@@ -123,9 +128,7 @@ function filesFor(
   return [
     { name: "analysis.py", text: code },
     { name: "analysis.ipynb", text: notebook },
-    ...(outcome.outputText === null
-      ? []
-      : [{ name: "statistics.json", text: outcome.outputText }]),
+    ...(outcome.artifacts?.map(({name,text})=>({name,text})) ?? (outcome.outputText === null ? [] : [{ name: "statistics.json", text: outcome.outputText }])),
   ];
 }
 /** Uses the same run lease, source tools, reservations, durable attempts and candidates. */
@@ -226,6 +229,8 @@ export class AnalysisJobService {
     this.runs.assertFence(f);
     signal.throwIfAborted();
     const snapshot = executionSnapshot(source, String(workflow.config.format));
+    const isolation = workflow.config.backend === "isolated_python" ? await probeAnalysisIsolation({signal}) : null;
+    signal.throwIfAborted(); this.runs.assertFence(f);
     const identity: AnalysisExecutionIdentityInput = {
       schemaVersion: "1.0.0",
       projectId: run.projectId,
@@ -247,18 +252,20 @@ export class AnalysisJobService {
       backend:
         workflow.config.backend === "export_only"
           ? "sestina-export-only/1.0.0"
-          : analysisBackendCapabilities().backend,
+          : workflow.config.backend === "isolated_python" ? "sestina-linux-single-process/1.0.0" : analysisBackendCapabilities().backend,
       environment: {
-        runtime: "node",
-        version: process.versions.node,
-        dependencies: "none",
-        python: "not_executed",
+        ...(isolation?.environment ?? {}),
+        runtime: isolation ? "python" : "node",
+        version: isolation?.environment.version ?? process.versions.node,
+        dependencies: isolation ? "standard_library_only" : "none",
+        python: isolation?.environment.version ?? "not_executed",
+        selectedSourceDigest: (workflow.config.execution as {digest?:string}|undefined)?.digest ?? plan.codeDigest,
         inputRepresentation:
           source.material.parser === CSV_PARSER
             ? "approved_csv_fields/1.0.0"
             : "approved_parsed_text/1.0.0",
       },
-      limits: { ...ANALYSIS_LIMITS },
+      limits: { ...ANALYSIS_LIMITS, ...(isolation ? {memoryBytes:ANALYSIS_ISOLATION_PROFILE.memoryBytes,cpuSeconds:ANALYSIS_ISOLATION_PROFILE.cpuSeconds,maxFiles:ANALYSIS_ISOLATION_PROFILE.maxFiles,maxProcesses:1} : {}) },
       dataDictionary: workflow.config.dataDictionary as Record<string, string>,
       permissions: PERMISSIONS,
       expectedArtifacts: plan.expectedArtifacts,
@@ -282,7 +289,7 @@ export class AnalysisJobService {
     );
     const notebook = createAnalysisNotebook(
       plan.code,
-      "Candidate reproduction. Notebook cells have not been run; any computed result belongs to the separate fixed operator manifest.",
+      workflow.config.backend === "isolated_python" ? "Reproduction notebook only; execution evidence belongs to the bound isolated Python Job. This generated notebook contains no inherited execution counts or outputs." : "Candidate reproduction. Notebook cells have not been run; any computed result belongs to the separate fixed operator manifest.",
     );
     let observation: AnalysisJobObservation;
     if (
@@ -300,7 +307,7 @@ export class AnalysisJobService {
         this.runs.settle(run.id, attempt.id);
     } else {
       this.runs.dispatch(f, attempt.id);
-      const outcome: AnalysisBackendResult =
+      let outcome: AnalysisBackendResult =
         workflow.config.backend === "export_only"
           ? {
               status: "not_executed",
@@ -322,18 +329,24 @@ export class AnalysisJobService {
                 "Export only. No Python or Notebook execution was attempted.",
               ],
             }
+          : workflow.config.backend === "isolated_python"
+            ? await runIsolatedAnalysis({text:snapshot,format:String(workflow.config.format),method:plan.method,signal,expectedRuntimeIdentityDigest:isolation?.environment.runtimeIdentityDigest,beforeExecute:()=>{signal.throwIfAborted();this.runs.assertFence(f);this.runs.verifyScope(this.runs.read(run.id).scope);},...(workflow.config.execution ? {code:plan.code} : {})})
           : await runTrustedAnalysis({
               text: snapshot,
               format: String(workflow.config.format),
               method: plan.method,
               signal,
             });
+      if (outcome.status === "completed" && workflow.config.execution) {
+        const expected = (workflow.config.execution as {expectedArtifacts:string[]}).expectedArtifacts;
+        if (expected.some(name=>!outcome.artifacts?.some(artifact=>artifact.name===name))) outcome = {...outcome,status:"failed",reason:"expected_output_missing",safeLog:[...outcome.safeLog,"Required approved outputs were not produced; exit zero alone is insufficient."]};
+      }
       if (this.isClosed()) return;
       const files = filesFor(plan.code, notebook, outcome);
       const manifest = createAnalysisExecutionManifest({
         identity,
         status: outcome.status,
-        exitCode: null,
+        exitCode: outcome.exitCode,
         artifacts: files.map((a) => ({
           name: a.name,
           digest: kernelBytesHash(a.text),
@@ -344,7 +357,7 @@ export class AnalysisJobService {
           outcome.status === "completed"
             ? [
                 "user_method_and_result_review",
-                "arbitrary_python_notebook_execution",
+                ...(workflow.config.backend === "isolated_python" ? [] : ["arbitrary_python_notebook_execution"]),
               ]
             : [outcome.reason ?? "execution", "user_review"],
       });
@@ -398,7 +411,8 @@ export class AnalysisJobService {
         },
       ],
       interpretation: null,
-      notebookExecution: "not_executed",
+      selectedExecution: workflow.config.execution ?? null,
+      notebookExecution: workflow.config.backend === "isolated_python" && (workflow.config.execution as {kind?:string}|undefined)?.kind === "notebook" ? {mode:"selected_visible_python_cells",status:outcome.status,inheritedOutputs:"not_used",generatedNotebook:"not_executed"} : "not_executed",
     };
     await broker.call("analysis-reproduction", "save_candidate", {
       name: "reproduction.json",

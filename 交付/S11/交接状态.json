@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S11",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "workItems": [
+    "W26",
+    "W27"
+  ],
+  "implementationStatusAuthority": "../../docs/agent-cycle/IMPLEMENTATION-STATUS.md",
+  "evidenceSnapshot": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "caseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "state": "local_subcases_verified_full_selected_scope_not_accepted",
+  "independentAcceptedClaim": false,
+  "limits": "源码绑定公共门与精确Linux本地AppImage提取运行/资源闭包已验；独立AI审查和离线评分工具分层记录。真实科研/人类价值、FUSE、真实凭证库、其他OS、旧安装器升级与完整原生许可闭包未验收。",
+  "nextRequiredConditions": "../../docs/agent-cycle/one-shot/remaining-work.md",
+  "targetWorkOrders": [
+    "../../docs/agent-cycle/one-shot/followups/compatibility-library-licenses.md",
+    "../../docs/agent-cycle/one-shot/followups/desktop-other-platforms.md",
+    "../../docs/agent-cycle/one-shot/followups/installed-upgrade.md",
+    "../../docs/agent-cycle/one-shot/followups/linux-fuse.md",
+    "../../docs/agent-cycle/one-shot/followups/linux-keyring.md",
+    "../../docs/agent-cycle/one-shot/followups/linux-shell-integration.md",
+    "../../docs/agent-cycle/one-shot/followups/native-sbom.md",
+    "../../docs/agent-cycle/one-shot/followups/real-value.md"
+  ],
+  "snapshotOnlyNotFinalArchiveInventory": true,
+  "authorizationDoesNotExpand": true
+}

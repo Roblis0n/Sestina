@@ -11,3 +11,10 @@ allowBuilds:
   esbuild: true
   electron: true
   electron-winstaller: false
+  "@google/genai": false
+  protobufjs: false
+patchedDependencies:
+  app-builder-lib@26.15.3: patches/app-builder-lib@26.15.3.patch
+
+# Keep dependency storage project-scoped; do not auto-select a global virtual store.
+enableGlobalVirtualStore: false

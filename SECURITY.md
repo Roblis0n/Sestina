@@ -1,3 +1,11 @@
+# Local candidate security scope (2026-09-30)
+
+This source continuation is a local unsigned candidate, not a new public security-supported release or certification. The historical Windows v0.3.0-g10.6b5dd243 preview and older v0.2.0 remain distinct artifacts. Current fixes and evidence are tracked in [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md); independent AI review is not human audit.
+
+External Host capability cards separate protocol support, actual process tests and account/model evidence. Unverified native tool/configuration boundaries remain disabled. Linux arbitrary-code execution is available only after real same-profile positive/negative probes; unsupported platforms refuse execution. A pinned build-only app-builder-lib patch removes silent AppImage sandbox disabling; failed sandbox availability is a launch failure, not a fallback. No signing, telemetry, production update source, global Host installation or account migration is added.
+
+Older release-support statements below retain their historical scope.
+
 # Security policy
 
 Supported public-preview version: `0.2.0`. Security fixes are applied to the

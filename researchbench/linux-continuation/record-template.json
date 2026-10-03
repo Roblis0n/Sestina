@@ -1,0 +1,43 @@
+{
+  "schemaVersion": "1.0.0",
+  "id": "W26-S01-single-not-run",
+  "taskId": "W26-S01",
+  "status": "not_run",
+  "evidence": {
+    "class": "real_model",
+    "origin": "real_provider",
+    "currentRun": true,
+    "sourceCommit": null,
+    "sourceTreeDigest": null,
+    "inputDigest": "97cb5015335a6ecbd1c4942e7f4af270a25e49b8371aba580f9adcf109b91a03",
+    "executedAt": null,
+    "reportSha256": null
+  },
+  "condition": {
+    "mode": "single",
+    "model": "not_selected",
+    "toolsDigest": "384bec4110f0513967455c1e8c3aeaae0f3b23bcdf564df4cf6801b011e96631",
+    "protocolId": "W26-equal-parent-budget/1.0.0",
+    "budget": {
+      "requests": 12,
+      "toolCalls": 60,
+      "maxOutputTokensPerRequest": 4096,
+      "totalOutputBytes": 2097152,
+      "timeoutMs": 120000,
+      "maxInFlight": 1
+    }
+  },
+  "observed": {
+    "requests": null,
+    "tokens": null,
+    "toolCalls": null,
+    "costUsd": null,
+    "humanMinutes": null
+  },
+  "result": null,
+  "evidenceRefs": [],
+  "limitations": [
+    "Unexecuted template. Proposed budget and tool digest are design data, not a TaskGrant or model-call authorization.",
+    "Replace placeholders with exact observed identities and independent raw evidence only after separately authorized execution."
+  ]
+}

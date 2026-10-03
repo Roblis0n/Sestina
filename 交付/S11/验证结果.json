@@ -1,0 +1,519 @@
+{
+  "schemaVersion": "1.0.0",
+  "stage": "S11",
+  "snapshotAt": "2026-09-30T18:26:35Z",
+  "workItems": [
+    "W26",
+    "W27"
+  ],
+  "sourceCommitAtSnapshot": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "testedRuntimeCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+  "status": "source_bound_partial_scope_with_verified_local_subcases",
+  "sharedVerification": "../../docs/agent-cycle/one-shot/verification-summary.json",
+  "exactCaseMapping": "../../docs/agent-cycle/one-shot/traceability.json",
+  "publicGate": {
+    "status": "passed",
+    "run": "final-public-008",
+    "sourceCommit": "53d83a29b5562d41e8a6f465b7248bd7218d5a4e",
+    "sourceUnchanged": true,
+    "exitCode": 0,
+    "startedAt": "2026-09-30T18:08:34.161310+00:00",
+    "endedAt": "2026-09-30T18:19:56.009792+00:00",
+    "vitest": {
+      "public-unit": {
+        "passed": 437,
+        "failed": 0,
+        "skipped": 0
+      },
+      "agent-cycle": {
+        "passed": 273,
+        "failed": 0,
+        "skipped": 0
+      },
+      "foundation": {
+        "passed": 396,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "vitestTotal": 1106,
+    "offlineNodeTests": 14,
+    "evidenceAuditNodeTests": 10,
+    "countRule": "1106 Vitest; 14 scorer node tests and10 evidence-audit node tests are separate groups. Native24 methods, AppRun6, installed7 groups, parser2 fixtures, canary8 and fresh-source32 are not added to the public denominator.",
+    "staticGates": "passed as recorded by full command and shared-public report"
+  },
+  "cases": [
+    {
+      "id": "W26-T01",
+      "result": "pass_offline_audit_criteria",
+      "evidence": [
+        "scope/w26-offline-verification.json",
+        "scope/w26-not-run-score.json",
+        "evidence-audit/report.json",
+        "evidence-audit/green-final.log",
+        "evidence-audit/current-adoption-audit.json",
+        "final-public-008/record.json"
+      ],
+      "boundary": "实际字节hash/独立登记source/environment对照区分旧/static/FakeRuntime/未执行realHost；旧日志改名/改来源日期拒绝；完全伪造live字段与ledger仍executionAttested=false。",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_evidence_classifier_without_live_execution_authentication",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "各自标签正确，不能从低层提升为真实研究通过。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json",
+            "evidence-audit/report.json",
+            "evidence-audit/green-final.log",
+            "evidence-audit/current-adoption-audit.json",
+            "final-public-008/record.json"
+          ],
+          "detail": "实际字节hash/独立登记source/environment对照区分旧/static/FakeRuntime/未执行realHost；旧日志改名/改来源日期拒绝；完全伪造live字段与ledger仍executionAttested=false。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "复制旧日志改标题必须被识别。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json",
+            "evidence-audit/report.json",
+            "evidence-audit/green-final.log",
+            "evidence-audit/current-adoption-audit.json",
+            "final-public-008/record.json"
+          ],
+          "detail": "实际字节hash/独立登记source/environment对照区分旧/static/FakeRuntime/未执行realHost；旧日志改名/改来源日期拒绝；完全伪造live字段与ledger仍executionAttested=false。"
+        }
+      ]
+    },
+    {
+      "id": "W26-T02",
+      "result": "pass_scoped_linux_installed_synthetic",
+      "evidence": [
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json",
+        "desktop-preflight/packaged-final-53d83a29/installed-analysis-result.json"
+      ],
+      "boundary": "Actual installed synthetic empty-project/material/Run/candidate/Review/reopen and retained source-bound journeys; no real Host/model/human claim.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_method_or_source_bound_synthetic_product_evidence",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "材料、来源、Run、候选、Review、Receipt连通。",
+          "status": "pass",
+          "evidence": [
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "源码绑定electron-agent实际材料→Run→候选→用户Review/Receipt→重开，精确安装态JSON/CSV/Notebook补充；均合成数据。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "仅旧夹具成功不算闭环。",
+          "status": "pass",
+          "evidence": [
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "desktop-preflight/packaged-final-3be4abf6/installed-analysis-result.json"
+          ],
+          "detail": "源码绑定electron-agent实际材料→Run→候选→用户Review/Receipt→重开，精确安装态JSON/CSV/Notebook补充；均合成数据。"
+        }
+      ]
+    },
+    {
+      "id": "W26-T03",
+      "result": "pass_offline_scoped",
+      "evidence": [
+        "scope/w26-offline-verification.json",
+        "scope/w26-not-run-score.json"
+      ],
+      "boundary": "Offline evaluator/reference and independent AI review only for this value criterion. Current product/public/installed evidence is separate and recorded; actual model scientific value and human time remain not_run.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_method_or_source_bound_synthetic_product_evidence",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "明确预算差异；补等预算对照或限制结论。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "离线评分器/规程拒绝预算条件不一致比较，协调重试计父预算；不由此声明真实模型优越。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "只比较正确数量却不计成本不合格。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "离线评分器/规程拒绝预算条件不一致比较，协调重试计父预算；不由此声明真实模型优越。"
+        }
+      ]
+    },
+    {
+      "id": "W26-T04",
+      "result": "pass_offline_scoped",
+      "evidence": [
+        "scope/w26-offline-verification.json",
+        "scope/w26-not-run-score.json"
+      ],
+      "boundary": "Offline evaluator/reference and independent AI review only for this value criterion. Current product/public/installed evidence is separate and recorded; actual model scientific value and human time remain not_run.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_method_or_source_bound_synthetic_product_evidence",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "独立核对指出错误，不按自评分验收。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "独立固定golden及反例评分，模型自评/一致/exit0不替代标准；人类时间仍null。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "多Agent一致也不能覆盖golden事实。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "独立固定golden及反例评分，模型自评/一致/exit0不替代标准；人类时间仍null。"
+        }
+      ]
+    },
+    {
+      "id": "W26-T05",
+      "result": "pass_scoped_impact_regression",
+      "evidence": [
+        "final-public-008/record.json",
+        "final-public-008/reports/shared-public.json",
+        "desktop-preflight/packaged-final-53d83a29/task-copy-provenance.json"
+      ],
+      "boundary": "Full current public gate plus affected runtime/installed reruns; earlier failures retained. Any byte-equivalent earlier runtime evidence remains explicitly tied to its original run and equivalence record.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_method_or_source_bound_synthetic_product_evidence",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "重跑外发/授权相关，复用无影响证据并给依据。",
+          "status": "pass",
+          "evidence": [
+            "final-public-007/record.json",
+            "final-public-007/reports/shared-public.json",
+            "desktop-preflight/packaged-final-3be4abf6/task-copy-provenance.json"
+          ],
+          "detail": "Provider/Grant/恢复/共享schema影响回归与完整公共门，源码/制品/测试副本hash分列，不复用成新执行。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "既不全仓盲跑，也不只跑最轻单元测试。",
+          "status": "pass",
+          "evidence": [
+            "final-public-007/record.json",
+            "final-public-007/reports/shared-public.json",
+            "desktop-preflight/packaged-final-3be4abf6/task-copy-provenance.json"
+          ],
+          "detail": "Provider/Grant/恢复/共享schema影响回归与完整公共门，源码/制品/测试副本hash分列，不复用成新执行。"
+        }
+      ]
+    },
+    {
+      "id": "W26-T06",
+      "result": "pass_offline_scoped",
+      "evidence": [
+        "scope/w26-offline-verification.json",
+        "scope/w26-not-run-score.json"
+      ],
+      "boundary": "Offline evaluator/reference and independent AI review only for this value criterion. Current product/public/installed evidence is separate and recorded; actual model scientific value and human time remain not_run.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "offline_method_or_source_bound_synthetic_product_evidence",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "完成离线验证和可执行评价设计，语义价值标未评估。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "无真实许可时离线工具运行，模板not_run/null；无伪造真实输出。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不得生成伪造真实模型输出补齐报告。",
+          "status": "pass",
+          "evidence": [
+            "scope/w26-offline-verification.json",
+            "scope/w26-not-run-score.json"
+          ],
+          "detail": "无真实许可时离线工具运行，模板not_run/null；无伪造真实输出。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T01",
+      "result": "pass_scoped_local_identity",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+      ],
+      "boundary": "Exact package/About/manifest/source/lock identity; historical shipped Windows explicitly separate. Final source ZIP documentation commit may differ and is separately attested.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "exact_local_linux_artifact_scope",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "版本、来源和支持范围一致或明确区分历史。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "当前Package/About/manifest/source/lock一致，历史Windows预览与本地新制品分开。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "只改README不改应用身份不合格。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "当前Package/About/manifest/source/lock一致，历史Windows预览与本地新制品分开。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T02",
+      "result": "pass_scoped_actual_bundle",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+      ],
+      "boundary": "Actual runtime/renderer/companion and 67 resource closure reviewed; no unwanted tool harness/reference/tests. Complete native transitive license SBOM is separately not established. Six exact compatibility-library identities/notices do not close combined-distribution or relinking review; project Apache-2.0 and component terms remain distinct.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "exact_local_linux_artifact_scope",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "无旧writer/测试夹具/上游全套默认工具与遥测。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "实际main/renderer/companion输入与ASAR/67资源闭包，未包含旧writer/测试/参考/完整Host工具运行库；许可全链另列。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "源文件存在但未进入bundle不能误判。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "实际main/renderer/companion输入与ASAR/67资源闭包，未包含旧writer/测试/参考/完整Host工具运行库；许可全链另列。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T03",
+      "result": "pass_real_packaging_canary_scoped",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-3be4abf6.json",
+        "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+        "release-review/RED-artifact-closure.log",
+        "release-review/GREEN-artifact-closure.log",
+        "final-public-007/reports/public-unit.json",
+        "release-review/packaging-canary/report.json",
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+      ],
+      "boundary": "实际electron-builder collector/ASAR/extraResources8项预期正负结果；合成secret/假路径/diagnostic排除或原manifest拒绝篡改。替换manifest重签描述会通过，故不声称通用secret扫描或签名来源认证。",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "real_electron_builder_isolated_staging_canary_and_artifact_verifier",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "不把这些测试夹具/诊断带入运行包，并正确标合成性质。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "release-review/RED-artifact-closure.log",
+            "release-review/GREEN-artifact-closure.log",
+            "final-public-007/reports/public-unit.json",
+            "release-review/packaging-canary/report.json",
+            "release-review/exact-appimage-resource-closure-53d83a29.json",
+            "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "实际electron-builder collector/ASAR/extraResources8项预期正负结果；合成secret/假路径/diagnostic排除或原manifest拒绝篡改。替换manifest重签描述会通过，故不声称通用secret扫描或签名来源认证。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "不应把所有FAKE字符串当真实泄露结论。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "release-review/RED-artifact-closure.log",
+            "release-review/GREEN-artifact-closure.log",
+            "final-public-007/reports/public-unit.json",
+            "release-review/packaging-canary/report.json",
+            "release-review/exact-appimage-resource-closure-53d83a29.json",
+            "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "实际electron-builder collector/ASAR/extraResources8项预期正负结果；合成secret/假路径/diagnostic排除或原manifest拒绝篡改。替换manifest重签描述会通过，故不声称通用secret扫描或签名来源认证。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T04",
+      "result": "pass_scoped_linux_extract_and_run",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json"
+      ],
+      "boundary": "Seven Linux installed extract-and-run groups including 24 desktop methods, create/reopen and JSON/CSV/Notebook. Normal FUSE blocked by missing libfuse2; native picker answers are fixtures. Windows/macOS remain not_run. Ordinary FUSE additionally requires an accessible /dev/fuse, absent in this native environment. OS dock registration is not accepted; packaged logo bytes and app header are verified.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "exact_local_linux_artifact_scope",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "实际可用，未测试OS明确留空。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "可用Linux/x64目标精确AppImage提取运行7组安装态与空项目/重开；未测OS及普通FUSE明确留空。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "Linux构建成功不代替Windows安装。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json"
+          ],
+          "detail": "可用Linux/x64目标精确AppImage提取运行7组安装态与空项目/重开；未测OS及普通FUSE明确留空。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T05",
+      "result": "partial_mechanism_verified_old_installer_not_run",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json",
+        "scope/review-selected-tests.json",
+        "analysis/migration-retry-review-evidence.json"
+      ],
+      "boundary": "Schema/backup/crash/unknown/Grant recovery regression verified; an actual previous-version installer to current installer upgrade has not been run. Linux encrypted keyring/legacy credential migration not established.",
+      "acceptanceStatus": "not_run",
+      "implementationStatus": "implementation_or_documentary_subset_present_exact_acceptance_scenario_not_run",
+      "acceptanceScope": "exact_local_linux_artifact_scope",
+      "missingCriteria": [
+        "迁移/备份/unknown/Grant机制通过；含paused/unknownRun与未保存草稿的真实旧安装器→新安装器升级流程未运行。"
+      ],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "无自动继续外发，草稿/来源/授权状态可解释。",
+          "status": "not_run",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "scope/review-selected-tests.json",
+            "analysis/migration-retry-review-evidence.json"
+          ],
+          "detail": "迁移/备份/unknown/Grant机制通过；含paused/unknownRun与未保存草稿的真实旧安装器→新安装器升级流程未运行。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "新版本默认Provider不能继承旧Grant。",
+          "status": "not_run",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "scope/review-selected-tests.json",
+            "analysis/migration-retry-review-evidence.json"
+          ],
+          "detail": "已有较窄工程防护不等同此完整指定负控已运行；具体缺口见missingCriteria。"
+        }
+      ]
+    },
+    {
+      "id": "W27-T06",
+      "result": "pass_scoped_local_only_delivery",
+      "evidence": [
+        "release-review/exact-appimage-resource-closure-53d83a29.json",
+        "desktop-preflight/packaged-final-53d83a29/FINAL-NATIVE-MATRIX.json",
+        "final-public-008/reports/public-unit.json"
+      ],
+      "boundary": "Local build has explicit publish never/no publisher and negative test; no push/Release authorized or performed. User-facing source/evidence package final member hashes are owned by the separate delivery manifest.",
+      "acceptanceStatus": "pass",
+      "implementationStatus": "implemented_for_reviewed_criterion_scope",
+      "acceptanceScope": "exact_local_linux_artifact_scope",
+      "missingCriteria": [],
+      "criterionResults": [
+        {
+          "criterion": "original_expected",
+          "text": "只生成用户可取文件和说明，不push/release。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "final-public-007/reports/public-unit.json"
+          ],
+          "detail": "本地包构建明确never-publish且无publisher，静态负控捕获移除策略；未push/Release。"
+        },
+        {
+          "criterion": "original_negative_control",
+          "text": "用户要ZIP不等于授权上传源码。",
+          "status": "pass",
+          "evidence": [
+            "release-review/exact-appimage-resource-closure-3be4abf6.json",
+            "desktop-preflight/packaged-final-3be4abf6/FINAL-NATIVE-MATRIX.json",
+            "final-public-007/reports/public-unit.json"
+          ],
+          "detail": "本地包构建明确never-publish且无publisher，静态负控捕获移除策略；未push/Release。"
+        }
+      ]
+    }
+  ],
+  "acceptanceStatusCounts": {
+    "pass": 11,
+    "fail": 0,
+    "not_run": 1,
+    "blocked": 0,
+    "not_applicable": 0
+  },
+  "noIndependentAcceptedClaim": true
+}

@@ -889,3 +889,21 @@ export function createAnalysisNotebook(
   inspectAnalysisNotebook(notebook);
   return notebook;
 }
+
+/** Exact variant for a preallocated output slot; never executes in the Kernel. */
+export function createIsolatedAnalysisCode(method: AnalysisMethod): string {
+  return createAnalysisPythonScript(method).replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",');
+}
+/** Explicit selection only. Prior notebook outputs are never executable evidence. */
+export function approvedAnalysisCode(method: AnalysisMethod, execution?: {kind: "python" | "notebook"; source: string; digest: string}): string {
+  if (!execution) return createIsolatedAnalysisCode(method);
+  kernelSha(execution.digest);
+  if (createHash("sha256").update(execution.source, "utf8").digest("hex") !== execution.digest) throw new KernelFault("invalid_record");
+  if (execution.kind === "python") return execution.source;
+  const inspected = inspectAnalysisNotebook(execution.source);
+  if (inspected.hiddenCellCount > 0) throw new AnalysisWorkflowError("invalid_notebook");
+  const notebook = JSON.parse(execution.source) as {cells: {cell_type: string; source: string | string[]}[]};
+  const cells = notebook.cells.filter(cell => cell.cell_type === "code").map(cell => Array.isArray(cell.source) ? cell.source.join("") : cell.source);
+  if (!cells.length) throw new AnalysisWorkflowError("invalid_notebook");
+  return cells.join("\n\n");
+}

@@ -33,6 +33,7 @@ async function useApp(initialize: boolean) {
   if (oldDirectory && relative(resolve(".tmp"), oldDirectory).startsWith(".."))
     throw Error("old_profile_seed_must_be_isolated");
   const app = await _electron.launch({
+    chromiumSandbox: true,
     executablePath: oldDirectory
       ? join(oldDirectory, "Sestina Candidate.exe")
       : executable,

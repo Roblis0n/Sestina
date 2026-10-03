@@ -15,6 +15,7 @@ await mkdir(join(dir, "screenshots"), { recursive: true });
 const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 const electron = await _electron.launch({
+  chromiumSandbox: true,
   executablePath: executable,
   args: [`--user-data-dir=${profile}`],
   env,

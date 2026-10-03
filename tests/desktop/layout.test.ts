@@ -8,7 +8,7 @@ it("keeps the narrow desktop task near its navigation and hides only the accessi
   const root = await mkdtemp(join(tmpdir(), "sestina-desktop-layout-")), projectPath = join(root, "project"); await mkdir(projectPath);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const installed = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE;
-  const electron = await _electron.launch({ executablePath: installed ?? createRequire(resolve("apps/desktop/package.json"))("electron"), args: [...(installed ? [] : [resolve("apps/desktop")]), `--user-data-dir=${join(root, "profile")}`], env });
+  const electron = await _electron.launch({ chromiumSandbox: true, executablePath: installed ?? createRequire(resolve("apps/desktop/package.json"))("electron"), args: [...(installed ? [] : [resolve("apps/desktop")]), `--user-data-dir=${join(root, "profile")}`], env });
   try {
     const page = await electron.firstWindow(); await page.waitForFunction(() => Boolean((window as any).sestinaDesktop));
     await electron.evaluate(({ BrowserWindow, dialog }, path) => { BrowserWindow.getAllWindows()[0]!.setContentSize(1100, 900); dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, projectPath);

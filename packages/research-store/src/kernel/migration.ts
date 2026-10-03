@@ -26,12 +26,15 @@ import {
   withReadSnapshot,
   KERNEL_MIGRATIONS,
   KERNEL_SCHEMA_VERSION,
+  AGENT_SCHEMA_VERSION,
   migration026,
   migration027,
   migration028,
   migration029,
   migration030,
   migration031,
+  migration032,
+  migration033,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -553,7 +556,7 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
@@ -567,11 +570,13 @@ export function validateKernelDatabase(
               migration029,
               migration030,
               migration031,
+              migration032,
+              migration033,
             ][i]?.name,
       )
     )
       throw new KernelFault(
-        journal.some((r) => r.version > 31) ? "future_schema" : "corrupt_state",
+        journal.some((r) => r.version > AGENT_SCHEMA_VERSION) ? "future_schema" : "corrupt_state",
       );
     for (const [version, table] of [
       [26, "research_material_candidates"],
