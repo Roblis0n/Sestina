@@ -1013,27 +1013,43 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       },
     };
     const abort = new AbortController();
-    let releases = 0;
+    let releases = 0,
+      acquisitions = 0;
     const provider: HostExecutionConfigurationProvider = {
       describe: () => Promise.resolve(configuration),
       assertCurrent: () => {
         if (abort.signal.aborted) throw Error("configuration_changed");
       },
       signalFor: () => abort.signal,
-      acquire: () =>
-        Promise.resolve({
+      acquire: () => {
+        acquisitions++;
+        return Promise.resolve({
           value: "SYNTHETIC_NOT_A_REAL_KEY",
           signal: abort.signal,
           release: () => {
             releases++;
           },
-        }),
+        });
+      },
     };
-    connection = new ProcessHostRunConnection(
-      installation,
-      await installationIdentity(installation, provider),
-      provider,
-    );
+    const identity = await installationIdentity(installation, provider);
+    connection = new ProcessHostRunConnection(installation, identity, provider);
+    if (process.platform !== "linux" || process.arch !== "x64") {
+      expect(identity.execution).toBeUndefined();
+      const beforeWrite = vi.fn(),
+        sent = vi.fn();
+      await expect(
+        connection.start("must not dispatch", beforeWrite, sent),
+      ).rejects.toThrow("host_execution_boundary_unverified");
+      expect(beforeWrite).not.toHaveBeenCalled();
+      expect(sent).not.toHaveBeenCalled();
+      expect(acquisitions).toBe(0);
+      expect(releases).toBe(0);
+      expect(dns.resolve).not.toHaveBeenCalled();
+      expect(serverPeers).toHaveLength(0);
+      return;
+    }
+    expect(identity.execution).toBeDefined();
     const result = await bounded(
       connection.start(
         "synthetic approved input",
@@ -1044,6 +1060,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       10000,
     );
     expect(result.status).toBe("completed");
+    expect(acquisitions).toBe(1);
     expect(JSON.parse(result.text)).toEqual({
       tunnelReached: true,
       credentialSupplied: true,

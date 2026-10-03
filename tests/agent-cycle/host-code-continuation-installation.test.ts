@@ -12,9 +12,17 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+} from "node:path";
 import {
   installationIdentity,
+  hostExecutionIsolationIdentity,
   isolatedHostEnvironment,
   resolveHostCommandTarget,
 } from "@sestina/application";
@@ -33,20 +41,63 @@ async function put(path: string, content: string | Buffer) {
   await writeFile(path, content);
 }
 async function root() {
-  const value = await mkdtemp(join(tmpdir(), "host-installation-"));
+  const value = await realpath(
+    await mkdtemp(join(tmpdir(), "host-installation-")),
+  );
   temporary.push(value);
   return value;
 }
 async function native(path: string) {
   const data = Buffer.alloc(64);
-  data.write("\x7fELF", 0, "binary");
-  data[4] = 2;
-  data[5] = 1;
-  data[6] = 1;
-  data.writeUInt16LE(3, 16);
-  data.writeUInt16LE(62, 18);
+  if (process.platform === "win32") data.write("MZ");
+  else if (process.platform === "darwin") data.writeUInt32BE(0xfeedfacf);
+  else {
+    data.write("\x7fELF", 0, "binary");
+    data[4] = 2;
+    data[5] = 1;
+    data[6] = 1;
+    data.writeUInt16LE(3, 16);
+    data.writeUInt16LE(process.arch === "arm64" ? 183 : 62, 18);
+  }
   await put(path, data);
   await chmod(path, 0o755);
+}
+// Windows directory junctions exercise real canonicalization without requiring
+// Developer Mode or elevated file-symlink privileges. POSIX retains file links.
+async function commandAlias(target: string, alias: string) {
+  await mkdir(dirname(alias), { recursive: true });
+  if (process.platform !== "win32") {
+    await symlink(target, alias);
+    return alias;
+  }
+  await symlink(dirname(target), alias, "junction");
+  return join(alias, basename(target));
+}
+async function directoryAlias(target: string, alias: string) {
+  await symlink(
+    target,
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+}
+async function redirectedAsset(target: string, alias: string) {
+  if (process.platform !== "win32") return symlink(target, alias);
+  const parent = dirname(alias),
+    actual = await realpath(parent);
+  if (
+    actual !== parent ||
+    !temporary.some((owned) => {
+      const child = relative(owned, actual);
+      return child !== "" && !child.startsWith("..") && !isAbsolute(child);
+    })
+  )
+    throw Error("fixture replacement outside owned temporary directory");
+  const outside = await root();
+  await put(join(outside, basename(alias)), await readFile(target));
+  await rm(parent, { recursive: true });
+  await directoryAlias(outside, parent);
+  expect((await lstat(alias)).isFile()).toBe(true);
+  expect(await realpath(alias)).not.toBe(alias);
 }
 async function pi() {
   const home = await root(),
@@ -99,9 +150,7 @@ async function pi() {
     for (const file of files)
       await put(join(modules, name, file), "// synthetic runtime asset\n");
   }
-  const command = join(home, "bin/pi");
-  await mkdir(dirname(command), { recursive: true });
-  await symlink(entry, command);
+  const command = await commandAlias(entry, join(home, "bin/pi"));
   return { home, modules, pkg, entry, command };
 }
 
@@ -114,11 +163,25 @@ async function codex() {
   const home = await root(),
     modules = join(home, "node_modules"),
     pkg = join(modules, "@openai/codex");
-  const platformPackage = join(pkg, "node_modules/@openai/codex-linux-x64"),
-    binary = join(
-      platformPackage,
-      "vendor/x86_64-unknown-linux-musl/bin/codex",
-    );
+  const platformName = `@openai/codex-${process.platform}-${process.arch}`,
+    platformVersion = `0.159.0-alpha.7-${process.platform}-${process.arch}`,
+    platformPackage = join(pkg, "node_modules", platformName),
+    vendorBinary = join(
+      "vendor",
+      (
+        {
+          "linux/x64": "x86_64-unknown-linux-musl",
+          "linux/arm64": "aarch64-unknown-linux-musl",
+          "darwin/x64": "x86_64-apple-darwin",
+          "darwin/arm64": "aarch64-apple-darwin",
+          "win32/x64": "x86_64-pc-windows-msvc",
+          "win32/arm64": "aarch64-pc-windows-msvc",
+        } as Record<string, string>
+      )[`${process.platform}/${process.arch}`] ?? "unsupported-platform",
+      "bin",
+      process.platform === "win32" ? "codex.exe" : "codex",
+    ),
+    binary = join(platformPackage, vendorBinary);
   await put(
     join(pkg, "package.json"),
     JSON.stringify({
@@ -127,8 +190,7 @@ async function codex() {
       type: "module",
       bin: { codex: "bin/codex.js" },
       optionalDependencies: {
-        "@openai/codex-linux-x64":
-          "npm:@openai/codex@0.159.0-alpha.7-linux-x64",
+        [platformName]: `npm:@openai/codex@${platformVersion}`,
       },
     }),
   );
@@ -136,21 +198,31 @@ async function codex() {
     join(platformPackage, "package.json"),
     JSON.stringify({
       name: "@openai/codex",
-      version: "0.159.0-alpha.7-linux-x64",
-      os: ["linux"],
-      cpu: ["x64"],
+      version: platformVersion,
+      os: [process.platform],
+      cpu: [process.arch],
     }),
   );
-  const entry = join(pkg, "bin/codex.js"),
-    command = join(home, "codex");
+  const entry = join(pkg, "bin/codex.js");
   await put(entry, codexLauncher);
-  await symlink(entry, command);
+  const command = await commandAlias(entry, join(home, "codex"));
   await native(binary);
-  return { home, modules, pkg, platformPackage, binary, entry, command };
+  return {
+    home,
+    modules,
+    pkg,
+    platformName,
+    platformVersion,
+    platformPackage,
+    vendorBinary,
+    binary,
+    entry,
+    command,
+  };
 }
 
 // Only the trusted parent runtime identity is simulated. Candidate verification
-// runs the real installed Node/true binaries in the production confinement profile.
+// uses the actual OS boundary; an unsupported OS must refuse before execution.
 async function electronRuntime(
   executable: string,
   path: string,
@@ -182,8 +254,8 @@ describe("known installed host launchers", () => {
       file = join(home, "native"),
       alias = join(home, "alias");
     await native(file);
-    await symlink(file, alias);
-    expect(await resolveHostCommandTarget("antigravity", alias)).toEqual({
+    const command = await commandAlias(file, alias);
+    expect(await resolveHostCommandTarget("antigravity", command)).toEqual({
       executable: file,
       args: [],
     });
@@ -238,8 +310,12 @@ describe("known installed host launchers", () => {
       bin = join(f.home, "node-bin"),
       witness = join(f.home, "preload-witness");
     await native(electron);
-    await mkdir(bin);
-    await symlink(node, join(bin, "node"));
+    if (process.platform === "win32") await directoryAlias(dirname(node), bin);
+    else {
+      await mkdir(bin);
+      await symlink(node, join(bin, "node"));
+    }
+    const boundary = await hostExecutionIsolationIdentity();
     const preload = join(f.home, "ambient-preload.cjs");
     await put(
       preload,
@@ -248,7 +324,15 @@ describe("known installed host launchers", () => {
     const oldOptions = process.env.NODE_OPTIONS;
     process.env.NODE_OPTIONS = `--require=${preload}`;
     try {
-      await electronRuntime(electron, `.:${bin}`, async () => {
+      await electronRuntime(electron, [".", bin].join(delimiter), async () => {
+        if (process.platform !== "linux" || process.arch !== "x64") {
+          expect(boundary.kind).toBe("unverified");
+          await expect(
+            resolveHostCommandTarget("pi-cli", f.command),
+          ).rejects.toThrow("host_version_unsupported");
+          return;
+        }
+        expect(boundary.kind).toBe("linux_brokered_v1");
         const target = await resolveHostCommandTarget("pi-cli", f.command);
         expect(target.executable).toBe(node);
         expect(target.executable).not.toBe(process.execPath);
@@ -267,9 +351,13 @@ describe("known installed host launchers", () => {
   });
   it("fails closed in Electron when PATH has no independent Node interpreter", async () => {
     const f = await pi(),
-      electron = join(f.home, "sestina-electron");
+      electron = join(
+        f.home,
+        process.platform === "win32" ? "node.exe" : "sestina-electron",
+      );
     await native(electron);
-    await symlink(electron, join(f.home, "node"));
+    if (process.platform !== "win32")
+      await symlink(electron, join(f.home, "node"));
     for (const path of ["", ".", f.home]) {
       await electronRuntime(electron, path, async () => {
         await expect(
@@ -309,7 +397,8 @@ describe("known installed host launchers", () => {
     const f = await pi(),
       electron = join(f.home, "sestina-electron");
     await native(electron);
-    await symlink(await realpath("/usr/bin/true"), join(f.home, "node"));
+    if (process.platform === "win32") await native(join(f.home, "node.exe"));
+    else await symlink(await realpath("/usr/bin/true"), join(f.home, "node"));
     await electronRuntime(electron, f.home, async () => {
       await expect(
         resolveHostCommandTarget("pi-cli", f.command),
@@ -349,7 +438,7 @@ describe("known installed host launchers", () => {
       privateFile = join(f.home, "private.txt");
     await put(privateFile, "synthetic private bytes");
     await rm(asset);
-    await symlink(privateFile, asset);
+    await redirectedAsset(privateFile, asset);
     await expect(
       installationIdentity({ product: "pi-cli", version: "0.99.1", ...target }),
     ).rejects.toThrow("host_runtime_paths_rejected");
@@ -399,7 +488,7 @@ describe("known installed host launchers", () => {
     const outside = join(f.home, "private.js"),
       inside = join(f.pkg, "dist/bundle/chunks/escape.js");
     await put(outside, "synthetic private bytes");
-    await symlink(outside, inside);
+    await redirectedAsset(outside, inside);
     await expect(resolveHostCommandTarget("pi-cli", f.command)).rejects.toThrow(
       "host_runtime_paths_rejected",
     );
@@ -409,7 +498,7 @@ describe("known installed host launchers", () => {
       bundle = join(f.pkg, "dist/bundle"),
       outside = join(f.home, "outside");
     await mkdir(outside);
-    await symlink(outside, join(bundle, "escape"));
+    await directoryAlias(outside, join(bundle, "escape"));
     await expect(resolveHostCommandTarget("pi-cli", f.command)).rejects.toThrow(
       "host_runtime_paths_rejected",
     );
@@ -439,7 +528,7 @@ describe("known installed host launchers", () => {
       JSON.stringify({ name: "jiti", version: "2.7.0" }),
     );
     await rm(dependency, { recursive: true });
-    await symlink(outside, dependency);
+    await directoryAlias(outside, dependency);
     await expect(resolveHostCommandTarget("pi-cli", f.command)).rejects.toThrow(
       "host_runtime_paths_rejected",
     );
@@ -474,11 +563,14 @@ describe("known installed host launchers", () => {
   it("bounds closure file count and traversal depth", async () => {
     const f = await pi(),
       dir = join(f.pkg, "dist/bundle/chunks");
-    await Promise.all(
-      Array.from({ length: 8192 }, (_, n) =>
-        put(join(dir, `asset-${n}.js`), ""),
-      ),
-    );
+    // Keep the full limit fixture while respecting the OS open-file limit.
+    for (let offset = 0; offset < 8192; offset += 32) {
+      await Promise.all(
+        Array.from({ length: 32 }, (_, n) =>
+          put(join(dir, `asset-${offset + n}.js`), ""),
+        ),
+      );
+    }
     await expect(resolveHostCommandTarget("pi-cli", f.command)).rejects.toThrow(
       "host_runtime_assets_too_large",
     );
@@ -504,7 +596,7 @@ describe("known installed host launchers", () => {
   it("supports the exact Codex vendor fallback layout without starting the wrapper", async () => {
     const f = await codex();
     await rm(f.platformPackage, { recursive: true });
-    const binary = join(f.pkg, "vendor/x86_64-unknown-linux-musl/bin/codex");
+    const binary = join(f.pkg, f.vendorBinary);
     await native(binary);
     expect(
       (await resolveHostCommandTarget("codex-cli", f.command)).executable,
@@ -515,7 +607,7 @@ describe("known installed host launchers", () => {
       outside = join(f.home, "different-native");
     await native(outside);
     await rm(f.binary);
-    await symlink(outside, f.binary);
+    await redirectedAsset(outside, f.binary);
     await expect(
       resolveHostCommandTarget("codex-cli", f.command),
     ).rejects.toThrow("host_runtime_paths_rejected");
@@ -530,10 +622,10 @@ describe("known installed host launchers", () => {
     await put(
       join(f.platformPackage, "package.json"),
       JSON.stringify({
-        name: "@openai/codex-linux-x64",
-        version: "0.159.0-alpha.7-linux-x64",
-        os: ["linux"],
-        cpu: ["x64"],
+        name: f.platformName,
+        version: f.platformVersion,
+        os: [process.platform],
+        cpu: [process.arch],
       }),
     );
     await expect(
@@ -543,9 +635,9 @@ describe("known installed host launchers", () => {
       join(f.platformPackage, "package.json"),
       JSON.stringify({
         name: "@openai/codex",
-        version: "0.159.0-alpha.7-linux-x64",
-        os: ["linux"],
-        cpu: ["x64"],
+        version: f.platformVersion,
+        os: [process.platform],
+        cpu: [process.arch],
       }),
     );
     await put(f.binary, "#!/bin/sh\ntrue\n");

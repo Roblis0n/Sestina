@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,6 +12,28 @@ import {
 const observed = () => {
   /* Deliberately no external ledger in this process-boundary fixture. */
 };
+
+// These are real OS capability tests, not injected Linux execution evidence.
+// Unsupported platforms must reject before dispatch; Linux retains the full
+// confinement/protocol assertions below when an execution identity is present.
+async function rejectsUnavailableBoundary(
+  connection: ProcessHostRunConnection,
+  identity: Awaited<ReturnType<typeof installationIdentity>>,
+) {
+  if (process.platform === "linux" && process.arch === "x64") {
+    expect(identity.execution).toBeDefined();
+    return false;
+  }
+  expect(identity.execution).toBeUndefined();
+  const beforeWrite = vi.fn(),
+    sent = vi.fn();
+  await expect(
+    connection.start("must not dispatch", beforeWrite, sent),
+  ).rejects.toThrow("host_execution_boundary_unverified");
+  expect(beforeWrite).not.toHaveBeenCalled();
+  expect(sent).not.toHaveBeenCalled();
+  return true;
+}
 
 it("replaces a launch flag with a real file, network, and subprocess boundary", async () => {
   const root = await mkdtemp(join(tmpdir(), "sestina-host-boundary-"));
@@ -45,12 +67,15 @@ require('node:readline').createInterface({input:process.stdin}).on('line',async 
     executable: process.execPath,
     args: [script],
   };
-  const connection = new ProcessHostRunConnection(
-    installation,
-    await installationIdentity(installation),
-  );
+  const installed = await installationIdentity(installation);
+  const connection = new ProcessHostRunConnection(installation, installed);
   try {
     const identity = await hostExecutionIsolationIdentity();
+    if (await rejectsUnavailableBoundary(connection, installed)) {
+      expect(identity.kind).toBe("unverified");
+      expect(await readFile(sentinel, "utf8")).toBe("synthetic private source");
+      return;
+    }
     expect(identity.kind).toBe("linux_brokered_v1");
     const result = await connection.start("synthetic", observed, observed);
     expect(result.status).toBe("completed");
@@ -108,11 +133,10 @@ for (const [product, version] of Object.entries(versions)) {
       executable: process.execPath,
       args: [script],
     };
-    const connection = new ProcessHostRunConnection(
-      installation,
-      await installationIdentity(installation),
-    );
+    const identity = await installationIdentity(installation);
+    const connection = new ProcessHostRunConnection(installation, identity);
     try {
+      if (await rejectsUnavailableBoundary(connection, identity)) return;
       const result = await connection.start(
         "synthetic approved input",
         observed,
@@ -180,14 +204,20 @@ it("passes only an explicit ephemeral credential and inherited proxy channels, t
       });
     },
   };
+  const identity = await installationIdentity(installation, provider);
   const connection = new ProcessHostRunConnection(
     installation,
-    await installationIdentity(installation, provider),
+    identity,
     provider,
   );
   const previous = process.env.SESTINA_FORBIDDEN_ENV;
   process.env.SESTINA_FORBIDDEN_ENV = "never inherit";
   try {
+    if (await rejectsUnavailableBoundary(connection, identity)) {
+      expect(acquired).toBe(0);
+      expect(released).toBe(0);
+      return;
+    }
     const result = await connection.start(
       "synthetic input",
       observed,
@@ -347,7 +377,8 @@ for (const mode of [
       },
     };
     const abort = new AbortController();
-    let released = 0;
+    let released = 0,
+      acquired = 0;
     const provider = {
       describe: () => Promise.resolve(config),
       assertCurrent: () => {
@@ -355,6 +386,7 @@ for (const mode of [
       },
       signalFor: () => abort.signal,
       acquire: () => {
+        acquired++;
         if (mode === "revoke_during_acquire") abort.abort();
         return Promise.resolve({
           value: "SYNTHETIC_SECRET_MUST_NOT_RETURN",
@@ -365,12 +397,19 @@ for (const mode of [
         });
       },
     };
+    const identity = await installationIdentity(installation, provider);
     const connection = new ProcessHostRunConnection(
       installation,
-      await installationIdentity(installation, provider),
+      identity,
       provider,
     );
     try {
+      if (await rejectsUnavailableBoundary(connection, identity)) {
+        expect(acquired).toBe(0);
+        expect(released).toBe(0);
+        expect(abort.signal.aborted).toBe(false);
+        return;
+      }
       const pending = connection.start("synthetic input", observed, () => {
         if (mode === "revoke_after_dispatch") abort.abort();
       });
@@ -428,26 +467,35 @@ for (const [product, variable, origin] of [
       },
     };
     const abort = new AbortController();
-    let released = 0;
+    let released = 0,
+      acquired = 0;
     const provider = {
       describe: () => Promise.resolve(config),
       assertCurrent: observed,
       signalFor: () => abort.signal,
-      acquire: () =>
-        Promise.resolve({
+      acquire: () => {
+        acquired++;
+        return Promise.resolve({
           value: "SYNTHETIC_EXPLICIT_HOST_KEY",
           signal: abort.signal,
           release: () => {
             released++;
           },
-        }),
+        });
+      },
     };
+    const identity = await installationIdentity(installation, provider);
     const connection = new ProcessHostRunConnection(
       installation,
-      await installationIdentity(installation, provider),
+      identity,
       provider,
     );
     try {
+      if (await rejectsUnavailableBoundary(connection, identity)) {
+        expect(acquired).toBe(0);
+        expect(released).toBe(0);
+        return;
+      }
       const result = await connection.start(
         "synthetic input",
         observed,
@@ -496,9 +544,9 @@ it("screens assembled text parts, stream deltas and decoded JSON at the public b
       stopReason: "stop",
     },
   });
-  expect(() =>
-    { assertHostPublicOutput(parts.map((o) => o.text ?? "").join(""), secret); },
-  ).toThrow("host_secret_output_rejected");
+  expect(() => {
+    assertHostPublicOutput(parts.map((o) => o.text ?? "").join(""), secret);
+  }).toThrow("host_secret_output_rejected");
   const delta = [
     p.receive({
       type: "message_update",
@@ -512,22 +560,22 @@ it("screens assembled text parts, stream deltas and decoded JSON at the public b
     .flat()
     .map((o) => o.text ?? "")
     .join("");
-  expect(() => { assertHostPublicOutput(delta, secret); }).toThrow(
-    "host_secret_output_rejected",
-  );
+  expect(() => {
+    assertHostPublicOutput(delta, secret);
+  }).toThrow("host_secret_output_rejected");
   const escaped = Array.from(
     secret,
     (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
   ).join("");
   const encoded = `{"candidates":[{"text":"${escaped}"}]}`;
   expect(encoded).not.toContain(secret);
-  expect(() => { assertHostPublicOutput(encoded, secret); }).toThrow(
-    "host_secret_output_rejected",
-  );
-  expect(() => { assertHostPublicOutput(JSON.parse(encoded), secret); }).toThrow(
-    "host_secret_output_rejected",
-  );
-  expect(() =>
-    { assertHostPublicOutput({ text: "safe public explanation" }, secret); },
-  ).not.toThrow();
+  expect(() => {
+    assertHostPublicOutput(encoded, secret);
+  }).toThrow("host_secret_output_rejected");
+  expect(() => {
+    assertHostPublicOutput(JSON.parse(encoded), secret);
+  }).toThrow("host_secret_output_rejected");
+  expect(() => {
+    assertHostPublicOutput({ text: "safe public explanation" }, secret);
+  }).not.toThrow();
 });
