@@ -11,6 +11,7 @@ import {
   kernelBytesHash,
 } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
+import * as isolationRuntime from "../../packages/application/src/research-workflows/analysis-isolation-linux.js";
 
 const method = {
   schemaVersion: "1.0.0",
@@ -126,6 +127,159 @@ function jsonCandidate(f: Fixture, runId: string, name: string) {
   };
 }
 describe("W20 production analysis Job", () => {
+  it.each(["isolation_platform_unverified", "isolation_namespace_denied"])(
+    "persists definite nonexecution (%s), retries only publication and reopens without rerunning",
+    async (reason) => {
+      const evidence: isolationRuntime.IsolationEvidence = {
+        support: "unsupported",
+        evidence: "documented",
+        reason,
+        profileDigest: isolationRuntime.ANALYSIS_ISOLATION_DIGEST,
+        platform: "synthetic/unavailable",
+        backend: "sestina-linux-single-process/1.0.0",
+        environment: {
+          runtime: "python",
+          version: "unverified",
+          dependencies: "standard_library_only",
+        },
+      };
+      const probe = vi
+        .spyOn(isolationRuntime, "probeAnalysisIsolation")
+        .mockResolvedValue(evidence);
+      const backend = vi
+        .spyOn(isolationRuntime, "runLinuxIsolatedCode")
+        .mockResolvedValue({
+          status: "not_executed",
+          reason,
+          exitCode: null,
+          signal: null,
+          artifacts: [],
+          safeLog: [`Unavailable: ${reason}; no code launched.`],
+          evidence,
+        });
+      const f = await agentFixture(false);
+      let service = new AnalysisJobService(f.runs);
+      let reopened:
+        Awaited<ReturnType<typeof openResearchDeliberationKernel>> | undefined;
+      const original = f.runs.candidate.bind(f.runs);
+      let interrupted = false;
+      const publication = vi
+        .spyOn(f.runs, "candidate")
+        .mockImplementation((fence, requestId, input, sources) => {
+          if (
+            !interrupted &&
+            (input as { name: string }).name === "analysis-result.json"
+          ) {
+            interrupted = true;
+            throw Object.assign(
+              new Error("synthetic publication interruption"),
+              { code: "permission_denied" },
+            );
+          }
+          return original(fence, requestId, input, sources);
+        });
+      try {
+        const { run } = await dataRun(
+          f,
+          `unexecuted-${reason}`,
+          JSON.stringify(sample),
+          "json",
+          "isolated_python",
+        );
+        service.start(run.id);
+        const paused = await service.wait(run.id);
+        expect(paused.run).toMatchObject({
+          status: "paused",
+          lastError: "permission_denied",
+        });
+        const job = paused.records.find(
+          (r) =>
+            r.kind === "attempt" &&
+            (r.payload.input as { name?: string } | null)?.name ===
+              "analysis_job",
+        )!;
+        expect(job.payload.state).toBe("settled");
+        const observation = job.payload.result as {
+          outcome: Record<string, unknown>;
+          manifest: { status: string };
+        };
+        expect(observation.outcome).toMatchObject({
+          status: "not_executed",
+          reason,
+          statistics: null,
+          exitCode: null,
+        });
+        expect(Object.hasOwn(observation.outcome, "executionEvidence")).toBe(
+          false,
+        );
+        expect(observation.manifest.status).toBe("not_executed");
+        publication.mockRestore();
+        service.close();
+        f.k.close();
+        reopened = await openResearchDeliberationKernel(f.root, f.options);
+        const runs = await reopened.agentRuns(f.cap);
+        service = new AnalysisJobService(runs);
+        service.start(run.id);
+        const done = await service.wait(run.id);
+        expect(done.run).toMatchObject({
+          status: "completed",
+          lastError: null,
+        });
+        expect(backend).toHaveBeenCalledOnce();
+        expect(
+          done.records.filter(
+            (r) =>
+              r.kind === "attempt" &&
+              (r.payload.input as { name?: string } | null)?.name ===
+                "analysis_job",
+          ),
+        ).toHaveLength(1);
+        const candidates = done.records.filter((r) => r.kind === "candidate");
+        expect(candidates).toHaveLength(4);
+        expect(new Set(candidates.map((r) => r.payload.name)).size).toBe(4);
+        const output = jsonCandidate(
+          { ...f, runs },
+          run.id,
+          "analysis-result.json",
+        );
+        expect(output.value).toMatchObject({
+          executionStatus: "not_executed",
+          manifest: { status: "not_executed", exitCode: null },
+          result: { rows: [{ statistics: null }] },
+        });
+        expect(output.value.manifest.unfinishedSteps).toContain(reason);
+        const reproduction = jsonCandidate(
+          { ...f, runs },
+          run.id,
+          "reproduction.json",
+        ).value;
+        expect(reproduction.manifest.status).toBe("not_executed");
+        expect(
+          reproduction.files.some(
+            (file: { name: string }) => file.name === "statistics.json",
+          ),
+        ).toBe(false);
+        service.close();
+        reopened.close();
+        reopened = await openResearchDeliberationKernel(f.root, f.options);
+        const finalRuns = await reopened.agentRuns(f.cap);
+        expect(finalRuns.read(run.id).status).toBe("completed");
+        expect(
+          JSON.parse(finalRuns.candidateText(run.id, output.candidate.id))
+            .executionStatus,
+        ).toBe("not_executed");
+        expect(backend).toHaveBeenCalledOnce();
+      } finally {
+        publication.mockRestore();
+        service.close();
+        reopened?.close();
+        await f.close();
+        backend.mockRestore();
+        probe.mockRestore();
+      }
+    },
+  );
+
   it("W22 analysis reuse binds the observed manifest and method parameters",async()=>{
     const f=await agentFixture(false),service=new AnalysisJobService(f.runs);
     try{
@@ -380,6 +534,27 @@ describe("W20 production analysis Job", () => {
       expect(
         f.runs.details(run.id).records.filter((r) => r.kind === "candidate"),
       ).toHaveLength(0);
+      service.close();
+      f.k.close();
+      const reopened = await openResearchDeliberationKernel(f.root, f.options);
+      const runs = await reopened.agentRuns(f.cap);
+      const restarted = new AnalysisJobService(runs);
+      try {
+        expect(runs.read(run.id)).toMatchObject({
+          status: "uncertain",
+          lastError: "operation_unknown",
+        });
+        expect(() => restarted.start(run.id)).toThrow("operation_unknown");
+        expect(
+          runs.details(run.id).records.filter((r) => r.kind === "attempt"),
+        ).toHaveLength(count);
+        expect(
+          runs.details(run.id).records.filter((r) => r.kind === "candidate"),
+        ).toHaveLength(0);
+      } finally {
+        restarted.close();
+        reopened.close();
+      }
     } finally {
       service.close();
       await f.close();

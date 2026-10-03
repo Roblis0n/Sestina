@@ -3,6 +3,8 @@ import {
   probeAnalysisIsolation,
   runIsolatedAnalysis,
 } from "../../packages/application/src/research-workflows/analysis-backend.js";
+import * as isolationRuntime from "../../packages/application/src/research-workflows/analysis-isolation-linux.js";
+import { kernelHash } from "@sestina/core";
 
 const method = {
   schemaVersion: "1.0.0",
@@ -23,6 +25,45 @@ const text = JSON.stringify([
 ]);
 
 describe("real single-process analysis isolation", () => {
+  it("omits absent execution evidence from a serializable, definitely unexecuted result", async () => {
+    const capability = await probeAnalysisIsolation();
+    const refusal = vi
+      .spyOn(isolationRuntime, "runLinuxIsolatedCode")
+      .mockResolvedValue({
+        status: "not_executed",
+        reason: "isolation_namespace_denied",
+        exitCode: null,
+        signal: null,
+        artifacts: [],
+        safeLog: [
+          "Synthetic unavailable isolation boundary; no code launched.",
+        ],
+        evidence: {
+          ...capability,
+          support: "unsupported",
+          evidence: "probed_synthetic",
+          reason: "isolation_namespace_denied",
+        },
+      });
+    try {
+      const result = await runIsolatedAnalysis({
+        text,
+        format: "json",
+        method,
+      });
+      expect(result).toMatchObject({
+        status: "not_executed",
+        reason: "isolation_namespace_denied",
+        exitCode: null,
+        statistics: null,
+        artifacts: [],
+      });
+      expect(Object.hasOwn(result, "executionEvidence")).toBe(false);
+      expect(() => kernelHash(result)).not.toThrow();
+    } finally {
+      refusal.mockRestore();
+    }
+  });
   it("runs the handwritten golden under the verified execution profile or reports the exact missing boundary", async () => {
     const capability = await probeAnalysisIsolation();
     const result = await runIsolatedAnalysis({ text, format: "json", method });
@@ -48,6 +89,47 @@ describe("real single-process analysis isolation", () => {
     expect(result.artifacts?.some((a) => a.name === "statistics.json")).toBe(
       true,
     );
+  });
+  it("retains supplied execution evidence on a known failed execution", async () => {
+    const capability = await probeAnalysisIsolation();
+    const executionEvidence = {
+      startedAt: "2026-10-03T00:00:00.000Z",
+      endedAt: "2026-10-03T00:00:01.000Z",
+      codeDigest: "a".repeat(64),
+      inputDigest: "b".repeat(64),
+      runtimeExecutableDigest: "c".repeat(64),
+      profileDigest: isolationRuntime.ANALYSIS_ISOLATION_DIGEST,
+      stdoutDigest: "d".repeat(64),
+      stderrDigest: "e".repeat(64),
+    };
+    // Synthetic result-construction evidence, not a real Linux execution claim.
+    const failed = vi
+      .spyOn(isolationRuntime, "runLinuxIsolatedCode")
+      .mockResolvedValue({
+        status: "failed",
+        reason: "analysis_process_failed",
+        exitCode: 1,
+        signal: null,
+        artifacts: [],
+        safeLog: ["Synthetic known process failure."],
+        evidence: capability,
+        executionEvidence,
+      });
+    try {
+      const result = await runIsolatedAnalysis({
+        text,
+        format: "json",
+        method,
+      });
+      expect(result.status).toBe("failed");
+      expect(result.executionEvidence).toEqual(executionEvidence);
+      expect(() => kernelHash(result)).not.toThrow();
+      expect(() =>
+        kernelHash({ ...result, executionEvidence: undefined }),
+      ).toThrow("invalid_record");
+    } finally {
+      failed.mockRestore();
+    }
   });
 });
 

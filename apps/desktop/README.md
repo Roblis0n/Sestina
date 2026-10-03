@@ -1,4 +1,4 @@
-> 2026-09-30 local Linux continuation: see the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md) and [Linux operation guide](../../docs/agent-cycle/LINUX-CONTINUATION.md). This task has a locally built unsigned Linux x64 AppImage and real sandboxed extracted-artifact evidence; older no-Linux-evidence statements below retain their historical scope. Kernel base schema25 and maximum project migration32 are distinct. Live external Hosts, other OSes and real research value are not fully accepted.
+> 2026-10-03 integrated local source: the 2026-10-01 delivery is now in the main repository. Exact identity, verification and next-development position are maintained in the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md). Kernel base schema25 and maximum project format33 are distinct. Windows/macOS Host and arbitrary-code isolation remain unsupported; settings tests use explicit synthetic runtime injection without establishing Linux OS capability. Dated Linux artifacts and the Windows preview below retain their original evidence scope. This increment produces no installer or public release.
 
 # Sestina desktop distribution
 

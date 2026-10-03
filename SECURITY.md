@@ -1,4 +1,16 @@
-# Local candidate security scope (2026-09-30)
+# Current source security note (2026-10-03)
+
+The integrated source uses project feature format33, with unchanged base
+Kernel25 and migrations 026–032. Optional execution evidence is omitted when
+absent at the result-construction boundary; strict Kernel record validation
+still rejects undefined fields. A known isolation refusal remains not_executed;
+an operation whose result was lost after dispatch remains unknown. Production
+Host settings still refuse unsupported OS/architecture before trusted prompts
+or credential entry. Synthetic runtime injection in settings tests is not
+Linux isolation evidence. Exact current verification is in the
+[single continuation entry](docs/agent-cycle/IMPLEMENTATION-STATUS.md).
+
+# Historical local candidate security scope (2026-09-30)
 
 This source continuation is a local unsigned candidate, not a new public security-supported release or certification. The historical Windows v0.3.0-g10.6b5dd243 preview and older v0.2.0 remain distinct artifacts. Current fixes and evidence are tracked in [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md); independent AI review is not human audit.
 

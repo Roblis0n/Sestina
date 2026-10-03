@@ -41,7 +41,14 @@ const input = {
   useCredential: true,
   requestedModel: "synthetic-model-1",
 };
-function setup() {
+// These tests exercise settings/credential state, not Linux OS isolation.
+// null selects the real runtime, as used by the production main process.
+function setup(
+  runtime: Pick<NodeJS.Process, "platform" | "arch"> | null = {
+    platform: "linux",
+    arch: "x64",
+  },
+) {
   const current = {
     projectId: input.projectId,
     sessionGeneration: 2,
@@ -57,6 +64,7 @@ function setup() {
     credential = vi.fn(() => Promise.resolve("synthetic-session-key")),
     beforeChange = vi.fn(() => Promise.resolve());
   const settings = new DesktopHostExecutionSettings({
+    ...(runtime ? { runtime } : {}),
     session: () => ({ ...current }),
     target: () => Promise.resolve({ installation, hostIdentity }),
     confirm,
@@ -66,6 +74,54 @@ function setup() {
   return { settings, current, confirm, credential, beforeChange };
 }
 describe("trusted desktop Host execution configuration", () => {
+  it.each([
+    { platform: "win32" as const, arch: "x64" as const },
+    { platform: "darwin" as const, arch: "arm64" as const },
+    { platform: "linux" as const, arch: "arm64" as const },
+  ])(
+    "rejects unsupported $platform/$arch before native prompts or configuration changes",
+    async (runtime) => {
+      const { settings, confirm, credential, beforeChange } = setup(runtime);
+      for (const request of [
+        input,
+        {
+          action: "clear",
+          projectId: input.projectId,
+          sessionGeneration: 2,
+          product: input.product,
+        },
+      ])
+        await expect(settings.execute(request)).rejects.toThrow(
+          "host_execution_boundary_unverified",
+        );
+      expect(confirm).not.toHaveBeenCalled();
+      expect(credential).not.toHaveBeenCalled();
+      expect(beforeChange).not.toHaveBeenCalled();
+      expect(
+        await settings.execute({
+          action: "status",
+          projectId: input.projectId,
+          sessionGeneration: 2,
+          product: input.product,
+        }),
+      ).toMatchObject({ configured: false, credentialConfigured: false });
+    },
+  );
+  it("uses the actual production platform when no runtime is injected", async () => {
+    const { settings, confirm, credential } = setup(null);
+    if (process.platform === "linux" && process.arch === "x64") {
+      await expect(settings.execute(input)).resolves.toMatchObject({
+        configured: true,
+      });
+      settings.clear();
+    } else {
+      await expect(settings.execute(input)).rejects.toThrow(
+        "host_execution_boundary_unverified",
+      );
+      expect(confirm).not.toHaveBeenCalled();
+      expect(credential).not.toHaveBeenCalled();
+    }
+  });
   it("discloses experimental Antigravity proxy compatibility without relaxing the boundary", () => {
     const detail = {
       action: "configure" as const,
@@ -339,7 +395,10 @@ describe("trusted desktop Host execution configuration", () => {
           resolve = done;
         }),
     );
-    const pending = settings.execute(input);
+    const pending = settings.execute(input).then(
+      (value) => ({ value, error: null }),
+      (error: unknown) => ({ value: null, error }),
+    );
     await vi.waitFor(() => {
       expect(confirm).toHaveBeenCalledOnce();
     });
@@ -347,7 +406,9 @@ describe("trusted desktop Host execution configuration", () => {
       "confirmation_in_progress",
     );
     resolve(true);
-    await pending;
+    const completed = await pending;
+    expect(completed.error).toBeNull();
+    expect(completed.value).toMatchObject({ configured: true });
     const config = (await settings.describe(installation))!;
     const expected = {
       ...hostIdentity,
@@ -410,13 +471,18 @@ describe("trusted desktop Host execution configuration", () => {
           resolve = done;
         }),
     );
-    const pending = settings.execute(input);
+    const pending = settings.execute(input).then(
+      (value) => ({ value, error: null }),
+      (error: unknown) => ({ value: null, error }),
+    );
     await vi.waitFor(() => {
       expect(credential).toHaveBeenCalledOnce();
     });
     settings.clear();
     resolve("late-secret");
-    await expect(pending).rejects.toThrow("session_changed");
+    const rejected = await pending;
+    expect(rejected.value).toBeNull();
+    expect(rejected.error).toEqual(new Error("session_changed"));
     expect(await settings.describe(installation)).toMatchObject({
       network: null,
       authentication: null,

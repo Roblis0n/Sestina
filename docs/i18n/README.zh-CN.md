@@ -1,4 +1,4 @@
-> 2026-09-30 本地 Linux 接续：本轮另外生成未签名 Linux x64 候选，见[唯一当前状态](../agent-cycle/IMPLEMENTATION-STATUS.md)与[安装/边界说明](../agent-cycle/LINUX-CONTINUATION.md)。下方公开 Windows 预览信息属于历史发行；本地候选没有公开发布。基础 Kernel schema25 与当前最大迁移32分开；真实外部 Host/模型和其它 OS 未全面验收。
+> 2026-10-03 主工程接续：2026-10-01 交付源码已增量接入，身份、验证与下一阶段位置统一见[唯一当前状态](../agent-cycle/IMPLEMENTATION-STATUS.md)。当前最高项目格式33，基础 Kernel schema25不变。Windows/macOS 的 Host与任意代码隔离仍不支持；确定未执行会保存原因和复现候选，已派发但结果丢失保持 unknown。下方公开 Windows 预览和带日期的 Linux 制品说明保留历史发行范围，本次没有公开发布或生成新安装器。
 
 <div align="center">
   <img src="../../apps/research-room/client/public/sestina-logo.png" width="120" height="120" alt="Sestina Logo">

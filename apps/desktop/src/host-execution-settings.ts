@@ -42,6 +42,8 @@ export interface HostExecutionConfirmation {
   requestedModel: string | null;
 }
 interface SettingsPorts {
+  /** Trusted runtime identity for deterministic configuration tests; not OS isolation proof. */
+  runtime?: Pick<NodeJS.Process, "platform" | "arch">;
   session(): SessionBinding;
   target(input: {
     projectId: string;
@@ -319,7 +321,8 @@ export class DesktopHostExecutionSettings implements HostExecutionConfigurationP
       throw Error("invalid_payload");
     if (body.action === "status") return this.status(product);
     if (this.pending) throw Error("confirmation_in_progress");
-    if (process.platform !== "linux" || process.arch !== "x64")
+    const runtime = this.ports.runtime ?? process;
+    if (runtime.platform !== "linux" || runtime.arch !== "x64")
       throw Error("host_execution_boundary_unverified");
     let draft: HostExecutionConfiguration | undefined;
     if (body.action === "configure") {

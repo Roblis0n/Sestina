@@ -16,7 +16,14 @@ only transport into the Pi 0.87.0 loop. The vendored MIT loop preserves upstream
 behavior and uses pinned public types; the public package root was rejected for
 production runtime import because it retains unrelated harness tools. Build
 checks reject emitted harness, default provider and telemetry dependencies.
-No arbitrary code backend is enabled. External handoff extends HostDraftBridge
+The integrated 2026-10-01 source adds a Linux x64 isolated analysis backend,
+enabled only after same-profile capability probes; unsupported platforms refuse
+execution. AnalysisJob uses the same Run/attempt/candidate chain. Its result
+boundary omits absent optional execution evidence while Kernel validation stays
+strict. Definite nonexecution can be durably observed and published; an operation
+with a lost result after dispatch retains the existing unknown/recovery fence.
+Feature format33 protects Host execution metadata without changing base Kernel25
+or frozen migrations. External handoff extends HostDraftBridge
 with versioned task-bound context/proposal envelopes and explicit draft-only
 permission; public MCP remains read-only. Real external Host lifecycle adapters
 are the S05 entry, not evidence from the embedded Pi implementation.

@@ -1,4 +1,15 @@
-# Current local candidate privacy addendum (2026-09-30)
+# Current source privacy note (2026-10-03)
+
+The 2026-10-01 delivery is integrated into the main repository; current evidence
+and continuation are maintained in [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md).
+Project feature format33 protects optional Host execution metadata; base Kernel25
+and historical migrations remain unchanged. Host keys stay in project-session
+memory only. Definite nonexecution is saved with its refusal reason; lost results
+after dispatch remain unknown and never replay on reopen. Windows/macOS isolated
+Host and arbitrary-code execution remain unsupported. This increment makes no
+real model calls or external uploads.
+
+# Historical local candidate privacy addendum (2026-09-30)
 
 The delegated-task path authorizes bounded future actions through one TaskGrant; it does not preapprove research adoption. Local reading, sending to a Host, and long-term memory remain separate. External supervised Hosts receive only approved, version-bound context after final fence/source/configuration checks. Their internal model requests, retries, usage and retention are not represented as fully controlled; no existing account tokens or global configuration are copied. Missing tool/process boundaries fail closed. Hidden protocol reasoning is discarded before the governed ledger.
 

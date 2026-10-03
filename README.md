@@ -66,13 +66,13 @@ Read the [privacy contract](PRIVACY.md), [security policy](SECURITY.md), and
 [data-flow inventory](docs/security/DATA-FLOW.md) before using real research
 material.
 
-## 2026-09-30 Linux local continuation (current source, not a published release)
+## 2026-10-03 integrated local source (not a published release)
 
-The local continuation covers W12/W13/W14/W20/W24/W25/W26/W27. The sole current implementation/evidence record is [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md); [Linux instructions](docs/agent-cycle/LINUX-CONTINUATION.md) describe this candidate. The historical Windows preview below remains a distinct released artifact.
+The 2026-10-01 source delivery is now integrated into the main repository with its original history and user work preserved. The sole current implementation/evidence and next-development entry is [agent-cycle status](docs/agent-cycle/IMPLEMENTATION-STATUS.md). The dated Linux instructions and evidence retain their original artifact scope. The historical Windows preview below remains a distinct released artifact.
 
 Current source adds exact external Host selection through the existing Run/Grant/coordinator and source-linked candidate/Review path, plus a probed Linux x64 single-process Python backend. Host protocol tests and synthetic ports do not establish live accounts, model quality, or desktop-product compatibility. Native external execution remains gated where its tool/configuration boundary cannot be verified; no embedded-Pi fallback is used. Fixed statistics, export-only, and isolated execution remain separate choices. Imported Notebook outputs are unverified; only explicitly selected visible Python cells may run under the isolated profile.
 
-Kernel base schema25, feature migration ceiling32, package.json0.2.0 and candidate distribution0.3.0-g10.<source> have distinct meanings. No production updater, signing or public release is enabled. See the exact support/missing-evidence matrix before use with real research data.
+Kernel base schema25, feature migration ceiling33, package.json0.2.0 and candidate distribution0.3.0-g10.<source> have distinct meanings. The appended [033 format marker](docs/migrations/SCHEMA-033-HOST-EXECUTION-METADATA.md) protects Host execution metadata; migrations 026–032 retain their original bytes. Windows/macOS Host and arbitrary-code isolation remain unsupported. A definite refusal is saved as not_executed with its reason and candidate reproduction package; a dispatched operation whose result was lost remains unknown and cannot be rerun automatically. No production updater, signing or public release is enabled.
 
 ## Windows desktop preview and current source
 

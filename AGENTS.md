@@ -6,6 +6,14 @@ and `docs/product/CURRENT-PRODUCT-DEFINITION.md`.
 
 ## Current target authority
 
+The 2026-10-03 user authorization covers incremental integration of the
+2026-10-01 source delivery, analysis execution-state repairs, directly related
+cross-platform tests, and local verification/commits. Within that scope it
+supersedes the historical S10 entrance stop. The sole current continuation
+entry is `docs/agent-cycle/IMPLEMENTATION-STATUS.md`. This authorization does
+not include a new Windows isolation backend, real model calls, installers,
+publication, or multi-platform acceptance.
+
 The authorized 2026-09-27 S08/S09 agent-cycle implementation builds on the existing S01–S07 implementation and follows
 `docs/agent-cycle/IMPLEMENTATION-STATUS.md` and the accepted 2026-09-22 plan
 package, in W17 → W21 → W22 → W23 order without a stop between the two implementation phases. It supersedes old execution-order and

@@ -289,7 +289,9 @@ export async function runIsolatedAnalysis(input: {
       environment: executed.evidence.environment,
       artifacts: executed.artifacts,
       isolationEvidence: executed.evidence,
-      executionEvidence: executed.executionEvidence,
+      ...(executed.executionEvidence === undefined
+        ? {}
+        : { executionEvidence: executed.executionEvidence }),
       safeLog: executed.safeLog,
     };
     if (executed.status !== "completed" || custom || expected === null)
