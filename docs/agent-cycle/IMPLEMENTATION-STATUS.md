@@ -7,6 +7,7 @@
 - 主工程原基点：`950e1321a0f2e79d32235a1f5743fbfabe1240b2`；本轮分支：`codex/source-integration-20261003`。
 - 输入声明源码提交：`e630708693b954a768c68f01538d127a3aa12d1a`；源码tree：`75e2ae39ff56e5c95cce7f0dbb8bddcabd744315`。身份依据为原交付包的SOURCE-IDENTITY.json、MANIFEST.json；输入包没有Git历史，不把声明的提交伪造为本地主工程祖先。
 - 真实增量接入提交：`5eb578bf083c270ead0fa9ef8e5e18aa6321a26e`，父提交为上述主工程基点。接入183个差异文件，全部1531个源码index blob及完整Git tree与输入身份一致；清单SHA256记在该提交正文。
+- 状态记录和Host配置修复提交：`5dc206508498d15d054607274ade5ab19fd9f9cb`；Host安装/真实平台测试修正及本轮受测代码提交：`34eb48ca74a0f90d4c48ea99e5f3bb83813df5ce`。其后的本轮收口提交只更新本文件，运行代码与测试继续复用该受测提交。
 - 输入源码、可选证据、参考源码目录、原Git历史及主工程独有资料均保留。接入清单不包含用户修改的`tests/post-0.2/foundation/progressive-brief.test.ts`；其原始字节保持一致，本轮提交不暂存该文件或用户资料。
 
 ## 当前实现
@@ -20,11 +21,33 @@
 
 ## 本轮验证
 
-定向修复与重开回归已通过；完整本轮公共门和桌面构建待本节后续证据更新。2026-10-01 Linux公共门1273项及上轮Windows构建属于历史证据，不计为本轮通过。
+本轮Windows/x64，Node 24.13.0、pnpm 11.16.0，受测代码提交为上列`34eb48c`。本次原失败回归、定向修复与重开检查后，在源码稳定时执行完整`pnpm verify:public`和`pnpm build`；不重复用历史Linux证据代替本轮执行。
+
+| 检查 | 本轮实际结果 |
+| --- | --- |
+| public-unit | 439项：438通过、0失败、1项既有Windows跳过 |
+| Agent-cycle生产入口回归 | 446项全部通过、0失败、0跳过；未报告未处理Promise异常 |
+| G1–G9 foundation/application | 396项全部通过、0失败、0跳过 |
+| 独立node:test评分器/证据审计 | 14+10项通过，独立计数，不冒充Vitest或真实模型证据 |
+| 生产lint、全部生产类型检查、Host测试类型检查 | 通过 |
+| 合同/schema、旧源码/recipe身份、文档链接、公共仓库检查 | 通过 |
+| 架构边界检查 | 通过；因公共门在结构检查退出，单独补完未执行的该检查 |
+| Git历史检查 | 单独补完并通过：217提交、1个根、194个tree、3498个blob，0失败 |
+| Windows桌面源码`pnpm build` | 退出0；实际生成主进程、预加载、renderer、受管MCP/Node companion；未生成安装器 |
+| 完整`pnpm verify:public` | **未通过，退出1**；仓库结构检查命中下述既有参考资料问题 |
+
+三组Vitest共1280项通过、0项失败、1项既有跳过。完整公共门仍为**未通过验收**，具体阻碍是：
+
+1. `scripts/check-repository-shape.mjs`的文本NUL规则未列入DOCX格式，扫描了主工程原有未跟踪`DOT/`验证资料中的`synthetic-packaged-body.docx`。已核对它是ZIP容器；该脚本相对原主工程`950e132`没有改动。原资料保留，没有通过删除DOCX、移动资料或改变公共门规则取得通过。
+2. 原主工程已经存在`integrations/mcp/test/security-paths.test.ts`对Windows的`state.sqlite`文件符号链接负控跳过。公共门的`assertExecutedTests`要求零跳过；对本轮报告单独核对仍返回`target_tests_incomplete`，因此即使上述结构问题被解决，也缺少此项Windows验证。没有改动该旧测试、降低断言或把跳过计为通过。
+
+关键证据保留于主工程忽略目录`.tmp/integration-20261003/`：`public/`三份最终测试JSON、`verify-public.log`、`public-counts-final.log`、`desktop-build.log`、`architecture-final.log`、`history-final.log`。原失败分别保留在`public-first/`、`verify-public-first.log`、`windows-targeted-before-syntax-fix.*`、`host-platform-before-filelimit.*`及RED日志，未重写历史结果。源码验证前后的1531个已跟踪文件原始字节汇总SHA256均为`16803c65f2e3c71d73adeda332338cc51423d0a566b0b7cafaa60e6e24e68e5c`；锁SHA256仍为`d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08`。用户原文件逐字节核对一致，本轮生成的构建/证据均未提交。桌面构建的原有包体积与CJS/import.meta警告仍可见，退出0不等于安装态或真实Host验收。
+
+2026-10-01 Linux公共门1273项及上轮Windows构建继续属于各自历史证据，不计为本轮通过。本轮在Windows明确拒绝不支持的Host执行，合成依赖注入和平台拒绝断言均不成为真实Linux隔离证据。
 
 ## 下一阶段位置
 
-继续从本分支主工程和本文件接续，不再从输入包或验收副本开第二主工程。下一阶段按用户选定目标处理现有剩余条件；真实Host/账号/模型、Windows/macOS安全隔离、新安装器及平台验收没有因本轮代码合并升级为通过。带日期的Linux制品和one-shot矩阵仅作为各自历史证据与工作单，当前判断以本节为准。
+继续从本分支主工程和本文件接续，不再从输入包或验收副本开第二主工程。源码接入、状态修复、候选/重开保护和桌面源码构建已经有本轮证据；整体公共门尚受上列两项既有问题阻挡，不可标为全门通过。下一阶段按用户选定目标处理现有剩余条件；真实Host/账号/模型、Windows/macOS安全隔离、新安装器及平台验收没有因本轮代码合并升级为通过。带日期的Linux制品和one-shot矩阵仅作为各自历史证据与工作单，当前判断以本节为准。
 
 # 2026-10-01 Agent 代码接续：历史交付状态
 
