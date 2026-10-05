@@ -4,10 +4,18 @@ import { mkdir, readdir, writeFile, readFile, cp } from "node:fs/promises";
 import { join, resolve, dirname, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildDesktopCompanion } from "./lib/desktop-companion.mjs";
+import { buildWindowsExecution } from "./build-windows-execution.mjs";
+import { snapshotWindowsPython } from "./lib/windows-python-runtime.mjs";
 const root = resolve(import.meta.dirname, "..");
 const app = join(root, "apps/desktop"),
   out = join(app, "dist");
 await mkdir(out, { recursive: true });
+if ((process.argv[2] ?? process.platform) === "win32" && (process.argv[3] ?? process.arch) === "x64") {
+  const source=process.env.SESTINA_PYTHON_BUILD_SOURCE;
+  if(!source) throw Error("windows_python_build_source_required");
+  await buildWindowsExecution(join(out,"windows-execution"));
+  await snapshotWindowsPython(source,join(out,"windows-execution/python"));
+}
 const roomRequire = createRequire(
   join(root, "apps/research-room/package.json"),
 );

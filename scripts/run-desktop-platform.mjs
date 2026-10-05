@@ -39,6 +39,7 @@ const { values } = parseArgs({
     "published-directory": { type: "string" },
     "published-repository": { type: "string" },
     output: { type: "string", default: ".tmp/desktop-platform" },
+    "execution-stage": {type:"boolean",default:false},
   },
 });
 const area = resolve(values.output);
@@ -132,6 +133,7 @@ try {
     artifacts,
   ];
   if (values.tag) buildArgs.push("--tag", values.tag);
+  if(values.profile === "candidate") buildArgs.push("--isolated-preview");
   if (values["release-config"])
     buildArgs.push("--release-config", values["release-config"]);
   if (!values.manifest) node("scripts/package-desktop.mjs", buildArgs);
@@ -429,6 +431,13 @@ try {
         2,
       ),
     );
+  } else if (values["execution-stage"]) {
+    if(process.platform!=="win32"||manifest.installationScope!=="isolated_preview") throw Error("execution_stage_requires_isolated_windows_preview");
+    node("scripts/verify-desktop-artifact.mjs",[installed,manifestPath,manifest.sourceCommit,installer]);
+    node("tests/agent-cycle/electron-analysis-isolation.mjs",[],{...process.env,SESTINA_TEST_INSTALLED_EXECUTABLE:join(installed,desktopExecutable(manifest,process.platform))});
+    const observation=JSON.parse(await readFile(resolve(".tmp/agent-cycle/electron-analysis-isolation.json"),"utf8"));
+    if(!observation.passed||observation.evidence!=="actual_installed_electron_synthetic_only"||observation.installation?.version!==manifest.version||observation.runs?.length!==3||observation.appearance?.length!==6||observation.schemaUpgrade?.to!==33) throw Error("execution_stage_evidence_incomplete");
+    await writeFile(join(area,"windows-execution-desktop.json"),JSON.stringify({passed:true,gate:"windows-execution-desktop",sourceCommit:manifest.sourceCommit,installerSha256:fileSha256(installer),installed,observation,publicGate:"separate_required",externalHostAcceptance:"not_established",publication:"not_authorized"},null,2)+"\n");
   } else {
     const args = [
       "--phase",

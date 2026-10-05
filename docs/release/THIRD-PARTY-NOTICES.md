@@ -1,5 +1,16 @@
 # Third-party notices
 
+The Windows x64 local preview additionally includes the explicitly selected
+CPython 3.12.10 runtime and standard library under the PSF License Agreement
+and its bundled component notices. The complete upstream `LICENSE.txt` is
+installed in `resources/native/windows-execution/python/`. File hashes, version
+and the restricted library inventory are in `runtime-manifest.json` beside it.
+No site-packages or user Python configuration is copied. Sestina supplies its
+own Apache-2.0 LPAC launcher and in-memory output adapter; these do not contain
+MiniMax, ZCode or Pi CLI binaries. Windows/.NET system components are prerequisites,
+not redistributed. The runtime is built from an explicitly selected local
+CPython installation; no global Python install or environment manager is run.
+
 The internal G10 desktop candidate additionally redistributes Electron 44.3.0
 (MIT), including its Node.js, Chromium and SQLite runtime. Electron's own
 `LICENSE.electron.txt` and `LICENSES.chromium.html` accompany the installed
@@ -5723,4 +5734,3 @@ whether future versions of the GNU Lesser General Public License shall
 apply, that proxy's public statement of acceptance of any version is
 permanent authorization for you to choose that version for the
 Library.
-

@@ -29,6 +29,7 @@ const { values, positionals } = parseArgs({
     output: { type: "string" },
     arch: { type: "string" },
     "core-only": { type: "boolean", default: false },
+    "isolated-preview": { type: "boolean", default: false },
     profile: { type: "string", default: "candidate" },
     version: { type: "string", default: "0.3.0" },
     tag: { type: "string" },
@@ -58,6 +59,7 @@ const distribution = desktopDistribution({
     ? git("rev-parse", `refs/tags/${values.tag}^{commit}`)
     : undefined,
   config: releaseConfig,
+  isolatedPreview: values["isolated-preview"],
 });
 if (values.profile === "release") {
   if (process.platform !== target || process.arch !== architecture)
@@ -247,7 +249,7 @@ await createDeterministicTarGzip(
   join(output, "unsigned-core.tar.gz"),
   entries,
   {
-    maxFiles: 256,
+    maxFiles: target === "win32" ? 1536 : 256,
     maxEntryBytes: 128 * 1024 * 1024,
     maxTotalBytes: 256 * 1024 * 1024,
   },
@@ -305,6 +307,7 @@ const artifacts = await build({
       "dist/**/*",
       "!dist/companion/**/*",
       "!dist/node_modules/**/*",
+      "!dist/windows-execution/**/*",
       "package.json",
       "LICENSE",
       "THIRD-PARTY-NOTICES.md",
@@ -312,6 +315,7 @@ const artifacts = await build({
     extraResources: [
       { from: join(app, "dist/companion"), to: "companion" },
       { from: join(app, "dist/node_modules"), to: "native/node_modules" },
+      ...(target === "win32" && architecture === "x64" ? [{ from: join(app, "dist/windows-execution"), to: "native/windows-execution" }] : []),
     ],
     asar: true,
     npmRebuild: false,

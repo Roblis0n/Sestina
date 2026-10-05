@@ -151,7 +151,7 @@ describe("check-repository-shape positive fixtures", () => {
     expect(check(true,false).stderr).toContain("ZCode-main/sample.ts contains a NUL byte");
     expect(check(false,true).stderr).toContain("packages/foo/src/bad.ts contains a NUL byte");
   });
-  it("accepts a binary wheel archive while still rejecting NUL in product source", () => {
+  it.each(["whl","docx"])("accepts a binary %s archive while still rejecting NUL in product source", (extension) => {
     const check = (withInvalidSource: boolean) =>
       runShapeCheck("wheel-boundary", (root) => {
         createValidPackage(
@@ -166,7 +166,7 @@ describe("check-repository-shape positive fixtures", () => {
         const archive = Buffer.alloc(22);
         archive.writeUInt32LE(0x06054b50);
         writeFileSync(
-          join(references, "synthetic-0.1-py3-none-any.whl"),
+          join(references, `synthetic-container.${extension}`),
           archive,
         );
         if (withInvalidSource)

@@ -57,6 +57,7 @@
     "release:fresh-install": "node scripts/run-fresh-install.mjs",
     "verify:public": "node scripts/run-public-shared-gates.mjs",
     "verify:platform": "node scripts/run-public-platform-gates.mjs",
+    "verify:platform:legacy-loopback": "node scripts/run-legacy-loopback-platform-gates.mjs",
     "verify:desktop:readiness": "node scripts/check-desktop-readiness.mjs",
     "verify:target": "node scripts/run-target-gates.mjs",
     "pilot:build": "pnpm --filter @sestina/pilot build",

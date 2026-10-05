@@ -1,6 +1,22 @@
-> 2026-10-03 integrated local source: the 2026-10-01 delivery is now in the main repository. Exact identity, verification and next-development position are maintained in the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md). Kernel base schema25 and maximum project format33 are distinct. Windows/macOS Host and arbitrary-code isolation remain unsupported; settings tests use explicit synthetic runtime injection without establishing Linux OS capability. Dated Linux artifacts and the Windows preview below retain their original evidence scope. This increment produces no installer or public release.
+> Current Windows implementation and local installation evidence are maintained in the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md). Windows x64 analysis uses a probed LPAC process with read-only approved inputs and four bounded memory output slots. External Host support remains separately gated. Kernel base schema25 and maximum project format33 are unchanged. Dated Linux artifacts and the published Windows preview below retain their original evidence scope.
 
 # Sestina desktop distribution
+
+Windows x64 builds require an explicitly selected CPython **3.12.10** directory
+in `SESTINA_PYTHON_BUILD_SOURCE`, an installed .NET SDK (Roslyn deterministic
+compiler), and Windows .NET Framework 4.x. The build copies the standard library
+and its licenses, excluding site-packages, tkinter, tests and user settings.
+No interpreter or SDK is installed globally. The installed app uses only its
+bundled runtime; renderer/project settings cannot choose another executable.
+
+For local side-by-side acceptance, package with `--isolated-preview`. This
+candidate has appId `org.sestina.desktop.localpreview` and separate **Sestina
+Local Preview** application settings, retaining the same Kernel and project
+format. Its uninstaller cannot replace the original Sestina registration.
+Explicit `--user-data-dir` remains available for disposable acceptance profiles.
+The normal release identity below is unchanged. `pnpm verify:platform win32 x64`
+now invokes the Electron platform gate; `verify:platform:legacy-loopback` retains
+the historical loopback gate and its independent results.
 
 This Electron application uses the schema-25 Research Room and shared application
 service. The [Windows x64 preview v0.3.0-g10.6b5dd243](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.6b5dd243)

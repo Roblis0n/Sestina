@@ -149,6 +149,7 @@ run("public-preview, resilience, privacy, and authority tests", vitest, [
   "apps/research-room/test/ri53-responsive-chrome.test.ts",
   "tests/repository/public-preview-contract.test.ts",
   "tests/repository/shape-fixtures.test.ts",
+  "tests/repository/platform-entry.test.ts",
   "tests/repository/release-archive.test.ts",
   "tests/repository/release-artifact-contract.test.ts",
   "tests/repository/release-verifier-negative.test.ts",

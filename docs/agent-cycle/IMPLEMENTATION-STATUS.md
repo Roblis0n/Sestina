@@ -1,4 +1,17 @@
-# 2026-10-03 主工程源码接入与运行状态修复：唯一接续入口
+# 2026-10-05 Windows 执行与本地安装阶段：当前接续入口（实施中）
+
+本阶段以真实 HEAD `bddafc0` 接续，用户授权 Windows 后端、AnalysisJob、单一 Host 路径、必要测试、本地安装包及提交；不公开发布、不启用生产更新。2026-10-03 以下报告是历史证据，不再限制本阶段授权。原有用户修改 `tests/post-0.2/foundation/progressive-brief.test.ts` 和未跟踪资料保留。
+
+- 已实现自有 Windows LPAC 原生 launcher 与标准库 Python 3.12.10 快照；复用 AnalysisJob/Run/Grant/Broker/候选，不新增状态账本。每次新 AppContainer SID，挂起创建、绑定 Job/专用桌面、删除临时 profile 后，再由现有授权 fence 复核后恢复。只给受管输入/运行时 RX 权限，无网络 capability，环境白名单，无子进程、磁盘写入或用户 HOME。输出经有上限的 stdout 帧和四个内存槽收集；Python adapter 不是安全边界。当前只支持 Windows x64。
+- 已实测合法 Python、六项隔离探测、越界读写、环境秘密、junction、执行前授权撤回、输出/时间/CPU/内存限额、取消不误伤无关进程、异常后的部分产物、畸形输出拒绝。8 项原生测试通过。真实 AnalysisJob→候选→重开测试通过，手算均值9；这些只代表本机合成工程，不是模型或科研结论。
+- 真实构建 Electron 中 JSON、CSV、选定 Notebook 已执行并进入 Review；旧 Notebook 输出被排除。完整关闭重开验收尚在进行。前两轮 UI 验证分别发现批准阶段预检超过旧5秒等待、Windows 路径在原生预览中按 JSON 转义；修复测试等待/断言后继续，不修改执行结果断言。证据在忽略的 `.tmp/agent-cycle/analysis-isolation-ui-*`。
+- Host 最新用户选择为检查已安装 Pi/Antigravity，不再推进 Codex CLI。只读发现 Antigravity 桌面2.17.0；PATH、常见 Pi 用户入口和官方 Windows `agy/bin` 目录未找到可用独立 CLI。桌面入口不提供 `stream-json`。官方 CLI 协议与桌面身份不同。尚无可用真实 Host；已集中询问是否允许项目内固定版本 Pi。原 Codex/OpenAI 单次合成调用授权不自动转给其他产品/接收方；本阶段没有真实模型调用。
+- 已接入桌面构建中的 Windows 原生/Python资源；安装器与包身份检查正在收口。新增显式隔离预览安装身份，保护既有安装和设置；不改变正式发行身份。尚未生成本阶段安装包。
+- 当前公共门剩余条件：DOCX 二进制格式误判已用正负控修正；旧 MCP 文件符号链接负控在普通 Windows 用户下真实返回 EPERM，尚不能作为已执行证据。Windows junction 与本阶段 LPAC 路径负控已执行，不能冒名代替文件符号链接用例。完整公共门、Windows桌面门和安装态验收尚未完成。
+
+恢复入口：`packages/application/src/execution/windows-execution.ts`、`native/windows-execution/Launcher.cs`、`research-workflows/analysis-isolation-windows.ts`，构建脚本 `scripts/build-windows-execution.mjs` 和 `scripts/lib/windows-python-runtime.mjs`。Windows 构建选择 `SESTINA_PYTHON_BUILD_SOURCE` 指向已安装 CPython 3.12.10；Roslyn SDK 确定性编译 .NET Framework launcher。原生测试使用独立本地用户正常令牌；Codex 自身的沙箱账户无法替代实际用户的 LPAC 能力验证。
+
+# 2026-10-03 主工程源码接入与运行状态修复：历史接续记录
 
 本轮范围是接入2026-10-01源码、修复确定未执行的状态记录、纠正直接相关测试的平台假设，以及完成本地验证和提交。用户本次授权在此范围内替代历史“停止于S10入口”限制；不实现Windows新隔离后端，不调用真实模型，不生成安装器，不公开发布，不做多平台或科研价值验收。下方有日期的报告保留原时点、源码和证据范围。
 

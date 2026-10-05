@@ -37,6 +37,7 @@ export interface AnalysisBackendResult {
   backend:
     | "sestina-fixed-statistics/1.0.0"
     | "sestina-export-only/1.0.0"
+    | "sestina-windows-lpac/1.0.0"
     | "sestina-linux-single-process/1.0.0";
   environment: Record<string, string>;
   artifacts?: IsolationArtifact[];
@@ -181,8 +182,16 @@ import {
   type IsolationArtifact,
   type IsolationEvidence,
 } from "./analysis-isolation-linux.js";
+import { probeAnalysisIsolation as probeLinuxAnalysisIsolation } from "./analysis-isolation-linux.js";
+import { runWindowsIsolatedCode, probeWindowsAnalysis, AnalysisExecutionUnknown } from "./analysis-isolation-windows.js";
+export { configureWindowsAnalysisRuntime } from "./analysis-isolation-windows.js";
+export function isolatedAnalysisBackendId() {
+  return process.platform === "win32" ? "sestina-windows-lpac/1.0.0" as const : "sestina-linux-single-process/1.0.0" as const;
+}
+export async function probeAnalysisIsolation(input: {signal?:AbortSignal} = {}) {
+  return process.platform === "win32" ? probeWindowsAnalysis(input) : probeLinuxAnalysisIsolation(input);
+}
 export {
-  probeAnalysisIsolation,
   ANALYSIS_ISOLATION_PROFILE,
   ANALYSIS_ISOLATION_DIGEST,
   ANALYSIS_OUTPUT_NAMES,
@@ -209,7 +218,7 @@ export async function runIsolatedAnalysis(input: {
     outputText: null,
     outputDigest: null,
     exitCode: null,
-    backend: "sestina-linux-single-process/1.0.0",
+    backend: isolatedAnalysisBackendId(),
     environment: {
       runtime: "python",
       version: "unverified",
@@ -264,7 +273,7 @@ export async function runIsolatedAnalysis(input: {
         expected.groups.length > limits.maxGroups)
     )
       return { ...empty, reason: "analysis_limit_exceeded" };
-    const executed = await runLinuxIsolatedCode({
+    const executed = await (process.platform === "win32" ? runWindowsIsolatedCode : runLinuxIsolatedCode)({
       text: input.text,
       format: input.format,
       code,
@@ -335,6 +344,7 @@ export async function runIsolatedAnalysis(input: {
       unprocessedRows: expected.unprocessedRows,
     };
   } catch (error) {
+    if (error instanceof AnalysisExecutionUnknown) throw error;
     if (boundaryError !== undefined && error === boundaryError) throw error;
     return {
       ...empty,

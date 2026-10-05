@@ -52,6 +52,7 @@ execFileSync(
     first.profile ?? "candidate",
     "--version",
     first.baseVersion ?? first.version.split("-")[0],
+    ...(first.installationScope === "isolated_preview" ? ["--isolated-preview"] : []),
     ...(first.profile === "release"
       ? [
           "--tag",

@@ -3,6 +3,7 @@ import {
   AnalysisJobService,
   LOCAL_ANALYSIS_PROVIDER,
   probeAnalysisIsolation,
+  configureWindowsAnalysisRuntime,
 } from "@sestina/application";
 import {
   WORKFLOW_TOOL_LIMITS,
@@ -12,6 +13,8 @@ import {
 } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
 import * as isolationRuntime from "../../packages/application/src/research-workflows/analysis-isolation-linux.js";
+import * as windowsIsolation from "../../packages/application/src/research-workflows/analysis-isolation-windows.js";
+import { resolve } from "node:path";
 
 const method = {
   schemaVersion: "1.0.0",
@@ -143,12 +146,8 @@ describe("W20 production analysis Job", () => {
           dependencies: "standard_library_only",
         },
       };
-      const probe = vi
-        .spyOn(isolationRuntime, "probeAnalysisIsolation")
-        .mockResolvedValue(evidence);
-      const backend = vi
-        .spyOn(isolationRuntime, "runLinuxIsolatedCode")
-        .mockResolvedValue({
+      const probe = (process.platform === "win32" ? vi.spyOn(windowsIsolation,"probeWindowsAnalysis") : vi.spyOn(isolationRuntime,"probeAnalysisIsolation")).mockResolvedValue(evidence);
+      const backend = (process.platform === "win32" ? vi.spyOn(windowsIsolation,"runWindowsIsolatedCode") : vi.spyOn(isolationRuntime,"runLinuxIsolatedCode")).mockResolvedValue({
           status: "not_executed",
           reason,
           exitCode: null,
@@ -610,6 +609,26 @@ describe("W20 Linux actual Job integration",()=>{
       expect(result.budget.requests).toBe(0);
     } finally {service.close();await f.close();}
   });
+});
+
+it("Windows native execution binds the real backend through candidate and reopen", async () => {
+  if(process.platform !== "win32") return;
+  configureWindowsAnalysisRuntime(resolve(".tmp/windows-execution"));
+  const f=await agentFixture(false), service=new AnalysisJobService(f.runs);
+  try {
+    const data=await dataRun(f,"windows-native",JSON.stringify(sample),"json","isolated_python");
+    service.start(data.run.id);
+    const result=await service.wait(data.run.id);
+    expect(result.run.status,result.run.lastError??"").toBe("completed");
+    expect(jsonCandidate(f,data.run.id,"statistics.json").value.mean).toBe(9);
+    const output=jsonCandidate(f,data.run.id,"analysis-result.json").value;
+    expect(output.manifest).toMatchObject({status:"completed",exitCode:0,identity:{backend:"sestina-windows-lpac/1.0.0"}});
+    service.close();
+    f.k.close();
+    const reopened=await openResearchDeliberationKernel(f.root,f.options);
+    try { expect((await reopened.agentRuns(f.cap)).read(data.run.id).status).toBe("completed"); }
+    finally {reopened.close();}
+  } finally { service.close();await f.close();configureWindowsAnalysisRuntime(undefined); }
 });
 
  it("F-REV-01 custom exit0 cannot complete a missing approved deliverable",async()=>{

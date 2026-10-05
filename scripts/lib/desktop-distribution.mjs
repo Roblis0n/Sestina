@@ -10,6 +10,7 @@ export function desktopDistribution({
   tag,
   tagCommit,
   config,
+  isolatedPreview = false,
 }) {
   if (
     !/^[a-f0-9]{40}$/.test(sourceCommit) ||
@@ -23,12 +24,14 @@ export function desktopDistribution({
     throw Error("desktop_version_invalid");
   if (!["candidate", "release"].includes(profile))
     throw Error("desktop_profile_invalid");
+  if (isolatedPreview && profile !== "candidate") throw Error("preview_requires_candidate_profile");
   const result = {
-    productName: "Sestina",
-    appId: "org.sestina.desktop",
+    productName: isolatedPreview ? "Sestina Local Preview" : "Sestina",
+    appId: isolatedPreview ? "org.sestina.desktop.localpreview" : "org.sestina.desktop",
     executableName: target === "linux" ? "sestina" : "Sestina",
     // Preserve encryption service identity and existing settings. This is not a second app.
-    storageName: "Sestina Candidate",
+    storageName: isolatedPreview ? "Sestina Local Preview" : "Sestina Candidate",
+    ...(isolatedPreview ? {installationScope:"isolated_preview"} : {}),
     profile,
     baseVersion: version,
     version:

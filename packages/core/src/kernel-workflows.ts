@@ -347,10 +347,9 @@ function normalizeAnalysisResult(
     kernelHash(identity.method) !== kernelHash(method) ||
     identity.codeDigest !==
       kernelBytesHash(w.config.backend === "isolated_python" ? approvedAnalysisCode(method,w.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined) : createAnalysisPythonScript(method)) ||
-    identity.backend !==
-      (w.config.backend === "export_only"
-        ? "sestina-export-only/1.0.0"
-        : w.config.backend === "isolated_python" ? "sestina-linux-single-process/1.0.0" : "sestina-fixed-statistics/1.0.0") ||
+    !(w.config.backend === "isolated_python"
+      ? ["sestina-linux-single-process/1.0.0", "sestina-windows-lpac/1.0.0"].includes(identity.backend)
+      : identity.backend === (w.config.backend === "export_only" ? "sestina-export-only/1.0.0" : "sestina-fixed-statistics/1.0.0")) ||
     identity.backend !== outcome.backend ||
     manifest.status !== outcome.status
   )

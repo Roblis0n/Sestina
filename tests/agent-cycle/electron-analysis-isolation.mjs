@@ -1,7 +1,8 @@
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile, cp, readdir } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -54,6 +55,7 @@ let app,
   stderr = "",
   deadline;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const nativeBackend = process.platform === "win32" ? "sestina-windows-lpac/1.0.0" : "sestina-linux-single-process/1.0.0";
 const bounded = async (work, milliseconds, label) => {
   let timer;
   try {
@@ -277,7 +279,7 @@ const trusted = async (trigger, expected, name, { cancel = false } = {}) => {
         if (String(error).includes("confirmation_in_progress")) return false;
         throw error;
       }
-    })
+    }, {timeout:30000})
     .toBe(true);
   report.trustedWindows.push({
     name,
@@ -321,7 +323,7 @@ const chooseFile = async (path, button) => {
     );
   }
 };
-const selectProject = () => chooseFile(project, "选择文件夹");
+const selectProject = (path=project) => chooseFile(path, "选择文件夹");
 const adoptFile = async (fixture) => {
   report.stage = `adopt_${fixture.format}`;
   const path = join(area, fixture.name);
@@ -524,7 +526,7 @@ const enterResultReview = async (expectation) => {
   }
   assert.equal(
     selected.selected[0].manifest.identity.backend,
-    "sestina-linux-single-process/1.0.0",
+    nativeBackend,
   );
   const route = new URL(page.url()).pathname.match(
     /^\/project\/reviews\/([^/]+)$/,
@@ -886,7 +888,7 @@ async function exerciseAnalysis(fixture, material) {
   }
   assert.equal(manifest.status, "completed");
   assert.equal(manifest.exitCode, 0);
-  assert.equal(manifest.identity.backend, "sestina-linux-single-process/1.0.0");
+  assert.equal(manifest.identity.backend, nativeBackend);
   assert.equal(manifest.identity.environment.runtime, "python");
   assert.equal(
     manifest.identity.environment.dependencies,
@@ -998,7 +1000,7 @@ async function missingHostProbe() {
       card
         .getByRole("button", { name: "探测可用协议（不调用模型）", exact: true })
         .click(),
-    ["codex-cli", missing, "不发送模型任务"],
+    ["codex-cli", JSON.stringify(missing).slice(1,-1), "不发送模型任务"],
     "missing-host-trusted-probe",
   );
   await expect(
@@ -1022,14 +1024,41 @@ async function missingHostProbe() {
   );
 }
 
+async function affectedAppearance() {
+  report.stage="affected_analysis_appearance";
+  await page.getByRole("button",{name:"研究任务",exact:true}).click();
+  const form=page.locator(".kernel-workflow-panel");
+  if(await form.getAttribute("open")===null) await form.locator("summary").first().click();
+  await form.getByLabel("工作流",{exact:true}).selectOption("analysis");
+  await form.getByLabel("执行方式",{exact:true}).selectOption("isolated_python");
+  const longCode="# Synthetic long input; unexecuted visual check\n"+"# 输入版本、明确批准的代码和结果必须绑定 / approved input and output provenance. ".repeat(32);
+  await form.getByLabel("明确选择的完整代码或 Notebook JSON",{exact:true}).fill(longCode);
+  report.appearance=[];
+  for(const en of [false,true]) {
+    await page.getByRole("button",{name:en?"EN":"中文",exact:true}).click();
+    for(const [theme,zh,label] of [["light","浅色","Light"],["dark","深色","Dark"],["high_contrast","高对比","High contrast"]]) {
+      await page.getByRole("button",{name:en?"Appearance":"外观",exact:true}).click();
+      await page.getByRole("radio",{name:en?label:zh,exact:true}).check();
+      await page.getByRole("button",{name:en?"Apply appearance":"应用外观",exact:true}).click();
+      await page.evaluate(()=>{document.documentElement.style.fontSize="200%";});
+      await form.getByLabel(en?"Execution mode":"执行方式",{exact:true}).scrollIntoViewIfNeeded();
+      await page.keyboard.press("Tab");
+      assert.notEqual(await page.evaluate(()=>document.activeElement?.tagName),"BODY");
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
+      const name=`analysis-${en?"en":"zh"}-${theme}-long-200-percent`;
+      await shot(name);
+      report.appearance.push({language:en?"en":"zh-CN",theme,textPercent:200,longContent:true,keyboardFocus:true,horizontalOverflow:false});
+      await page.evaluate(()=>{document.documentElement.style.fontSize="";});
+    }
+  }
+  await page.getByRole("button",{name:"中文",exact:true}).click();
+  report.records.push("affected_analysis_ui_en_zh_three_themes_long_content_keyboard_200_percent");
+}
+
 async function journey() {
-  assert.equal(
-    process.platform,
-    "linux",
-    "this acceptance case requires Linux",
-  );
-  assert.equal(process.arch, "x64", "the isolated backend is Linux x64 only");
-  for (const tool of ["/usr/bin/bwrap", "/usr/bin/unshare", "/usr/bin/python3"])
+  assert.ok(["linux","win32"].includes(process.platform),"this acceptance requires a supported actual platform");
+  assert.equal(process.arch, "x64", "the isolated backend requires x64");
+  for (const tool of process.platform === "linux" ? ["/usr/bin/bwrap", "/usr/bin/unshare", "/usr/bin/python3"] : [])
     await access(tool);
   const main = await readFile(join(root, "apps/desktop/dist/main.cjs"));
   report.build = {
@@ -1059,23 +1088,25 @@ async function journey() {
     "WAYLAND_DISPLAY",
     "XAUTHORITY",
     "XDG_RUNTIME_DIR",
+    "SystemRoot", "WINDIR", "COMSPEC",
   ])
     if (process.env[key]) env[key] = process.env[key];
   report.stage = "launch_built_electron";
-  app = await _electron.launch({
+  const launchOptions={
     chromiumSandbox: true,
-    executablePath: createRequire(join(root, "apps/desktop/package.json"))(
+    executablePath: process.env.SESTINA_TEST_INSTALLED_EXECUTABLE || createRequire(join(root, "apps/desktop/package.json"))(
       "electron",
     ),
     args: [
-      join(root, "apps/desktop"),
+      ...(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE ? [] : [join(root, "apps/desktop")]),
       `--user-data-dir=${profile}`,
       "--force-device-scale-factor=1",
     ],
     cwd: area,
     env,
     timeout: 30000,
-  });
+  };
+  app = await _electron.launch(launchOptions);
   child = app.process();
   child.stderr?.on("data", (chunk) => {
     stderr = (stderr + String(chunk)).slice(-16384);
@@ -1102,6 +1133,11 @@ async function journey() {
   );
   report.mainWindowSecurity = await assertSecurity(page, false);
   report.electron = await app.evaluate(() => process.versions.electron);
+  report.installation=await app.evaluate(({app})=>({packaged:app.isPackaged,version:app.getVersion(),name:app.getName()}));
+  if(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE) {
+    assert.equal(report.installation.packaged,true);
+    report.evidence="actual_installed_electron_synthetic_only";
+  }
   await providerIsAbsent();
   await selectProject();
   await page.getByText("在此文件夹创建项目", { exact: true }).click();
@@ -1154,6 +1190,38 @@ async function journey() {
   }
   for (const [index, fixture] of fixtures.entries())
     assert.equal(await readFile(materials[index].path, "utf8"), fixture.text);
+  report.stage="application_exit_and_restart";
+  await app.close();
+  assert.notEqual(child.exitCode,null);
+  app=await _electron.launch(launchOptions);
+  child=app.process();page=await app.firstWindow();page.setDefaultTimeout(15000);
+  page.on("pageerror",error=>report.rendererErrors.push(error.message));
+  await page.waitForFunction(()=>Boolean(window.sestinaDesktop));
+  await selectProject();
+  await page.getByRole("button",{name:"打开项目",exact:true}).click();
+  await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
+  for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
+  report.records.push("application_process_exited_and_restarted_same_saved_runs_no_reexecution");
+  await affectedAppearance();
+  // A separate synthetic compatibility copy: migration 033 is a format marker,
+  // with no DDL/backfill. The UI-created source project remains byte-identical.
+  await page.evaluate(()=>window.sestinaDesktop.methods.closeProject());
+  const originalDatabase=await readFile(join(project,".sestina/state.sqlite"));
+  const oldProject=join(area,"synthetic-schema32-copy");
+  await cp(project,oldProject,{recursive:true,errorOnExist:true,force:false});
+  const oldDatabase=new DatabaseSync(join(oldProject,".sestina/state.sqlite"));
+  try {oldDatabase.exec("DELETE FROM migrations WHERE version=33");assert.equal(oldDatabase.prepare("SELECT max(version) version FROM migrations").get().version,32);}
+  finally {oldDatabase.close();}
+  await selectProject(oldProject);
+  await page.getByRole("button",{name:"打开项目",exact:true}).click();
+  await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
+  for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
+  const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
+  try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,33);} finally {migrated.close();}
+  assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
+  assert.ok((await readdir(join(oldProject,".sestina/backups"))).some(name=>name.includes("v32")));
+  report.records.push("installed_schema32_synthetic_copy_upgrades_to33_with_backup_same_runs_original_unchanged");
+  report.schemaUpgrade={from:32,to:33,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
   await providerIsAbsent();
   assert.deepEqual(report.rendererErrors, []);
   assert.deepEqual(
@@ -1181,7 +1249,7 @@ try {
     new Promise((_, reject) => {
       deadline = setTimeout(
         () => reject(Error(`journey_timeout:${report.stage}`)),
-        180000,
+        360000,
       );
     }),
   ]);

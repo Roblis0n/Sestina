@@ -21,6 +21,7 @@ import {
   ProviderConfigurationService,
   createFileProviderConfigStore,
   createKernelOpenAICompatibleProvider,
+  configureWindowsAnalysisRuntime,
 } from "@sestina/application";
 import { KERNEL_COMMANDS, DESKTOP_METHODS } from "@sestina/application-ports";
 import type { SaveOpenAICompatibleProviderInput } from "@sestina/application";
@@ -45,6 +46,10 @@ import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./h
 // research renderer cannot configure this installed module search location.
 if (app.isPackaged)
   module.paths.unshift(join(process.resourcesPath, "native", "node_modules"));
+if (process.platform === "win32")
+  configureWindowsAnalysisRuntime(app.isPackaged
+    ? join(process.resourcesPath, "native", "windows-execution")
+    : join(__dirname, "windows-execution"));
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -57,13 +62,14 @@ app.commandLine.appendSwitch("disable-component-update");
 app.commandLine.appendSwitch("disable-domain-reliability");
 // Keep the established Chromium/secure-storage service name across distribution
 // renaming. Product/window/installer identity comes from the installed manifest.
-app.setName("Sestina Candidate");
 const installedIdentity = app.isPackaged
   ? (JSON.parse(
       readFileSync(join(__dirname, "identity.json"), "utf8"),
     ) as Record<string, unknown>)
   : undefined;
-if (process.platform === "win32") app.setAppUserModelId("org.sestina.desktop");
+const isolatedPreview = installedIdentity?.installationScope === "isolated_preview";
+app.setName(isolatedPreview ? "Sestina Local Preview" : "Sestina Candidate");
+if (process.platform === "win32") app.setAppUserModelId(isolatedPreview ? "org.sestina.desktop.localpreview" : "org.sestina.desktop");
 // Installation and projects remain separate. Chromium's supported user-data-dir
 // switch also permits isolated local installation acceptance without test authority.
 const override = app.commandLine.getSwitchValue("user-data-dir");

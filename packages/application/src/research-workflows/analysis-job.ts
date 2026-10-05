@@ -18,6 +18,7 @@ import {
   runIsolatedAnalysis,
   probeAnalysisIsolation,
   analysisBackendCapabilities,
+  isolatedAnalysisBackendId,
   type AnalysisBackendResult,
 } from "./analysis-backend.js";
 
@@ -37,6 +38,7 @@ const PERMISSIONS = Object.freeze({
   subprocesses: false,
 } as const);
 import { ANALYSIS_ISOLATION_PROFILE, ANALYSIS_ISOLATION_DIGEST, ANALYSIS_OUTPUT_NAMES } from "./analysis-isolation-linux.js";
+import { WINDOWS_ANALYSIS_DIGEST } from "./analysis-isolation-windows.js";
 const CSV_PARSER = "csv-parse/6.1.0+sestina/1";
 const CSV_HEADER_NOTE =
   "CSV record numbers include the first record; fields use 1-based column positions. Header semantics are not inferred.";
@@ -52,10 +54,10 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     method,
     code,
     codeDigest: kernelBytesHash(code),
-    capabilities: workflow.config.backend === "isolated_python" ? {backend:"sestina-linux-single-process/1.0.0",arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:"linux/x64"} : analysisBackendCapabilities(),
+    capabilities: workflow.config.backend === "isolated_python" ? {backend:isolatedAnalysisBackendId(),arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:`${process.platform}/${process.arch}`} : analysisBackendCapabilities(),
     backend: workflow.config.backend,
     executionStatus: "prepared",
-    ...(workflow.config.backend === "isolated_python" ? {isolationProfile:ANALYSIS_ISOLATION_PROFILE,isolationProfileDigest:ANALYSIS_ISOLATION_DIGEST,outputSlots:ANALYSIS_OUTPUT_NAMES,capabilityValidation:"required_at_execution"} : {}),
+    ...(workflow.config.backend === "isolated_python" ? {isolationProfile:ANALYSIS_ISOLATION_PROFILE,isolationProfileDigest:process.platform === "win32" ? WINDOWS_ANALYSIS_DIGEST : ANALYSIS_ISOLATION_DIGEST,outputSlots:ANALYSIS_OUTPUT_NAMES,capabilityValidation:"required_at_execution"} : {}),
     permissions: PERMISSIONS,
     expectedArtifacts: [
       "analysis.py",
@@ -252,7 +254,7 @@ export class AnalysisJobService {
       backend:
         workflow.config.backend === "export_only"
           ? "sestina-export-only/1.0.0"
-          : workflow.config.backend === "isolated_python" ? "sestina-linux-single-process/1.0.0" : analysisBackendCapabilities().backend,
+          : workflow.config.backend === "isolated_python" ? isolatedAnalysisBackendId() : analysisBackendCapabilities().backend,
       environment: {
         ...(isolation?.environment ?? {}),
         runtime: isolation ? "python" : "node",

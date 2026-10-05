@@ -15,6 +15,13 @@ import {
 } from "../../scripts/lib/desktop-distribution.mjs";
 
 const source = "a".repeat(40);
+it("isolated local previews cannot replace the existing installation or settings", () => {
+  const preview=desktopDistribution({sourceCommit:source,target:"win32",isolatedPreview:true});
+  expect(preview.appId).toBe("org.sestina.desktop.localpreview");
+  expect(preview.storageName).toBe("Sestina Local Preview");
+  expect(preview.update).toEqual({roots:{}});
+  expect(()=>desktopDistribution({sourceCommit:source,target:"win32",profile:"release",isolatedPreview:true})).toThrow("preview_requires_candidate_profile");
+});
 it("production update signing binds actual bytes and refuses changed bytes or a different key", () => {
   const parent = resolve(".tmp/update-signing-tests");
   mkdirSync(parent, { recursive: true });

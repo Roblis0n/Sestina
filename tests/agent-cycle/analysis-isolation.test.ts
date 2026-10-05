@@ -4,6 +4,7 @@ import {
   runIsolatedAnalysis,
 } from "../../packages/application/src/research-workflows/analysis-backend.js";
 import * as isolationRuntime from "../../packages/application/src/research-workflows/analysis-isolation-linux.js";
+import * as windowsIsolation from "../../packages/application/src/research-workflows/analysis-isolation-windows.js";
 import { kernelHash } from "@sestina/core";
 
 const method = {
@@ -27,9 +28,7 @@ const text = JSON.stringify([
 describe("real single-process analysis isolation", () => {
   it("omits absent execution evidence from a serializable, definitely unexecuted result", async () => {
     const capability = await probeAnalysisIsolation();
-    const refusal = vi
-      .spyOn(isolationRuntime, "runLinuxIsolatedCode")
-      .mockResolvedValue({
+    const refusal = (process.platform === "win32" ? vi.spyOn(windowsIsolation,"runWindowsIsolatedCode") : vi.spyOn(isolationRuntime,"runLinuxIsolatedCode")).mockResolvedValue({
         status: "not_executed",
         reason: "isolation_namespace_denied",
         exitCode: null,
@@ -103,9 +102,7 @@ describe("real single-process analysis isolation", () => {
       stderrDigest: "e".repeat(64),
     };
     // Synthetic result-construction evidence, not a real Linux execution claim.
-    const failed = vi
-      .spyOn(isolationRuntime, "runLinuxIsolatedCode")
-      .mockResolvedValue({
+    const failed = (process.platform === "win32" ? vi.spyOn(windowsIsolation,"runWindowsIsolatedCode") : vi.spyOn(isolationRuntime,"runLinuxIsolatedCode")).mockResolvedValue({
         status: "failed",
         reason: "analysis_process_failed",
         exitCode: 1,

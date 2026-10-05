@@ -64,7 +64,7 @@ export interface IsolationEvidence {
   reason: string | null;
   profileDigest: string;
   platform: string;
-  backend: "sestina-linux-single-process/1.0.0";
+  backend: "sestina-linux-single-process/1.0.0" | "sestina-windows-lpac/1.0.0";
   environment: Record<string, string>;
 }
 export interface LinuxIsolationResult {

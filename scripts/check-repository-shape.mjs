@@ -638,6 +638,7 @@ const BINARY_EXTENSIONS = new Set([
   "pdf",
   "zip",
   "whl", // Python wheel archives use the binary ZIP container format.
+  "docx", // OOXML documents are binary ZIP containers, not source text.
   "gz",
   "tar",
   "bz2",

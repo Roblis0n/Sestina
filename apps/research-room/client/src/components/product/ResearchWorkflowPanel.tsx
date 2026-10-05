@@ -809,8 +809,8 @@ export function ResearchWorkflowPanel({
           <>
             <p>
               {say(
-                "固定算子提供计数、去重、缺失、总和、均值和分组汇总。Linux 受限执行另行检查实际隔离能力，只执行明确选定的 Python 或 Notebook 可见代码单元；导出模式不执行代码。",
-                "Fixed operators provide counts, deduplication, missing values, sums, means and groups. Linux isolated execution separately verifies OS capabilities and runs explicitly selected Python or visible Notebook code cells. Export mode does not execute code.",
+                "固定算子提供计数、去重、缺失、总和、均值和分组汇总。受限执行另行检查实际隔离能力，只执行明确选定的 Python 或 Notebook 可见代码单元；导出模式不执行代码。",
+                "Fixed operators provide counts, deduplication, missing values, sums, means and groups. Isolated execution separately verifies OS capabilities and runs explicitly selected Python or visible Notebook code cells. Export mode does not execute code.",
               )}
             </p>
             <label>
@@ -912,7 +912,7 @@ export function ResearchWorkflowPanel({
                     "Run fixed statistics (local, no network)",
                   )}
                 </option>
-                <option value="isolated_python">{say("Linux 受限 Python / Notebook（执行前验证隔离）", "Linux isolated Python / Notebook (preflight required)")}</option>
+                <option value="isolated_python">{say("受限 Python / Notebook（执行前验证隔离）", "Isolated Python / Notebook (preflight required)")}</option>
                 <option value="export_only">
                   {say(
                     "仅准备脚本与 Notebook，保持未执行",
@@ -922,7 +922,7 @@ export function ResearchWorkflowPanel({
               </select>
             </label>
             {backend === "isolated_python" && <section aria-label={say("已选执行代码", "Selected execution code")}>
-              <p>{say("仅 Linux x64 经现场验证的单进程后端；禁止网络、子进程和临时文件。只可写 statistics.json、result.json、result.csv、result.txt 四个输出槽。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Verified Linux x64 single-process backend only: no network, subprocesses or temporary files. Four writable slots: statistics.json, result.json, result.csv, result.txt. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
+              <p>{say("执行前实测 Windows / Linux x64 单进程隔离；禁止网络、子进程和临时文件，仅提供 Python 标准库。输出限于 /output 下 statistics.json、result.json、result.csv、result.txt 四个槽。Windows 使用 open、io.open 或 pathlib 写入内存输出槽，不支持直接文件系统写入。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Windows / Linux x64 isolation is verified before execution. No network, subprocesses or temporary files; Python standard library only. Output slots under /output: statistics.json, result.json, result.csv, result.txt. On Windows, use open, io.open or pathlib for memory output slots; direct filesystem writes are unavailable. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
               <label>{say("必需输出文件", "Required output file")}<select value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
               <label>{say("代码类型", "Code type")}<select value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
               <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>

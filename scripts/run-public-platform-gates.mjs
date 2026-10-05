@@ -1,103 +1,37 @@
-import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { readFile, readdir, stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { resolve } from "node:path";
 
-const root = resolve(import.meta.dirname, "..");
-const releaseRoot = join(root, "release");
-const rawArguments = process.argv.slice(2);
-const argumentsWithoutSeparator =
-  rawArguments[0] === "--" ? rawArguments.slice(1) : rawArguments;
-const [expectedOs, expectedArchitecture] = argumentsWithoutSeparator;
-
+const args = process.argv.slice(2);
+if (args[0] === "--") args.shift();
+const [platform, arch, ...options] = args;
 if (
-  argumentsWithoutSeparator.length !== 2 ||
-  !["win32", "darwin", "linux"].includes(expectedOs) ||
-  !["x64", "arm64"].includes(expectedArchitecture)
-) {
-  process.stderr.write(
-    "Usage: node scripts/run-public-platform-gates.mjs <win32|darwin|linux> <x64|arm64>\n",
+  !["win32", "darwin", "linux"].includes(platform) ||
+  !["x64", "arm64"].includes(arch)
+)
+  throw Error(
+    "usage: verify:platform <win32|darwin|linux> <x64|arm64> [desktop platform options]",
   );
-  process.exit(2);
-}
-if (process.platform !== expectedOs || process.arch !== expectedArchitecture) {
-  process.stderr.write(
-    `[public platform] runner mismatch: expected ${expectedOs}-${expectedArchitecture}, got ${process.platform}-${process.arch}\n`,
+if (platform !== process.platform || arch !== process.arch)
+  throw Error("platform_runner_mismatch");
+const entry = "scripts/run-desktop-platform.mjs";
+if (options.length === 1 && options[0] === "--describe") {
+  console.log(
+    JSON.stringify({
+      product: "electron-research-room",
+      entry,
+      legacyEntry: "scripts/run-legacy-loopback-platform-gates.mjs",
+      platform,
+      arch,
+    }),
   );
-  process.exit(1);
-}
-
-function run(label, entry, args = []) {
-  process.stdout.write(
-    `\n[public ${process.platform}-${process.arch}] ${label}\n`,
-  );
-  const result = spawnSync(process.execPath, [resolve(root, entry), ...args], {
+} else {
+  const root = resolve(import.meta.dirname, "..");
+  const run = spawnSync(process.execPath, [resolve(root, entry), ...options], {
     cwd: root,
-    env: { ...process.env, CI: "true", NO_COLOR: "1" },
-    stdio: "inherit",
+    env: process.env,
     windowsHide: true,
+    stdio: "inherit",
   });
-  if (result.error || result.status !== 0) {
-    process.stderr.write(
-      `[public ${process.platform}-${process.arch}] failed: ${label}\n`,
-    );
-    process.exit(result.status ?? 1);
-  }
+  if (run.error) throw run.error;
+  process.exitCode = run.status ?? 1;
 }
-
-async function releaseFingerprint() {
-  const records = [];
-  async function visit(directory) {
-    for (const entry of (
-      await readdir(directory, { withFileTypes: true })
-    ).sort((left, right) => left.name.localeCompare(right.name, "en"))) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) await visit(path);
-      else if (entry.isFile()) {
-        const bytes = await readFile(path);
-        const metadata = await stat(path);
-        records.push({
-          path: relative(releaseRoot, path).replaceAll("\\", "/"),
-          size: bytes.length,
-          mode: metadata.mode & 0o777,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-        });
-      } else {
-        throw new Error("release_contains_link_or_special_entry");
-      }
-    }
-  }
-  await visit(releaseRoot);
-  return JSON.stringify(records);
-}
-
-run("native G1–G3 database foundation", "node_modules/vitest/vitest.mjs", [
-  "run", "--config", "tests/post-0.2/vitest.foundation.config.ts",
-]);
-run("build public-preview artifact pass 1", "scripts/build-release.mjs");
-const first = await releaseFingerprint();
-run("build public-preview artifact pass 2", "scripts/build-release.mjs");
-const second = await releaseFingerprint();
-if (first !== second) {
-  process.stderr.write("[public platform] deterministic rebuild mismatch\n");
-  process.exit(1);
-}
-run("verify exact artifact contract", "scripts/verify-release-artifact.mjs", [
-  "release",
-]);
-run(
-  "exercise clean extraction, no-network start/reopen, upgrade continuity, backup/restore, failed migration no-retry, future schema refusal, restart, uninstall, and reinstall",
-  "scripts/run-fresh-install.mjs",
-  ["--release-dir", "release"],
-);
-process.stdout.write(
-  `${JSON.stringify({
-    ok: true,
-    gate: "public-preview-platform",
-    platform: process.platform,
-    architecture: process.arch,
-    deterministicRebuild: true,
-    kernelFoundation: true,
-    lifecycle: true,
-  })}\n`,
-);

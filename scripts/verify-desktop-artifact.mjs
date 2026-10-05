@@ -75,9 +75,9 @@ if (JSON.stringify(identity.update) !== JSON.stringify(manifest.update))
   throw Error("desktop_update_identity_mismatch");
 if (
   identity.profile &&
-  (identity.productName !== "Sestina" ||
-    identity.appId !== "org.sestina.desktop" ||
-    identity.storageName !== "Sestina Candidate")
+  (identity.installationScope === "isolated_preview"
+    ? identity.profile !== "candidate" || identity.productName !== "Sestina Local Preview" || identity.appId !== "org.sestina.desktop.localpreview" || identity.storageName !== "Sestina Local Preview"
+    : identity.productName !== "Sestina" || identity.appId !== "org.sestina.desktop" || identity.storageName !== "Sestina Candidate")
 )
   throw Error("desktop_product_identity_invalid");
 if (
@@ -180,7 +180,21 @@ const canvasResources = new Set([
   `dist/node_modules/@napi-rs/canvas-${canvasTarget}/skia.${canvasTarget}.node`,
 ]);
 const isCompanion = (path) => companion.test(path) || path === candidateHelper;
-const isNative = (path) => native.test(path) || canvasResources.has(path);
+const windowsResources=new Set();
+if(identity.platform === "win32" && identity.arch === "x64") {
+  const prefix="dist/windows-execution/";
+  const runtime=JSON.parse(await readFile(join(resources,"native/windows-execution/python/runtime-manifest.json"),"utf8"));
+  if(runtime.runtime!=="CPython"||runtime.version!=="3.12.10"||!Array.isArray(runtime.files)||runtime.files.length>4096) throw Error("desktop_python_manifest_invalid");
+  for(const name of ["identity.json","sestina-windows-execution.exe","analysis-runner.py","python/runtime-manifest.json"]) windowsResources.add(prefix+name);
+  for(const item of runtime.files) {
+    if(typeof item.path!=="string"||! /^(?:python(?:312|3)?\.(?:exe|dll)|python312\._pth|vcruntime140(?:_1)?\.dll|LICENSE\.txt|(?:Lib|DLLs)\/[A-Za-z0-9_.\-/]+)$/.test(item.path)||item.path.split('/').some(p=>!p||p==='.'||p==='..'||['site-packages','__pycache__'].includes(p))||! /^[a-f0-9]{64}$/.test(item.sha256)) throw Error("desktop_python_manifest_invalid");
+    const path=prefix+"python/"+item.path;
+    if(windowsResources.has(path)||manifest.files.find(file=>file.path===path)?.sha256!==item.sha256) throw Error("desktop_python_content_mismatch");
+    windowsResources.add(path);
+  }
+  for(const path of windowsResources) if(!expected.has('/'+path)) throw Error("desktop_windows_runtime_missing");
+}
+const isNative = (path) => native.test(path) || canvasResources.has(path) || windowsResources.has(path);
 for (const file of manifest.files) {
   if (
     !/^(?:dist\/(?:main\.cjs|preload\.cjs|assets\.json|identity\.json|(?:renderer|runtime)-inputs\.json|client\/(?:index\.html|sestina-logo\.png|assets\/[a-zA-Z0-9_.-]+))|package\.json|LICENSE|THIRD-PARTY-NOTICES\.md)$/.test(
@@ -214,6 +228,7 @@ await inspectResources(
   join(resources, "native/node_modules"),
   "/dist/node_modules",
 );
+if(windowsResources.size) await inspectResources(join(resources,"native/windows-execution"),"/dist/windows-execution");
 const runtime = JSON.parse(
   await readFile(join(resources, "companion/runtime-identity.json"), "utf8"),
 );
