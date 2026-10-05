@@ -171,7 +171,7 @@ const identity = {
   buildNode: process.versions.node,
   packageManager: JSON.parse(await readFile(join(root, "package.json"), "utf8"))
     .packageManager,
-  buildCommand: `pnpm desktop:package ${target} --arch ${architecture} --profile ${distribution.profile} --version ${distribution.baseVersion}${values.tag ? ` --tag ${values.tag} --release-config <explicit-local-config>` : ""}`,
+  buildCommand: `pnpm desktop:package ${target} --arch ${architecture} --profile ${distribution.profile} --version ${distribution.baseVersion}${values["isolated-preview"] ? " --isolated-preview" : ""}${values.tag ? ` --tag ${values.tag} --release-config <explicit-local-config>` : ""}`,
   migrationSourceSha256: sha(
     execFileSync(
       "git",
