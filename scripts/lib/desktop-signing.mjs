@@ -3,6 +3,29 @@ import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join, basename } from "node:path";
 
+export function queryWindowsSignature(file, { run = execFileSync, environment = process.env } = {}) {
+  try {
+    const windowsRoot = environment.SystemRoot || environment.WINDIR;
+    if (!windowsRoot) throw Error("windows_root_missing");
+    const shellRoot = join(windowsRoot, "System32", "WindowsPowerShell", "v1.0");
+    const result = JSON.parse(run(join(shellRoot, "powershell.exe"), [
+      "-NoProfile", "-NonInteractive", "-Command",
+      "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[System.Text.Encoding]::UTF8; $s=Get-AuthenticodeSignature -LiteralPath $env:SESTINA_SIGNATURE_TARGET; @{status=[string]$s.Status; signer=$s.SignerCertificate.Thumbprint} | ConvertTo-Json -Compress",
+    ], {
+      windowsHide: true,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30000,
+      env: { ...environment, PSModulePath: join(shellRoot, "Modules"), SESTINA_SIGNATURE_TARGET: file },
+    }));
+    if (!["Valid", "NotSigned", "HashMismatch", "NotTrusted", "UnknownError", "NotSupportedFileFormat", "Incompatible"].includes(result.status))
+      throw Error("signature_status_missing");
+    return result;
+  } catch {
+    throw Error("windows_signature_probe_failed");
+  }
+}
+
 export async function verifyDesktopEnvelope({
   target,
   output,
@@ -29,25 +52,10 @@ export async function verifyDesktopEnvelope({
     throw Error("signing_requires_native_target");
   if (target === "win32") {
     for (const file of [...files, join(output, "win-unpacked/Sestina.exe")]) {
-      const result = JSON.parse(
-        execFileSync(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$s = Get-AuthenticodeSignature -LiteralPath $env:SESTINA_VERIFY_SIGNED_FILE; @{status=[string]$s.Status; thumbprint=$s.SignerCertificate.Thumbprint} | ConvertTo-Json -Compress",
-          ],
-          {
-            windowsHide: true,
-            encoding: "utf8",
-            env: { ...process.env, SESTINA_VERIFY_SIGNED_FILE: file },
-          },
-        ),
-      );
+      const result = queryWindowsSignature(file);
       if (
         result.status !== "Valid" ||
-        result.thumbprint?.toLowerCase() !== signing.thumbprint.toLowerCase()
+        result.signer?.toLowerCase() !== signing.thumbprint.toLowerCase()
       )
         throw Error("release_authenticode_invalid");
     }

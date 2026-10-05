@@ -746,8 +746,8 @@ export function AgentTaskPanel({
           </div>
           <p>
             {say(
-              "所有参与者共享下列总上限，增加参与者不会自动增加预算。费用未知。任意代码执行不可用，候选脚本保持未运行。",
-              "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Arbitrary code execution is unavailable; candidate scripts remain unexecuted.",
+              "所有参与者共享下列总上限，增加参与者不会自动增加预算。费用未知。候选脚本不会自动执行；如需本地分析，请在上方科研工作流中明确选择和批准。",
+              "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Candidate scripts do not run automatically. Use the research workflow above to select and approve local analysis.",
             )}
           </p>
           <Button

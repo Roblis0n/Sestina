@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { join, resolve, normalize } from "node:path";
 import { desktopExecutable } from "./lib/desktop-distribution.mjs";
+import { queryWindowsSignature } from "./lib/desktop-signing.mjs";
 import {
   desktopResources,
   assertDesktopBinary,
@@ -53,6 +54,7 @@ for (const key of [
   "appId",
   "executableName",
   "storageName",
+  "installationScope",
   "profile",
   "baseVersion",
   "publicTag",
@@ -271,23 +273,7 @@ if (process.argv[5]) {
   )
     throw Error("desktop_envelope_bytes_mismatch");
   if (process.platform === "win32") {
-    const inspect = (file) =>
-      JSON.parse(
-        execFileSync(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$s=Get-AuthenticodeSignature -LiteralPath $env:SESTINA_SIGNATURE_TARGET; @{status=[string]$s.Status; signer=$s.SignerCertificate.Thumbprint} | ConvertTo-Json -Compress",
-          ],
-          {
-            windowsHide: true,
-            encoding: "utf8",
-            env: { ...process.env, SESTINA_SIGNATURE_TARGET: file },
-          },
-        ),
-      );
+    const inspect = queryWindowsSignature;
     const actual = inspect(installer),
       binary = inspect(binaryPath);
     if (

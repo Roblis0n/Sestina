@@ -14,6 +14,24 @@ import {
   desktopExecutable,
   installedWindowsElectronDist,
 } from "../../scripts/lib/desktop-distribution.mjs";
+import { queryWindowsSignature } from "../../scripts/lib/desktop-signing.mjs";
+
+it("signature probing rejects an empty status and isolates Windows PowerShell modules", () => {
+  const environment = { SystemRoot: "C:\\Windows", PSModulePath: "unrelated-shell-modules" };
+  expect(() => queryWindowsSignature("synthetic.exe", {
+    environment, run: () => JSON.stringify({status:"",signer:null}),
+  })).toThrow("windows_signature_probe_failed");
+  const value = queryWindowsSignature("synthetic.exe", {
+    environment,
+    run: (_command: string, args: string[], options: {env:Record<string,string>}) => {
+      expect(args.join(" ")).toContain("$ErrorActionPreference='Stop'");
+      expect(options.env.PSModulePath).toContain("WindowsPowerShell");
+      expect(options.env.PSModulePath).not.toContain("unrelated-shell-modules");
+      return JSON.stringify({status:"NotSigned",signer:null});
+    },
+  });
+  expect(value).toEqual({status:"NotSigned",signer:null});
+});
 
 const source = "a".repeat(40);
 it("local packaging reuses only the version-checked installed Electron distribution",()=>{

@@ -1043,12 +1043,15 @@ async function affectedAppearance() {
       await page.getByRole("radio",{name:en?label:zh,exact:true}).check();
       await page.getByRole("button",{name:en?"Apply appearance":"应用外观",exact:true}).click();
       await page.evaluate(()=>{document.documentElement.style.fontSize="200%";});
-      await form.getByLabel(en?"Execution mode":"执行方式",{exact:true}).scrollIntoViewIfNeeded();
+      const executionMode=form.getByLabel(en?"Execution mode":"执行方式",{exact:true});
+      await executionMode.focus();
       await page.keyboard.press("Tab");
-      assert.notEqual(await page.evaluate(()=>document.activeElement?.tagName),"BODY");
+      assert.equal(await form.evaluate(element=>element.contains(document.activeElement)),true);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       const name=`analysis-${en?"en":"zh"}-${theme}-long-200-percent`;
       await shot(name);
+      await form.getByLabel(en?"Explicit full code or Notebook JSON":"明确选择的完整代码或 Notebook JSON",{exact:true}).scrollIntoViewIfNeeded();
+      await shot(`${name}-code`);
       report.appearance.push({language:en?"en":"zh-CN",theme,width,textPercent:200,longContent:true,keyboardFocus:true,horizontalOverflow:false});
       await page.evaluate(()=>{document.documentElement.style.fontSize="";});
     }
@@ -1207,7 +1210,11 @@ async function journey() {
   await affectedAppearance();
   // A separate synthetic compatibility copy: migration 033 is a format marker,
   // with no DDL/backfill. The UI-created source project remains byte-identical.
-  await page.evaluate(()=>window.sestinaDesktop.methods.closeProject());
+  report.stage="schema32_upgrade_recovery";
+  const beforeUpgradeClose=await page.evaluate(()=>window.sestinaDesktop.methods.closeProject());
+  assert.equal(beforeUpgradeClose.ok,true);
+  await page.reload();
+  await page.waitForFunction(()=>Boolean(window.sestinaDesktop));
   const originalDatabase=await readFile(join(project,".sestina/state.sqlite"));
   const oldProject=join(area,"synthetic-schema32-copy");
   await cp(project,oldProject,{recursive:true,errorOnExist:true,force:false});
