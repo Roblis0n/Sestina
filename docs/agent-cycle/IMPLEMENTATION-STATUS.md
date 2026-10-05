@@ -1,15 +1,37 @@
-# 2026-10-05 Windows 执行与本地安装阶段：当前接续入口（实施中）
+# 2026-10-05 Windows 执行与本地安装阶段：当前接续入口（部分交付，整体验收未通过）
 
 本阶段以真实 HEAD `bddafc0` 接续，用户授权 Windows 后端、AnalysisJob、单一 Host 路径、必要测试、本地安装包及提交；不公开发布、不启用生产更新。2026-10-03 以下报告是历史证据，不再限制本阶段授权。原有用户修改 `tests/post-0.2/foundation/progressive-brief.test.ts` 和未跟踪资料保留。
 
-- 已实现自有 Windows LPAC 原生 launcher 与标准库 Python 3.12.10 快照；复用 AnalysisJob/Run/Grant/Broker/候选，不新增状态账本。每次新 AppContainer SID，挂起创建、绑定 Job/专用桌面、删除临时 profile 后，再由现有授权 fence 复核后恢复。只给受管输入/运行时 RX 权限，无网络 capability，环境白名单，无子进程、磁盘写入或用户 HOME。输出经有上限的 stdout 帧和四个内存槽收集；Python adapter 不是安全边界。当前只支持 Windows x64。
-- 已实测合法 Python、六项隔离探测、越界读写、环境秘密、junction、执行前授权撤回、输出/时间/CPU/内存限额、取消不误伤无关进程、异常后的部分产物、畸形输出拒绝。8 项原生测试通过。真实 AnalysisJob→候选→重开测试通过，手算均值9；这些只代表本机合成工程，不是模型或科研结论。
-- 真实构建 Electron 中 JSON、CSV、选定 Notebook 已执行并进入 Review；旧 Notebook 输出被排除。完整关闭重开验收尚在进行。前两轮 UI 验证分别发现批准阶段预检超过旧5秒等待、Windows 路径在原生预览中按 JSON 转义；修复测试等待/断言后继续，不修改执行结果断言。证据在忽略的 `.tmp/agent-cycle/analysis-isolation-ui-*`。
-- Host 最新用户选择为检查已安装 Pi/Antigravity，不再推进 Codex CLI。只读发现 Antigravity 桌面2.17.0；PATH、常见 Pi 用户入口和官方 Windows `agy/bin` 目录未找到可用独立 CLI。桌面入口不提供 `stream-json`。官方 CLI 协议与桌面身份不同。尚无可用真实 Host；已集中询问是否允许项目内固定版本 Pi。原 Codex/OpenAI 单次合成调用授权不自动转给其他产品/接收方；本阶段没有真实模型调用。
-- 已接入桌面构建中的 Windows 原生/Python资源；安装器与包身份检查正在收口。新增显式隔离预览安装身份，保护既有安装和设置；不改变正式发行身份。尚未生成本阶段安装包。
-- 当前公共门剩余条件：DOCX 二进制格式误判已用正负控修正；旧 MCP 文件符号链接负控在普通 Windows 用户下真实返回 EPERM，尚不能作为已执行证据。Windows junction 与本阶段 LPAC 路径负控已执行，不能冒名代替文件符号链接用例。完整公共门、Windows桌面门和安装态验收尚未完成。
+- **代码完成的范围**：自有 Windows x64 LPAC launcher、标准库 Python 3.12.10 快照、AnalysisJob 生产接线、受影响 UI、本地预览安装与制品校验。复用同一 Kernel/Run/TaskGrant/Broker/候选/Review；没有新数据库或第二套运行状态。最高项目 schema 仍33，基础/最低可读 Kernel 为25；没有追加034。
+- 原生边界为每次新 AppContainer SID、LPAC、挂起创建和 Job、专用桌面、恢复前删除临时 profile，再由现有授权 fence 复核后派发。受管输入/运行时只读，无网络 capability，环境白名单，不继承凭证，无子进程、磁盘写入或用户 HOME。Job/stdio 落实时间、CPU、内存、输出和取消限制；Windows 路径、ADS、设备路径、UNC、junction/reparse 边界拒绝。Python 内存输出 adapter 只负责四个受管槽，不是安全边界。没有建立专用账户、安装容器或修改全局防火墙/证书配置。
+- **合成工程通过的范围**：合法窄任务、六项实际隔离探测、越界读写、环境秘密、junction、派发前授权撤回、资源超限、取消不误伤无关进程、异常后的部分产物和畸形输出拒绝。9项定向测试通过，其中7项含实际 Windows 原生执行，另2项为路径校验与明确标记的合成 helper 控制传输。后者验证“子进程报成功后 helper 异常退出”仍必须报清理未确认。真实 AnalysisJob→候选→重开均值9通过；已有 unknown/恢复/不重放回归保留。Windows 缺失预期产物测试显式配置真实后端，不把不支持平台的拒绝分支计作已执行。
+- **安装态通过**：最终安装包在独立目录和全新 profile 实际安装启动，空项目经真实 Research Room 导入合成 JSON/CSV，再完成两条 Python 和一条显式 Notebook 分析、候选、待定 Review、关闭项目重开及完整退出再启动。完整账本没有重复执行、重复候选或模型请求；旧 Notebook 输出没有成为本次结果。独立合成兼容副本通过32→33升级，保留 v32 备份、原项目字节和原运行账本；这不是旧安装器升级或真实项目验收。
+- 本阶段 Windows 桌面门 `verify:platform win32 x64 --execution-stage` 指向当前 Electron，实际退出0。原 loopback 入口保留为 `verify:platform:legacy-loopback`，旧410失败没有改名为通过。最终原生窗口32张截图及真实交互覆盖受影响分析控件的中英文、浅/深/高对比、1440/1100宽度、键盘、长代码和200%文字；修复了长代码填入后标签名称不稳定的问题。主窗口和原生确认窗均保持 Chromium sandbox、contextIsolation、webSecurity，0 renderer 网络请求。
+- **Host 未通过，且仍缺代码**：按用户最新选择，不再接入 Codex CLI。只读发现 Antigravity 桌面2.17.0；PATH、常见 Pi 用户入口和官方 Windows `agy/bin` 未找到可用独立 CLI。桌面入口不等于官方 CLI 的 `stream-json`。当前 Windows Host 的受限网络/认证执行与真实 Host 候选链仍未接通，保留明确拒绝；不能写成“只缺凭证/只缺一次验收”。已询问是否允许在项目内准备固定版本独立 Pi，尚未收到该项答复。原 Codex/OpenAI 单次合成调用授权不自动转给其他产品/接收方。真实模型调用为0，缺少 Host 的合成负控不算真实 Host 成功。
 
-恢复入口：`packages/application/src/execution/windows-execution.ts`、`native/windows-execution/Launcher.cs`、`research-workflows/analysis-isolation-windows.ts`，构建脚本 `scripts/build-windows-execution.mjs` 和 `scripts/lib/windows-python-runtime.mjs`。Windows 构建选择 `SESTINA_PYTHON_BUILD_SOURCE` 指向已安装 CPython 3.12.10；Roslyn SDK 确定性编译 .NET Framework launcher。原生测试使用独立本地用户正常令牌；Codex 自身的沙箱账户无法替代实际用户的 LPAC 能力验证。
+本阶段实际源码与产物：主实现提交 `faed09a335e015af6311077313858b6ca639f645`；最终产品/构建源码提交 **`44bcfaf6c93e67e1ef55031d72c592266c8dae1f`**，tree **`37ed5e6de3c0b5493fd4d4390ce1fede9d3f0674`**。其后的收口提交仅保存定向测试加强和本状态记录，不改变安装器中的产品代码。用户原有修改和参考目录未暂存。
+
+- 交付：`release/windows-local-preview-20261005/Sestina-0.3.0-g10.44bcfaf6-win32-x64.exe`，150872650字节，SHA256 **`ca5c94fbd8417320248e12f99f75fbb94dacc6f8060093d8fcb910c33d5ba10c`**。同目录提供 `candidate-manifest.json`、`SHA256SUMS`、`unsigned-core.tar.gz`、blockmap、`windows-execution-desktop.json`。拷贝后已复核字节和哈希。
+- 名称/设置身份为 `Sestina Local Preview`，appId `org.sestina.desktop.localpreview`；实际测试安装在 `.tmp/windows-stage/platform-44bcfaf/installed`。安装器及主程序 Authenticode 均实测 `NotSigned`，更新信任根为空，无生产更新源、无公开发布。修复了旧查询器把 PowerShell 模块加载失败记为空签名状态的问题，空状态现在拒绝。
+- 锁 SHA256 **`d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08`**；Node24.13.0、Electron44.3.0、CPython3.12.10、Roslyn/.NET-SDK10.0.400。清单 `packageManager` 表示项目声明的 pnpm11.16.0；收口时本机全局入口已是11.21.0，实际构建用 Node 调用锁定项目脚本与已有依赖，没有全局升级。Electron 使用校验版本后的本地已安装运行时，不重取 latest。
+- 两次独立编译/独立 staging 的最终核心归档和全部条目逐字节相同，SHA256 **`1dfcca944bc8096e894d6f368a2d1cdbbcdc78d846d20cb905bcc93fe56f3c5c`**；不声称整个 NSIS 外壳逐字节可复现。最终安装态校验738个受管文件并核对源码/锁/schema/制品身份。
+
+本阶段有效验证与剩余公共门：
+
+| 检查 | 真实证据与界限 |
+| --- | --- |
+| 原生边界/Windows 分析 | `.tmp/windows-stage/native-final.json`：9通过；没有模型调用 |
+| 分析隔离状态回归 | `.tmp/windows-stage/analysis-isolation-final.json`：17通过；无运行时默认准确拒绝，不冒充原生成功 |
+| AnalysisJob | 公共门中13项通过；收口对 `F-REV-01` 单独启用真实 Windows 后端，1项定向通过，其他12项为筛选未执行，不冒充整文件新结果 |
+| 桌面单元 / foundation | `.tmp/windows-stage/desktop.json`：24通过；`public/foundation.json`：396通过 |
+| 最终打包/签名/制品负控 | `.tmp/windows-signature-final.log`：20通过；另有平台入口、DOCX正负控等已通过的定向证据 |
+| 公共门实际命令 | `.tmp/windows-stage-public.log`：退出1。public-unit为441通过、0失败、1既有Windows跳过；agent-cycle为453通过、3失败。3个失败分别在上述17项和9项定向回归修复通过，原始失败JSON没有重写 |
+| 其余公共检查 | 生产lint/类型、合同、固定来源/recipe、schema、文档、仓库结构、架构、历史检查已执行；受影响修复只重跑对应检查。DOCX二进制误判已用ZIP格式正控及文本NUL负控修复 |
+| 最终本阶段 Windows 桌面门 | `.tmp/windows-stage/platform-44bcfaf/windows-execution-desktop.json`：通过，2026-10-05 08:32:44–08:34:45 UTC；3次真实分析、6组受影响外观、32→33合成升级、0模型请求 |
+
+**整体验收未通过**：Windows 外部 Host 仍缺所选可执行产物、受限网络/认证接线和真实候选链；完整公共门仍缺 MCP `state.sqlite` 文件符号链接负控的 Windows 实际执行。普通用户创建该文件链接实测 EPERM；junction 和 LPAC 路径负控不能代替它。未通过删除跳过项、降低断言或改系统开发者模式取得通过。已经完成的安装态、分析、安全边界与归档结果保留；没有继续扩到五 Host、macOS/Linux 全验或真实科研价值验证。
+
+恢复入口：`packages/application/src/execution/windows-execution.ts`、`packages/application/native/windows-execution/Launcher.cs`、`packages/application/src/research-workflows/analysis-isolation-windows.ts`，构建脚本 `scripts/build-windows-execution.mjs` 和 `scripts/lib/windows-python-runtime.mjs`。Windows 构建显式选择 `SESTINA_PYTHON_BUILD_SOURCE` 指向已有 CPython3.12.10。原生测试使用当前本地用户正常令牌；Codex 自身的沙箱账户不能替代实际用户的 LPAC 能力验证。源码和测试产物、UI失败轮次、最终运行与截图均在忽略的 `.tmp/windows-stage/`、`.tmp/agent-cycle/analysis-isolation-ui-*` 保留；它们不是公开发布物。
 
 # 2026-10-03 主工程源码接入与运行状态修复：历史接续记录
 
