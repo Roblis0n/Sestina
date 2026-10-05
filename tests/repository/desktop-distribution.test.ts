@@ -12,9 +12,20 @@ import { join, resolve } from "node:path";
 import {
   desktopDistribution,
   desktopExecutable,
+  installedWindowsElectronDist,
 } from "../../scripts/lib/desktop-distribution.mjs";
 
 const source = "a".repeat(40);
+it("local packaging reuses only the version-checked installed Electron distribution",()=>{
+  const directory=mkdtempSync(join(resolve(".tmp"),"electron-version-"));
+  const dependency=(name:string)=>name==="electron"?join(directory,"electron.exe"):{version:"44.3.0"};
+  try {
+    writeFileSync(join(directory,"version"),"44.2.0");
+    expect(()=>installedWindowsElectronDist(dependency,"44.3.0")).toThrow("installed_electron_version_mismatch");
+    writeFileSync(join(directory,"version"),"44.3.0");
+    expect(installedWindowsElectronDist(dependency,"44.3.0")).toBe(directory);
+  }finally{rmSync(directory,{recursive:true,force:true});}
+});
 it("isolated local previews cannot replace the existing installation or settings", () => {
   const preview=desktopDistribution({sourceCommit:source,target:"win32",isolatedPreview:true});
   expect(preview.appId).toBe("org.sestina.desktop.localpreview");

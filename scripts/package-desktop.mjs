@@ -12,7 +12,7 @@ import {
 import { join, resolve, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { createDeterministicTarGzip } from "./lib/archive.mjs";
-import { desktopDistribution } from "./lib/desktop-distribution.mjs";
+import { desktopDistribution, installedWindowsElectronDist } from "./lib/desktop-distribution.mjs";
 import { verifyDesktopEnvelope } from "./lib/desktop-signing.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -20,9 +20,8 @@ const root = resolve(import.meta.dirname, "..");
 for (const key of Object.keys(process.env))
   if (/^(?:(?:WIN_)?CSC_|APPLE_|APPSTORE_)/.test(key)) delete process.env[key];
 process.env.CSC_IDENTITY_AUTO_DISCOVERY = "false";
-const { build, Platform, Arch } = createRequire(
-  join(root, "apps/desktop/package.json"),
-)("electron-builder");
+const desktopRequire = createRequire(join(root, "apps/desktop/package.json"));
+const { build, Platform, Arch } = desktopRequire("electron-builder");
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -302,6 +301,9 @@ const artifacts = await build({
     executableName: distribution.executableName,
     artifactName: `Sestina-${version}-${target}-${architecture}.\${ext}`,
     electronVersion: "44.3.0",
+    ...(target === "win32" && target === process.platform && architecture === process.arch
+      ? { electronDist: installedWindowsElectronDist(desktopRequire, "44.3.0") }
+      : {}),
     directories: { app, output },
     files: [
       "dist/**/*",

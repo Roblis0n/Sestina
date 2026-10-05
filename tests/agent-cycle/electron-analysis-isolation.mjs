@@ -989,7 +989,7 @@ async function missingHostProbe() {
   await page.getByRole("button", { name: "研究任务", exact: true }).click();
   await page.getByText("外部助手接入与能力", { exact: true }).click();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
-  const card = page.getByRole("region", { name: "Codex CLI", exact: true });
+  const card = page.getByRole("region", { name: "Antigravity", exact: true });
   await expect(card).toBeVisible();
   const missing = join(area, "deliberately-missing-host");
   await page
@@ -1000,14 +1000,14 @@ async function missingHostProbe() {
       card
         .getByRole("button", { name: "探测可用协议（不调用模型）", exact: true })
         .click(),
-    ["codex-cli", JSON.stringify(missing).slice(1,-1), "不发送模型任务"],
+    ["antigravity", JSON.stringify(missing).slice(1,-1), "不发送模型任务"],
     "missing-host-trusted-probe",
   );
   await expect(
     page.getByRole("alert").filter({ hasText: "连接未建立" }),
   ).toBeVisible();
   const host = (await command("agent_hosts")).find(
-    (item) => item.product === "codex-cli",
+    (item) => item.product === "antigravity",
   );
   assert.equal(host.connected, false);
   assert.equal(host.version, null);
@@ -1037,6 +1037,8 @@ async function affectedAppearance() {
   for(const en of [false,true]) {
     await page.getByRole("button",{name:en?"EN":"中文",exact:true}).click();
     for(const [theme,zh,label] of [["light","浅色","Light"],["dark","深色","Dark"],["high_contrast","高对比","High contrast"]]) {
+      const width=theme==="high_contrast"?1100:1440;
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,1000),width);
       await page.getByRole("button",{name:en?"Appearance":"外观",exact:true}).click();
       await page.getByRole("radio",{name:en?label:zh,exact:true}).check();
       await page.getByRole("button",{name:en?"Apply appearance":"应用外观",exact:true}).click();
@@ -1047,7 +1049,7 @@ async function affectedAppearance() {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true);
       const name=`analysis-${en?"en":"zh"}-${theme}-long-200-percent`;
       await shot(name);
-      report.appearance.push({language:en?"en":"zh-CN",theme,textPercent:200,longContent:true,keyboardFocus:true,horizontalOverflow:false});
+      report.appearance.push({language:en?"en":"zh-CN",theme,width,textPercent:200,longContent:true,keyboardFocus:true,horizontalOverflow:false});
       await page.evaluate(()=>{document.documentElement.style.fontSize="";});
     }
   }

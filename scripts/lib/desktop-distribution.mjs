@@ -1,5 +1,19 @@
 import { createPublicKey } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
+import { dirname, join } from "node:path";
+
+// Native Windows builds use the pinned, installed runtime instead of downloading
+// the same archive again. Check the distribution as well as the package metadata.
+export function installedWindowsElectronDist(requireDependency, expectedVersion) {
+  const directory = dirname(requireDependency("electron"));
+  if (
+    requireDependency("electron/package.json").version !== expectedVersion ||
+    readFileSync(join(directory, "version"), "utf8").trim() !== expectedVersion
+  )
+    throw Error("installed_electron_version_mismatch");
+  return directory;
+}
 
 // Build configuration only. Secrets never enter this public runtime identity.
 export function desktopDistribution({
