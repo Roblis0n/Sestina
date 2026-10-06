@@ -120,6 +120,7 @@ internal static class Launcher {
       if(args.Length!=1) throw new Exception("launch_spec_required");
       string specPath=PathChecked(args[0]);
       var spec=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(specPath,Encoding.UTF8));
+      bool interactive=spec.ContainsKey("interactive")&&(bool)spec["interactive"];
       string root=PathChecked((string)spec["root"]),exe=PathChecked((string)spec["executable"]);
       if(!exe.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)||!specPath.StartsWith(root+"\\",StringComparison.OrdinalIgnoreCase)) throw new Exception("launch_outside_owned_root");
       int timeout=Convert.ToInt32(spec["timeoutMs"]),memory=Convert.ToInt32(spec["memoryBytes"]),cpu=Convert.ToInt32(spec["cpuSeconds"]),maximum=Convert.ToInt32(spec["maxOutputBytes"]);
@@ -165,6 +166,19 @@ internal static class Launcher {
       env["SystemRoot"]=Environment.GetFolderPath(Environment.SpecialFolder.Windows); env["WINDIR"]=env["SystemRoot"];
       env["HOME"]=root; env["USERPROFILE"]=root; env["APPDATA"]=root; env["LOCALAPPDATA"]=root; env["TEMP"]=root; env["TMP"]=root; env["PATH"]=Path.GetDirectoryName(exe); env["PYTHONIOENCODING"]="utf-8"; env["PYTHONDONTWRITEBYTECODE"]="1";
       env["CODEX_HOME"]=root+"\\home"; env["DO_NOT_TRACK"]="1";
+      if(interactive) {
+        env["PI_CODING_AGENT_DIR"]=root+"\\pi";
+        env["PI_OFFLINE"]="1"; env["PI_SKIP_VERSION_CHECK"]="1";
+        env["PI_TELEMETRY_DISABLED"]="1"; env["PI_TELEMETRY"]="0";
+        env["NODE_DISABLE_COMPILE_CACHE"]="1";
+        env["SESTINA_PI_READONLY_SETTINGS"]="1";
+        if(spec.ContainsKey("piEnvironment")) foreach(var pair in (Dictionary<string,object>)spec["piEnvironment"]) {
+          // A public placeholder satisfies SDK setup. The real lease stays in
+          // the parent broker and is never in a file, command line or child env.
+          if(pair.Key!="OPENAI_API_KEY"||(string)pair.Value!="sestina-broker-placeholder") throw new Exception("windows_environment_rejected");
+          env[pair.Key]=(string)pair.Value;
+        }
+      }
       var block=new StringBuilder(); foreach(var pair in env) block.Append(pair.Key).Append('=').Append(pair.Value).Append('\0'); block.Append('\0'); environment=Marshal.StringToHGlobalUni(block.ToString());
       Check(CreateProcess(exe,command,IntPtr.Zero,IntPtr.Zero,true,0x00080000|0x00000400|0x00000004|0x8,environment,root,ref startup,out process),"create_lpac_process");
       Check(AssignProcessToJobObject(job,process.process),"assign_job");
@@ -177,10 +191,25 @@ internal static class Launcher {
       // executes while waiting. EOF or any message except GO refuses dispatch.
       if(Console.ReadLine()!="GO") throw new Exception("dispatch_not_authorized");
       Check(ResumeThread(process.thread)!=UInt32.MaxValue,"resume_child"); started=true; Emit(new { type="started",pid=process.pid });
-      var cancellation=new Thread(()=> { if(Console.ReadLine()!="KEEP") { cancelled=true; TerminateJobObject(job,122); } }); cancellation.IsBackground=true; cancellation.Start();
+      IntPtr ownedInput=inputWrite;
+      if(interactive) inputWrite=IntPtr.Zero;
+      var cancellation=new Thread(()=> {
+        if(!interactive) { if(Console.ReadLine()!="KEEP") { cancelled=true; TerminateJobObject(job,122); } return; }
+        try { using(var input=new FileStream(new SafeFileHandle(ownedInput,true),FileAccess.Write,8192,false)) {
+          long received=0; string line;
+          while((line=Console.ReadLine())!=null) {
+            if(line=="EOF") { input.Close(); continue; }
+            if(!line.StartsWith("INPUT ")||line.Length>1398112) break;
+            byte[] data=Convert.FromBase64String(line.Substring(6)); received+=data.Length;
+            if(data.Length>1048576||received>16777216) break;
+            input.Write(data,0,data.Length); input.Flush();
+          }
+        } } catch(Exception) { /* Parent loss or malformed control closes this task only. */ }
+        cancelled=true; TerminateJobObject(job,122);
+      }); cancellation.IsBackground=true; cancellation.Start();
       Thread outPump=Pump(outputRead,"stdout",maximum); outputRead=IntPtr.Zero;
       Thread errPump=Pump(errorRead,"stderr",maximum); errorRead=IntPtr.Zero;
-      CloseHandle(inputWrite); inputWrite=IntPtr.Zero; // offline, approved input is a read-only file
+      if(!interactive) { CloseHandle(inputWrite); inputWrite=IntPtr.Zero; } // analysis remains offline
       bool timedOut=WaitForSingleObject(process.process,(uint)timeout)==258;
       if(timedOut) { Check(TerminateJobObject(job,124),"timeout_kill"); WaitForSingleObject(process.process,5000); }
       uint exit; Check(GetExitCodeProcess(process.process,out exit),"exit_code");

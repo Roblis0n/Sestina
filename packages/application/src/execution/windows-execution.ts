@@ -56,6 +56,11 @@ export interface WindowsExecutionResult {
   stderr: Buffer;
   cancelled: boolean;
 }
+export interface WindowsPipeControl {
+  write(bytes: Buffer): void;
+  end(): void;
+  cancel(): void;
+}
 export async function windowsLauncherIdentity(directory: string) {
   const executable = join(directory, "sestina-windows-execution.exe");
   await assertWindowsPath(executable);
@@ -92,6 +97,14 @@ export async function executeWindows(input: {
   maxOutputBytes: number;
   signal?: AbortSignal;
   beforeExecute?: () => void;
+  /** Opt-in duplex transport. Offline analysis keeps its closed stdin profile. */
+  interactive?: {
+    collectOutput?: boolean;
+    onStarted(control: WindowsPipeControl): void;
+    onData?(stream: "stdout" | "stderr", bytes: Buffer): void;
+  };
+  /** Nonsecret Pi switches only; the launcher rejects other environment keys. */
+  piEnvironment?: Record<string, string>;
 }): Promise<WindowsExecutionResult> {
   if (process.platform !== "win32" || process.arch !== "x64")
     throw Error("windows_platform_unsupported");
@@ -113,6 +126,8 @@ export async function executeWindows(input: {
       memoryBytes: input.memoryBytes,
       cpuSeconds: input.cpuSeconds,
       maxOutputBytes: input.maxOutputBytes,
+      interactive: Boolean(input.interactive),
+      piEnvironment: input.piEnvironment ?? {},
     }),
     { flag: "wx" },
   );
@@ -169,6 +184,18 @@ export async function executeWindows(input: {
       result.cancelled = true;
       stop("cancelled");
     };
+    let inputBytes = 0;
+    const control: WindowsPipeControl = {
+      write(data) {
+        inputBytes += data.length;
+        if (!input.interactive || !result.started || exited || data.length > 1048576 ||
+            inputBytes > 16777216 || child.stdin.writableLength > 2097152)
+          throw Error("windows_input_limit");
+        child.stdin.write(`INPUT ${data.toString("base64")}\n`);
+      },
+      end() { if (!child.stdin.destroyed) child.stdin.write("EOF\n"); },
+      cancel() { stop("cancelled"); },
+    };
     const timer = setTimeout(() => {
       stop("windows_launcher_timeout");
     }, input.timeoutMs + 15000);
@@ -180,13 +207,12 @@ export async function executeWindows(input: {
     child.stderr.resume();
     child.stdout.on("data", (chunk: Buffer) => {
       pending += chunk.toString("utf8");
-      if (pending.length > 65536) {
-        stop("windows_launcher_frame_limit");
-        return;
-      }
       for (;;) {
         const lf = pending.indexOf("\n");
         if (lf < 0) break;
+        // A pipe read may coalesce many valid frames. Bound each complete
+        // frame and the unfinished tail, not the aggregate OS read chunk.
+        if (lf > 65536) { stop("windows_launcher_frame_limit"); return; }
         const line = pending.slice(0, lf);
         pending = pending.slice(lf + 1);
         try {
@@ -206,9 +232,10 @@ export async function executeWindows(input: {
               continue;
             }
             child.stdin.write("GO\n");
-          } else if (frame.type === "started" && ready && !result.started)
+          } else if (frame.type === "started" && ready && !result.started) {
             result.started = true;
-          else if (
+            input.interactive?.onStarted(control);
+          } else if (
             frame.type === "data" &&
             result.started &&
             (frame.stream === "stdout" || frame.stream === "stderr") &&
@@ -217,11 +244,13 @@ export async function executeWindows(input: {
             const data = Buffer.from(frame.base64, "base64");
             bytes += data.length;
             if (bytes > input.maxOutputBytes) stop("output_limit_exceeded");
-            else
-              result[frame.stream] = Buffer.concat([
+            else {
+              if (input.interactive?.collectOutput !== false) result[frame.stream] = Buffer.concat([
                 result[frame.stream],
                 data,
               ]);
+              input.interactive?.onData?.(frame.stream, data);
+            }
           } else if (
             frame.type === "exit" &&
             result.started &&
@@ -243,6 +272,7 @@ export async function executeWindows(input: {
           stop("windows_launcher_protocol_error");
         }
       }
+      if (pending.length > 65536) stop("windows_launcher_frame_limit");
     });
     child.once("error", () => {
       result.reason ??= "windows_launcher_unavailable";

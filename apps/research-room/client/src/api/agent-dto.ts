@@ -8,8 +8,8 @@ export interface AgentBudgetDto {
   concurrency: number;
 }
 export interface AgentHostExecutionDto {
-  schemaVersion: "1.0.0";
-  boundary: "linux_brokered_v1";
+  schemaVersion: "1.0.0" | "2.0.0";
+  boundary: "linux_brokered_v1" | "windows_lpac_brokered_v1";
   configurationId: string;
   requestedModel: string | null;
   runtimeDigest: string;
@@ -20,7 +20,7 @@ export interface AgentHostExecutionDto {
     maxDurationMs: number;
   };
   authentication: null | {
-    kind: "environment";
+    kind: "environment" | "broker";
     variable: "OPENAI_API_KEY" | "ANTHROPIC_API_KEY" | "XAI_API_KEY" | "GEMINI_API_KEY";
     credentialId: string;
     generation: number;
@@ -33,7 +33,7 @@ export interface AgentHostSelectionDto {
   mode: "supervised_host";
   executableDigest: string;
   configDigest: string;
-  credentialScope: "isolated_host_owned";
+  credentialScope: "isolated_host_owned" | "sestina_parent_lease";
   retention: "host_managed_unknown";
   execution?: AgentHostExecutionDto;
 }
@@ -126,7 +126,8 @@ const positiveInteger = (value: unknown, maximum = Number.MAX_SAFE_INTEGER) =>
   Number.isSafeInteger(value) && Number(value) >= 1 && Number(value) <= maximum;
 export function decodeAgentHostExecution(input: unknown): AgentHostExecutionDto {
   const execution = exactRecord(input, ["schemaVersion", "boundary", "configurationId", "requestedModel", "runtimeDigest", "network", "authentication"]);
-  if (execution.schemaVersion !== "1.0.0" || execution.boundary !== "linux_brokered_v1" || !sha256(execution.runtimeDigest) ||
+  const windows = execution.boundary === "windows_lpac_brokered_v1";
+  if (execution.schemaVersion !== (windows ? "2.0.0" : "1.0.0") || (!windows && execution.boundary !== "linux_brokered_v1") || !sha256(execution.runtimeDigest) ||
     typeof execution.configurationId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(execution.configurationId)) throw Error("invalid_payload");
   if (execution.network === null) {
     if (execution.requestedModel !== null) throw Error("invalid_payload");
@@ -137,12 +138,13 @@ export function decodeAgentHostExecution(input: unknown): AgentHostExecutionDto 
     if (typeof network.origin !== "string" || network.origin.length > 2048) throw Error("invalid_payload");
     let origin: URL;
     try { origin = new URL(network.origin); } catch { throw Error("invalid_payload"); }
-    if (origin.protocol !== "https:" || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash ||
+    const synthetic = windows && origin.protocol === "http:" && origin.hostname === "127.0.0.1" && Boolean(origin.port);
+    if ((!synthetic && origin.protocol !== "https:") || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash ||
       !positiveInteger(network.maxConnections, 8) || !positiveInteger(network.maxBytes, 16_777_216) || !positiveInteger(network.maxDurationMs, 300_000)) throw Error("invalid_payload");
   }
   if (execution.authentication !== null) {
     const authentication = exactRecord(execution.authentication, ["kind", "variable", "credentialId", "generation"]);
-    if (execution.network === null || authentication.kind !== "environment" ||
+    if (execution.network === null || authentication.kind !== (windows ? "broker" : "environment") || (windows && authentication.variable !== "OPENAI_API_KEY") ||
       !["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "XAI_API_KEY", "GEMINI_API_KEY"].includes(String(authentication.variable)) ||
       typeof authentication.credentialId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(authentication.credentialId) ||
       !positiveInteger(authentication.generation)) throw Error("invalid_payload");
@@ -154,8 +156,9 @@ export function decodeAgentHost(input: unknown): AgentHostSelectionDto {
   if (host.schemaVersion !== "1.0.0" || !["codex-cli", "antigravity", "pi-cli", "claude-code-cli", "grok-build"].includes(String(host.product)) ||
     typeof host.version !== "string" || !host.version.trim() || new TextEncoder().encode(host.version).length > 128 || host.version.includes("\u0000") ||
     host.mode !== "supervised_host" || !sha256(host.executableDigest) || !sha256(host.configDigest) ||
-    host.credentialScope !== "isolated_host_owned" || host.retention !== "host_managed_unknown") throw Error("invalid_payload");
+    host.retention !== "host_managed_unknown") throw Error("invalid_payload");
   if (host.execution !== undefined) decodeAgentHostExecution(host.execution);
+  if (host.credentialScope !== ((host.execution as AgentHostExecutionDto | undefined)?.boundary === "windows_lpac_brokered_v1" ? "sestina_parent_lease" : "isolated_host_owned")) throw Error("invalid_payload");
   return host as unknown as AgentHostSelectionDto;
 }
 export function decodeAgentRun(input: unknown): AgentRunDto {

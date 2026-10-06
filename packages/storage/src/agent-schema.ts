@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 33;
+export const AGENT_SCHEMA_VERSION = 34;
 export const AGENT_TABLE_SQL = {
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -58,4 +58,12 @@ export const migration033: Migration = {
   version: 33,
   name: "033-host-execution-metadata",
   up() { /* No DDL or data rewrite: only the project format advances. */ },
+};
+
+/** Windows LPAC Host and broker-owned credentials are a new closed format.
+ * Schema33 writers reject this ceiling before opening the write capability. */
+export const migration034: Migration = {
+  version: 34,
+  name: "034-windows-pi-host",
+  up() { /* Existing Run/Grant/ledger; no DDL, data rewrite or authority expansion. */ },
 };

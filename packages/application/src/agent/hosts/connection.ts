@@ -5,6 +5,7 @@ import { join, delimiter, isAbsolute } from "node:path";
 import { agentFail, agentId } from "@sestina/core";
 import { resolveHostCommandTarget } from "./installation-target.js";
 import { createHostLaunchPlan } from "./launch-plan.js";
+import { captureWindowsHost, probeWindowsPiProtocol } from "./windows-isolation.js";
 import {
   hostExecutionIsolationIdentity,
   hostRuntimeAssetsIdentity,
@@ -89,6 +90,10 @@ async function capture(
     runtimeReadPaths,
   };
   const isolation = await hostExecutionIsolationIdentity();
+  if (isolation.kind === "windows_lpac_brokered_v1") {
+    try { return await captureWindowsHost(installation, args.filter(a => !isAbsolute(a)), root); }
+    finally { await rm(root, { recursive: true, force: true }); }
+  }
   if (isolation.kind !== "linux_brokered_v1")
     agentFail("host_execution_boundary_unavailable");
   const command = await prepareHostExecutionCommand({
@@ -217,6 +222,8 @@ export async function probeHost(product: HostProduct, executable: string) {
     if (!identity) agentFail("host_version_unsupported");
     const installation: HostInstallation = { product, ...target, version };
     const profile = hostProfile(product, version);
+    if ((await hostExecutionIsolationIdentity()).kind === "windows_lpac_brokered_v1")
+      await probeWindowsPiProtocol(installation, root);
     return { installation, profile, root, helpVerified: true };
   } catch (error) {
     await releaseHostProbe(root);
@@ -404,3 +411,4 @@ export { hostAuthenticationRecipe } from "./authentication.js";
 export { resolveHostCommandTarget } from "./installation-target.js";
 
 export { assertHostPublicOutput } from "./public-output.js";
+export { configureWindowsHostRuntime, WINDOWS_HOST_PROFILE } from "./windows-isolation.js";

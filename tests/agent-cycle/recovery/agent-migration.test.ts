@@ -38,7 +38,7 @@ it("W23 opening an S07 project upgrades a verified copy before exposing writable
     try {
       expect(
         db.get<{ v: number }>("SELECT max(version) v FROM migrations")?.v,
-      ).toBe(33);
+      ).toBe(34);
     } finally {
       db.close();
     }
@@ -71,6 +71,7 @@ it.each([
   "migration_31",
   "migration_32",
   "migration_33",
+  "migration_34",
   "validated",
   "old_database_moved",
   "database_installed",
@@ -87,7 +88,7 @@ it.each([
       expect((await killAtCheckpoint(driver, [f.root, point])).point).toBe(
         point,
       );
-      if (["staged", "migration_31", "migration_32", "migration_33", "validated"].includes(point))
+      if (["staged", "migration_31", "migration_32", "migration_33", "migration_34", "validated"].includes(point))
         expect(
           await readFile(join(f.root, ".sestina", "state.sqlite")),
         ).toEqual(original);

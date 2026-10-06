@@ -45,6 +45,24 @@ async function nativeRun(
 }
 
 describe("Windows execution boundary", () => {
+  it("synthetic control framing accepts coalesced bounded frames but rejects an oversized frame", async () => {
+    if (process.platform !== "win32") return;
+    const directory = await mkdtemp(resolve(".tmp/helper-frames-"));
+    try {
+      for (const oversized of [false, true]) {
+        const data = Buffer.alloc(512, 120), frame = JSON.stringify({ type: "data", stream: "stdout", base64: data.toString("base64") }) + "\n";
+        const frames = oversized ? JSON.stringify({ type: "data", stream: "stdout", base64: "A".repeat(65537) }) + "\n" : frame.repeat(100);
+        const emit = (value: unknown) => `System.Console.WriteLine(${JSON.stringify(JSON.stringify(value))});`;
+        const source = join(directory, "Control.cs"), exe = join(directory, "sestina-windows-execution.exe");
+        await writeFile(source, `class Control { static int Main() { ${emit({type:"ready",profile:"windows-lpac-stdio-v1"})} System.Console.ReadLine(); ${emit({type:"started"})} System.Console.Write(${JSON.stringify(frames)}); ${emit({type:"exit",exitCode:0})} return 0; } }`);
+        execFileSync(join(process.env.SystemRoot ?? "C:\\Windows", "Microsoft.NET/Framework64/v4.0.30319/csc.exe"), ["/nologo", `/out:${exe}`, source], { windowsHide: true });
+        await writeFile(join(directory, "identity.json"), JSON.stringify({profile:"windows-lpac-stdio-v1",sha256:createHash("sha256").update(await readFile(exe)).digest("hex")}));
+        const result = await nativeRun("pass", { launcherDirectory: directory });
+        if (oversized) expect(result.reason).toBe("windows_launcher_frame_limit");
+        else { expect(result.reason).toBeNull(); expect(result.stdout).toEqual(Buffer.alloc(51200, 120)); }
+      }
+    } finally { await rm(directory, { recursive: true, force: true }); }
+  });
   it("synthetic control transport rejects helper death after a reported child exit",async()=>{
     if(process.platform!=="win32") return;
     const directory=await mkdtemp(resolve(".tmp/helper-control-"));

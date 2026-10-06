@@ -12,6 +12,7 @@ import {
 import { dirname, isAbsolute, join } from "node:path";
 import { agentFail, kernelHash } from "@sestina/core";
 import type { HostInstallation } from "./connection.js";
+import { windowsHostIsolationIdentity, windowsHostSnapshot } from "./windows-isolation.js";
 
 const TOOLS = {
   unshare: "/usr/bin/unshare",
@@ -182,6 +183,7 @@ print(json.dumps(checks))
 `;
 
 export async function hostExecutionIsolationIdentity() {
+  if (process.platform === "win32") return windowsHostIsolationIdentity();
   if (process.platform !== "linux" || process.arch !== "x64")
     return { kind: "unverified" as const, runtimeDigest: null };
   try {
@@ -354,6 +356,10 @@ export async function hostRuntimeAssetsIdentity(
   installation: HostInstallation,
   runtimeReadPaths: string[],
 ) {
+  if (process.platform === "win32" && (await windowsHostIsolationIdentity()).kind === "windows_lpac_brokered_v1") {
+    if (runtimeReadPaths.length) agentFail("host_runtime_paths_rejected");
+    return (await windowsHostSnapshot(installation)).digest;
+  }
   return (await runtimeAssets(installation, runtimeReadPaths)).digest;
 }
 

@@ -34,19 +34,29 @@ export class HostRegistry {
   private connections = new Map<HostProduct, OwnedHostConnection>();
   private installations = new Map<HostProduct, HostInstallation>();
   private identities = new Map<HostProduct, HostRunIdentity>();
+  private failures = new Map<HostProduct, string>();
   constructor(
     private readonly executionConfiguration?: HostExecutionConfigurationProvider,
   ) {}
   async discover() {
     this.paths = { ...this.paths, ...(await discoverHostPaths()) };
+    for (const product of this.installations.keys()) await this.selection(product);
     return this.list();
   }
   list() {
     return products.map((product) => {
       const profile = this.entries.get(product) ?? hostProfile(product, null);
       const execution = this.identities.get(product)?.execution;
+      if (execution?.boundary === "windows_lpac_brokered_v1") {
+        profile.capabilities.permissions = { support: "supported", evidence: "probed_synthetic", version: "windows_lpac_brokered_v1", testEvidence: "tests/agent-cycle/windows-pi-boundary.test.ts" };
+        profile.capabilities.resume.support = "unsupported";
+        profile.capabilities.steer.support = "unsupported";
+      }
       return {
         ...profile,
+        controlledExecution: Boolean(execution),
+        credentialOwner: execution?.boundary === "windows_lpac_brokered_v1" ? "sestina_parent_lease" : profile.credentialOwner,
+        recipient: execution?.network?.origin ?? profile.recipient,
         installation: this.paths[product] ? "found" : "unknown",
         connected: this.connections.get(product)?.connected ?? false,
         connectionState: this.connections.get(product)?.connected
@@ -55,15 +65,17 @@ export class HostRegistry {
             ? "probe_only"
             : "unknown",
         runnable:
-          execution?.boundary === "linux_brokered_v1"
+          execution && (execution.boundary !== "windows_lpac_brokered_v1" || (execution.network && execution.authentication))
             ? "supervised_host"
             : "context_candidate_handoff",
         executionBoundary: execution?.boundary ?? "unverified",
+        executionState: this.failures.get(product) ?? (!this.paths[product] ? "runtime_missing" : !execution ? "isolation_unavailable" :
+          !execution.network || !execution.authentication ? "authentication_unconfigured" : "ready"),
         limitations: [
           "account_dependent_model_calls_not_run",
-          "host_retention_and_encrypted_request_contents_unknown",
+          execution?.boundary === "windows_lpac_brokered_v1" ? "approved_prompt_exact_pipe_broker" : "host_retention_and_encrypted_request_contents_unknown",
           ...(!execution?.network ? ["no_model_egress_configured"] : []),
-          ...(execution?.boundary !== "linux_brokered_v1"
+          ...(!execution
             ? ["host_execution_boundary_unverified"]
             : []),
         ],
@@ -79,8 +91,13 @@ export class HostRegistry {
       executable = v.executable ?? this.paths[product];
     kernelText(executable, 4096);
     this.disconnect(product);
-    const probe = await probeHost(product, executable);
     this.paths[product] = executable;
+    this.identities.delete(product); this.installations.delete(product); this.entries.delete(product);
+    const probe = await probeHost(product, executable).catch((error: unknown) => {
+      this.failures.set(product, error instanceof Error && error.message.includes("boundary") ? "isolation_unavailable" : "probe_failed");
+      throw error;
+    });
+    this.failures.delete(product);
     this.entries.set(product, probe.profile);
     this.installations.set(product, probe.installation);
     // Metadata is probed in the same no-network/no-secret confinement; no model startup.

@@ -18,6 +18,7 @@ window.addEventListener("DOMContentLoaded", () => {
         detail: string;
         buttons: string[];
         theme: string;
+        credential?: boolean;
       }) => {
         document.documentElement.lang =
           model.language === "en" ? "en" : "zh-CN";
@@ -40,16 +41,26 @@ window.addEventListener("DOMContentLoaded", () => {
         const confirm = element("#confirm") as HTMLButtonElement;
         cancel.textContent = model.buttons[0] ?? "Cancel";
         confirm.textContent = model.buttons[1] ?? "Confirm";
-        cancel.focus();
+        const key = element("#credential") as HTMLInputElement;
+        if (model.credential) {
+          element("#credential-entry").hidden = false;
+          element("#credential-label").textContent = model.language === "en" ? "API key" : "API 密钥";
+          key.focus();
+        }
+        else cancel.focus();
         let consumed = false;
         const reply = (decision: string) => {
           if (consumed) return;
+          if (model.credential && decision === "confirm" && (!key.value || Array.from(key.value).some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) { key.focus(); return; }
           consumed = true;
           cancel.disabled = true;
           confirm.disabled = true;
+          const credential = key.value;
+          key.value = "";
           void ipcRenderer.invoke("sestina:trusted:reply", {
             previewId: model.previewId,
             decision,
+            ...(model.credential && decision === "confirm" ? { credential } : {}),
           });
         };
         cancel.addEventListener("click", () => {

@@ -15,6 +15,13 @@ export function hostAuthenticationRecipe(
   const auth = configuration.authentication,
     model = configuration.requestedModel;
   if (!auth || !model) agentFail("host_authentication_required");
+  if (auth.kind === "broker") {
+    if (product !== "pi-cli" || version !== "0.99.1" || auth.variable !== "OPENAI_API_KEY" || configuration.network.maxConnections !== 1 ||
+      !(configuration.network.origin === "https://api.openai.com" || /^http:\/\/127\.0\.0\.1:\d+$/.test(configuration.network.origin)))
+      agentFail("host_authentication_recipient_mismatch");
+    args.push("--provider", "sestina", "--model", model, "--thinking", "off", "--api-key", "sestina-broker-placeholder");
+    return { args, environment, compatibility: "windows_pipe_broker" as const };
+  }
   const origins: Record<string, string> = {
     OPENAI_API_KEY: "https://api.openai.com",
     ANTHROPIC_API_KEY: "https://api.anthropic.com",

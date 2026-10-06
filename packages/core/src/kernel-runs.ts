@@ -308,7 +308,7 @@ export class KernelRuns {
       return run;
     });
   }
-  approve(runId: string, expectedRevision: number, actorId: string): TaskGrant {
+  approve(runId: string, expectedRevision: number, actorId: string, outboundRequestHash?: string): TaskGrant {
     agentId(actorId);
     return this.repository.transaction(() => {
       const run = this.read(runId);
@@ -319,6 +319,8 @@ export class KernelRuns {
       )
         agentFail("illegal_transition");
       this.verifyScope(run.scope);
+      if (run.scope.host?.execution?.boundary === "windows_lpac_brokered_v1" && !outboundRequestHash)
+        agentFail("host_outbound_preview_required");
       const receipt = id("approval"),
         revision = run.grantRevision + 1;
       const grant = this.repository.addGrant({
@@ -338,6 +340,7 @@ export class KernelRuns {
         derivedFromGrantRevision: null,
         directionReceiptRef: null,
         scopeDelta: null,
+        ...(outboundRequestHash ? { outboundRequestHash } : {}),
       });
       const saved = this.save(run, {
         grantRevision: revision,
@@ -376,7 +379,8 @@ export class KernelRuns {
         agentFail("direction_stale");
       this.verifyScope(scope);
       const parent = this.repository.grant(runId, run.grantRevision);
-      const subset = isAgentScopeSubset(scope, parent.scope);
+      // A new Windows task has a new exact request body and needs its own preview.
+      const subset = parent.scope.host?.execution?.boundary !== "windows_lpac_brokered_v1" && isAgentScopeSubset(scope, parent.scope);
       for (const attempt of this.repository.records(runId, "attempt")) {
         if (attempt.payload.state !== "prepared") continue;
         this.repository.update({
@@ -1822,11 +1826,33 @@ export class KernelRuns {
     limit = 6000,
   ) {
     this.assertFence(f);
+    return this.sourceInScope(this.scopeFor(f), artifactId, revisionId, fragmentId, offset, limit);
+  }
+  /** Local preview only; this method grants no dispatch or tool-write authority. */
+  previewOutboundSources(runId: string) {
+    const scope = this.read(runId).scope;
+    this.verifyScope(scope);
+    const pages = [];
+    for (const material of scope.materials) {
+      if (!material.outbound) agentFail("outbound_permission_denied");
+      for (const fragmentId of material.fragmentIds) {
+        let offset: number | null = 0;
+        while (offset !== null) {
+          const page = this.sourceInScope(scope, material.artifactId, material.revisionId, fragmentId, offset, 6000);
+          pages.push({ ...page, sourceKey: `${material.artifactId}:${material.revisionId}:${fragmentId}` });
+          if (Buffer.byteLength(JSON.stringify(pages)) > 196608) agentFail("context_limit_requires_selection");
+          offset = page.nextOffset;
+        }
+      }
+    }
+    return pages;
+  }
+  private sourceInScope(scope: AgentScope, artifactId: string, revisionId: string, fragmentId: string, offset: number, limit: number) {
     agentInt(offset);
     agentInt(limit, 6000);
     if (limit < 1) agentFail("invalid_record");
     const material =
-      this.scopeFor(f).materials.find(
+      scope.materials.find(
         (m) =>
           m.artifactId === artifactId &&
           m.revisionId === revisionId &&

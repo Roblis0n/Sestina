@@ -1,0 +1,139 @@
+import { request as httpsRequest } from "node:https";
+import { request as httpRequest, type ClientRequest } from "node:http";
+import { isIP } from "node:net";
+import { StringDecoder } from "node:string_decoder";
+import { agentFail, kernelRecord, kernelHash } from "@sestina/core";
+import { resolveProviderEndpoint } from "../../provider-transport.js";
+import { WINDOWS_PI_SYSTEM_PROMPT } from "./windows-isolation.js";
+import type { HostExecutionMetadata } from "./execution-config.js";
+import type { Wire } from "./protocol.js";
+
+export function windowsPiRequest(prompt: string, model: string, maximumOutputTokens = 4096) {
+  if (!Number.isSafeInteger(maximumOutputTokens) || maximumOutputTokens < 1) agentFail("budget_exceeded");
+  return { model, messages: [{ role: "user", content: prompt }], stream: true,
+    max_tokens: Math.min(4096, maximumOutputTokens), stream_options: { include_usage: true } };
+}
+/** Final parameter recheck precedes the only permitted socket write. The child
+ * has no sockets or credential. Pi's generated cwd/system boilerplate is checked
+ * and removed; the approved task already contains all public instructions. */
+export class WindowsFetchBroker {
+  private requested = false;
+  private stopped = false;
+  private request: ClientRequest | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private completion: Promise<void> | undefined;
+  private sent = false;
+  unknown = false;
+  usageKnown = false;
+  requestDigest: string | undefined;
+  constructor(private readonly input: {
+    execution: HostExecutionMetadata; prompt: string; root: string; credential: () => string;
+    assertCurrent: () => void; beforeSend: () => Promise<void>; onSent: () => void;
+    reply: (frame: Wire) => void;
+    maximumOutputTokens?: number;
+  }) {}
+  receive(frame: Wire) {
+    if (frame.sestinaTransport === "abort-v1" && frame.id === 1) { this.close(); return; }
+    if (this.requested || this.stopped) agentFail("host_egress_rejected");
+    this.requested = true;
+    this.completion = this.send(frame).catch(() => {
+      this.unknown = this.sent;
+      this.request?.destroy();
+      if (!this.stopped) {
+        try { this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "error" }); }
+        catch { this.close(); /* The owned pipe is gone; sent facts remain unknown. */ }
+      }
+    }).finally(() => { clearTimeout(this.timer); });
+  }
+  private async send(frame: Wire) {
+    const { execution, prompt, root } = this.input;
+    const network = execution.network;
+    if (!network || !execution.requestedModel || execution.authentication?.kind !== "broker") agentFail("host_authentication_required");
+    kernelRecord(frame, ["sestinaTransport", "id", "url", "method", "body"]);
+    if (frame.sestinaTransport !== "request-v1" || frame.id !== 1 || frame.method !== "POST" ||
+      frame.url !== `${network.origin}/v1/chat/completions` || typeof frame.body !== "string" || Buffer.byteLength(frame.body) > 1048576)
+      agentFail("host_egress_rejected");
+    const body = kernelRecord(JSON.parse(frame.body), ["model", "messages", "stream", "max_tokens", "stream_options", "store", "temperature"]);
+    if (body.model !== execution.requestedModel || body.stream !== true || body.max_tokens !== 4096 || !Array.isArray(body.messages) || body.messages.length !== 2)
+      agentFail("host_request_mismatch");
+    const [system, user] = body.messages.map(message => kernelRecord(message, ["role", "content"]));
+    const expectedSystem = `${WINDOWS_PI_SYSTEM_PROMPT}\n\n<cwd>\n${root.replaceAll("\\", "/")}\n</cwd>`;
+    if (system?.role !== "system" || system.content !== expectedSystem || user?.role !== "user") agentFail("host_request_mismatch");
+    const part = Array.isArray(user.content) && user.content.length === 1 ? kernelRecord(user.content[0], ["type", "text"]) : null;
+    const content = typeof user.content === "string" ? user.content : part?.type === "text" ? part.text : null;
+    if (content !== prompt) agentFail("host_request_mismatch");
+    // No arbitrary headers, tools, history, cwd, session cache key or retries.
+    const approved = windowsPiRequest(prompt, execution.requestedModel, this.input.maximumOutputTokens), text = JSON.stringify(approved);
+    this.requestDigest = kernelHash(approved);
+    let bytes = Buffer.byteLength(text);
+    const decoder = new StringDecoder("utf8");
+    let usageLine = "";
+    if (bytes > network.maxBytes) agentFail("host_egress_rejected");
+    this.input.assertCurrent();
+    const local = /^http:\/\/127\.0\.0\.1:\d+$/.test(network.origin);
+    if (!local && network.origin !== "https://api.openai.com") agentFail("host_egress_rejected");
+    const target = await resolveProviderEndpoint(frame.url, local ? "local" : "external");
+    await this.input.beforeSend();
+    this.input.assertCurrent();
+    if (this.stopped) agentFail("cancel_unconfirmed");
+    const key = this.input.credential();
+    if (!key || /[\0\r\n]/.test(key) || key.length > 16384) agentFail("credential_binding_mismatch");
+    await new Promise<void>((resolve, reject) => {
+      const request = (local ? httpRequest : httpsRequest)(target.url, {
+        method: "POST", agent: false, maxHeaderSize: 16384, rejectUnauthorized: true,
+        servername: isIP(target.host) ? undefined : target.host,
+        headers: { "content-type": "application/json", accept: "text/event-stream", authorization: `Bearer ${key}`,
+          "content-length": Buffer.byteLength(text), connection: "close" },
+        lookup: (_hostname, options, callback) => {
+          if (options.all) callback(null, [target.address]); else callback(null, target.address.address, target.address.family);
+        },
+      }, response => {
+        if (response.statusCode !== 200 || !response.headers["content-type"]?.startsWith("text/event-stream")) {
+          response.destroy(); reject(Error("host_response_rejected")); return;
+        }
+        try { this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "headers", status: 200,
+          headers: { "content-type": "text/event-stream" } }); }
+        catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_disconnected")); return; }
+        response.on("data", (chunk: Buffer) => {
+          try {
+            this.input.assertCurrent();
+            if (this.stopped || (bytes += chunk.length) > network.maxBytes) throw Error("host_egress_rejected");
+            usageLine += decoder.write(chunk);
+            if (usageLine.length > 1048576) throw Error("host_response_rejected");
+            let lf: number;
+            while ((lf = usageLine.indexOf("\n")) >= 0) {
+              const line = usageLine.slice(0, lf); usageLine = usageLine.slice(lf + 1);
+              if (line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]") {
+                const value = JSON.parse(line.slice(6)) as { usage?: Record<string, unknown> };
+                if (value.usage && ["prompt_tokens", "completion_tokens", "total_tokens"].every(key =>
+                  Number.isSafeInteger(value.usage?.[key]) && Number(value.usage?.[key]) >= 0)) this.usageKnown = true;
+              }
+            }
+            for (let offset = 0; offset < chunk.length; offset += 16384)
+              this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "data", base64: chunk.subarray(offset, offset + 16384).toString("base64") });
+          } catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_response_rejected")); }
+        });
+        response.once("error", reject);
+        response.once("aborted", () => { reject(Error("host_response_incomplete")); });
+        response.once("end", () => {
+          try {
+            if (!this.stopped) this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "end" });
+            resolve();
+          } catch (error) { reject(error instanceof Error ? error : Error("host_disconnected")); }
+        });
+      });
+      this.request = request;
+      request.once("error", reject);
+      this.timer = setTimeout(() => request.destroy(Error("host_request_timeout")), network.maxDurationMs);
+      try {
+        this.input.assertCurrent();
+        if (this.stopped) agentFail("cancel_unconfirmed");
+        this.sent = true;
+        request.end(text);
+        this.input.onSent();
+      } catch (error) { request.destroy(); reject(error instanceof Error ? error : Error("host_request_failed")); }
+    });
+  }
+  close() { this.stopped = true; clearTimeout(this.timer); this.request?.destroy(Error("host_cancelled")); }
+  async dispose() { this.close(); await this.completion; }
+}

@@ -71,6 +71,7 @@ export async function buildWindowsExecution(
     ),
     join(output, "analysis-runner.py"),
   );
+  await copyFile(join(root, "packages/application/native/windows-execution/pi-fetch.cjs"), join(output, "pi-fetch.cjs"));
   return executable;
 }
 if (

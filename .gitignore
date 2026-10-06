@@ -6,6 +6,8 @@ coverage/
 researchbench/research-room-semantic-judge/.runs/
 .turbo/
 .cache/
+runtimes/pi-windows/runtime-identity.json
+runtimes/pi-windows/NODE-LICENSE
 .pnpm-store/
 *.tsbuildinfo
 

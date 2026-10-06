@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { execFileSync } from "node:child_process";
 
 // Run from the repository after `node scripts/build-desktop.mjs`:
 //   DISPLAY=:0 node tests/agent-cycle/electron-analysis-isolation.mjs
@@ -1106,6 +1107,7 @@ async function journey() {
       ...(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE ? [] : [join(root, "apps/desktop")]),
       `--user-data-dir=${profile}`,
       "--force-device-scale-factor=1",
+      ...(process.env.SESTINA_TEST_SOFTWARE_DRAWING === "1" ? ["--disable-gpu", "--in-process-gpu"] : []),
     ],
     cwd: area,
     env,
@@ -1219,18 +1221,18 @@ async function journey() {
   const oldProject=join(area,"synthetic-schema32-copy");
   await cp(project,oldProject,{recursive:true,errorOnExist:true,force:false});
   const oldDatabase=new DatabaseSync(join(oldProject,".sestina/state.sqlite"));
-  try {oldDatabase.exec("DELETE FROM migrations WHERE version=33");assert.equal(oldDatabase.prepare("SELECT max(version) version FROM migrations").get().version,32);}
+  try {oldDatabase.exec("DELETE FROM migrations WHERE version>=33");assert.equal(oldDatabase.prepare("SELECT max(version) version FROM migrations").get().version,32);}
   finally {oldDatabase.close();}
   await selectProject(oldProject);
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
   await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
   for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
   const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
-  try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,33);} finally {migrated.close();}
+  try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,34);} finally {migrated.close();}
   assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
   assert.ok((await readdir(join(oldProject,".sestina/backups"))).some(name=>name.includes("v32")));
-  report.records.push("installed_schema32_synthetic_copy_upgrades_to33_with_backup_same_runs_original_unchanged");
-  report.schemaUpgrade={from:32,to:33,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
+  report.records.push("schema32_synthetic_copy_upgrades_to34_with_backup_same_runs_original_unchanged");
+  report.schemaUpgrade={from:32,to:34,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
   await providerIsAbsent();
   assert.deepEqual(report.rendererErrors, []);
   assert.deepEqual(
@@ -1286,17 +1288,25 @@ try {
   // sandbox weakening, permission changes, or cleanup outside this synthetic area.
   if (app)
     await bounded(
-      app.evaluate(({ app }) => app.exit(0)),
-      3000,
+      app.close(),
+      15000,
       "electron_exit",
-    ).catch(() => {});
+    ).catch(() => {
+      report.passed = false;
+      report.cleanupError = "electron_close_unconfirmed";
+      process.exitCode = 1;
+    });
   if (child && child.exitCode === null && child.signalCode === null) {
     await Promise.race([
       new Promise((done) => child.once("exit", done)),
       delay(3000),
     ]);
     if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGKILL");
+      // On Windows the owned child is Playwright's cmd wrapper; stop its
+      // complete owned tree if graceful shutdown did not finish.
+      if (process.platform === "win32")
+        execFileSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "pipe" });
+      else child.kill("SIGKILL");
       await Promise.race([
         new Promise((done) => child.once("exit", done)),
         delay(3000),

@@ -51,6 +51,7 @@ pre { max-height: 22rem; overflow: auto; padding: var(--space-3); border: 1px so
 .app-chrome__status, .app-chrome__actions, .language-switch { display: flex; align-items: center; gap: var(--space-2); }
 .app-chrome__status { min-width: 0; max-width: 100%; justify-content: flex-start; border-left: 1px solid var(--border-subtle); padding-left: var(--space-4); }
 .app-chrome__status-copy { display: grid; min-width: 0; line-height: 1.2; }
+.app-chrome__status > .status-badge { flex-shrink: 0; white-space: nowrap; }
 .app-chrome__status-copy strong { font-size: var(--text-sm); }
 .app-chrome__status-copy small { overflow: hidden; color: var(--text-muted); text-overflow: ellipsis; white-space: nowrap; }
 .app-chrome__actions { width: 100%; min-width: 0; max-width: 100%; justify-content: flex-end; justify-self: stretch; }

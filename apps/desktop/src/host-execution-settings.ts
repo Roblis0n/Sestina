@@ -322,7 +322,7 @@ export class DesktopHostExecutionSettings implements HostExecutionConfigurationP
     if (body.action === "status") return this.status(product);
     if (this.pending) throw Error("confirmation_in_progress");
     const runtime = this.ports.runtime ?? process;
-    if (runtime.platform !== "linux" || runtime.arch !== "x64")
+    if (runtime.arch !== "x64" || (runtime.platform !== "linux" && !(runtime.platform === "win32" && product === "pi-cli")))
       throw Error("host_execution_boundary_unverified");
     let draft: HostExecutionConfiguration | undefined;
     if (body.action === "configure") {
@@ -334,7 +334,7 @@ export class DesktopHostExecutionSettings implements HostExecutionConfigurationP
         requestedModel: body.requestedModel as string | null,
         authentication: body.useCredential
           ? {
-              kind: "environment",
+              kind: runtime.platform === "win32" ? "broker" : "environment",
               variable: credentialVariableFor(
                 product,
                 body.network as HostExecutionConfiguration["network"],
@@ -368,6 +368,8 @@ export class DesktopHostExecutionSettings implements HostExecutionConfigurationP
               product,
             });
       check();
+      if (runtime.platform === "win32" && target.hostIdentity.execution?.boundary !== "windows_lpac_brokered_v1")
+        throw Error("host_execution_boundary_unverified");
       if (
         target.installation.product !== product ||
         target.hostIdentity.product !== product
@@ -472,7 +474,7 @@ export function hostExecutionConfirmationText(
       `${detail.product} ${detail.version}`,
       `${en ? "Executable digest" : "可执行文件摘要"}: ${detail.executableDigest}`,
       network
-        ? `${en ? "Only HTTPS origin" : "仅此 HTTPS 来源"}: ${network.origin}\n${network.maxConnections} ${en ? "connections" : "连接"}; ${network.maxBytes} ${en ? "bytes" : "字节"}; ${network.maxDurationMs} ms`
+        ? `${en ? "Only recipient origin" : "仅此接收方来源"}: ${network.origin}\n${network.maxConnections} ${en ? "connections" : "连接"}; ${network.maxBytes} ${en ? "bytes" : "字节"}; ${network.maxDurationMs} ms${network.origin.startsWith("http://127.0.0.1:") ? (en ? "\nLOCAL SYNTHETIC ENGINEERING SERVICE — no real model validation" : "\n本地合成工程服务——不代表真实模型验证") : ""}`
         : en
           ? "Network disabled"
           : "网络已禁用",

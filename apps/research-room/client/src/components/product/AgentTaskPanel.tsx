@@ -66,11 +66,12 @@ export function AgentHostScopeDisclosure({ host, en }: {
           <dd>{authentication?.credentialId ?? say("未授予身份验证权限", "No authentication permission granted")}</dd>
         </div>
         {authentication && <>
-          <div><dt>{say("凭证环境变量", "Credential environment variable")}</dt><dd>{authentication.variable}</dd></div>
+          <div><dt>{authentication.kind === "broker" ? say("凭证归属", "Credential ownership") : say("凭证环境变量", "Credential environment variable")}</dt><dd>{authentication.kind === "broker" ? say("Sestina 主进程内存租约；子进程无密钥", "Sestina main-process memory lease; no key in the child") : authentication.variable}</dd></div>
           <div><dt>{say("凭证代次", "Credential generation")}</dt><dd>{authentication.generation}</dd></div>
         </>}
       </dl>
-      <p>{say(
+      {execution?.boundary === "windows_lpac_brokered_v1" && <p>{say("独立 Pi：一个受限进程、512 MiB 内存、最多 120 秒 CPU 与 300 秒墙钟上限；无法直接联网、写盘或启动子进程。只发送已预览的正文一次，无重试、自动续跑或后台请求。", "Standalone Pi: one confined process, 512 MiB memory, at most 120 CPU seconds and 300 wall seconds. No direct network, disk writes or child processes. Sends the previewed body once, with no retry, automatic continuation or background requests.")}{network?.origin.startsWith("http://127.0.0.1:") && <strong>{say(" 本任务使用本地合成工程服务，未验证真实模型。", " This task uses a local synthetic engineering service; no real model has been validated.")}</strong>}</p>}
+      <p>{execution?.boundary === "windows_lpac_brokered_v1" ? say("配置、网络上限或凭证引用变化后需要重新授权。用量按实际响应记录；响应未提供时保持未知。费用与远端留存未核验。", "Configuration, network limits or credential reference changes require fresh approval. Usage is recorded only when supplied by the response; otherwise it remains unknown. Cost and remote retention are unverified.") : say(
         "配置、网络上限或凭证引用变化后需要重新授权。内部模型调用、token、费用与远端留存仍未知。",
         "Configuration, network limits or credential reference changes require fresh approval. Internal model calls, tokens, costs and remote retention remain unknown.",
       )}</p>
@@ -689,7 +690,7 @@ export function AgentTaskPanel({
             )}
           </label>
           <p>
-            {provider
+            {executionHost ? say("由所选外部 Host 执行；批准窗口将显示确切接收方、模型及完整外发正文。", "The selected external Host will execute this task. The approval window shows the exact recipient, model and complete outbound body.") : provider
               ? `${provider.model} · ${provider.endpoint}`
               : say("尚未配置模型连接", "No model connection configured")}
           </p>

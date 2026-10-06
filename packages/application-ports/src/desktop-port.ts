@@ -192,7 +192,7 @@ export function decodeDesktopHostExecutionStatus(
       throw Error("invalid_payload");
     const url = new URL(n.origin);
     if (
-      url.protocol !== "https:" ||
+      (url.protocol !== "https:" && !(v.product === "pi-cli" && /^http:\/\/127\.0\.0\.1:\d+$/.test(n.origin))) ||
       url.origin !== n.origin ||
       url.username ||
       url.password

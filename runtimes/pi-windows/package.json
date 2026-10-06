@@ -1,0 +1,9 @@
+{
+  "name": "sestina-pi-windows-runtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Project-local independent Pi CLI; prepared with scripts/prepare-windows-pi.mjs",
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "0.99.1"
+  }
+}

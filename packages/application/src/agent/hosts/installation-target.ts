@@ -22,6 +22,7 @@ import {
 } from "node:path";
 import { agentFail } from "@sestina/core";
 import type { HostProduct } from "./protocol.js";
+import { captureWindowsHost } from "./windows-isolation.js";
 import {
   hostExecutionIsolationIdentity,
   hostRuntimeAssetsIdentity,
@@ -160,6 +161,10 @@ async function verifyNodeInterpreter(executable: string): Promise<boolean> {
         version: null,
       },
       isolation = await hostExecutionIsolationIdentity();
+    if (isolation.kind === "windows_lpac_brokered_v1") {
+      const value = JSON.parse(await captureWindowsHost(installation, ["-p", "JSON.stringify({name:process.release.name,node:process.versions.node,electron:process.versions.electron??null})"], root)) as Record<string, unknown>;
+      return value.name === "node" && value.electron === null && supportedNode(value.node);
+    }
     if (isolation.kind !== "linux_brokered_v1") return false;
     // No ambient preload, Electron, proxy, credential or user config variables.
     const env = {
@@ -452,7 +457,10 @@ async function piTarget(
       }
     }
   }
-  const executable = await nodeInterpreter();
+  const localNode = join(root, "../../..", "node.exe");
+  const executable = process.platform === "win32" && await exists(localNode)
+    ? (await verifyNodeInterpreter(localNode) ? localNode : agentFail("host_version_unsupported"))
+    : await nodeInterpreter();
   return {
     executable,
     args: [runtime],

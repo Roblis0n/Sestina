@@ -72,7 +72,8 @@ export function validateHostExecutionConfiguration(
       "maxDurationMs",
     ]);
     kernelText(network.origin, 2048);
-    const { url } = assertProviderEndpoint(network.origin, "external");
+    const local = /^http:\/\/127\.0\.0\.1:\d+$/.test(network.origin);
+    const { url } = assertProviderEndpoint(network.origin, local ? "local" : "external");
     if (url.origin !== network.origin || url.pathname !== "/")
       agentFail("host_egress_rejected");
     for (const [key, max] of [
@@ -97,7 +98,7 @@ export function validateHostExecutionConfiguration(
     kernelText(auth.credentialId, 128);
     if (
       !value.network ||
-      auth.kind !== "environment" ||
+      !["environment", "broker"].includes(String(auth.kind)) ||
       !credentialVariables.has(String(auth.variable)) ||
       !Number.isSafeInteger(auth.generation) ||
       Number(auth.generation) < 1
@@ -111,8 +112,8 @@ export function validateHostExecutionConfiguration(
   )
     agentFail("host_runtime_paths_rejected");
   parseAgentHostExecution({
-    schemaVersion: "1.0.0",
-    boundary: "linux_brokered_v1",
+    schemaVersion: input.authentication?.kind === "broker" ? "2.0.0" : "1.0.0",
+    boundary: input.authentication?.kind === "broker" ? "windows_lpac_brokered_v1" : "linux_brokered_v1",
     configurationId: input.configurationId,
     runtimeDigest: "0".repeat(64),
     requestedModel: input.requestedModel,

@@ -74,7 +74,10 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
     detail.push(en?"Delegated task: future requests run within this approved scope. They are not individually pre-reviewed. Results remain candidates until you adopt them in Review.":"任务范围授权：后续请求在本次批准的范围内执行，并非每条请求已由您逐字确认。产物始终是候选，正式采纳仍需您在审议中决定。",(en?"Goal: ":"任务目标：")+String(run.goal),en?"Full scope, recipient, source versions, expiry and total resource limits:":"完整范围、接收方、材料版本、有效期和总资源上限：",JSON.stringify(run.scope,null,2));
     if(object(run.scope).host) {
       const host = parseAgentHost(object(run.scope).host), execution = host.execution;
-      detail.push(en?"External Host: approved context is handed to the exact selected executable/configuration. Internal model requests and retention are host-owned and not individually governed by Sestina. No existing account data is copied. The budget counts Sestina prompts, not the Host’s internal model calls or tokens; remote costs and retries are unknown.":"外部 Host：本次上下文交给指定可执行文件及配置；其内部模型请求和留存由 Host 管理，不等同于 Sestina 逐请求控制；不会复制现有账号资料。预算只计 Sestina 派发的提示，不代表 Host 内部模型调用或 token 硬上限；远端费用与重试未知。");
+      detail.push(execution?.boundary === "windows_lpac_brokered_v1"
+        ? (en ? "Independent Pi in Windows LPAC: no direct network, disk writes or child processes. One model request through the parent broker; exact body below. API key stays in the parent session. No automatic retry, warming, compaction or resume. Results are candidates only. Loopback responses are synthetic engineering evidence, not real model acceptance. Remote retention and costs remain unverified."
+          : "Windows LPAC 内的独立 Pi：无直接网络、磁盘写入或子进程权限。只允许通过主进程代理发送一次模型请求，完整请求体见下方。API 密钥仅保留在主进程会话中。无自动重试、预热、压缩或续跑。结果只形成候选。回环服务的响应属于合成工程证据，不是真实模型验收。远端留存和费用仍未经验证。")
+        : (en?"External Host: approved context is handed to the exact selected executable/configuration. Internal model requests and retention are host-owned and not individually governed by Sestina. No existing account data is copied. The budget counts Sestina prompts, not the Host’s internal model calls or tokens; remote costs and retries are unknown.":"外部 Host：本次上下文交给指定可执行文件及配置；其内部模型请求和留存由 Host 管理，不等同于 Sestina 逐请求控制；不会复制现有账号资料。预算只计 Sestina 派发的提示，不代表 Host 内部模型调用或 token 硬上限；远端费用与重试未知。"));
       if (execution) {
         detail.push((en ? "Host execution boundary: " : "Host 执行边界：") + execution.boundary,
           (en ? "Host configuration reference: " : "Host 配置引用：") + execution.configurationId,
@@ -87,13 +90,14 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
         else detail.push(en ? "Host network: no permission granted." : "Host 网络：未授予权限。");
         if (execution.authentication) detail.push(
           (en ? "Credential reference (not the key): " : "凭证引用（不是密钥）：") + execution.authentication.credentialId,
-          (en ? "Credential environment variable: " : "凭证环境变量：") + execution.authentication.variable,
+          (execution.authentication.kind === "broker" ? (en ? "Parent broker credential: " : "主进程代理凭证：") : (en ? "Credential environment variable: " : "凭证环境变量：")) + execution.authentication.variable,
           (en ? "Credential generation: " : "凭证代次：") + String(execution.authentication.generation),
         );
         else detail.push(en ? "Host authentication: no permission granted." : "Host 身份验证：未授予权限。");
       } else detail.push(en ? "No Host network or authentication permission is granted." : "未授予 Host 网络或身份验证权限。");
     }
     if(preview.analysisPlan)detail.push(en?"Analysis plan, candidate code and actual backend capabilities:":"分析执行计划、候选代码与实际后端能力：",JSON.stringify(preview.analysisPlan,null,2));
+    if(preview.outboundRequest)detail.push(en?"Exact outbound request (no credential value):":"完整外发请求（不含凭证值）：",JSON.stringify(preview.outboundRequest,null,2));
     if(input.action==="agent_direction")detail.push(en?"Requested direction (does not change the formal Research Brief):":"本次任务调整（不会修改正式 Research Brief）：",JSON.stringify(saved.input,null,2));
     if(input.action==="agent_handoff")detail.push(en?"This explicitly shares approved outbound source excerpts with the local session below. The holder of this temporary token may read that context and submit candidates only. Host lifecycle and further forwarding are not controlled or verified. Give the token only to this session.":"本次明确向下列本机会话提供允许外发的材料片段。临时令牌持有者只能读取该上下文并提交候选。Host 的生命周期与后续转发未受控、未验证。仅向指定会话提供令牌。",JSON.stringify(saved.input,null,2));
   }

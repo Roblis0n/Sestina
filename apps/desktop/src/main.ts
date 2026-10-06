@@ -13,6 +13,7 @@ import { readFile, realpath, lstat, mkdir, chmod, open, writeFile } from "node:f
 import { readFileSync } from "node:fs";
 import { join, resolve, extname, dirname, basename, relative } from "node:path";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   KernelApplicationApi,
   TrustedKernelCommands,
@@ -22,6 +23,7 @@ import {
   createFileProviderConfigStore,
   createKernelOpenAICompatibleProvider,
   configureWindowsAnalysisRuntime,
+  configureWindowsHostRuntime,
 } from "@sestina/application";
 import { KERNEL_COMMANDS, DESKTOP_METHODS } from "@sestina/application-ports";
 import type { SaveOpenAICompatibleProviderInput } from "@sestina/application";
@@ -39,7 +41,7 @@ import {
 } from "./preferences.js";
 import { LegacySettingsMigration } from "./legacy-settings.js";
 import { withSessionSecrets } from "./session-secrets.js";
-import { showTrustedPreview } from "./trusted-preview.js";
+import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js";
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
@@ -48,6 +50,10 @@ if (app.isPackaged)
   module.paths.unshift(join(process.resourcesPath, "native", "node_modules"));
 if (process.platform === "win32")
   configureWindowsAnalysisRuntime(app.isPackaged
+    ? join(process.resourcesPath, "native", "windows-execution")
+    : join(__dirname, "windows-execution"));
+if (process.platform === "win32")
+  configureWindowsHostRuntime(app.isPackaged
     ? join(process.resourcesPath, "native", "windows-execution")
     : join(__dirname, "windows-execution"));
 
@@ -142,18 +148,22 @@ async function start() {
       signal.addEventListener("abort", abort, { once: true });
       if (signal.aborted) cancellation.abort();
       credentialRequests.add(cancellation);
-      try { return await requestCredential(language, cancellation.signal); }
+      try { return process.platform === "win32"
+        ? await showTrustedCredential(window, language, (await preferences.read()).appearance.theme, cancellation.signal)
+        : await requestCredential(language, cancellation.signal); }
       finally { credentialRequests.delete(cancellation); signal.removeEventListener("abort", abort); }
     },
     confirm: async (detail, signal) => {
       if (signal.aborted || window.isDestroyed()) throw Error("session_changed");
       const en = language === "en";
-      const result = await dialog.showMessageBox(window, {
-        type: "warning", title: "Sestina", ...hostExecutionConfirmationText(detail, en),
-        buttons: [en ? "Cancel" : "取消", detail.action === "clear" ? en ? "Clear session configuration" : "清除会话配置" : en ? "Use for this project session" : "仅本次项目会话使用"],
-        defaultId: 0, cancelId: 0, noLink: true, signal,
+      return showTrustedPreview(window, {
+        action: "host_execution_settings", projectId: api.status().projectId ?? "",
+        snapshot: structuredClone(detail), bindingHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex"),
+      }, language, (await preferences.read()).appearance.theme, {
+        copy: { ...hostExecutionConfirmationText(detail, en),
+          buttons: [en ? "Cancel" : "取消", detail.action === "clear" ? en ? "Clear session configuration" : "清除会话配置" : en ? "Use for this project session" : "仅本次项目会话使用"] },
+        signal,
       });
-      return result.response === 1;
     },
   });
   const api: KernelApplicationApi = new KernelApplicationApi({

@@ -84,6 +84,9 @@
         outline: 3px solid Highlight;
         outline-offset: 3px;
       }
+      #credential-entry { margin-block-start: 1rem; }
+      #credential { display: block; box-sizing: border-box; width: 100%; font: inherit; padding: .5rem; color: CanvasText; background: Canvas; border: 1px solid GrayText; }
+      #credential:focus-visible { outline: 3px solid Highlight; outline-offset: 3px; }
       button:disabled {
         opacity: 0.55;
       }
@@ -103,6 +106,7 @@
     <header><h1></h1></header>
     <main tabindex="0" aria-label="Complete confirmation content">
       <pre></pre>
+      <div id="credential-entry" hidden><label id="credential-label" for="credential"></label><input id="credential" type="password" maxlength="8192" autocomplete="off" autocapitalize="off" spellcheck="false" /></div>
     </main>
     <footer>
       <button id="cancel" type="button">取消 / Cancel</button

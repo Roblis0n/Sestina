@@ -27,6 +27,8 @@ import {
 import { hostAuthenticationRecipe } from "./authentication.js";
 import { assertHostPublicOutput } from "./public-output.js";
 import { HostConnectBroker } from "./connect-broker.js";
+import { WindowsHostWire, WINDOWS_PI_SYSTEM_PROMPT } from "./windows-isolation.js";
+import { WindowsFetchBroker } from "./windows-fetch-broker.js";
 
 export async function hostExecutableDigest(installation: HostInstallation) {
   const digest = createHash("sha256");
@@ -85,13 +87,13 @@ export async function installationIdentity(
       ),
       runtimeAssets: assets,
     }),
-    credentialScope: "isolated_host_owned",
+    credentialScope: isolation.kind === "windows_lpac_brokered_v1" && product === "pi-cli" && installation.version === "0.99.1" ? "sestina_parent_lease" : "isolated_host_owned",
     retention: "host_managed_unknown",
-    ...(isolation.kind === "linux_brokered_v1"
+    ...(isolation.kind !== "unverified" && (isolation.kind !== "windows_lpac_brokered_v1" || (product === "pi-cli" && installation.version === "0.99.1"))
       ? {
           execution: {
-            schemaVersion: "1.0.0" as const,
-            boundary: "linux_brokered_v1" as const,
+            schemaVersion: isolation.kind === "windows_lpac_brokered_v1" ? "2.0.0" as const : "1.0.0" as const,
+            boundary: isolation.kind,
             configurationId: configuration.configurationId,
             requestedModel: configuration.requestedModel,
             runtimeDigest: isolation.runtimeDigest,
@@ -188,6 +190,8 @@ export class ProcessHostRunConnection implements HostRunPort {
   private abortCredential: (() => void) | undefined;
   private bindingSignal: AbortSignal | undefined;
   private abortBinding: (() => void) | undefined;
+  private windowsWire: WindowsHostWire | undefined;
+  private windowsBroker: WindowsFetchBroker | undefined;
   constructor(
     private readonly installation: HostInstallation,
     readonly identity: HostRunIdentity,
@@ -200,6 +204,7 @@ export class ProcessHostRunConnection implements HostRunPort {
     assertAuthorized: () => void = () => {
       /* Direct callers supply no project state. */
     },
+    maximumOutputTokens = 4096,
   ) {
     try {
       return await this.startOwned(
@@ -207,6 +212,7 @@ export class ProcessHostRunConnection implements HostRunPort {
         beforeWrite,
         onSent,
         assertAuthorized,
+        maximumOutputTokens,
       );
     } catch (error) {
       await this.dispose();
@@ -218,6 +224,7 @@ export class ProcessHostRunConnection implements HostRunPort {
     beforeWrite: () => void,
     onSent: () => void,
     assertAuthorized: () => void,
+    maximumOutputTokens: number,
   ) {
     if (this.session || this.stopped || this.disposed)
       agentFail("illegal_transition");
@@ -276,6 +283,38 @@ export class ProcessHostRunConnection implements HostRunPort {
       assertCurrent();
     };
     this.root = await mkdtemp(join(tmpdir(), "sestina-host-run-"));
+    if (execution.boundary === "windows_lpac_brokered_v1") {
+      if (!execution.network || !execution.authentication || !configuration.requestedModel || !this.executionConfiguration)
+        agentFail("host_authentication_required");
+      this.credential = await this.executionConfiguration.acquire(execution.authentication, this.identity);
+      this.credentialValue = this.credential.value;
+      this.abortCredential = () => { this.cancel(); this.windowsWire?.terminate(); };
+      this.credential.signal.addEventListener("abort", this.abortCredential, { once: true });
+      assertCurrent();
+      const plan = createHostLaunchPlan(this.installation.product, this.identity.version, this.root);
+      plan.args.push(...hostAuthenticationRecipe(this.installation.product, this.identity.version, configuration).args,
+        "--system-prompt", WINDOWS_PI_SYSTEM_PROMPT);
+      const wire = this.windowsWire = new WindowsHostWire();
+      const broker = this.windowsBroker = new WindowsFetchBroker({ execution, prompt, root: this.root, maximumOutputTokens,
+        credential: () => this.credential?.value ?? "", assertCurrent,
+        beforeSend: async () => { await revalidate(); dispatch(); }, onSent,
+        reply: frame => { wire.write(frame); },
+      });
+      wire.onTransport(frame => { broker.receive(frame); });
+      this.session = new HostLifecycleSession(this.installation.product, this.identity.version, wire, execution.network.maxDurationMs);
+      await wire.launch({ installation: this.installation, root: this.root, args: plan.args,
+        model: configuration.requestedModel, origin: execution.network.origin,
+        assetsDigest: await hostRuntimeAssetsIdentity(this.installation, configuration.runtimeReadPaths),
+        runtimeDigest: execution.runtimeDigest, timeoutMs: execution.network.maxDurationMs, beforeExecute: assertCurrent });
+      await this.session.initialize(this.root);
+      await revalidate();
+      const result = await this.session.turn(prompt, assertCurrent);
+      await broker.dispose();
+      await wire.dispose();
+      this.assertSafeOutput(result.text);
+      if (!broker.usageKnown) result.usage = result.usage.map(usage => ({ ...usage, tokens: null }));
+      return broker.unknown ? { ...result, status: "unknown" as const, text: "" } : result;
+    }
     const plan = createHostLaunchPlan(
       this.installation.product,
       this.identity.version,
@@ -416,13 +455,16 @@ export class ProcessHostRunConnection implements HostRunPort {
   cancel() {
     this.stopped = true;
     void this.broker?.close();
+    this.windowsBroker?.close();
     this.session?.cancel();
     return { status: "requested" as const };
   }
   async dispose() {
     this.disposed = true;
     await this.broker?.close();
+    await this.windowsBroker?.dispose();
     this.session?.dispose();
+    await this.windowsWire?.dispose();
     const wait = async () => {
       if (!this.childClosed || this.closeObserved) return;
       let timer: ReturnType<typeof setTimeout> | undefined;

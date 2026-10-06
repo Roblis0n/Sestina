@@ -130,14 +130,14 @@ export interface AgentHostNetworkGrant {
 }
 /** An opaque authorization identity, never a credential value or value hash. */
 export interface AgentHostAuthentication {
-  kind: "environment";
+  kind: "environment" | "broker";
   variable: (typeof AGENT_HOST_AUTHENTICATION_VARIABLES)[number];
   credentialId: string;
   generation: number;
 }
 export interface AgentHostExecution {
-  schemaVersion: "1.0.0";
-  boundary: "linux_brokered_v1";
+  schemaVersion: "1.0.0" | "2.0.0";
+  boundary: "linux_brokered_v1" | "windows_lpac_brokered_v1";
   /** Fresh trusted identity on every configuration, including auth-free ones. */
   configurationId: string;
   /** Requested identifier only; this does not establish the remote model used. */
@@ -148,8 +148,9 @@ export interface AgentHostExecution {
 }
 export function parseAgentHostExecution(input: unknown): AgentHostExecution {
   const execution = kernelRecord(input, ["schemaVersion", "boundary", "configurationId", "requestedModel", "runtimeDigest", "network", "authentication"]);
-  if (execution.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
-  if (execution.boundary !== "linux_brokered_v1") agentFail("permission_denied");
+  const windows = execution.boundary === "windows_lpac_brokered_v1";
+  if (execution.schemaVersion !== (windows ? "2.0.0" : "1.0.0")) agentFail("unsupported_schema");
+  if (!windows && execution.boundary !== "linux_brokered_v1") agentFail("permission_denied");
   kernelText(execution.configurationId, 128);
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(execution.configurationId)) agentFail("invalid_record");
   kernelSha(execution.runtimeDigest);
@@ -168,7 +169,8 @@ export function parseAgentHostExecution(input: unknown): AgentHostExecution {
     // Store only the exact canonical HTTPS origin; paths, credentials and query
     // strings cannot be hidden in an authorization destination. DNS and socket
     // policy remain the runtime's responsibility and must be checked at send.
-    if (origin.protocol !== "https:" || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash)
+    const synthetic = windows && origin.protocol === "http:" && origin.hostname === "127.0.0.1" && Boolean(origin.port);
+    if ((!synthetic && origin.protocol !== "https:") || origin.origin !== network.origin || origin.username || origin.password || origin.search || origin.hash)
       agentFail("invalid_record");
     for (const [key, maximum] of [["maxConnections", 8], ["maxBytes", 16_777_216], ["maxDurationMs", 300_000]] as const) {
       kernelInteger(network[key]);
@@ -177,7 +179,7 @@ export function parseAgentHostExecution(input: unknown): AgentHostExecution {
   }
   if (execution.authentication !== null) {
     const authentication = kernelRecord(execution.authentication, ["kind", "variable", "credentialId", "generation"]);
-    if (execution.network === null || authentication.kind !== "environment" || !AGENT_HOST_AUTHENTICATION_VARIABLES.includes(authentication.variable as AgentHostAuthentication["variable"]))
+    if (execution.network === null || authentication.kind !== (windows ? "broker" : "environment") || !AGENT_HOST_AUTHENTICATION_VARIABLES.includes(authentication.variable as AgentHostAuthentication["variable"]) || (windows && authentication.variable !== "OPENAI_API_KEY"))
       agentFail("permission_denied");
     kernelText(authentication.credentialId, 128);
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(authentication.credentialId)) agentFail("invalid_record");
@@ -192,7 +194,7 @@ export interface AgentHostSelection {
   mode: "supervised_host";
   executableDigest: string;
   configDigest: string;
-  credentialScope: "isolated_host_owned";
+  credentialScope: "isolated_host_owned" | "sestina_parent_lease";
   retention: "host_managed_unknown";
   /** Absence on a legacy Grant confers no network or authentication rights. */
   execution?: AgentHostExecution;
@@ -200,9 +202,11 @@ export interface AgentHostSelection {
 export function parseAgentHost(input: unknown): AgentHostSelection {
   const h = kernelRecord(input, ["schemaVersion", "product", "version", "mode", "executableDigest", "configDigest", "credentialScope", "retention", "execution"]);
   if (h.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
-  if (!["codex-cli", "antigravity", "pi-cli", "claude-code-cli", "grok-build"].includes(String(h.product)) || h.mode !== "supervised_host" || h.credentialScope !== "isolated_host_owned" || h.retention !== "host_managed_unknown") agentFail("permission_denied");
+  if (!["codex-cli", "antigravity", "pi-cli", "claude-code-cli", "grok-build"].includes(String(h.product)) || h.mode !== "supervised_host" || h.retention !== "host_managed_unknown") agentFail("permission_denied");
   kernelText(h.version, 128); kernelSha(h.executableDigest); kernelSha(h.configDigest);
   if (h.execution !== undefined) parseAgentHostExecution(h.execution);
+  if (h.credentialScope !== ((h.execution as AgentHostExecution | undefined)?.boundary === "windows_lpac_brokered_v1" ? "sestina_parent_lease" : "isolated_host_owned")) agentFail("permission_denied");
+  if (h.execution && (h.execution as AgentHostExecution).boundary === "windows_lpac_brokered_v1" && (h.product !== "pi-cli" || h.version !== "0.99.1")) agentFail("permission_denied");
   return h as unknown as AgentHostSelection;
 }
 export interface AgentScope {
@@ -263,6 +267,8 @@ export interface TaskGrant {
   derivedFromGrantRevision: number | null;
   directionReceiptRef: string | null;
   scopeDelta: string | null;
+  /** Windows pipe Host: exact public HTTP body confirmed by the user. */
+  outboundRequestHash?: string;
 }
 export const AGENT_RUN_STATES = [
   "draft",
@@ -583,6 +589,7 @@ export function parseTaskGrant(input: unknown): TaskGrant {
     "derivedFromGrantRevision",
     "directionReceiptRef",
     "scopeDelta",
+    "outboundRequestHash",
   ]);
   if (v.schemaVersion !== AGENT_SCHEMA) agentFail("unsupported_schema");
   if (v.authorizationMode !== "delegated_task") agentFail("permission_denied");
@@ -602,6 +609,9 @@ export function parseTaskGrant(input: unknown): TaskGrant {
   if (v.derivedFromGrantRevision !== null) agentInt(v.derivedFromGrantRevision);
   if (v.directionReceiptRef !== null) agentId(v.directionReceiptRef);
   if (v.scopeDelta !== null) kernelSha(v.scopeDelta);
+  if (v.outboundRequestHash !== undefined) kernelSha(v.outboundRequestHash);
+  if ((v.scope as AgentScope).host?.execution?.boundary === "windows_lpac_brokered_v1" && v.outboundRequestHash === undefined)
+    agentFail("host_outbound_preview_required");
   return v as unknown as TaskGrant;
 }
 export function parseAgentRun(input: unknown): AgentRun {

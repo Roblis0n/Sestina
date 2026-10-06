@@ -10,6 +10,9 @@ interface HostCard {
   installation: string;
   connected: boolean;
   executable: string | null;
+  platform: string;
+  executionState: string;
+  executionBoundary: string;
   capabilities: Record<
     string,
     { support: string; evidence: string; version: string }
@@ -82,6 +85,11 @@ export function AgentHostPanel({
           )) as unknown as HostCard[],
         );
     } catch {
+      if (action !== "agent_hosts") {
+        try {
+          setHosts(await researchRoomApi.kernel(projectId, "agent_hosts", {}, decodeLocalJson) as unknown as HostCard[]);
+        } catch { /* The existing cards remain diagnostic only; the error below stays visible. */ }
+      }
       setError(
         say(
           "连接未建立。请检查安装入口或使用下方候选交接；不会自动安装或调用模型。",
@@ -99,8 +107,8 @@ export function AgentHostPanel({
       </summary>
       <p>
         {say(
-          "内嵌 Pi 0.87.0 使用已批准的模型连接。外部助手使用自己的账号与留存规则；这里只探测安装和隔离握手，模型调用尚未验证。",
-          "Embedded Pi 0.87.0 uses the approved model connection. External assistants own their accounts and retention. Discovery and isolated handshake do not verify model execution.",
+          "Windows 独立 Pi 0.99.1 使用项目内运行时、受限子进程及单次受控模型出口。选择安装入口后先检查能力，再配置会话凭证并预览任务。合成工程通过不代表真实模型验证。",
+          "Windows standalone Pi 0.99.1 uses a project runtime, confined child process, and one controlled model request. Select its entry point, inspect capabilities, then configure session credentials and preview the task. Synthetic engineering checks do not validate a real model.",
         )}
       </p>
       <Button disabled={busy} onClick={() => void act("agent_hosts")}>
@@ -128,9 +136,7 @@ export function AgentHostPanel({
               ? say("已找到安装入口", "Entry point found")
               : say("安装待确认", "Installation unknown")}{" "}
             ·{" "}
-            {h.connected
-              ? say("隔离协议已连接", "Isolated protocol connected")
-              : say("未连接", "Disconnected")}
+            {({ probe_failed: say("运行探测失败；请重新核对入口", "Runtime probe failed; check the entry point"), runtime_missing: say("运行时缺失／未选择", "Runtime missing / not selected"), isolation_unavailable: say("隔离不可用／尚未通过探测", "Isolation unavailable / not yet probed"), authentication_unconfigured: say("运行时可用，认证未配置", "Runtime available; authentication unconfigured"), ready: say("可运行（任务须批准）", "Ready (task approval required)") })[h.executionState] ?? say("未连接", "Disconnected")}
           </p>
           <p>
             {say(
@@ -161,8 +167,8 @@ export function AgentHostPanel({
               )}
             </Button>
           )}
-          {h.version && ["codex-cli", "pi-cli", "antigravity", "claude-code-cli", "grok-build"].includes(h.product) && <AgentHostExecutionSettings key={`${projectId}:${h.product}`} projectId={projectId} product={h.product as DesktopHostProduct} en={en} onChanged={() => act("agent_hosts")} />}
-          {h.version && onExecutionSelect && <Button disabled={busy || !h.executable} onClick={()=>{onExecutionSelect(h.product);}}>{say("选为任务执行 Host（需单独授权与能力核验）", "Select execution Host (separate approval and capability check)")}</Button>}
+          {h.version && ["codex-cli", "pi-cli", "antigravity", "claude-code-cli", "grok-build"].includes(h.product) && <AgentHostExecutionSettings key={`${projectId}:${h.product}`} projectId={projectId} product={h.product as DesktopHostProduct} en={en} windowsPi={h.platform === "win32" && h.product === "pi-cli"} onChanged={() => act("agent_hosts")} />}
+          {h.version && onExecutionSelect && <Button disabled={busy || !h.executable || h.executionState !== "ready"} onClick={()=>{onExecutionSelect(h.product);}}>{say("选为任务执行 Host（需单独授权与能力核验）", "Select execution Host (separate approval and capability check)")}</Button>}
           {h.connected && (
             <Button
               disabled={busy}
