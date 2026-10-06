@@ -1,4 +1,51 @@
-# 2026-10-05 Windows 执行与本地安装阶段：当前接续入口（部分交付，整体验收未通过）
+# 2026-10-06 Windows 独立 Pi Host：当前唯一接续入口
+
+**本阶段合成工程闭环通过；真实外部模型未验；完整公共门未全绿。** 本次新授权明确包含项目内独立 Pi 准备、Windows 受控通信、认证、候选、Review、恢复、必要工程验证及本地提交，在此范围内替代旧 S10 停止及源码接入限制。以下旧日期章节只保留历史证据，不再代表当前 Host 缺口。
+
+开工实际 HEAD 为 `0219f0b34a50f4331e9479cc16ac482c9b71798e`，未回退。受测实现与测试已提交为 **`04d08db124329a70035ca209adf18c49bca2ac7b`**（`codex/source-integration-20261003`）；后续收口提交只更新本记录。用户原有 `tests/post-0.2/foundation/progressive-brief.test.ts` 的 SHA256 仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；全部未跟踪参考资料及参考源码原件保留。
+
+## 固定运行时与准备入口
+
+- 独立运行时为 **`@earendil-works/pi-coding-agent` 0.99.1 / Node 24.13.0 / Windows x64**。项目内入口是 `runtimes/pi-windows/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`，配套 Node 是 `runtimes/pi-windows/node.exe`。入口选择、无模型 version/help/RPC 探测、协议、认证 recipe 与能力声明使用同一版本。参考快照0.87.0与既有嵌入式 Pi 没有充当此独立 Host。
+- 可重复准备：在项目根目录运行 `node scripts/prepare-windows-pi.mjs`。脚本使用精确 `package-lock.json`、npm ci、禁用依赖安装脚本，优先复用项目缓存；没有全局安装、修改 PATH 或升级无关依赖。2026-10-06已从固定锁再次实际准备成功（`.tmp/windows-pi-preparation-final.log`）。运行时、缓存、合成状态均不入 Git；准备脚本、锁、来源信息和许可入 Git。
+- Pi 发布包对应源码提交 `d86654abb8862e201933517d6f1fce9f88dd117f`，来源为 `https://github.com/earendil-works/pi`；精确 npm tarball 与 integrity 记录在准备脚本/锁和生成的 `runtime-identity.json`。Pi MIT 许可保留在 `runtimes/pi-windows/PI-LICENSE`，Node 许可随项目内准备产物保留，各依赖许可保留在其安装目录。
+- Node 官方固定 ZIP SHA256：`ca2742695be8de44027d71b3f53a4bdb36009b95575fe1ae6f7f0b5ce091cb88`；实际 Node 可执行文件 SHA256：`d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11`；运行时锁 SHA256：`4fa10fb8203078b595f6280105c26d8a92708f4a613138e48ca86b99f160a1e5`。缓存中的 Node 也必须匹配固定可执行文件摘要。
+- 唯一上游代码适配为 `scripts/lib/windows-pi-runtime.mjs` 中有来源与哈希保护的 `sestina-readonly-settings-1`：LPAC 不可变设置读取不再创建写锁，任何持久化写入仍显式失败。原 chunk SHA256 `b858ce2c4ddbfa1594142e39d7b6ebce328010e116c08db9663602cd26171425`，适配后 `3d4fc00d57c62b78f9cb5f007beb39b3e6879afff3d3cdb5810c8d035d50fcf1`。没有修改或伪造 Pi RPC 事件、结束事件、Provider 解析或模型结果。
+
+## 实际执行、授权与持久格式
+
+- 复用现有 Kernel / Run / TaskGrant / Broker / HostRuntimeAdapter / 候选 / Review。Windows 新身份为 **`windows_lpac_brokered_v1`**；Pi Node 进程在已有 LPAC/Job 边界内运行，仅有任务快照、必要运行时及双向管道。没有网络 capability、磁盘写权限、子进程权限、真实 HOME 或继承秘密。Python/Notebook继续使用原离线配置。没有专用账户、全局防火墙/证书/开发者模式改动或普通用户裸 Host 降级。
+- `pi-fetch.cjs` 只把真实 Pi Provider fetch 送入受控管道；它不是隔离保证，隔离由 LPAC 提供。主进程 `WindowsFetchBroker` 复核实际参数、固定 Pi system/cwd 包装与批准任务，移除已核验的本地包装后只发出用户预览过的精确 HTTP body。TaskGrant 保存 `outboundRequestHash`，发送前再次核验授权代次、来源、配置身份与凭证 lease。目标仅为官方 `https://api.openai.com` 或显式标记的 `http://127.0.0.1:端口` 合成服务；单请求、DNS固定、TLS核验、拒绝重定向，限制传输字节、时间与输出预算。
+- API 密钥通过主进程拥有的独立可信窗口输入，研究窗口没有密钥接口；仅留在当前项目会话 lease，Pi只得到占位值，撤回/关闭会话即失效。配置绑定实际 Pi 版本、运行时摘要、接收方、请求模型、凭证归属和授权代次。没有读取 Codex、Antigravity 或其他产品的登录数据。订阅登录不在此实现中，不能把 API key 接入写成订阅能力。
+- 界面区分入口缺失、隔离不可用、认证未配置、可运行和失败；失败会清除过期安装身份。公开流式输出、正常完成、失败、取消、发送后结果未知、迟到事件与用量未知均保留明确语义。关闭重试、压缩/后台预热和自动续跑；不收集或保存隐藏推理。接收方成本、保留策略及实际模型身份仍为未核验。
+- 最高项目 schema 由33追加至 **34**，迁移名 **`034-windows-pi-host`**；没有改写033及以前迁移、表结构或既有数据。Windows Host execution 为 **2.0.0**、凭证归属为 **`sestina_parent_lease`**；旧 Linux execution1.0.0保持原语义。Kernel解析、授权、读取、备份恢复和UI投影一致，不借用Linux标识。真实旧安装态 schema33 writer已拒绝打开新项目，前后数据库字节相同。
+- 实现参考只读到相关调用链：ZCode最终参数复核和任务归属、MiniMax Windows通信/取消/失败处理、Pi实际RPC生命周期和Provider重试行为。没有搬入第二套调度器、会话库、默认工具或遥测。
+
+## 有效证据与范围
+
+| 检查 | 最终证据与实际结果 |
+| --- | --- |
+| 原生执行、真实 Pi、Kernel闭环 | `.tmp/windows-pi-final-native.json`：**21/21通过**。含真实LPAC Node网络直连/文件/HOME/环境/子进程拒绝、授权撤回、取消、资源限制、异常退出、断流未知、备份恢复、重开不重放，以及真实Pi约100KB批准上下文的单次SSE请求。另有明确标记的合成helper控制帧测试，不能冒充Pi协议证据 |
+| 实际桌面Pi闭环 | `.tmp/agent-cycle/electron-windows-pi.json`、`windows-pi-ui-9GcBv1/report.json`：**通过**，19张实际窗口截图；选择项目内入口→无模型探测→可信配置/掩码密钥→完整外发预览的取消与批准→真实Pi→候选→Review草稿→完整退出重开。服务实际收到的唯一请求body与批准预览深度相等，无重复候选或研究自动决定；最终清理确认子进程退出 |
+| 最终构建身份 | `.tmp/windows-pi-final-build.log`，`apps/desktop/dist/main.cjs` SHA256 **`e8eaa849e99faafd4d52df4d231fcd14e01cd2ecefaaa5defdaf4832f15b068a`**；上述最终Pi与分析桌面验证使用该构建，没有生成安装器或发布制品 |
+| Python/Notebook受影响桌面回归 | `.tmp/agent-cycle/electron-analysis-isolation.json`、`analysis-isolation-ui-WJ0nNI/report.json`：**通过**，32张实际窗口截图；JSON/CSV Python及选定Notebook均真实离线执行，旧Notebook输出被忽略，候选/Review/完整重启不重复执行，32→34合成兼容副本升级及备份通过，原副本保留 |
+| 受影响外观与交互 | 最终真实构建覆盖中英文、浅色/深色/高对比、1440/1100宽度、长内容、键盘、200%文字，无水平溢出；实际窗口截图经目视检查。此环境Electron GPU进程不稳定，桌面工程验证显式使用软件绘制参数；生产图形配置未改，Chromium sandbox/contextIsolation/webSecurity仍启用，不外推硬件GPU验收 |
+| 可信凭证与格式负控 | `.tmp/windows-pi-credential-final.log`：3通过（伪造发送方、畸形输入/撤回、仅Pi精确loopback配置投影）；migration/host-format定向7通过。`.tmp/windows-pi-old-writer-VXyAXy/report.json`：实际旧安装态`44bcfaf6`拒绝新格式且不改数据库；这不同于只重写旧writer算法的单元测试 |
+| 相关修复回归 | `.tmp/windows-pi-final-negative.log`：14通过，含future-schema恢复；`.tmp/windows-pi-foundation-schema-final.log`：受34影响的2个文件12通过；最终帧处理lint、application类型检查和23个脚本语法检查通过 |
+
+最终修复包含：正确限制合并读取中的每个管道帧而非整个OS读取块；保持未完成/单个超限帧拒绝，长上下文真实Pi先失败后通过；批准输出预算实际落到发出的max_tokens；迟到响应遇到已关闭管道时清理而非未处理异常；loopback配置与桌面状态解码保持一致。桌面验收脚本亦改为正常关闭并等待Playwright拥有的进程树，旧测试遗留进程已定点清理，不以提前写出的通过报告代替清理成功。
+
+**公共门实际状态保留失败，不改写旧报告。** 稳定源码上已执行 `pnpm verify:public`（`.tmp/windows-pi-public-final.log`）：public-unit为443通过、0失败、1既有Windows文件符号链接跳过；agent-cycle为463通过、1测试失败、5因前置hook失败未执行。该命令实际停止于agent-cycle：连续三次原生探测的默认10秒hook超时，以及其他并行工程任务负载下CPU负控先触发wall-time。hook现按三次各15秒探测设置45秒上限；CPU/内存/wall-time断言与产品阈值没有放宽。停止其他重负载任务后的最终21项定向验证全部通过，其中包含这两个原失败文件。不能把此定向结果改写为整条公共命令已退出0。
+
+单独执行的foundation首次394通过、2处旧schema33预期失败，合法更新为34后对应12项通过；没有声称重新全跑396项全绿。生产lint/类型、合同、固定来源与recipe、schema、文档链接、仓库结构、架构、历史审计已完成适用检查；新增npm缓存曾触发结构门NUL检查，缓存移至既有忽略的`.tmp/pi-runtime-cache/npm`后结构门通过，检查规则未削弱。完整公共门仍保留MCP `state.sqlite` 文件符号链接的Windows实际执行缺口；本轮看到该项继续跳过，沿用前阶段普通用户EPERM证据，没有重复尝试同一受限操作或开启系统开发者模式。
+
+## 下一阶段真实调用条件
+
+Windows独立Pi的实现与合成进程闭环已完成，不再保留“缺受控网络/认证/候选代码”的旧结论。下一阶段需用户自己提供可用的OpenAI API key与支持本次`openai-completions`配方的模型标识，在真实桌面明确选择官方接收方、检查上下文并批准真实调用；凭证仍只进入会话lease。真实账号、外部TLS/模型响应、实际用量/费用、订阅登录和研究质量均未验，本阶段真实外部模型调用为0。继续处理公共门的Windows文件符号链接环境缺口时保持现有门限。没有其他Host、其他操作系统验收或发布工作。
+
+恢复实现入口：`scripts/prepare-windows-pi.mjs`、`packages/application/src/agent/hosts/windows-isolation.ts`、`windows-fetch-broker.ts`、`process-run.ts`、`packages/application/src/execution/windows-execution.ts`及`packages/application/native/windows-execution/Launcher.cs`。本地桌面构建仍显式设置`SESTINA_PYTHON_BUILD_SOURCE`指向项目内已有CPython3.12.10，再运行`node scripts/build-desktop.mjs`。工程证据保留在忽略的`.tmp/`，不包含真实账号或研究材料。
+
+# 2026-10-05 Windows 执行与本地安装阶段：历史记录（当时部分交付，整体验收未通过）
 
 本阶段以真实 HEAD `bddafc0` 接续，用户授权 Windows 后端、AnalysisJob、单一 Host 路径、必要测试、本地安装包及提交；不公开发布、不启用生产更新。2026-10-03 以下报告是历史证据，不再限制本阶段授权。原有用户修改 `tests/post-0.2/foundation/progressive-brief.test.ts` 和未跟踪资料保留。
 
