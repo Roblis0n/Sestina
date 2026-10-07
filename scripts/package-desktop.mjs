@@ -12,7 +12,7 @@ import {
 import { join, resolve, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { createDeterministicTarGzip } from "./lib/archive.mjs";
-import { desktopDistribution, installedWindowsElectronDist } from "./lib/desktop-distribution.mjs";
+import { desktopDistribution, installedWindowsElectronDist, projectSchemaCeiling } from "./lib/desktop-distribution.mjs";
 import { verifyDesktopEnvelope } from "./lib/desktop-signing.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -159,6 +159,43 @@ const lockBytes = execFileSync(
   ["show", `${sourceCommit}:pnpm-lock.yaml`],
   { cwd: root, windowsHide: true },
 );
+const featureSchemaBytes = execFileSync(
+  "git",
+  ["show", `${sourceCommit}:packages/storage/src/agent-schema.ts`],
+  { cwd: root, windowsHide: true },
+);
+const maximumProjectSchema = projectSchemaCeiling(featureSchemaBytes.toString("utf8"));
+let windowsPiRuntime;
+if (target === "win32" && architecture === "x64") {
+  const runtimeManifestBytes = await readFile(
+    join(app, "dist/windows-pi/runtime-manifest.json"),
+  );
+  const runtimeManifest = JSON.parse(runtimeManifestBytes.toString("utf8"));
+  if (
+    runtimeManifest.schemaVersion !== "1.0.0" ||
+    runtimeManifest.piVersion !== "0.99.1" ||
+    runtimeManifest.nodeVersion !== "24.13.0" ||
+    !Array.isArray(runtimeManifest.files) ||
+    !runtimeManifest.files.some(
+      (file) =>
+        file.path ===
+        "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+    ) ||
+    !runtimeManifest.files.some((file) => file.path === "node.exe")
+  )
+    throw Error("windows_pi_runtime_manifest_invalid");
+  windowsPiRuntime = {
+    root: "native/windows-pi",
+    manifest: "runtime-manifest.json",
+    manifestSha256: sha(runtimeManifestBytes),
+    piVersion: runtimeManifest.piVersion,
+    nodeVersion: runtimeManifest.nodeVersion,
+    nodeSha256: runtimeManifest.nodeSha256,
+    dependencyLockSha256: runtimeManifest.dependencyLockSha256,
+    identitySha256: runtimeManifest.identitySha256,
+    piSourceCommit: runtimeManifest.piSourceCommit,
+  };
+}
 const identity = {
   ...distribution,
   sequence: Number(git("show", "-s", "--format=%ct", sourceCommit)),
@@ -180,8 +217,8 @@ const identity = {
   ),
   schema: 25,
   minimumReadableKernelSchema: 25,
-  maximumProjectSchema: 33,
-  featureMigrationSourceSha256: sha(execFileSync("git",["show",`${sourceCommit}:packages/storage/src/agent-schema.ts`],{cwd:root,windowsHide:true})),
+  maximumProjectSchema,
+  featureMigrationSourceSha256: sha(featureSchemaBytes),
   platform: target,
   arch: architecture,
   logoSha256: sha(
@@ -190,6 +227,7 @@ const identity = {
     ),
   ),
   signed: false,
+  ...(windowsPiRuntime ? { windowsPiRuntime } : {}),
 };
 await writeFile(
   join(app, "dist/identity.json"),
@@ -241,7 +279,7 @@ await walk();
 for (const entry of entries)
   if (
     entry.data.length > 32 * 1024 * 1024 &&
-    !/^dist\/companion\/node(?:\.exe)?$/.test(entry.path)
+    !/^dist\/(?:companion\/node(?:\.exe)?|windows-pi\/node\.exe)$/.test(entry.path)
   )
     throw Error("desktop_entry_too_large");
 await createDeterministicTarGzip(
@@ -250,7 +288,7 @@ await createDeterministicTarGzip(
   {
     maxFiles: target === "win32" ? 1536 : 256,
     maxEntryBytes: 128 * 1024 * 1024,
-    maxTotalBytes: 256 * 1024 * 1024,
+    maxTotalBytes: target === "win32" ? 512 * 1024 * 1024 : 256 * 1024 * 1024,
   },
 );
 const core = await readFile(join(output, "unsigned-core.tar.gz"));
@@ -310,6 +348,7 @@ const artifacts = await build({
       "!dist/companion/**/*",
       "!dist/node_modules/**/*",
       "!dist/windows-execution/**/*",
+      "!dist/windows-pi/**/*",
       "package.json",
       "LICENSE",
       "THIRD-PARTY-NOTICES.md",
@@ -318,6 +357,7 @@ const artifacts = await build({
       { from: join(app, "dist/companion"), to: "companion" },
       { from: join(app, "dist/node_modules"), to: "native/node_modules" },
       ...(target === "win32" && architecture === "x64" ? [{ from: join(app, "dist/windows-execution"), to: "native/windows-execution" }] : []),
+      ...(target === "win32" && architecture === "x64" ? [{ from: join(app, "dist/windows-pi"), to: "native/windows-pi" }] : []),
     ],
     asar: true,
     npmRebuild: false,

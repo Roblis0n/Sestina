@@ -69,7 +69,7 @@ if (
   throw new Error("candidate_identity_invalid");
 if (
   identity.minimumReadableKernelSchema !== 25 ||
-  identity.maximumProjectSchema !== 33 ||
+  identity.maximumProjectSchema !== 34 ||
   !/^[a-f0-9]{64}$/.test(identity.featureMigrationSourceSha256)
 )
   throw Error("desktop_schema_identity_invalid");
@@ -183,11 +183,12 @@ const canvasResources = new Set([
 ]);
 const isCompanion = (path) => companion.test(path) || path === candidateHelper;
 const windowsResources=new Set();
+const windowsPiResources=new Set();
 if(identity.platform === "win32" && identity.arch === "x64") {
   const prefix="dist/windows-execution/";
   const runtime=JSON.parse(await readFile(join(resources,"native/windows-execution/python/runtime-manifest.json"),"utf8"));
   if(runtime.runtime!=="CPython"||runtime.version!=="3.12.10"||!Array.isArray(runtime.files)||runtime.files.length>4096) throw Error("desktop_python_manifest_invalid");
-  for(const name of ["identity.json","sestina-windows-execution.exe","analysis-runner.py","python/runtime-manifest.json"]) windowsResources.add(prefix+name);
+  for(const name of ["identity.json","sestina-windows-execution.exe","analysis-runner.py","pi-fetch.cjs","python/runtime-manifest.json"]) windowsResources.add(prefix+name);
   for(const item of runtime.files) {
     if(typeof item.path!=="string"||! /^(?:python(?:312|3)?\.(?:exe|dll)|python312\._pth|vcruntime140(?:_1)?\.dll|LICENSE\.txt|(?:Lib|DLLs)\/[A-Za-z0-9_.\-/]+)$/.test(item.path)||item.path.split('/').some(p=>!p||p==='.'||p==='..'||['site-packages','__pycache__'].includes(p))||! /^[a-f0-9]{64}$/.test(item.sha256)) throw Error("desktop_python_manifest_invalid");
     const path=prefix+"python/"+item.path;
@@ -195,8 +196,52 @@ if(identity.platform === "win32" && identity.arch === "x64") {
     windowsResources.add(path);
   }
   for(const path of windowsResources) if(!expected.has('/'+path)) throw Error("desktop_windows_runtime_missing");
+  const piIdentity=identity.windowsPiRuntime;
+  if(!piIdentity||piIdentity.root!=="native/windows-pi"||piIdentity.manifest!=="runtime-manifest.json"||
+    piIdentity.piVersion!=="0.99.1"||piIdentity.nodeVersion!=="24.13.0"||
+    piIdentity.piSourceCommit!=="d86654abb8862e201933517d6f1fce9f88dd117f"||
+    ![piIdentity.manifestSha256,piIdentity.nodeSha256,piIdentity.dependencyLockSha256,piIdentity.identitySha256].every(value=>/^[a-f0-9]{64}$/.test(value)))
+    throw Error("desktop_windows_pi_identity_invalid");
+  const piRoot=join(resources,"native/windows-pi"), piManifestPath=join(piRoot,piIdentity.manifest),
+    piManifestBytes=await readFile(piManifestPath), piManifest=JSON.parse(piManifestBytes.toString("utf8"));
+  if(sha(piManifestBytes)!==piIdentity.manifestSha256||piManifest.schemaVersion!=="1.0.0"||
+    piManifest.piVersion!==piIdentity.piVersion||piManifest.nodeVersion!==piIdentity.nodeVersion||
+    piManifest.piSourceCommit!==piIdentity.piSourceCommit||piManifest.nodeSha256!==piIdentity.nodeSha256||
+    piManifest.dependencyLockSha256!==piIdentity.dependencyLockSha256||piManifest.identitySha256!==piIdentity.identitySha256||
+    piManifest.piArchive!=="https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-0.99.1.tgz"||
+    piManifest.piIntegrity!=="sha512-cWUrTOqA5M73cOYMgsh9PlhDrsBhavd+n5kVY6F7BGbGl1RjqCteVCoeVMVqhngoGACVDyw1tbLjajL8l9jrHg=="||
+    piManifest.nodeArchiveSha256!=="ca2742695be8de44027d71b3f53a4bdb36009b95575fe1ae6f7f0b5ce091cb88"||
+    piIdentity.nodeSha256!=="d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11"||
+    piIdentity.dependencyLockSha256!=="4fa10fb8203078b595f6280105c26d8a92708f4a613138e48ca86b99f160a1e5"||
+    !Array.isArray(piManifest.files)||!piManifest.files.length||piManifest.files.length>8190)
+    throw Error("desktop_windows_pi_manifest_invalid");
+  const piSeen=new Set();
+  for(const item of piManifest.files) {
+    if(!item||typeof item.path!=="string"||item.path.length>4096||
+      !/^[A-Za-z0-9@._/-]+$/.test(item.path)||item.path.startsWith("/")||
+      item.path.split("/").some(part=>!part||part==="."||part==="..")||
+      !Number.isSafeInteger(item.size)||item.size<0||!/^[a-f0-9]{64}$/.test(item.sha256)||piSeen.has(item.path))
+      throw Error("desktop_windows_pi_manifest_invalid");
+    piSeen.add(item.path);
+    const relativePath=item.path.replaceAll("\\","/"), packagedPath=`dist/windows-pi/${relativePath}`;
+    const packaged=manifest.files.find(file=>file.path===packagedPath);
+    if(!packaged||packaged.size!==item.size||packaged.sha256!==item.sha256) throw Error("desktop_windows_pi_content_mismatch");
+    windowsPiResources.add(packagedPath);
+  }
+  const piIdentityPath=join(piRoot,"runtime-identity.json"), piIdentityBytes=await readFile(piIdentityPath),
+    piLockBytes=await readFile(join(piRoot,"package-lock.json")), piNodeBytes=await readFile(join(piRoot,"node.exe"));
+  if(sha(piIdentityBytes)!==piIdentity.identitySha256||sha(piLockBytes)!==piIdentity.dependencyLockSha256||
+    sha(piNodeBytes)!==piIdentity.nodeSha256||piManifest.nodeSha256!==piIdentity.nodeSha256)
+    throw Error("desktop_windows_pi_identity_mismatch");
+  const requiredPiFiles=["node.exe","package-lock.json","runtime-identity.json","PI-LICENSE","NODE-LICENSE","THIRD-PARTY-LICENSES.md",
+    "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"];
+  if(requiredPiFiles.some(path=>!piSeen.has(path))) throw Error("desktop_windows_pi_runtime_incomplete");
+  const packagedPiManifest=manifest.files.find(file=>file.path==="dist/windows-pi/runtime-manifest.json");
+  if(!packagedPiManifest||packagedPiManifest.sha256!==piIdentity.manifestSha256) throw Error("desktop_windows_pi_content_mismatch");
+  windowsPiResources.add("dist/windows-pi/runtime-manifest.json");
+  for(const path of windowsPiResources) if(!expected.has('/'+path)) throw Error("desktop_windows_pi_runtime_missing");
 }
-const isNative = (path) => native.test(path) || canvasResources.has(path) || windowsResources.has(path);
+const isNative = (path) => native.test(path) || canvasResources.has(path) || windowsResources.has(path) || windowsPiResources.has(path);
 for (const file of manifest.files) {
   if (
     !/^(?:dist\/(?:main\.cjs|preload\.cjs|assets\.json|identity\.json|(?:renderer|runtime)-inputs\.json|client\/(?:index\.html|sestina-logo\.png|assets\/[a-zA-Z0-9_.-]+))|package\.json|LICENSE|THIRD-PARTY-NOTICES\.md)$/.test(
@@ -231,6 +276,7 @@ await inspectResources(
   "/dist/node_modules",
 );
 if(windowsResources.size) await inspectResources(join(resources,"native/windows-execution"),"/dist/windows-execution");
+if(windowsPiResources.size) await inspectResources(join(resources,"native/windows-pi"),"/dist/windows-pi");
 const runtime = JSON.parse(
   await readFile(join(resources, "companion/runtime-identity.json"), "utf8"),
 );

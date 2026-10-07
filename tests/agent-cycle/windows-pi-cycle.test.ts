@@ -32,7 +32,7 @@ function complete(response: ServerResponse, text: string, usage = false) {
   })}\n\ndata: [DONE]\n\n`);
 }
 
-it.each(["completed", "disconnect", "cancel", "revoke", "process_exit"] as const)("actual Pi / Kernel / Review / reopen: %s", async mode => {
+it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authentication_rejected"] as const)("actual Pi / Kernel / Review / reopen: %s", async mode => {
   if (process.platform !== "win32") return;
   const f = await agentFixture(), controller = new AbortController();
   const requests: unknown[] = [];
@@ -42,6 +42,11 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit"] as const
     let text = ""; for await (const bytes of request) text += bytes;
     const body = JSON.parse(text); requests.push(body);
     expect(request.headers.authorization).toBe("Bearer synthetic-key");
+    if (mode === "authentication_rejected") {
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "private-provider-detail-must-not-be-persisted" }));
+      return;
+    }
     const task = JSON.parse(body.messages[0].content);
     const candidate = JSON.stringify({ schemaVersion: "1.0.0", candidates: [{ name: "合成核查.md",
       text: "Synthetic engineering candidate: observational evidence cannot establish causation.",
@@ -103,6 +108,7 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit"] as const
     } else {
       expect(errorCode).not.toBeNull(); expect(candidates).toHaveLength(0);
       expect(finished.status).toBe("uncertain");
+      if (mode === "authentication_rejected") expect(errorCode).toBe("host_authentication_rejected");
     }
     f.k.close();
     if (mode === "completed") {
@@ -123,6 +129,7 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit"] as const
       else expect(() => runs.claim(run.id, "new-owner")).toThrow("operation_unknown");
       expect(requests).toHaveLength(1);
       expect(JSON.stringify(runs.details(run.id))).not.toContain("synthetic-key");
+      expect(JSON.stringify(runs.details(run.id))).not.toContain("private-provider-detail-must-not-be-persisted");
     } finally { reopened.close(); }
   } finally {
     await runtime?.dispose(); delayed?.destroy();

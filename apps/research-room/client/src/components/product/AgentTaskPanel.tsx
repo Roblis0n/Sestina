@@ -212,6 +212,11 @@ export function AgentTaskPanel({
         ? String(e.code)
         : "operation_failed";
     const text: Record<string, string> = {
+      host_authentication_rejected: say("接收方拒绝了认证或账户权限（401/403）。请在外部助手的会话设置中核对接收方与模型，并通过可信窗口重新输入有效 API 密钥。本次不会自动重试；发送记录和未知消费仍保留。", "The recipient rejected authentication or account access (401/403). Check the recipient and model in the assistant session settings, and enter a valid API key in the trusted window. There is no automatic retry; the sent record and unknown consumption remain."),
+      host_response_rejected: say("接收方返回了非成功状态或不支持的响应格式。请核对模型、账户权限和服务状态。本次不会自动重试；已发送请求保留在记录中。", "The recipient returned an unsuccessful status or unsupported response format. Check the model, account access, and service status. There is no automatic retry; the sent request remains recorded."),
+      host_authentication_required: say("当前项目会话缺少联网配置或凭证。请在外部助手的会话设置中通过可信窗口配置，然后重新准备任务授权。", "This project session needs network settings and a credential. Configure them through the trusted window in the assistant session settings, then prepare task approval again."),
+      credential_binding_mismatch: say("会话凭证已失效或归属发生变化。请通过外部助手的可信设置重新配置，并重新批准任务范围。已发送结果仍按原记录处理，不会自动重发。", "The session credential expired or its binding changed. Configure it again through the assistant's trusted settings and approve the task scope again. Sent results keep their original records and are not resent automatically."),
+      host_execution_boundary_unavailable: say("Windows 隔离运行时不可用。请在外部助手中重新探测随应用安装的 Pi；若仍失败，请修复或重新安装此本地预览版。任务不会以不受限方式运行。", "Windows isolation is unavailable. Probe the bundled Pi again in External assistants. If it still fails, repair or reinstall this Local Preview. The task will not run without confinement."),
       host_execution_boundary_unverified: say("该 Host 的工具或文件隔离边界尚未验证，未启动模型。可使用候选交接，或完成能力卡所列隔离接入。", "This Host's tool/file boundary is unverified; no model was started. Use candidate handoff or complete the isolation steps in its capability card."),
       host_not_connected: say("请先探测已安装 Host，并重新准备任务授权。", "Probe the installed Host first, then prepare task approval again."),
       host_resume_requires_reconciliation: say("外部会话恢复需要核对原会话，不能自动重发未知请求。", "Reconcile the exact external session before resuming; unknown requests are not resent."),

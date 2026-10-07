@@ -1,6 +1,16 @@
-import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { openProjectReader } from "../src/project-reader.js";
 import {
@@ -14,6 +24,33 @@ import {
 } from "./fixture.js";
 
 const cleanup: string[] = [];
+const TEST_DIRECTORY = dirname(fileURLToPath(import.meta.url));
+const REPOSITORY_ROOT = resolve(TEST_DIRECTORY, "../../..");
+const FILE_SYMLINK_FIXTURE_HELPER = resolve(
+  REPOSITORY_ROOT,
+  "scripts/mcp-state-symlink-fixture.mjs",
+);
+
+function assertOrdinaryWindowsToken(): void {
+  if (process.platform !== "win32") return;
+  const script =
+    "$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent()); if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 23 }";
+  const result = spawnSync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+    },
+  );
+  if (result.error || result.status === null)
+    throw new Error("windows_token_check_unavailable");
+  if (result.status === 23)
+    throw new Error(
+      "mcp_file_symlink_assertions_require_an_unprivileged_token",
+    );
+  if (result.status !== 0) throw new Error("windows_token_check_failed");
+}
 
 afterEach(async () => {
   for (const root of cleanup.splice(0)) await removeProjectFixture(root);
@@ -36,28 +73,155 @@ describe.sequential("@sestina/mcp project path security", () => {
 
     const result = await openProjectReader(options(project));
     if (result.ok) result.value.close();
-    expect(result).toMatchObject({ ok: false, error: { code: "project_state_unavailable" } });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { code: "project_state_unavailable" },
+    });
     expect(JSON.stringify(result)).not.toContain(project);
     expect(JSON.stringify(result)).not.toContain(outside.root);
   });
 
-  it.skipIf(process.platform === "win32")("rejects a state.sqlite symlink whose canonical target escapes the project", async () => {
+  it("rejects a state.sqlite symlink whose canonical target escapes the project", async () => {
+    assertOrdinaryWindowsToken();
+
+    let projectRoot: string;
+    let outsideDatabasePath: string;
+    let outsideProjectRoot: string;
+    let usingPreparedFixture = false;
     const outside = await createProjectFixture();
+    outsideProjectRoot = outside.root;
     const project = await mkdtemp(join(tmpdir(), FIXTURE_PREFIX));
     cleanup.push(project, outside.root);
     await mkdir(join(project, ".sestina"));
-    await symlink(outside.databasePath, join(project, ".sestina", "state.sqlite"), "file");
+    let restoreFailed = false;
+    try {
+      try {
+        const linkPath = join(project, ".sestina", "state.sqlite");
+        await symlink(outside.databasePath, linkPath, "file");
+        expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+        expect(await realpath(linkPath)).toBe(
+          await realpath(outside.databasePath),
+        );
+        projectRoot = project;
+        outsideDatabasePath = outside.databasePath;
+      } catch (error) {
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? error.code
+            : undefined;
+        if (
+          process.platform !== "win32" ||
+          (code !== "EPERM" && code !== "EACCES")
+        )
+          throw error;
+        let prepared: {
+          readonly projectRelative: string;
+          readonly outsideProjectRelative: string;
+          readonly targetRelative: string;
+        };
+        try {
+          const output = spawnSync(
+            process.execPath,
+            [FILE_SYMLINK_FIXTURE_HELPER, "verify"],
+            {
+              cwd: REPOSITORY_ROOT,
+              encoding: "utf8",
+              windowsHide: true,
+            },
+          );
+          if (output.error || output.status !== 0)
+            throw new Error("fixture_not_verified", {
+              cause: error,
+            });
+          prepared = JSON.parse(output.stdout) as typeof prepared;
+          if (
+            prepared.projectRelative !==
+              ".tmp/mcp-state-sqlite-file-symlink-negative-control-20261007/project" ||
+            prepared.outsideProjectRelative !==
+              ".tmp/mcp-state-sqlite-file-symlink-negative-control-20261007/outside-project" ||
+            prepared.targetRelative !==
+              ".tmp/mcp-state-sqlite-file-symlink-negative-control-20261007/outside-project/.sestina/state.sqlite"
+          ) {
+            throw new Error("fixture_identity_mismatch", { cause: error });
+          }
+        } catch (error) {
+          throw new Error(
+            "windows_file_symlink_fixture_required: run the fixed fixture helper create operation with a token that can create file symlinks, then rerun this test without elevation",
+            { cause: error },
+          );
+        }
+        projectRoot = resolve(REPOSITORY_ROOT, prepared.projectRelative);
+        outsideProjectRoot = resolve(
+          REPOSITORY_ROOT,
+          prepared.outsideProjectRelative,
+        );
+        outsideDatabasePath = resolve(REPOSITORY_ROOT, prepared.targetRelative);
+        usingPreparedFixture = true;
 
-    const result = await openProjectReader(options(project));
-    if (result.ok) result.value.close();
-    expect(result).toMatchObject({ ok: false, error: { code: "project_state_unavailable" } });
-    expect(JSON.stringify(result)).not.toContain(outside.databasePath);
+        const marker = await lstat(outsideDatabasePath);
+        if (!marker.isFile() || marker.isSymbolicLink()) {
+          throw new Error("fixture_target_not_plain_file", { cause: error });
+        }
+        await writeFile(
+          outsideDatabasePath,
+          await readFile(outside.databasePath),
+        );
+        const recorded = spawnSync(
+          process.execPath,
+          [FILE_SYMLINK_FIXTURE_HELPER, "record-target"],
+          { cwd: REPOSITORY_ROOT, encoding: "utf8", windowsHide: true },
+        );
+        if (recorded.error || recorded.status !== 0) {
+          throw new Error("fixture_sqlite_target_record_failed", {
+            cause: error,
+          });
+        }
+      }
+
+      const directReader = await openProjectReader(options(outsideProjectRoot));
+      expect(directReader.ok).toBe(true);
+      if (directReader.ok) {
+        const directResult = await directReader.value.readResearchContext();
+        directReader.value.close();
+        expect(directResult.ok).toBe(true);
+      }
+
+      const linkPath = join(projectRoot, ".sestina", "state.sqlite");
+      const canonicalProject = await realpath(projectRoot);
+      const canonicalTarget = await realpath(outsideDatabasePath);
+      expect((await lstat(linkPath)).isSymbolicLink()).toBe(true);
+      expect(await realpath(linkPath)).toBe(canonicalTarget);
+      expect(canonicalPathWithin(canonicalProject, canonicalTarget)).toBe(
+        false,
+      );
+
+      const result = await openProjectReader(options(projectRoot));
+      if (result.ok) result.value.close();
+      expect(result).toMatchObject({
+        ok: false,
+        error: { code: "project_state_unavailable" },
+      });
+      expect(JSON.stringify(result)).not.toContain(projectRoot);
+      expect(JSON.stringify(result)).not.toContain(outsideDatabasePath);
+    } finally {
+      if (usingPreparedFixture) {
+        const restored = spawnSync(
+          process.execPath,
+          [FILE_SYMLINK_FIXTURE_HELPER, "restore-target"],
+          { cwd: REPOSITORY_ROOT, encoding: "utf8", windowsHide: true },
+        );
+        restoreFailed = Boolean(restored.error) || restored.status !== 0;
+      }
+    }
+    if (usingPreparedFixture) expect(restoreFailed).toBe(false);
   });
 
   it("uses canonical path.relative containment rather than a similar string prefix", () => {
     const root = join(tmpdir(), "project");
     expect(canonicalPathWithin(root, join(root, ".sestina"))).toBe(true);
-    expect(canonicalPathWithin(root, join(tmpdir(), "project-evil", ".sestina"))).toBe(false);
+    expect(
+      canonicalPathWithin(root, join(tmpdir(), "project-evil", ".sestina")),
+    ).toBe(false);
     expect(canonicalPathWithin(root, root)).toBe(true);
   });
 
@@ -67,7 +231,9 @@ describe.sequential("@sestina/mcp project path security", () => {
     cleanup.push(fileRoot, fakeDatabaseRoot);
     const filePath = join(fileRoot, "not-a-directory");
     await writeFile(filePath, "x", "utf8");
-    await mkdir(join(fakeDatabaseRoot, ".sestina", "state.sqlite"), { recursive: true });
+    await mkdir(join(fakeDatabaseRoot, ".sestina", "state.sqlite"), {
+      recursive: true,
+    });
 
     const missing = join(tmpdir(), `${FIXTURE_PREFIX}missing-secret-target`);
     for (const [target, code] of [
@@ -81,5 +247,4 @@ describe.sequential("@sestina/mcp project path security", () => {
       expect(JSON.stringify(result)).not.toContain("missing-secret-target");
     }
   });
-
 });

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { patchWindowsPi } from "./lib/windows-pi-runtime.mjs";
+import { isWindowsPiPrepared } from "./lib/windows-pi-package.mjs";
 
 const root = resolve(import.meta.dirname, ".."), directory = join(root, "runtimes/pi-windows");
 const nodeVersion = "24.13.0", piVersion = "0.99.1";
@@ -11,6 +12,12 @@ const executableHash = "d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f
 const archiveUrl = `https://nodejs.org/dist/v${nodeVersion}/node-v${nodeVersion}-win-x64.zip`;
 const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 if (process.platform !== "win32" || process.arch !== "x64") throw Error("windows_x64_required");
+if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== "--ensure"))
+  throw Error("unexpected_prepare_argument");
+if (process.argv[2] === "--ensure" && await isWindowsPiPrepared(directory)) {
+  console.log(`Verified existing Pi ${piVersion} / Node ${nodeVersion} preparation`);
+  process.exit(0);
+}
 const cache = join(root, ".cache/pi-windows");
 await mkdir(cache, { recursive: true });
 const archive = join(cache, `node-${nodeVersion}.zip`);
@@ -50,6 +57,8 @@ const identity = {
   piLicense: "MIT", nodeArchive: archiveUrl, nodeArchiveSha256: archiveHash,
   nodeSha256: sha(await readFile(join(directory, "node.exe"))),
   dependencyLockSha256: sha(await readFile(join(directory, "package-lock.json"))),
+  piLicenseSha256: sha(await readFile(join(directory, "PI-LICENSE"))),
+  nodeLicenseSha256: sha(await readFile(join(directory, "NODE-LICENSE"))),
   patches: [await patchWindowsPi(directory)],
 };
 await writeFile(join(directory, "runtime-identity.json"), JSON.stringify(identity, null, 2) + "\n");

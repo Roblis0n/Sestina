@@ -29,7 +29,7 @@ const products: HostProduct[] = [
   "grok-build",
 ];
 export class HostRegistry {
-  private paths: Partial<Record<HostProduct, string>> = {};
+  private paths: Partial<Record<HostProduct, string>>;
   private entries = new Map<HostProduct, ReturnType<typeof hostProfile>>();
   private connections = new Map<HostProduct, OwnedHostConnection>();
   private installations = new Map<HostProduct, HostInstallation>();
@@ -37,9 +37,12 @@ export class HostRegistry {
   private failures = new Map<HostProduct, string>();
   constructor(
     private readonly executionConfiguration?: HostExecutionConfigurationProvider,
-  ) {}
+    bundledPaths: Partial<Record<HostProduct, string>> = {},
+  ) {
+    this.paths = { ...bundledPaths };
+  }
   async discover() {
-    this.paths = { ...this.paths, ...(await discoverHostPaths()) };
+    this.paths = { ...(await discoverHostPaths()), ...this.paths };
     for (const product of this.installations.keys()) await this.selection(product);
     return this.list();
   }

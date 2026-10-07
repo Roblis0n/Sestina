@@ -160,3 +160,13 @@ export function desktopExecutable(identity, platform) {
       ? `Contents/MacOS/${name}`
       : name;
 }
+
+/** Derive the packaged feature-format ceiling from storage's authority source. */
+export function projectSchemaCeiling(source) {
+  const match = /^export const AGENT_SCHEMA_VERSION = (\d+);$/mu.exec(source);
+  if (!match) throw Error("desktop_agent_schema_version_missing");
+  const version = Number(match[1]);
+  if (!Number.isSafeInteger(version) || version < 25)
+    throw Error("desktop_agent_schema_version_invalid");
+  return version;
+}

@@ -107,8 +107,8 @@ export function AgentHostPanel({
       </summary>
       <p>
         {say(
-          "Windows 独立 Pi 0.99.1 使用项目内运行时、受限子进程及单次受控模型出口。选择安装入口后先检查能力，再配置会话凭证并预览任务。合成工程通过不代表真实模型验证。",
-          "Windows standalone Pi 0.99.1 uses a project runtime, confined child process, and one controlled model request. Select its entry point, inspect capabilities, then configure session credentials and preview the task. Synthetic engineering checks do not validate a real model.",
+          "Windows 本地预览版随应用携带固定版本独立 Pi 0.99.1。发现入口后先探测能力，再配置会话凭证并预览任务；执行使用受限子进程和单次受控模型出口。合成工程通过不代表真实模型验证。",
+          "Windows Local Preview includes pinned standalone Pi 0.99.1. Discover its entry point and probe capabilities, then configure session credentials and preview the task. Execution uses a confined child process and one controlled model request. Synthetic engineering checks do not validate a real model.",
         )}
       </p>
       <Button disabled={busy} onClick={() => void act("agent_hosts")}>

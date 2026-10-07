@@ -25,6 +25,7 @@ export class WindowsFetchBroker {
   private sent = false;
   unknown = false;
   usageKnown = false;
+  failureCode: "host_authentication_rejected" | "host_response_rejected" | undefined;
   requestDigest: string | undefined;
   constructor(private readonly input: {
     execution: HostExecutionMetadata; prompt: string; root: string; credential: () => string;
@@ -89,6 +90,10 @@ export class WindowsFetchBroker {
         },
       }, response => {
         if (response.statusCode !== 200 || !response.headers["content-type"]?.startsWith("text/event-stream")) {
+          // Only a bounded category crosses into the ledger/UI. Provider error
+          // bodies and headers may contain account details and remain unread.
+          this.failureCode = response.statusCode === 401 || response.statusCode === 403
+            ? "host_authentication_rejected" : "host_response_rejected";
           response.destroy(); reject(Error("host_response_rejected")); return;
         }
         try { this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "headers", status: 200,

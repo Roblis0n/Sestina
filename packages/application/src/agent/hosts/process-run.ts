@@ -311,6 +311,7 @@ export class ProcessHostRunConnection implements HostRunPort {
       const result = await this.session.turn(prompt, assertCurrent);
       await broker.dispose();
       await wire.dispose();
+      if (broker.failureCode) agentFail(broker.failureCode);
       this.assertSafeOutput(result.text);
       if (!broker.usageKnown) result.usage = result.usage.map(usage => ({ ...usage, tokens: null }));
       return broker.unknown ? { ...result, status: "unknown" as const, text: "" } : result;

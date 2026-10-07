@@ -73,8 +73,8 @@ export class KernelApplicationApi implements KernelApplicationPort {
       this.#kernel?.hostDraftStatus(connectionId, invocationId),
   );
   constructor(
-    private readonly options: Omit<KernelApplicationOptions, "resolveUser"> & {agentTransport?: ManagedAgentTransport; hostExecutionConfiguration?: HostExecutionConfigurationProvider},
-  ) { this.#hosts = new HostRegistry(options.hostExecutionConfiguration); }
+    private readonly options: Omit<KernelApplicationOptions, "resolveUser"> & {agentTransport?: ManagedAgentTransport; hostExecutionConfiguration?: HostExecutionConfigurationProvider; bundledHostPaths?: Partial<Record<HostProduct, string>>},
+  ) { this.#hosts = new HostRegistry(options.hostExecutionConfiguration, options.bundledHostPaths); }
   private runtimeFor(run: AgentRun) {
     const host = run.scope.host;
     return host ? new HostRuntimeAdapter(() => this.#hosts.createRunConnection(host),host) : new PiRuntimeAdapter();

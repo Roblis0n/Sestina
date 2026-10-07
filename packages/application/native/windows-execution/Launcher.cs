@@ -1,7 +1,7 @@
 // Sestina Windows LPAC launcher. A transient per-run AppContainer profile is
 // deleted before dispatch. No accounts, firewall rules or services are installed.
-// A fresh staging tree and an owned desktop receive narrowly scoped ACLs; the
-// temporary station ACE is removed on exit. The caller owns Run/Grant authority.
+// A fresh staging tree and an owned desktop receive narrowly scoped ACLs. The
+// shared window-station DACL is never changed. The caller owns Run/Grant authority.
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -33,8 +33,6 @@ internal static class Launcher {
   [DllImport("user32.dll")] static extern IntPtr GetProcessWindowStation();
   [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr CreateDesktop(string name,IntPtr device,IntPtr mode,uint flags,uint access,ref SecurityAttributes attributes);
   [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr desktop);
-  [DllImport("user32.dll",SetLastError=true)] static extern bool GetUserObjectSecurity(IntPtr handle,ref uint flags,byte[] descriptor,uint length,out uint needed);
-  [DllImport("user32.dll",SetLastError=true)] static extern bool SetUserObjectSecurity(IntPtr handle,ref uint flags,byte[] descriptor);
   [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool GetUserObjectInformation(IntPtr handle,int index,StringBuilder value,uint length,out uint needed);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool InitializeProcThreadAttributeList(IntPtr list,int count,int flags,ref IntPtr size);
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool UpdateProcThreadAttribute(IntPtr list,uint flags,IntPtr attribute,IntPtr value,IntPtr size,IntPtr previous,IntPtr returned);
@@ -64,19 +62,6 @@ internal static class Launcher {
   static IntPtr Structure(object value) { IntPtr p=Marshal.AllocHGlobal(Marshal.SizeOf(value)); Marshal.StructureToPtr(value,p,false); return p; }
   static void Attribute(IntPtr list,int key,IntPtr value,int size) { Check(UpdateProcThreadAttribute(list,0,new IntPtr(key),value,new IntPtr(size),IntPtr.Zero,IntPtr.Zero),"attribute_"+key); }
   static string Quote(string arg) { var b=new StringBuilder("\""); int n=0; foreach(char c in arg) { if(c=='\\') { n++; continue; } if(c=='\"') b.Append('\\',n*2+1); else b.Append('\\',n); b.Append(c); n=0; } return b.Append('\\',n*2).Append('"').ToString(); }
-  static void StationGrant(IntPtr handle,SecurityIdentifier sid,bool add) {
-    using(var mutex=new Mutex(false,"Local\\Sestina.WindowsExecution.StationAcl")) {
-      try { mutex.WaitOne(); } catch(AbandonedMutexException) { }
-      try {
-        uint flags=4,needed; GetUserObjectSecurity(handle,ref flags,null,0,out needed);
-        byte[] bytes=new byte[needed]; Check(GetUserObjectSecurity(handle,ref flags,bytes,needed,out needed),"read_station_acl");
-        var security=new RawSecurityDescriptor(bytes,0); var acl=security.DiscretionaryAcl;
-        for(int i=acl.Count-1;i>=0;i--) { var ace=acl[i] as CommonAce; if(ace!=null&&ace.SecurityIdentifier==sid) acl.RemoveAce(i); }
-        if(add) acl.InsertAce(acl.Count,new CommonAce(AceFlags.None,AceQualifier.AccessAllowed,0x2037F,sid,false,null));
-        byte[] updated=new byte[security.BinaryLength]; security.GetBinaryForm(updated,0); Check(SetUserObjectSecurity(handle,ref flags,updated),"write_station_acl");
-      } finally { mutex.ReleaseMutex(); }
-    }
-  }
   static string PathChecked(string path) {
     if(String.IsNullOrEmpty(path)||path.Length>240||path.Length<3||!Char.IsLetter(path[0])||path[1]!=':'||path[2]!='\\'||path.IndexOf(':',2)>=0||path.IndexOf('\0')>=0||Path.GetFullPath(path)!=path) throw new Exception("windows_path_rejected");
     foreach(string part in path.Substring(3).Split('\\')) {
@@ -113,7 +98,7 @@ internal static class Launcher {
   static int Main(string[] args) {
     IntPtr sid=IntPtr.Zero,list=IntPtr.Zero,environment=IntPtr.Zero,inputRead=IntPtr.Zero,inputWrite=IntPtr.Zero,outputRead=IntPtr.Zero,outputWrite=IntPtr.Zero,errorRead=IntPtr.Zero,errorWrite=IntPtr.Zero;
     ProcessInfo process=new ProcessInfo(); var allocations=new List<IntPtr>(); bool started=false; string profile=null;
-    IntPtr desktop=IntPtr.Zero,previousStation=IntPtr.Zero,desktopDescriptor=IntPtr.Zero;
+    IntPtr desktop=IntPtr.Zero,station=IntPtr.Zero,desktopDescriptor=IntPtr.Zero;
     IntPtr groups=IntPtr.Zero,capabilityArray=IntPtr.Zero; uint groupCount=0,capabilityCount=0;
     try {
       Console.OutputEncoding=new UTF8Encoding(false);
@@ -135,8 +120,12 @@ internal static class Launcher {
       string descriptor="D:(A;;GA;;;SY)(A;;GA;;;"+WindowsIdentity.GetCurrent().User.Value+")(A;;GA;;;"+new SecurityIdentifier(sid).Value+")S:(ML;;NW;;;LW)";
       Check(ConvertStringSecurityDescriptorToSecurityDescriptor(descriptor,1,out desktopDescriptor,out descriptorLength),"desktop_descriptor");
       var desktopSecurity=new SecurityAttributes { length=Marshal.SizeOf(typeof(SecurityAttributes)),descriptor=desktopDescriptor,inherit=false };
-      previousStation=GetProcessWindowStation(); StationGrant(previousStation,new SecurityIdentifier(sid),true);
-      var stationName=new StringBuilder(256); uint nameBytes; Check(GetUserObjectInformation(previousStation,2,stationName,512,out nameBytes),"station_name");
+      // Use the current session's existing station. Its built-in application
+      // package ACE grants LPAC station access; only this launcher's private
+      // desktop receives the fresh AppContainer SID below. Never mutate the
+      // shared WinSta0 DACL: stale temporary ACEs can break unrelated browsers.
+      station=GetProcessWindowStation();
+      var stationName=new StringBuilder(256); uint nameBytes; Check(GetUserObjectInformation(station,2,stationName,512,out nameBytes),"station_name");
       desktop=CreateDesktop(desktopName,IntPtr.Zero,IntPtr.Zero,0,0x000F01FF,ref desktopSecurity); Check(desktop!=IntPtr.Zero,"create_desktop");
       job=CreateJobObject(IntPtr.Zero,null); Check(job!=IntPtr.Zero,"create_job");
       var limits=new ExtendedLimits();
@@ -229,7 +218,6 @@ internal static class Launcher {
       foreach(IntPtr p in allocations) Marshal.FreeHGlobal(p);
       if(environment!=IntPtr.Zero) Marshal.FreeHGlobal(environment);
       if(profile!=null&&DeleteAppContainerProfile(profile)!=0) Emit(new {type="error",started=started,reason="windows_cleanup_unconfirmed"});
-      if(previousStation!=IntPtr.Zero&&sid!=IntPtr.Zero) { try { StationGrant(previousStation,new SecurityIdentifier(sid),false); } catch { Emit(new {type="error",started=started,reason="windows_cleanup_unconfirmed"}); } }
       if(desktop!=IntPtr.Zero) CloseDesktop(desktop); if(desktopDescriptor!=IntPtr.Zero) LocalFree(desktopDescriptor); if(sid!=IntPtr.Zero) FreeSid(sid);
       for(int i=0;i<groupCount;i++) LocalFree(Marshal.ReadIntPtr(groups,i*IntPtr.Size)); if(groups!=IntPtr.Zero) LocalFree(groups);
       for(int i=0;i<capabilityCount;i++) LocalFree(Marshal.ReadIntPtr(capabilityArray,i*IntPtr.Size)); if(capabilityArray!=IntPtr.Zero) LocalFree(capabilityArray);

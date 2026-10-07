@@ -1,11 +1,13 @@
 import { build } from "esbuild";
 import { createRequire } from "node:module";
 import { mkdir, readdir, writeFile, readFile, cp } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { join, resolve, dirname, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { buildDesktopCompanion } from "./lib/desktop-companion.mjs";
 import { buildWindowsExecution } from "./build-windows-execution.mjs";
 import { snapshotWindowsPython } from "./lib/windows-python-runtime.mjs";
+import { stageWindowsPiRuntime } from "./lib/windows-pi-package.mjs";
 const root = resolve(import.meta.dirname, "..");
 const app = join(root, "apps/desktop"),
   out = join(app, "dist");
@@ -13,6 +15,15 @@ await mkdir(out, { recursive: true });
 if ((process.argv[2] ?? process.platform) === "win32" && (process.argv[3] ?? process.arch) === "x64") {
   const source=process.env.SESTINA_PYTHON_BUILD_SOURCE;
   if(!source) throw Error("windows_python_build_source_required");
+  execFileSync(process.execPath, [join(root, "scripts/prepare-windows-pi.mjs"), "--ensure"], {
+    cwd: root,
+    windowsHide: true,
+    stdio: "inherit",
+  });
+  await stageWindowsPiRuntime(
+    join(root, "runtimes/pi-windows"),
+    join(out, "windows-pi"),
+  );
   await buildWindowsExecution(join(out,"windows-execution"));
   await snapshotWindowsPython(source,join(out,"windows-execution/python"));
 }

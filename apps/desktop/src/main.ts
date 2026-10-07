@@ -43,6 +43,7 @@ import { LegacySettingsMigration } from "./legacy-settings.js";
 import { withSessionSecrets } from "./session-secrets.js";
 import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js";
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
+import { packagedHostPaths } from "./packaged-host-paths.js";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
 // research renderer cannot configure this installed module search location.
@@ -168,6 +169,9 @@ async function start() {
   });
   const api: KernelApplicationApi = new KernelApplicationApi({
     hostExecutionConfiguration: hostExecutionSettings,
+    bundledHostPaths: app.isPackaged
+      ? packagedHostPaths(process.resourcesPath, process.platform, process.arch)
+      : undefined,
     agentTransport: createManagedAgentTransport(getProvider(0)),
     exclusiveLease: true,
     provider: () => loadProvider(0),

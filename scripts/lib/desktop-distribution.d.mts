@@ -23,3 +23,4 @@ export function desktopExecutable(
   identity: { executableName?: string },
   platform: string,
 ): string;
+export function projectSchemaCeiling(source: string): number;
