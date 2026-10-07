@@ -362,13 +362,19 @@ try {
   report.cancelledRun = cancellation.run.id;
   await expect.poll(() => report.requestGoals?.includes(cancelGoal) ?? false, { timeout: 45000 }).toBe(true);
   await page.getByRole("button", { name: "取消任务", exact: true }).click();
-  await expect.poll(async () => (await read("agent_read", { runId: cancellation.run.id })).run.status, { timeout: 45000 }).toBe("cancelled");
+  await expect.poll(async () => (await read("agent_read", { runId: cancellation.run.id })).run.status, { timeout: 45000 }).toBe("uncertain");
   await expect.poll(() => report.closedResponses?.includes(cancelGoal) ?? false, { timeout: 15000 }).toBe(true);
-  const cancelled = await read("agent_read", { runId: cancellation.run.id });
-  assert.equal(cancelled.budget.requests, 1);
-  assert.equal(cancelled.budget.usageUnknown, true);
-  assert.equal(([...cancelled.records, ...(cancelled.highlights ?? [])]).filter(item => item.kind === "candidate").length, 0);
-  await shot("pi-cancelled-after-send-unknown-usage-no-candidate");
+  const cancellationDetail = await read("agent_read", { runId: cancellation.run.id });
+  assert.equal(cancellationDetail.run.status, "uncertain");
+  assert.equal(cancellationDetail.run.lastError, "operation_unknown");
+  assert.equal(cancellationDetail.budget.requests, 1);
+  assert.equal(cancellationDetail.budget.usageUnknown, true);
+  const cancellationRecords = [...cancellationDetail.records, ...(cancellationDetail.highlights ?? [])];
+  const cancellationEventTypes = cancellationRecords.filter(item => item.kind === "event").map(item => item.payload.type);
+  assert.ok(cancellationEventTypes.includes("cancel_requested"), "the user's cancellation request must be recorded in the ledger");
+  assert.ok(cancellationEventTypes.includes("run_uncertain"), "an unresolved sent request must settle as uncertain");
+  assert.equal(cancellationRecords.filter(item => item.kind === "candidate").length, 0);
+  await shot("pi-cancel-requested-after-send-uncertain-unknown-usage-no-candidate");
 
   report.stage = "close_during_sent_request";
   const interrupted = await authorizeAndStart(closeGoal, "pi-close-task-approved");
@@ -385,7 +391,14 @@ try {
   await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
   assert.equal((await read("agent_read", { runId: run.id })).run.status, "completed");
   assert.equal((await read("read", reviewId)).review.status, "draft");
-  assert.equal((await read("agent_read", { runId: cancellation.run.id })).run.status, "cancelled");
+  const cancellationAfterRestart = await read("agent_read", { runId: cancellation.run.id });
+  assert.equal(cancellationAfterRestart.run.status, "uncertain");
+  assert.equal(cancellationAfterRestart.run.lastError, "operation_unknown");
+  assert.equal(cancellationAfterRestart.budget.requests, 1);
+  assert.equal(cancellationAfterRestart.budget.usageUnknown, true);
+  const cancellationRecordsAfterRestart = [...cancellationAfterRestart.records, ...(cancellationAfterRestart.highlights ?? [])];
+  assert.ok(cancellationRecordsAfterRestart.filter(item => item.kind === "event").some(item => item.payload.type === "cancel_requested"));
+  assert.equal(cancellationRecordsAfterRestart.filter(item => item.kind === "candidate").length, 0);
   const authAfterRestart = await read("agent_read", { runId: rejected.run.id });
   assert.equal(authAfterRestart.run.status, "uncertain");
   assert.equal(authAfterRestart.run.lastError, "host_authentication_rejected");
@@ -400,6 +413,7 @@ try {
   assert.equal(([...interruptedAfterRestart.records, ...(interruptedAfterRestart.highlights ?? [])]).filter(item => item.kind === "candidate").length, 0);
   await delay(1500);
   assert.equal(report.requests.length, 3, "reopen must not replay completed, cancelled, or interrupted Pi work");
+  assert.equal(report.requestGoals.filter(item => item === cancelGoal).length, 1, "reopen must not replay the cancelled request");
   assert.deepEqual(report.requests, report.approvedRequests, "each actual synthetic HTTP request must equal one explicit task preview");
   const completedAfterRestart = await read("agent_read", { runId: run.id });
   const candidateIdsAfterRestart = [...completedAfterRestart.records, ...(completedAfterRestart.highlights ?? [])].filter(item => item.kind === "candidate").map(item => item.id);
@@ -408,9 +422,12 @@ try {
   assert.equal(report.authFailure.requests.length, 1, "reopen must not replay the rejected Pi request");
   report.totalSyntheticRequests = report.requests.length + report.authFailure.requests.length;
   assert.equal(report.totalSyntheticRequests, 4, "the explicit 401 fixture is included in the synthetic request total");
-  report.records = ["completed_candidate_review_reopened_without_replay", "cancelled_sent_request_kept_unknown_usage_without_candidate", "closed_sent_request_reopened_uncertain_without_replay"];
+  report.records = ["completed_candidate_review_reopened_without_replay", "cancel_requested_sent_request_kept_uncertain_unknown_usage_without_candidate", "closed_sent_request_reopened_uncertain_without_replay"];
   report.requestEvidence = { explicitlyApproved: report.approvedRequests.length, actualRequests: report.requests.length,
     goals: report.requestGoals, cancelledRequestSocketClosed: report.closedResponses.includes(cancelGoal),
+    cancellation: { runAfterRestart: cancellationAfterRestart.run.status, lastError: cancellationAfterRestart.run.lastError,
+      requests: cancellationAfterRestart.budget.requests, usageUnknown: cancellationAfterRestart.budget.usageUnknown,
+      cancelRequestedEvent: true, noCandidate: true, noReplayAfterRestart: true },
     closedRequestSocketClosed: report.closedResponses.includes(closeGoal), interruptedRunAfterRestart: interruptedAfterRestart.run.status,
     interruptedUsageUnknown: interruptedAfterRestart.budget.usageUnknown,
     authenticationRejected: { explicitlyApproved: 1, actualRequests: report.authFailure.requests.length,

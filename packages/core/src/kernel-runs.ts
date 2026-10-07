@@ -1795,11 +1795,15 @@ export class KernelRuns {
           : complete
             ? "completed"
             : "awaiting_user";
+      const lastError = uncertain
+        ? errorCode === "host_authentication_rejected" ||
+          errorCode === "host_response_rejected"
+          ? errorCode
+          : "operation_unknown"
+        : (errorCode ?? (complete ? null : "output_incomplete"));
       const next = this.save(run, {
         status,
-        lastError: uncertain
-          ? "operation_unknown"
-          : (errorCode ?? (complete ? null : "output_incomplete")),
+        lastError,
         activeCoordinatorId: null,
         leaseUntil: 0,
       });

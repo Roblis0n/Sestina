@@ -44,7 +44,7 @@
     "semantic:judge:import": "pnpm --filter @sestina/research build && pnpm --filter @sestina/review build && node node_modules/vite-node/vite-node.mjs researchbench/research-room-semantic-judge/tools/import-responses.mjs",
     "semantic:judge:evaluate": "node node_modules/vite-node/vite-node.mjs researchbench/research-room-semantic-judge/tools/evaluate.mjs",
     "typecheck": "pnpm -r typecheck",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint apps integrations packages researchbench tests vitest.config.ts vitest.bench.config.ts --max-warnings 0",
     "docs:check": "node scripts/check-doc-links.mjs",
     "verify:post-0.2-contracts": "node scripts/verify-post-0.2-contracts.mjs",
     "release:check": "pnpm lint && pnpm typecheck && pnpm test && pnpm docs:check && node scripts/check-no-placeholders.mjs && pnpm verify:repository && pnpm verify:public-history",

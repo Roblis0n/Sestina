@@ -108,7 +108,11 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authent
     } else {
       expect(errorCode).not.toBeNull(); expect(candidates).toHaveLength(0);
       expect(finished.status).toBe("uncertain");
-      if (mode === "authentication_rejected") expect(errorCode).toBe("host_authentication_rejected");
+      expect(f.runs.budget(run.id)).toMatchObject({ requests: 1, usageUnknown: true });
+      if (mode === "authentication_rejected") {
+        expect(errorCode).toBe("host_authentication_rejected");
+        expect(finished.lastError).toBe("host_authentication_rejected");
+      } else expect(finished.lastError).toBe("operation_unknown");
     }
     f.k.close();
     if (mode === "completed") {
@@ -125,6 +129,12 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authent
       const runs = await reopened.agentRuns(f.cap); runs.recover(true);
       expect(runs.repository.records(run.id, "candidate")).toHaveLength(mode === "completed" ? 1 : 0);
       expect(runs.read(run.id).scope.host).toEqual(identity);
+      if (mode !== "completed")
+        expect(runs.budget(run.id)).toMatchObject({ requests: 1, usageUnknown: true });
+      if (mode === "authentication_rejected")
+        expect(runs.read(run.id).lastError).toBe("host_authentication_rejected");
+      else if (mode !== "completed")
+        expect(runs.read(run.id).lastError).toBe("operation_unknown");
       if (reviewId) expect(runs.repository.records(run.id, "candidate")[0]!.payload.reviewId).toBe(reviewId);
       else expect(() => runs.claim(run.id, "new-owner")).toThrow("operation_unknown");
       expect(requests).toHaveLength(1);
