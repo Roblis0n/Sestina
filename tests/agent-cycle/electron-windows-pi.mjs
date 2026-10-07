@@ -24,6 +24,8 @@ const area = await mkdtemp(join(out, "windows-pi-ui-")), project = join(area, "�
 await mkdir(project);
 const report = { passed: false, stage: "launch", area, evidence: "actual_installed_electron_real_pi_local_synthetic_only", requests: [], screenshots: [], appearance: [], errors: [] };
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
+report.installedExecutable = installedExecutable;
+report.verificationScriptSha256 = sha256(await readFile(resolve(import.meta.dirname, "electron-windows-pi.mjs")));
 const within = (rootPath, candidate) => {
   const rel = relative(rootPath, candidate);
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
@@ -132,7 +134,7 @@ env.PATH = `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}\\Syste
 for (const key of ["SystemRoot", "WINDIR", "COMSPEC"]) if (process.env[key]) env[key] = process.env[key];
 const options = { chromiumSandbox: true, executablePath: installedExecutable,
   args: [`--user-data-dir=${profile}`, "--force-device-scale-factor=1"], env, cwd: area, timeout: 30000 };
-let app, page;
+let app, electronProcess, page;
 const shot = async (name, target = page) => {
   await target.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
   const png = await app.evaluate(async ({ BrowserWindow }, url) => (await BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === url).capturePage()).toPNG().toString("base64"), target.url());
@@ -178,6 +180,11 @@ const pick = async () => {
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
 };
+const ensureHostPanelOpen = async () => {
+  const summary = page.getByText("外部助手接入与能力", { exact: true });
+  const details = summary.locator("xpath=..");
+  if (!(await details.evaluate(element => Boolean(element.open)))) await summary.click();
+};
 const trusted = async (trigger, required, name, cancel = false, opensCredential = false) => {
   const pending = app.waitForEvent("window"); await trigger(); const modal = await pending;
   await modal.waitForURL(/trusted-preview\.html$/);
@@ -195,8 +202,9 @@ const trusted = async (trigger, required, name, cancel = false, opensCredential 
 };
 const launch = async () => {
   app = await _electron.launch(options); page = await app.firstWindow(); page.setDefaultTimeout(20000);
-  report.electronPid = app.process().pid;
-  app.process().stderr.on("data", bytes => { report.stderr = ((report.stderr ?? "") + String(bytes)).slice(-8192); });
+  electronProcess = app.process();
+  report.electronPid = electronProcess.pid;
+  electronProcess.stderr.on("data", bytes => { report.stderr = ((report.stderr ?? "") + String(bytes)).slice(-8192); });
   page.on("pageerror", error => report.errors.push(error.message));
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
   assert.ok(page.url().startsWith("sestina://app/"));
@@ -210,7 +218,7 @@ const launch = async () => {
 };
 const authorizeAndStart = async (taskGoal, approvalShot) => {
   await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await ensureHostPanelOpen();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const hostCard = page.getByRole("region", { name: "Pi CLI", exact: true });
   await expect(hostCard).toBeVisible();
@@ -255,7 +263,7 @@ try {
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
   await trusted(() => page.getByRole("button", { name: "确认并保存", exact: true }).click(), ["合成来源.md"], "material-approved");
   await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await ensureHostPanelOpen();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const card = page.getByRole("region", { name: "Pi CLI", exact: true });
   await assertBundledPiDiscovery(card);
@@ -334,7 +342,7 @@ try {
   assert.deepEqual(report.authFailure.requests, [rejected.preview.outboundRequest.body]);
   assert.deepEqual(report.authFailure.approvedRequest, rejected.preview.outboundRequest.body);
   const safeAuthenticationCopy = "接收方拒绝了认证或账户权限（401/403）";
-  await expect(page.getByText(safeAuthenticationCopy, { exact: false })).toBeVisible();
+  await expect(page.locator("p").filter({ hasText: safeAuthenticationCopy })).toBeVisible();
   await expect(page.getByRole("status").filter({ hasText: "执行结果未知" })).toBeVisible();
   const errorBody = await page.locator("body").innerText();
   assert.equal(errorBody.includes("private-provider-detail-must-not-be-persisted"), false);
@@ -385,7 +393,8 @@ try {
   report.closeLedgerBefore = { status: beforeClose.run.status, usageUnknown: beforeClose.budget.usageUnknown };
   await app.close();
   await expect.poll(() => report.closedResponses?.includes(closeGoal) ?? false, { timeout: 15000 }).toBe(true);
-  assert.notEqual(app.process().exitCode, null);
+  assert.ok(electronProcess.exitCode !== null || electronProcess.signalCode !== null,
+    "closing Sestina must exit the installed Electron process");
   report.stage = "restart_after_close_during_sent_request";
   await launch(); await pick(); await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
@@ -488,15 +497,18 @@ try {
 }
 finally {
   server.closeAllConnections(); await new Promise(done => server.close(done));
-  if (app) {
-    const owned = app.process();
+  if (electronProcess) {
+    const owned = electronProcess;
     let deadline;
     try {
       // Playwright owns a cmd wrapper on Windows. Its close path also detaches
-      // the debugger; killing only the wrapper leaves Electron alive.
-      await Promise.race([app.close(), new Promise((_, reject) => {
-        deadline = setTimeout(() => reject(Error("electron_close_timeout")), 15000);
-      })]);
+      // the debugger; killing only the wrapper leaves Electron alive. If this
+      // run already closed the app, use the cached child handle and do not call
+      // process() or close() on the released ElectronApplication again.
+      if (owned.exitCode === null && owned.signalCode === null)
+        await Promise.race([app.close(), new Promise((_, reject) => {
+          deadline = setTimeout(() => reject(Error("electron_close_timeout")), 15000);
+        })]);
     } catch {
       report.passed = false; report.cleanupError = "electron_close_unconfirmed"; process.exitCode = 1;
       if (owned.exitCode === null && owned.signalCode === null)

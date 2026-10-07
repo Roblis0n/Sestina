@@ -202,6 +202,7 @@ describe.sequential("@sestina/mcp project path security", () => {
         error: { code: "project_state_unavailable" },
       });
       expect(JSON.stringify(result)).not.toContain(projectRoot);
+      expect(JSON.stringify(result)).not.toContain(outsideProjectRoot);
       expect(JSON.stringify(result)).not.toContain(outsideDatabasePath);
     } finally {
       if (usingPreparedFixture) {

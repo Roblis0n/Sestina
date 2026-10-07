@@ -62,6 +62,9 @@ let app,
   stderr = "",
   deadline;
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+report.verificationScriptSha256 = sha256(await readFile(import.meta.filename));
+report.installedExecutable = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE
+  ? resolve(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE) : null;
 const nativeBackend = process.platform === "win32" ? "sestina-windows-lpac/1.0.0" : "sestina-linux-single-process/1.0.0";
 const bounded = async (work, milliseconds, label) => {
   let timer;
@@ -1072,12 +1075,23 @@ async function journey() {
   assert.equal(process.arch, "x64", "the isolated backend requires x64");
   for (const tool of process.platform === "linux" ? ["/usr/bin/bwrap", "/usr/bin/unshare", "/usr/bin/python3"] : [])
     await access(tool);
-  const main = await readFile(join(root, "apps/desktop/dist/main.cjs"));
+  let main, assets;
+  if (report.installedExecutable) {
+    const desktopRequire = createRequire(join(root, "apps/desktop/package.json"));
+    const builderRequire = createRequire(desktopRequire.resolve("electron-builder"));
+    const appBuilderRequire = createRequire(builderRequire.resolve("app-builder-lib"));
+    const asar = appBuilderRequire("@electron/asar");
+    const archive = join(dirname(report.installedExecutable), "resources/app.asar");
+    main = asar.extractFile(archive, "dist/main.cjs");
+    assets = asar.extractFile(archive, "dist/assets.json");
+    report.packageIdentity = JSON.parse(asar.extractFile(archive, "dist/identity.json").toString("utf8"));
+  } else {
+    main = await readFile(join(root, "apps/desktop/dist/main.cjs"));
+    assets = await readFile(join(root, "apps/desktop/dist/assets.json"));
+  }
   report.build = {
     mainSha256: sha256(main),
-    assetsSha256: sha256(
-      await readFile(join(root, "apps/desktop/dist/assets.json")),
-    ),
+    assetsSha256: sha256(assets),
   };
   // Preserve only display/session plumbing. No inherited API keys, proxies,
   // NODE_OPTIONS, host configurations, user HOME, or auth stores are copied.
@@ -1251,6 +1265,16 @@ async function journey() {
     finally {oldDatabase.close();}
   }
   await selectProject(oldProject);
+  if(previousSchema33Project) {
+    // The schema migrator's SQLite safety copy is not a complete managed
+    // recovery bundle. Use the existing UI to save the schema33 project before
+    // opening/upgrading this independent copy, then restore that exact bundle.
+    const beforeUpgradeRecovery=page.locator(".desktop-recovery");
+    await beforeUpgradeRecovery.locator("summary").first().click();
+    await beforeUpgradeRecovery.getByRole("button",{name:"创建备份",exact:true}).click();
+    await expect(beforeUpgradeRecovery.getByRole("status")).toContainText("备份已创建并验证",{timeout:30000});
+    await shot("schema33-managed-backup-before-upgrade");
+  }
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
   await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
   const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
@@ -1266,22 +1290,58 @@ async function journey() {
   if(previousSchema33Project) {
     const schema33Backup=backups.find(name=>name.includes("v33")&&name.endsWith(".sqlite"));
     assert.ok(schema33Backup,"schema 33 migration must preserve a pre-upgrade backup");
-    await page.getByRole("button",{name:"备份与恢复",exact:true}).click();
-    const bundle=page.locator(".recovery-backups li").filter({hasText:/schema 33/});
-    await expect(bundle).toBeVisible();
-    await bundle.getByRole("button",{name:"预览恢复",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"确认本次精确恢复",exact:true})).toBeVisible();
-    await page.getByLabel("我已核对本次精确备份与状态绑定，并授权替换当前本地项目状态。",{exact:true}).check();
-    await page.getByRole("button",{name:"恢复并重新打开",exact:true}).click();
-    await expect(page.getByRole("heading",{name:"已验证恢复结果",exact:true})).toBeVisible({timeout:30000});
-    await page.getByRole("button",{name:"返回 Research Room",exact:true}).click();
-    await page.waitForTimeout(300);
+    assert.equal((await page.evaluate(()=>window.sestinaDesktop.methods.closeProject())).ok,true);
+    await page.reload();
+    await selectProject(oldProject);
+    const recovery=page.locator(".desktop-recovery");
+    await recovery.locator("summary").first().click();
+    await recovery.getByRole("button",{name:"检查已有备份",exact:true}).click();
+    await expect(recovery.locator(".backup-list > li").first()).toBeVisible({timeout:30000});
+    const backupStatus=await page.evaluate(async projectPath=>{
+      const session=await window.sestinaDesktop.methods.kernelStatus();
+      if(!session.ok) throw Error("session_unavailable");
+      const result=await window.sestinaDesktop.methods.maintenance({action:"backup_status",projectPath,sessionGeneration:session.value.sessionGeneration});
+      if(!result.ok) throw Error(JSON.stringify(result.error));
+      return result.value;
+    },oldProject);
+    const backupIndex=backupStatus.backups.findIndex(backup=>backup.databaseSchemaVersion===33&&backup.valid);
+    assert.ok(backupIndex>=0,"verified schema33 pre-upgrade bundle must exist");
+    await recovery.locator(".backup-list > li").nth(backupIndex).getByRole("button",{name:"预览恢复",exact:true}).click();
+    const previewRegion=recovery.getByRole("region",{name:"恢复预览",exact:true});
+    await expect(previewRegion).toBeVisible();
+    await previewRegion.locator("summary").click();
+    await expect(previewRegion).toContainText(backupStatus.backups[backupIndex].backupId);
+    await expect(previewRegion).toContainText("Schema 33");
+    await shot("schema33-restore-preview");
+    // Reuse the established recovery harness: only the OS warning response is
+    // injected; UI preview and the main-owned source/state binding stay real.
+    await app.evaluate(({dialog},projectPath)=>{
+      const original=dialog.showMessageBox;
+      globalThis.__analysisRecoveryConfirmation=null;
+      dialog.showMessageBox=async(_parent,options)=>{
+        dialog.showMessageBox=original;
+        if(options.type!=="warning"||options.title!=="Sestina"||
+          options.message!=="应用已核对的恢复或迁移？"||
+          options.detail!==`项目文件夹：${projectPath}\n\n项目服务会在修改文件前再次核对来源。来源已变化时，操作会停止。`||
+          JSON.stringify(options.buttons)!==JSON.stringify(["取消","应用已核对的修改"])||options.defaultId!==0||options.cancelId!==0)
+          throw Error("unexpected_native_maintenance_confirmation");
+        globalThis.__analysisRecoveryConfirmation={operation:"backup_restore",options,response:1,responseSource:"test_injected_os_dialog_response"};
+        return {response:1,checkboxChecked:false};
+      };
+    },oldProject);
+    await recovery.getByRole("button",{name:"恢复此备份",exact:true}).click();
+    await expect(recovery.getByRole("status")).toContainText("备份已恢复并验证",{timeout:30000});
+    report.recoveryNativeConfirmation=await app.evaluate(()=>globalThis.__analysisRecoveryConfirmation);
+    assert.equal(report.recoveryNativeConfirmation?.response,1);
+    await shot("schema33-restored-and-verified");
+    await recovery.getByRole("button",{name:"打开恢复后的项目",exact:true}).click();
+    await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible({timeout:30000});
     const restored=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
     try {assert.equal(restored.prepare("SELECT max(version) version FROM migrations").get().version,34);} finally {restored.close();}
     const afterRestore=await command("agent_list");
     for(const previous of expectedPriorRuns) assert.ok(afterRestore.some(item=>item.id===previous.runId));
     report.records.push("previous_local_preview_schema33_copy_upgraded_to34_backup_verified_restored_and_reopened_prior_runs_preserved");
-    report.schemaUpgrade={from:33,to:34,source:previousSchema33Project,syntheticCopy:true,backupPresent:true,backupRestored:true,priorRunsPreserved:expectedPriorRuns.length,sourceDatabaseUnchanged:sha256(await readFile(join(previousSchema33Project,".sestina/state.sqlite")))===sha256(originalDatabase)};
+    report.schemaUpgrade={from:33,to:34,source:previousSchema33Project,sourceDatabaseSha256:sha256(originalDatabase),syntheticCopy:true,backupPresent:true,backupRestored:true,priorRunsPreserved:expectedPriorRuns.length,sourceDatabaseUnchanged:sha256(await readFile(join(previousSchema33Project,".sestina/state.sqlite")))===sha256(originalDatabase)};
   } else {
     assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
     assert.ok(backups.some(name=>name.includes("v32")&&name.endsWith(".sqlite")));

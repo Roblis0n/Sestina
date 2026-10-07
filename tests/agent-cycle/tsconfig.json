@@ -42,6 +42,7 @@
     ]
   },
   "include": [
+    "./windows-pi-cycle.test.ts",
     "./host-code-continuation*.test.ts",
     "./host-execution*.test.ts",
     "./host-managed-process.test.ts",

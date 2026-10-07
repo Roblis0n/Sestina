@@ -39,6 +39,8 @@ const { values } = parseArgs({
     "installation-receipt": { type: "string" },
     "pi-installation-stage": { type: "boolean", default: false },
     "previous-schema33-project": { type: "string" },
+    "pi-report": { type: "string" },
+    "analysis-report": { type: "string" },
     "update-private-key": { type: "string" },
     "update-key-id": { type: "string" },
     "published-directory": { type: "string" },
@@ -68,6 +70,8 @@ if (values["pi-installation-stage"] && values["execution-stage"])
   throw Error("choose_one_pi_installation_stage_flag");
 if (values["install-only"] && piInstallationStage)
   throw Error("install_only_and_pi_installation_stage_are_separate_invocations");
+if ((values["pi-report"] || values["analysis-report"]) && !piInstallationStage)
+  throw Error("installed_report_reuse_requires_pi_installation_stage");
 try {
   if (
     (values["install-only"] || piInstallationStage) &&
@@ -735,9 +739,24 @@ try {
     )
       throw Error("installed_windows_pi_artifact_not_verified");
 
-    node("tests/agent-cycle/electron-windows-pi.mjs", [], environment);
-    const piReportPath = resolve(".tmp/agent-cycle/electron-windows-pi.json");
+    const assertReportBinding = (report, script) => {
+      if (report.verificationScriptSha256 !== fileSha256(resolve(script)) ||
+          resolve(report.installedExecutable ?? ".") !== executable ||
+          report.packageIdentity?.sourceCommit !== manifest.sourceCommit ||
+          report.packageIdentity?.version !== manifest.version ||
+          report.installation?.version !== manifest.version ||
+          report.cleanup?.childExited !== true)
+        throw Error("installed_report_source_or_runtime_binding_mismatch");
+    };
+    if (!values["pi-report"])
+      node("tests/agent-cycle/electron-windows-pi.mjs", [], environment);
+    const piReportPath = resolve(values["pi-report"] ?? ".tmp/agent-cycle/electron-windows-pi.json");
     const piReport = JSON.parse(await readFile(piReportPath, "utf8"));
+    assertReportBinding(piReport, "tests/agent-cycle/electron-windows-pi.mjs");
+    if (piReport.packageIdentity?.runtime?.runtimeManifestSha256 !== verifiedArtifact.identity.windowsPiRuntime.manifestSha256 ||
+        piReport.packageIdentity?.runtime?.runtimeIdentitySha256 !== verifiedArtifact.identity.windowsPiRuntime.identitySha256 ||
+        piReport.installedRuntime?.nodeSha256 !== verifiedArtifact.identity.windowsPiRuntime.nodeSha256)
+      throw Error("installed_pi_report_runtime_bytes_changed");
     if (
       !piReport.passed ||
       piReport.evidence !==
@@ -768,17 +787,22 @@ try {
       ...environment,
       SESTINA_TEST_PREVIOUS_SCHEMA33_PROJECT: previousSchema33Project,
     };
-    node(
-      "tests/agent-cycle/electron-analysis-isolation.mjs",
-      ["--representative"],
-      analysisEnvironment,
-    );
+    if (!values["analysis-report"])
+      node(
+        "tests/agent-cycle/electron-analysis-isolation.mjs",
+        ["--representative"],
+        analysisEnvironment,
+      );
     const analysisReportPath = resolve(
-      ".tmp/agent-cycle/electron-analysis-isolation.json",
+      values["analysis-report"] ?? ".tmp/agent-cycle/electron-analysis-isolation.json",
     );
     const analysisReport = JSON.parse(
       await readFile(analysisReportPath, "utf8"),
     );
+    assertReportBinding(analysisReport, "tests/agent-cycle/electron-analysis-isolation.mjs");
+    if (analysisReport.build?.mainSha256 !== manifest.files.find(item => item.path === "dist/main.cjs")?.sha256 ||
+        analysisReport.build?.assetsSha256 !== manifest.files.find(item => item.path === "dist/assets.json")?.sha256)
+      throw Error("installed_analysis_report_application_bytes_changed");
     if (
       !analysisReport.passed ||
       analysisReport.evidence !== "actual_installed_electron_synthetic_only" ||
@@ -789,6 +813,8 @@ try {
       analysisReport.schemaUpgrade?.to !== 34 ||
       analysisReport.schemaUpgrade?.backupPresent !== true ||
       analysisReport.schemaUpgrade?.backupRestored !== true ||
+      analysisReport.schemaUpgrade?.source !== previousSchema33Project ||
+      analysisReport.schemaUpgrade?.sourceDatabaseSha256 !== previousSchema33OriginalSha256 ||
       analysisReport.schemaUpgrade?.sourceDatabaseUnchanged !== true
     )
       throw Error("installed_analysis_or_schema33_compatibility_evidence_incomplete");
@@ -828,6 +854,9 @@ try {
         verificationReport: relative(area, join(area, "installed-artifact-verification.json")),
       },
       installedPi: {
+        report: piReportPath,
+        reportSha256: fileSha256(piReportPath),
+        verificationScriptSha256: piReport.verificationScriptSha256,
         evidence: piReport.evidence,
         root: piReport.installedRuntime.relativeRoot,
         entry: piReport.installedRuntime.relativeEntry,
@@ -847,6 +876,7 @@ try {
       representativeOfflineAnalysis: {
         report: analysisReportPath,
         reportSha256: fileSha256(analysisReportPath),
+        verificationScriptSha256: analysisReport.verificationScriptSha256,
         runs: analysisReport.runs.length,
         providerRequests: analysisReport.providerRequests,
         evidence: analysisReport.evidence,
