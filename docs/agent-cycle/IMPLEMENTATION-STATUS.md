@@ -1,8 +1,59 @@
-# 2026-10-06 Windows 独立 Pi Host：当前唯一接续入口
+# 2026-10-07 Windows Pi Host 安装交付：当前唯一接续入口
+
+**本地预览安装包与本阶段 Windows 安装态验收通过；公共门未通过；真实 Pi 模型任务按用户最新决定跳过，未通过该项验收。** 本阶段从主工程第一阶段提交 `04d08db124329a70035ca209adf18c49bca2ac7b` 及接续 HEAD `4a778ca` 继续。授权仅覆盖必要编码、Windows 测试、独立安装、本地打包和提交；没有公开发布、生产更新、真实研究项目修改或其他 Host 接入。旧停止限制不再约束本阶段，但以下历史记录不作为新增能力已通过的证明。
+
+## 产品与交付身份
+
+- 最终安装包的产品源码提交为 **`fcdbc5b9c271fa89aee2c4c52cc0e503aba62fa7`**，source tree 为 `49c34aabf92d4ccca842c24744eb3f4af4bceb64`，版本 **`0.3.0-g10.fcdbc5b9`**。后续 **`39c46319609bef9e763ac98e99d7c941dd4cbc42`** 仅修正验收脚本、证据复用绑定与测试配置；再后的收口提交仅更新本状态记录，均不改变已安装的产品代码。
+- 交付目录：`release/windows-local-preview-20261007/`。安装器 **`Sestina-0.3.0-g10.fcdbc5b9-win32-x64.exe`**，180351436 字节，SHA256 **`172a04e59bbc981b110b2abcc57fd6b3a9d12215a317a389fa0a74bff538671c`**。同目录含 `candidate-manifest.json`、`SHA256SUMS`、`unsigned-core.tar.gz`、blockmap、实际安装回执、Windows Pi 平台证据、Pi/离线分析安装态报告及公共测试结果。拷贝后逐文件复核摘要。
+- candidate manifest SHA256：`ee4e5b4f168461eabf41e9ce412f67b08a50d1cb146d34712986a82924fe7ec2`；核心归档 SHA256：`bcc458fe065277910ed373d9d711a2b1780c6d7910600d949e6f930c31db903e`。核心归档全部 **880 项**与资源清单的路径、大小、摘要一致；对同一完整条目集确定性重压缩摘要相同。这是归档确定性验证，不冒充另一台机器的独立源码重建。
+- 固定运行时：独立 **Pi 0.99.1 / Node 24.13.0 / Windows x64**，Pi 源码 `d86654abb8862e201933517d6f1fce9f88dd117f`；Node exe SHA256 `d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11`；Pi 锁 SHA256 `4fa10fb8203078b595f6280105c26d8a92708f4a613138e48ca86b99f160a1e5`；pnpm 锁 SHA256 `d71d68154cc7f4f3a43fd83df586ff7bbd62d432203e0ca4c028e2bc9e289b08`。运行时清单 SHA256 `8245a530148e0d58d89bef03a05f6cb04e2e54aa10c545ffe23f077fbb154de1`，identity SHA256 `9697140e42add0b37689d610706ab95113fa8cf8bd9309d48790bbb1d32ecfa1`。
+- Electron **44.3.0**；基础/最低可读 Kernel schema **25**，最高项目 schema **34**。本阶段没有追加新格式或重写冻结迁移。feature migration source SHA256 `fd7711f3bec721f4c1bf732b3e876769fb3c15823599a516ae76b05fa108797b`；基础 migration source SHA256 `1e340d485fe89d18cf00bd52bf054e3ab879320ed009d997fec36a5b18c1a660`。
+- Local Preview 安装身份保持 `org.sestina.desktop.localpreview`。安装器与主程序 Authenticode 均实测 **NotSigned**，更新信任根为空；没有生产更新源、上传、发布或 Release。实际独立安装目录为 `.tmp/windows-pi-delivery-20261007/delivery-install/installed`。
+
+## 本阶段实际新增与修复
+
+1. 安装资源完整携带固定 Node、Pi、Jiti 的 `.cjs/.mjs`、必要依赖、LPAC helper、协议适配、锁与许可证。Pi runtime manifest 的 **140 项**全部校验；目录另含 manifest 自身，因此资源清单前缀计数是 141 项。修复 electron-builder 目录映射过滤 `node_modules` 的问题，使用明确逐文件映射；修复只收集 `.js` 导致 Jiti 运行缺失的问题。两处均由实际安装失败和定向 RED→GREEN 验证驱动，最终包不再依赖源码目录、开发 `node_modules`、缓存偶然文件或全局 Pi。
+2. 安装版自动发现随包 Pi，界面显示固定版本、能力证据和运行状态，保留用户已有选择；缺失随包运行时不偷偷回退至全局 Pi。可信会话配置、原生密钥输入、任务外发预览、候选、Review 和重开沿用产品入口。未扩展 UI 设计或加入其他 Host。
+3. 401/403 与其他接收方拒绝使用安全、可操作的错误投影。已发送且未能确认完成的任务仍为 `uncertain`、用量未知；Kernel 现在保留安全的 `host_authentication_rejected` / `host_response_rejected` 原因，界面提示重新核对接收方、模型和可信凭证。原始服务错误正文不进入用户错误或持久记录，不自动重试。最终真实 Windows Pi 六项定向闭环 **6/6** 通过，覆盖成功、断流、取消、撤权、进程退出及 HTTP401；报告 `.tmp/windows-pi-delivery-20261007/windows-pi-cycle-6case.json`。
+4. 本包包含下文已有的 Launcher 共享窗口站 DACL 修复：不改动共享 WinSta0，保留每次执行的私有 desktop、LPAC 与 Job。原有用户安装的四个文件及两个注册表键逐项前后相同；证据 `.tmp/windows-pi-delivery-20261007/previous-installation-final.json`。新 NSIS 安装使用隔离测试账户，实际应用与断言仍在普通用户会话运行，未将应用或整套测试改为管理员运行。用户原有 `progressive-brief.test.ts` SHA256 仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；参考目录与真实研究项目未改。
+
+## 本阶段验收结果
+
+| 验收项 | 结果与可核查依据 |
+| --- | --- |
+| 当前 Windows Electron 平台门 | **通过**。`pnpm verify:platform win32 x64 --pi-installation-stage` 最终退出0，日志 `.tmp/windows-pi-delivery-20261007/final-platform-gate.log`，证据 `final-platform-evidence/windows-pi-installation.json`。绑定实际 NSIS 成功回执、安装器/清单摘要、产品提交及验证提交；重新核验880项安装资源。仅复用同脚本SHA、同安装路径、同产品/运行时身份的本轮已过UI报告，没有用旧Python记录替代Pi。此项不等于完整公共门、正式发布或多平台验收通过。 |
+| 安装态真实 Pi 合成闭环 | **通过**。`.tmp/agent-cycle/windows-pi-ui-tYmtud/report.json`，27张实际安装窗口截图。自动发现Pi0.99.1，无需填写开发入口；真实Pi/LPAC/受控出口完成候选与draft Review。主成功/取消/关闭场景3次请求，另有明确批准的本地401场景1次，**合计4次本地合成HTTP请求**；实际正文与各自批准预览一致。取消及关闭后重开保留unknown用量，无候选或请求重放；已完成候选/Review一致；认证原因重开后仍保留。所有进程确认退出。 |
+| 受影响安装窗口 | **通过本轮相关检查**。中英文×浅色/深色/高对比6组，1440/1100宽度、长运行时摘要与配置标识、键盘、200%文字，真实窗口截图逐一目视核查，无横向溢出。使用安装版默认Chromium图形设置，没有禁用GPU或沙箱。未改动分析页面沿用既有外观证据。 |
+| 离线代表任务与兼容 | **通过**。`.tmp/agent-cycle/analysis-isolation-ui-1IN2Um/report.json`，安装版实际离线Python分析、候选、待定Review及完整退出重开，模型请求0。上一版Local Preview真实schema33合成副本先从界面创建完整受管备份，再升级34、预览并恢复该备份、重开，3条旧运行记录保留；源DB SHA256前后均为 `26f807e31766fe7a7ca36cdb3bf8b939579d52499488d0255c7950596d57b5cb`。恢复测试沿用已有设施，仅OS警告对话框回复注入，报告明确记作 `test_injected_os_dialog_response`，界面动作、预览和生产身份复核/恢复路径真实执行。自动生成的SQLite迁移安全副本没有冒充完整受管备份。 |
+| 旧writer拒绝 | **有效证据复用**。`.tmp/windows-pi-old-writer-VXyAXy/report.json` 的实际旧安装态 `44bcfaf6` 拒绝schema34，受测DB哈希再次核验未变。格式及拒绝路径未变；未重复32→33或修改历史迁移。已有Python/Notebook完整边界证据在未受影响处沿用。 |
+| `pnpm verify` | **未通过**。首次全目录lint内存耗尽，且原入口可能扫描无关参考源码/临时产物；已将入口明确限定到本仓库源码、测试及配置目录，规则未放宽。稳定范围下实际命令停于lint，当次14140条诊断（13579错误、561警告），日志 `.tmp/windows-pi-delivery-20261007/verify-scoped.log`。随后修复本次Pi测试遗漏TypeScript项目归属导致的连锁类型诊断，该项目类型检查通过；仍有旧测试fixture规则问题，未以局部修复声称整条命令通过，也未开展无关全仓清理。其后typecheck/test/build阶段未由该命令执行。 |
+| `pnpm verify:public` | **未通过**。本轮生产源码lint与14个项目类型检查通过；public-unit **443通过、1失败、0跳过、0 todo**，实际停止于Windows文件符号链接夹具缺失。日志 `.tmp/windows-pi-delivery-20261007/public-gate.log`，结果 `public/public-unit.json`。后续agent-cycle/foundation等步骤未由该次公共命令执行；定向6/6结果不替代整条公共门。DOCX二进制误判沿用既有修复，没有重复处理。 |
+| 真实 Pi 模型任务 | **未通过：用户明确选择跳过**。在安装合成闭环通过后已提供API账号、官方接收方、模型、虚构两组数值、实际请求最多1次及输出/时间/字节限制的预览。用户说明没有OpenAI API key，并在确认当前安装版不能用ChatGPT Desktop登录替代后要求跳过。未读取其他产品账号、未填写真实密钥、未调用真实服务；**本阶段真实外部模型请求0次**。不得恢复调用或把本地合成结果改写为真实模型验证。 |
+
+## Windows 文件符号链接剩余阻碍与恢复入口
+
+`integrations/mcp/test/security-paths.test.ts` 已移除Windows跳过分支。先真实尝试创建文件符号链接；普通用户当前仍得到 **EPERM**。生产读取负控只有在真实文件链接存在后才运行：先证明外部合成SQLite可读，再通过链接项目要求 `project_state_unavailable`，并保留项目路径、外部项目路径、数据库路径不泄露断言；目录junction、mock或统计口径变化均不能代替该项。当前缺少夹具，因此**尚未证明Windows文件符号链接越界的生产读取拒绝**。
+
+固定辅助程序 `scripts/mcp-state-symlink-fixture.mjs` 只接受固定操作，不接受任意路径。目标唯一限定于 `.tmp/mcp-state-sqlite-file-symlink-negative-control-20261007/`，链接为 `project/.sestina/state.sqlite`，目标为 `outside-project/.sestina/state.sqlite`。创建/核验/清理包含路径、类型、目标身份与内容摘要检查；不递归删除，不修改开发者模式、长期策略或全局安全设置。可重复普通权限测试入口为 `node scripts/test-mcp-state-symlink.mjs`。
+
+已为仅创建/清理该固定夹具提出一次必要UAC授权申请，尚未得到答复，未执行UAC。只有取得该项授权后，才以受限固定参数运行辅助程序创建/清理；**实际MCP读取与断言始终在普通权限下运行**。保留此验收阻碍，不将环境失败写为产品负控已通过。该项权限与用户已要求跳过的真实模型调用是独立事项。
+
+本阶段达到可执行的本地安装交付点；整体仍为未通过验收（公共门与真实模型项状态如上）。源码和必要验证均已本地保存，不发布、不添加生产更新、不扩到其他Host/系统或科研质量比较。唯一接续入口仍为本文件；不重新做源码包完整性检查、三仓阅读或全仓审计。
+
+# 2026-10-06 Windows 独立 Pi Host：第一阶段历史记录
 
 **本阶段合成工程闭环通过；真实外部模型未验；完整公共门未全绿。** 本次新授权明确包含项目内独立 Pi 准备、Windows 受控通信、认证、候选、Review、恢复、必要工程验证及本地提交，在此范围内替代旧 S10 停止及源码接入限制。以下旧日期章节只保留历史证据，不再代表当前 Host 缺口。
 
 开工实际 HEAD 为 `0219f0b34a50f4331e9479cc16ac482c9b71798e`，未回退。受测实现与测试已提交为 **`04d08db124329a70035ca209adf18c49bca2ac7b`**（`codex/source-integration-20261003`）；后续收口提交只更新本记录。用户原有 `tests/post-0.2/foundation/progressive-brief.test.ts` 的 SHA256 仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；全部未跟踪参考资料及参考源码原件保留。
+
+## 同日浏览器闪退根因修复（2026-10-06）
+
+Chrome、Edge同时出现GPU进程USER32初始化失败及连续重启后的主进程退出。实际WinSta0 DACL中两条AppContainer授权可映射到遗留的`Sestina.Run.b91decb1dda54aa6aa3e6cad7c99a22d`、`Sestina.Run.74384eadd9f1463b8c8bc603b539f56b`配置。只移除这两条授权后，原交互窗口站中的Chrome立即恢复；随后两浏览器均通过15秒存活、真实窗口、页面调试接口、GPU/renderer进程和无禁用沙箱参数检查。两份遗留配置已精确删除；浏览器用户资料未重置。证据支持该共享窗口站残留为本机故障的直接触发因素，不能据此确定遗留来自哪一次具体测试或中断。
+
+`Launcher.cs`已移除共享窗口站DACL的`StationGrant`读改写及恢复逻辑；每次运行的私有desktop、LPAC和Job隔离保留。新产物实际通过Node LPAC echo、Python USER32/GDI32/私有desktop/DC探测，以及文件读写、子进程、loopback网络隔离和取消负控；运行前后WinSta0原始DACL SHA256完全一致。新的exe与identity已同步至桌面快捷方式实际指向的`.tmp/windows-stage/platform-44bcfaf/installed/resources/native/windows-execution`、`apps/desktop/dist/windows-execution`和`.tmp/windows-execution`，三处校验一致。新源码SHA256为`08812e6ef354a1fb1e4803d9168d629b0be63df8f6fa16eedb579da602de98b7`，exe SHA256为`c5cb542d956f4891013e1ae697eb6986a04a78fabc580932e53a36e97d03ade4`。
+
+本机恢复备份及检查结果位于`D:\Codex work\浏览器闪退修复_20261006`，部署副本各自有旧exe与identity备份。此次只修复本机现有入口及源码，历史发布安装器未重新打包，不应将其视为已包含本次修复。下文真实外部模型未验、完整公共门未全绿等原有状态保持其原证据范围；本次不将局部回归改写为全项目验收。
 
 ## 固定运行时与准备入口
 
@@ -29,7 +80,7 @@
 | 实际桌面Pi闭环 | `.tmp/agent-cycle/electron-windows-pi.json`、`windows-pi-ui-9GcBv1/report.json`：**通过**，19张实际窗口截图；选择项目内入口→无模型探测→可信配置/掩码密钥→完整外发预览的取消与批准→真实Pi→候选→Review草稿→完整退出重开。服务实际收到的唯一请求body与批准预览深度相等，无重复候选或研究自动决定；最终清理确认子进程退出 |
 | 最终构建身份 | `.tmp/windows-pi-final-build.log`，`apps/desktop/dist/main.cjs` SHA256 **`e8eaa849e99faafd4d52df4d231fcd14e01cd2ecefaaa5defdaf4832f15b068a`**；上述最终Pi与分析桌面验证使用该构建，没有生成安装器或发布制品 |
 | Python/Notebook受影响桌面回归 | `.tmp/agent-cycle/electron-analysis-isolation.json`、`analysis-isolation-ui-WJ0nNI/report.json`：**通过**，32张实际窗口截图；JSON/CSV Python及选定Notebook均真实离线执行，旧Notebook输出被忽略，候选/Review/完整重启不重复执行，32→34合成兼容副本升级及备份通过，原副本保留 |
-| 受影响外观与交互 | 最终真实构建覆盖中英文、浅色/深色/高对比、1440/1100宽度、长内容、键盘、200%文字，无水平溢出；实际窗口截图经目视检查。此环境Electron GPU进程不稳定，桌面工程验证显式使用软件绘制参数；生产图形配置未改，Chromium sandbox/contextIsolation/webSecurity仍启用，不外推硬件GPU验收 |
+| 受影响外观与交互 | 最终真实构建覆盖中英文、浅色/深色/高对比、1440/1100宽度、长内容、键盘、200%文字，无水平溢出；实际窗口截图经目视检查。当时桌面工程验证显式使用软件绘制参数，历史截图不外推硬件GPU验收；同日后续查明共享WinSta0中有Sestina.Run残留权限条目，清理后Chrome/Edge的GPU沙箱进程恢复，不能将旧现象归因为显卡驱动不稳定。生产图形配置未改，Chromium sandbox/contextIsolation/webSecurity仍启用 |
 | 可信凭证与格式负控 | `.tmp/windows-pi-credential-final.log`：3通过（伪造发送方、畸形输入/撤回、仅Pi精确loopback配置投影）；migration/host-format定向7通过。`.tmp/windows-pi-old-writer-VXyAXy/report.json`：实际旧安装态`44bcfaf6`拒绝新格式且不改数据库；这不同于只重写旧writer算法的单元测试 |
 | 相关修复回归 | `.tmp/windows-pi-final-negative.log`：14通过，含future-schema恢复；`.tmp/windows-pi-foundation-schema-final.log`：受34影响的2个文件12通过；最终帧处理lint、application类型检查和23个脚本语法检查通过 |
 
