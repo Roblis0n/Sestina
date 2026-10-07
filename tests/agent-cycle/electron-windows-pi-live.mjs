@@ -180,7 +180,10 @@ async function verifyInstalledPackage() {
   const asarPath = join(installedResources, "app.asar");
   const asarStat = await lstat(asarPath);
   assert.ok(asarStat.isFile() && !asarStat.isSymbolicLink());
-  const asar = createRequire(join(root, "apps/desktop/package.json"))("@electron/asar");
+  const desktopRequire = createRequire(join(root, "apps/desktop/package.json"));
+  const builderRequire = createRequire(desktopRequire.resolve("electron-builder"));
+  const appBuilderRequire = createRequire(builderRequire.resolve("app-builder-lib"));
+  const asar = appBuilderRequire("@electron/asar");
   const identity = JSON.parse(asar.extractFile(asarPath, "dist/identity.json").toString("utf8"));
   const binding = identity.windowsPiRuntime;
   assert.ok(binding, "installed app identity must bind a bundled Windows Pi runtime");

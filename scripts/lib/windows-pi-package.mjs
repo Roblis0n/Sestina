@@ -228,7 +228,7 @@ async function sourceFiles(runtimeRoot) {
     for (const file of packageFiles)
       await addFile(root, `${relativePath}/${file}`, files);
     for (const tree of trees)
-      await addTree(root, join(root, relativePath, tree), /[.]js$/u, files);
+      await addTree(root, join(root, relativePath, tree), /[.][cm]?js$/u, files);
     const presentLicenses = [];
     for (const license of licensePaths) {
       try {

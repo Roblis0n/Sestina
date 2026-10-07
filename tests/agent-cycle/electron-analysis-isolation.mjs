@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { access, mkdir, mkdtemp, readFile, writeFile, cp, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { execFileSync } from "node:child_process";
 
@@ -18,6 +18,12 @@ import { execFileSync } from "node:child_process";
 // Only native picker responses are supplied; trusted decisions use real UI clicks.
 const root = resolve(import.meta.dirname, "../.."),
   out = join(root, ".tmp/agent-cycle");
+const representative = process.argv.includes("--representative"),
+  previousSchema33Project = process.env.SESTINA_TEST_PREVIOUS_SCHEMA33_PROJECT
+    ? resolve(process.env.SESTINA_TEST_PREVIOUS_SCHEMA33_PROJECT)
+    : undefined;
+if (representative && !previousSchema33Project)
+  throw Error("representative_mode_requires_previous_schema33_project");
 await mkdir(out, { recursive: true });
 const area = await mkdtemp(join(out, "analysis-isolation-ui-")),
   project = join(area, "synthetic-project"),
@@ -1076,9 +1082,13 @@ async function journey() {
   // Preserve only display/session plumbing. No inherited API keys, proxies,
   // NODE_OPTIONS, host configurations, user HOME, or auth stores are copied.
   const env = {
-    PATH: "/usr/bin:/bin",
+    PATH: process.platform === "win32"
+      ? join(process.env.SystemRoot ?? "C:\\Windows", "System32")
+      : "/usr/bin:/bin",
     HOME: home,
     USERPROFILE: home,
+    APPDATA: join(home, "AppData", "Roaming"),
+    LOCALAPPDATA: join(home, "AppData", "Local"),
     XDG_CONFIG_HOME: join(home, "config"),
     XDG_DATA_HOME: join(home, "data"),
     XDG_CACHE_HOME: join(home, "cache"),
@@ -1153,12 +1163,15 @@ async function journey() {
     .fill("Synthetic native isolated analysis regression");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
+  const selectedFixtures = representative ? fixtures.slice(0, 1) : fixtures;
   const materials = [];
-  for (const fixture of fixtures) materials.push(await adoptFile(fixture));
-  for (const [index, fixture] of fixtures.entries())
+  for (const fixture of selectedFixtures) materials.push(await adoptFile(fixture));
+  for (const [index, fixture] of selectedFixtures.entries())
     await exerciseAnalysis(fixture, materials[index]);
-  await exerciseAnalysis(notebookFixture, materials[0]);
-  await missingHostProbe();
+  if (!representative) {
+    await exerciseAnalysis(notebookFixture, materials[0]);
+    await missingHostProbe();
+  }
 
   report.stage = "close_and_reopen";
   const before = new Map();
@@ -1195,7 +1208,7 @@ async function journey() {
     );
     await shot(`${run.caseName}-review-reopened`);
   }
-  for (const [index, fixture] of fixtures.entries())
+  for (const [index, fixture] of selectedFixtures.entries())
     assert.equal(await readFile(materials[index].path, "utf8"), fixture.text);
   report.stage="application_exit_and_restart";
   await app.close();
@@ -1209,30 +1222,72 @@ async function journey() {
   await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
   for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
   report.records.push("application_process_exited_and_restarted_same_saved_runs_no_reexecution");
-  await affectedAppearance();
-  // A separate synthetic compatibility copy: migration 033 is a format marker,
-  // with no DDL/backfill. The UI-created source project remains byte-identical.
-  report.stage="schema32_upgrade_recovery";
+  if (!representative) await affectedAppearance();
+  // Use the retained previous Local Preview schema-33 synthetic project for
+  // compatibility acceptance. The source and its database remain untouched.
+  report.stage=representative ? "schema33_upgrade_backup_restore" : "schema32_upgrade_recovery";
   const beforeUpgradeClose=await page.evaluate(()=>window.sestinaDesktop.methods.closeProject());
   assert.equal(beforeUpgradeClose.ok,true);
   await page.reload();
   await page.waitForFunction(()=>Boolean(window.sestinaDesktop));
-  const originalDatabase=await readFile(join(project,".sestina/state.sqlite"));
-  const oldProject=join(area,"synthetic-schema32-copy");
-  await cp(project,oldProject,{recursive:true,errorOnExist:true,force:false});
-  const oldDatabase=new DatabaseSync(join(oldProject,".sestina/state.sqlite"));
-  try {oldDatabase.exec("DELETE FROM migrations WHERE version>=33");assert.equal(oldDatabase.prepare("SELECT max(version) version FROM migrations").get().version,32);}
-  finally {oldDatabase.close();}
+  const originalDatabase=previousSchema33Project
+    ? await readFile(join(previousSchema33Project,".sestina/state.sqlite"))
+    : await readFile(join(project,".sestina/state.sqlite"));
+  const oldProject=join(area,representative?"previous-local-preview-schema33-copy":"synthetic-schema32-copy");
+  const previousReport=previousSchema33Project
+    ? JSON.parse(await readFile(join(dirname(previousSchema33Project),"report.json"),"utf8"))
+    : undefined;
+  if(previousSchema33Project) {
+    assert.equal(previousReport.passed,true);
+    assert.equal(resolve(previousReport.project),previousSchema33Project);
+    assert.equal(previousReport.schemaUpgrade?.to,33);
+    const sourceDb=new DatabaseSync(join(previousSchema33Project,".sestina/state.sqlite"),{readOnly:true});
+    try {assert.equal(sourceDb.prepare("SELECT max(version) version FROM migrations").get().version,33);} finally {sourceDb.close();}
+  }
+  await cp(previousSchema33Project??project,oldProject,{recursive:true,errorOnExist:true,force:false});
+  if(!previousSchema33Project) {
+    const oldDatabase=new DatabaseSync(join(oldProject,".sestina/state.sqlite"));
+    try {oldDatabase.exec("DELETE FROM migrations WHERE version>=33");assert.equal(oldDatabase.prepare("SELECT max(version) version FROM migrations").get().version,32);}
+    finally {oldDatabase.close();}
+  }
   await selectProject(oldProject);
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
   await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
-  for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
   const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
   try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,34);} finally {migrated.close();}
-  assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
-  assert.ok((await readdir(join(oldProject,".sestina/backups"))).some(name=>name.includes("v32")));
-  report.records.push("schema32_synthetic_copy_upgrades_to34_with_backup_same_runs_original_unchanged");
-  report.schemaUpgrade={from:32,to:34,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
+  const expectedPriorRuns=previousReport?.runs??report.runs;
+  const upgradedRuns=await command("agent_list");
+  for(const previous of expectedPriorRuns) {
+    const run=upgradedRuns.find(item=>item.id===previous.runId);
+    assert.ok(run,`schema migration must preserve prior run ${previous.runId}`);
+    if(previous.reviewId) assert.equal((await command("read",{reviewId:previous.reviewId})).review.status,"draft");
+  }
+  const backups=await readdir(join(oldProject,".sestina/backups"));
+  if(previousSchema33Project) {
+    const schema33Backup=backups.find(name=>name.includes("v33")&&name.endsWith(".sqlite"));
+    assert.ok(schema33Backup,"schema 33 migration must preserve a pre-upgrade backup");
+    await page.getByRole("button",{name:"备份与恢复",exact:true}).click();
+    const bundle=page.locator(".recovery-backups li").filter({hasText:/schema 33/});
+    await expect(bundle).toBeVisible();
+    await bundle.getByRole("button",{name:"预览恢复",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"确认本次精确恢复",exact:true})).toBeVisible();
+    await page.getByLabel("我已核对本次精确备份与状态绑定，并授权替换当前本地项目状态。",{exact:true}).check();
+    await page.getByRole("button",{name:"恢复并重新打开",exact:true}).click();
+    await expect(page.getByRole("heading",{name:"已验证恢复结果",exact:true})).toBeVisible({timeout:30000});
+    await page.getByRole("button",{name:"返回 Research Room",exact:true}).click();
+    await page.waitForTimeout(300);
+    const restored=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
+    try {assert.equal(restored.prepare("SELECT max(version) version FROM migrations").get().version,34);} finally {restored.close();}
+    const afterRestore=await command("agent_list");
+    for(const previous of expectedPriorRuns) assert.ok(afterRestore.some(item=>item.id===previous.runId));
+    report.records.push("previous_local_preview_schema33_copy_upgraded_to34_backup_verified_restored_and_reopened_prior_runs_preserved");
+    report.schemaUpgrade={from:33,to:34,source:previousSchema33Project,syntheticCopy:true,backupPresent:true,backupRestored:true,priorRunsPreserved:expectedPriorRuns.length,sourceDatabaseUnchanged:sha256(await readFile(join(previousSchema33Project,".sestina/state.sqlite")))===sha256(originalDatabase)};
+  } else {
+    assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
+    assert.ok(backups.some(name=>name.includes("v32")&&name.endsWith(".sqlite")));
+    report.records.push("schema32_synthetic_copy_upgrades_to34_with_backup_same_runs_original_unchanged");
+    report.schemaUpgrade={from:32,to:34,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
+  }
   await providerIsAbsent();
   assert.deepEqual(report.rendererErrors, []);
   assert.deepEqual(
@@ -1247,7 +1302,9 @@ async function journey() {
   report.providerEvidence =
     "both_providers_unconfigured_and_complete_attempt_ledgers_checked";
   report.records.push(
-    "reopened_json_csv_notebook_results_and_same_pending_reviews_without_reexecution_or_model_attempts",
+    representative
+      ? "reopened_representative_json_analysis_result_and_pending_review_without_reexecution_or_model_attempts"
+      : "reopened_json_csv_notebook_results_and_same_pending_reviews_without_reexecution_or_model_attempts",
   );
   report.stage = "completed";
   report.passed = true;

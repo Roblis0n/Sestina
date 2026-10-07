@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
-import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { packagedHostPaths } from "../../apps/desktop/src/packaged-host-paths.js";
 import { HostRegistry } from "../../packages/application/src/agent/hosts/registry.js";
@@ -178,14 +178,36 @@ describe("installed Windows Pi discovery", () => {
     "stages the pinned Pi runtime closure with its identity and licenses",
     async () => {
       const root = resolve(import.meta.dirname, "../..");
+      const runtimeRoot = join(root, "runtimes/pi-windows");
       const temporaryRoot = join(root, ".tmp");
       await mkdir(temporaryRoot, { recursive: true });
       const destination = await mkdtemp(join(temporaryRoot, "sestina-pi-package-"));
       try {
         const manifest = await stageWindowsPiRuntime(
-          "runtimes/pi-windows",
+          runtimeRoot,
           destination,
         );
+        const jitiRoot = join(
+          root,
+          "runtimes/pi-windows/node_modules/@earendil-works/pi-coding-agent/node_modules/jiti",
+        );
+        const jitiModules: string[] = [];
+        const collectJitiModules = async (directory: string): Promise<void> => {
+          for (const entry of await readdir(directory, { withFileTypes: true })) {
+            const path = join(directory, entry.name);
+            if (entry.isDirectory()) await collectJitiModules(path);
+            else if (entry.isFile() && /\.(?:cjs|mjs)$/u.test(entry.name))
+              jitiModules.push(relative(runtimeRoot, path).replaceAll("\\", "/"));
+          }
+        };
+        await collectJitiModules(jitiRoot);
+        const stagedPaths = new Set(manifest.files.map((file) => file.path));
+        expect(jitiModules).toHaveLength(9);
+        expect([...stagedPaths]).toEqual(expect.arrayContaining(jitiModules));
+        for (const path of jitiModules)
+          await expect(
+            readFile(join(destination, ...path.split("/"))),
+          ).resolves.toEqual(await readFile(join(runtimeRoot, ...path.split("/"))));
         expect(manifest).toMatchObject({
           schemaVersion: "1.0.0",
           piVersion: "0.99.1",
