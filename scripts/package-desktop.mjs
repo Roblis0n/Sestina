@@ -14,6 +14,7 @@ import { parseArgs } from "node:util";
 import { createDeterministicTarGzip } from "./lib/archive.mjs";
 import { desktopDistribution, installedWindowsElectronDist, projectSchemaCeiling } from "./lib/desktop-distribution.mjs";
 import { verifyDesktopEnvelope } from "./lib/desktop-signing.mjs";
+import { windowsPiExtraResources } from "./lib/windows-pi-resources.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 // This local recipe never consumes a signing account inherited from the shell.
@@ -166,6 +167,7 @@ const featureSchemaBytes = execFileSync(
 );
 const maximumProjectSchema = projectSchemaCeiling(featureSchemaBytes.toString("utf8"));
 let windowsPiRuntime;
+let windowsPiResources = [];
 if (target === "win32" && architecture === "x64") {
   const runtimeManifestBytes = await readFile(
     join(app, "dist/windows-pi/runtime-manifest.json"),
@@ -184,6 +186,10 @@ if (target === "win32" && architecture === "x64") {
     !runtimeManifest.files.some((file) => file.path === "node.exe")
   )
     throw Error("windows_pi_runtime_manifest_invalid");
+  windowsPiResources = windowsPiExtraResources(
+    join(app, "dist/windows-pi"),
+    runtimeManifest,
+  );
   windowsPiRuntime = {
     root: "native/windows-pi",
     manifest: "runtime-manifest.json",
@@ -357,7 +363,7 @@ const artifacts = await build({
       { from: join(app, "dist/companion"), to: "companion" },
       { from: join(app, "dist/node_modules"), to: "native/node_modules" },
       ...(target === "win32" && architecture === "x64" ? [{ from: join(app, "dist/windows-execution"), to: "native/windows-execution" }] : []),
-      ...(target === "win32" && architecture === "x64" ? [{ from: join(app, "dist/windows-pi"), to: "native/windows-pi" }] : []),
+      ...windowsPiResources,
     ],
     asar: true,
     npmRebuild: false,

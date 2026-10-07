@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { packagedHostPaths } from "../../apps/desktop/src/packaged-host-paths.js";
 import { HostRegistry } from "../../packages/application/src/agent/hosts/registry.js";
 import { stageWindowsPiRuntime } from "../../scripts/lib/windows-pi-package.mjs";
+import { windowsPiExtraResources } from "../../scripts/lib/windows-pi-resources.mjs";
 import { projectSchemaCeiling } from "../../scripts/lib/desktop-distribution.mjs";
 
 describe("installed Windows Pi discovery", () => {
@@ -104,6 +106,73 @@ describe("installed Windows Pi discovery", () => {
       }
     },
   );
+
+  it("copies manifest-listed Pi files through electron-builder's actual extraResources filter", async () => {
+    const area = await mkdtemp(join(tmpdir(), "sestina-pi-extra-resources-"));
+    const runtimeRoot = join(area, "dist", "windows-pi");
+    const resourcesPath = join(area, "win-unpacked", "resources");
+    const chunk = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/anthropic-messages.js";
+    const paths = [
+      "node.exe",
+      "package-lock.json",
+      "runtime-identity.json",
+      "PI-LICENSE",
+      "NODE-LICENSE",
+      "THIRD-PARTY-LICENSES.md",
+      "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+      chunk,
+    ];
+    try {
+      const files: { path: string; size: number; sha256: string }[] = [];
+      for (const path of paths) {
+        const bytes = Buffer.from(`fixed-pi-runtime:${path}\n`, "utf8");
+        await mkdir(join(runtimeRoot, ...path.split("/").slice(0, -1)), { recursive: true });
+        await writeFile(join(runtimeRoot, ...path.split("/")), bytes);
+        files.push({ path, size: bytes.length, sha256: "a".repeat(64) });
+      }
+      const runtimeManifest = {
+        files,
+      };
+      await writeFile(join(runtimeRoot, "runtime-manifest.json"), `${JSON.stringify(runtimeManifest)}\n`);
+      const desktopRequire = createRequire(resolve(import.meta.dirname, "../../apps/desktop/package.json"));
+      const builderRequire = createRequire(desktopRequire.resolve("electron-builder"));
+      const builderMatcherModule = builderRequire(
+        builderRequire.resolve("app-builder-lib/out/fileMatcher.js"),
+      ) as {
+        copyFiles(matchers: unknown[] | null, transformer: null): Promise<void>;
+        getFileMatchers(
+          config: { extraResources: { from: string; to: string }[] },
+          name: "extraResources",
+          defaultDestination: string,
+          options: {
+            macroExpander: (value: string) => string;
+            customBuildOptions: Record<string, never>;
+            defaultSrc: string;
+            globalOutDir: string;
+          },
+        ): unknown[] | null;
+      };
+      const extraResources = windowsPiExtraResources(runtimeRoot, runtimeManifest);
+      const matchers = builderMatcherModule.getFileMatchers(
+        { extraResources },
+        "extraResources",
+        resourcesPath,
+        {
+          macroExpander: (value: string) => value,
+          customBuildOptions: {},
+          defaultSrc: area,
+          globalOutDir: join(area, ".builder-out"),
+        },
+      );
+      await builderMatcherModule.copyFiles(matchers, null);
+      for (const path of [...paths, "runtime-manifest.json"])
+        await expect(
+          readFile(join(resourcesPath, "native", "windows-pi", ...path.split("/"))),
+        ).resolves.toEqual(await readFile(join(runtimeRoot, ...path.split("/"))));
+    } finally {
+      await rm(area, { recursive: true, force: true });
+    }
+  });
 
   it.skipIf(process.platform !== "win32" || process.arch !== "x64")(
     "stages the pinned Pi runtime closure with its identity and licenses",
