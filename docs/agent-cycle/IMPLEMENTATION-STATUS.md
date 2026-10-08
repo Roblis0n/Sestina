@@ -1,4 +1,35 @@
-# 2026-10-07 Windows Pi Host 安装交付：当前唯一接续入口
+# 2026-10-08 Windows 独立 Pi 受管多步研究执行：当前唯一接续入口
+
+**本阶段 Windows 合成工程闭环通过；完整 `pnpm verify` 和公共门均未通过，具体既有阻碍见下文；真实模型按用户要求未验。** 本阶段从实际 HEAD `4f29bebc57c43bdc00c9bf93a94a315f441d1cd7` 增量实施，按本次用户授权替代旧阶段停止限制。主实现本地提交为 **`0425caded840bd54d0d6130f3f10a6325757eff3`**。已完成真实独立 Pi 的受管多步工具桥、累计授权预算、恢复和桌面产品路径；真实外部模型调用为 **0**，没有安装器、发布、其他 Host 或其他平台扩展。
+
+## 实际能力与契约
+
+- 保留默认单请求精确预览。新任务显式选择“受管多步 · 任务范围授权”后，使用现有 `delegated_task`；可信窗口展示材料版本、工具、接收方、请求模型、运行时/凭证身份和总预算，明确未来正文未逐字预审。模型身份仍是请求值，没有声称核验远端模型。
+- 独立 Pi **0.99.1 / Node 24.13.0** 继续在既有 Windows LPAC/Job 子进程运行。固定 API 来自 Pi 源码 `d86654abb8862e201933517d6f1fce9f88dd117f`。自有 `pi-managed.mjs` 注册本任务获准的 `read_source`、`source_statistics`、`save_candidate`、`submit_opinion`，通过原受限管道交由 Sestina `ToolBroker` 执行；没有把 RPC 生命周期误当作父进程工具协议，也没有内嵌 Pi / 直接 Provider 回退。
+- 0.99.1 的 `--no-tools` 同时禁止扩展工具，故只在明确多步模式使用 `--no-builtin-tools`、精确工具白名单、`--no-extensions` 加一个显式受管扩展路径。不开放 bash、任意文件、HOME、直接网络或子进程。扩展 SHA256 为 `8d040d80156e3a30137842d8d1942700c7fc7d1830aef5562c89465aa3075f61`；管道适配 SHA256 为 `0bd949e16fc9e2b02f45ad4f1a2a33ba312694de6e95a3f1aaa920ceeefdde51`。两者均纳入授权运行时摘要，复制后的实际字节再次核对。参考目录原件未修改；MiniMax 的禁用内置回退与工具注入、ZCode 的最终参数复核分别落实在白名单和发送/工具前复核中。
+- Pi 自己继续模型/工具循环。`context_with_system`、`before_provider_request`、`message_end` 将公开消息、精确请求和明确工具参数接到现有 `RuntimeContext` 的 messages/checkpoint/afterTool 语义。每次实际发送都建立既有 provider Attempt，重新绑定最终正文、工具定义、持久工具结果、授权代次、方向版本、来源许可和运行身份。隐藏推理、SDK 错误正文、原始响应和密钥不进入持久消息。
+- 请求数、工具数、候选字节、token 保守预留、网络双向字节与时间均属于整个任务。token 按请求正文 UTF-8 字节 + 已批准输出上限 + 协议余量保守预留，实际 usage 单独记录，不冒充 tokenizer 精确计费。安全的 `Attempt.payload.networkBytes` 记录累计网络观察；重复同值观察幂等，暂停/恢复不清零。任务时限从首次批准起计算并包含暂停，与已批准网络时窗取较短值，实际截止会终止无响应的在途请求。每次仅一个在途连接；不自动重试、预热、压缩或重开重放。
+- 发送后不明仍为 unknown，迟到结果不能产生新候选。已知工具结果和候选按原调用 ID 复用；明确继续时从可核对的公开 checkpoint 恢复。旧会话凭证失效会拒绝执行，要求按现有可信配置入口重新配置与授权，不自动借用登录。
+- 最高项目格式追加 **035 `035-managed-pi-task`**，基础/最低可读 Kernel 仍25。035只推进格式门，允许显式 `scope.managedPi` 和 provider Attempt 的可选安全网络计数字段，不改表、不改历史迁移、不重写旧授予。已同步解析、DTO/预算投影、迁移清单、备份恢复、资源清单与当前格式测试。旧34 writer 必须在写入前拒绝35。
+
+## 验证与交付
+
+- 真实 Pi 联调服务是明确标记的本地合成 OpenAI-compatible SSE 服务。先请求读取来源，再检查后续请求中的实际工具结果，随后统计、保存候选、提交意见，最后结束，共 **5次请求/4次工具/2份候选**；不是预先给最终答案。真实 Pi 的成功、明确恢复、请求预算、越权工具/材料、取消、会话撤权、任务撤权、方向变化、发送后断流和无响应截止均已定向通过。初始 scope / 工具禁用 / 字节累计负控的失败记录保留，未把初始失败改写为通过。
+- 最终窗口报告 `.tmp/agent-cycle/windows-pi-managed-ui-Ikoc5Z/report.json`：**passed=true**，17张实际构建窗口截图逐一目视核查。成功任务5次请求，取消任务2次，合计7次本地合成请求；可信窗口取消授权时0请求。候选带真实材料版本/fragment定位，经“进入审议”成为 draft，未自动采纳。完整退出/重开保留该 draft 和取消任务的 unknown，无重放。中英文×浅/深/高对比、1440/1100宽度、长身份与来源、键盘、200%文字无水平溢出。保留默认 Chromium 图形及沙箱设置，未改变原 Python/Notebook 离线隔离配置。
+- 桌面源码构建在 `apps/desktop/dist/`，固定 Pi 在 `apps/desktop/dist/windows-pi/`。`main.cjs` SHA256 **`f318e7e6d602a6978b22a167f4e2ada734479ab1cb6bbb500bfb5283bdd6c3fd`**；构建日志 `.tmp/windows-pi-managed-build.log`。运行时探针通过，见 `.tmp/windows-pi-managed-runtime.log`；现有 CJS import.meta / chunk-size 构建警告保留。
+- schema33/34升级35、备份恢复、未来36拒绝、不可回滚旧执行账本的定向验证通过；`.tmp/windows-pi-managed-schema-final.json` 为16/16。实际旧安装 `fcdbc5b9`（schema34）拒绝新格式合成项目，数据库字节未变，见 `.tmp/windows-pi-managed-old-writer-bKYgA3/report.json`。当前桌面打包格式上限单项验证1通过，其余8项由过滤未执行，不计作9项通过。
+- Windows 文件符号链接沿用 `scripts/mcp-state-symlink-fixture.mjs` / `test-mcp-state-symlink.mjs`。普通权限创建探测EPERM后，仅该固定合成夹具通过系统UAC创建；MCP断言普通权限 **4/4通过**，没有junction/mock/跳过。公共单元组结束后，由同一固定辅助程序核验并普通权限清理成功，见 `.tmp/windows-pi-managed-symlink-cleanup.log`。
+- 最终 `pnpm verify:public` 实际执行至仓库形态检查，**未通过**。生产源码lint与14个项目类型检查通过；三份正式JSON报告为 public-unit **444/444**、agent-cycle **487/487**、foundation **396/396**，合计 **1327通过、0失败、0跳过、0 todo**，目录 `.tmp/windows-pi-managed-public-verified/`。新增多步测试文件12项（11项真实Pi执行场景、1项scope契约）及受管边界3项包含在本次Agent组通过结果中。随后 `scripts/check-repository-shape.mjs` 把上一阶段保留的 `release/windows-local-preview-20261007/public-unit.json` 中已通过负控测试名称 `8b. rejects {{ mustache }} templates in packaging` 识别为未展开变量，导致命令退出1，见 `.tmp/windows-pi-managed-public-verified.log`。该文件未被本次改动、未纳入Git；未改写旧交付报告、移走文件或放宽仓库/制品检查以制造通过。公共门失败后尚未执行的架构与公开历史检查已单独补齐，均退出0，见 `.tmp/windows-pi-managed-architecture.log` 和 `.tmp/windows-pi-managed-history.log`；这不把整条公共门改记为通过。
+- 完整 `pnpm verify` 已实际执行并停在既有全目录 lint：**13,405 errors + 561 warnings = 13,966诊断**，日志 `.tmp/windows-pi-managed-verify.log`。本阶段生产源码与新增测试的定向 lint、类型检查通过；未清理无关历史测试债务或降低公共门。该命令未通过，不能宣称整套 `pnpm verify` 全绿。
+- 用户原有 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA256 保持 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`；未暂存。参考资料、用户安装及真实研究材料保持原状。
+
+## 运行及第二阶段接入点
+
+本阶段交付开发桌面构建，未替换上一阶段安装器。在工程根目录先设置 `SESTINA_PYTHON_BUILD_SOURCE` 为项目内已有 `.tmp/windows-execution/python`，再运行 `pnpm start`。研究任务 → 外部助手 → Pi入口探测与会话配置 → 选为执行Host → 选择“受管多步” → 选择材料/预算 → 保存任务 → 可信窗口批准范围 → 开始任务 → 候选“进入审议”。开发桌面如未自动发现，使用 `apps/desktop/dist/windows-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js`。合成复核可运行 `node tests/agent-cycle/electron-windows-pi-managed.mjs`，脚本自建本地服务及合成材料，不需要真实密钥。
+
+第二阶段接入已落到 `packages/application/src/agent/hosts/managed-pi.ts`、`process-run.ts`、固定 `native/windows-execution/pi-managed.mjs`、原 `RequestBroker`/`ToolBroker` 和 `run-service.ts`。后续应从这些实际入口及本节的验证缺项接续，不重做S00、安装基础或导入源码包。真实外部模型、TLS/账号、远端token/费用、模型研究质量仍未验；按用户决定继续跳过，不以合成结果替代。没有授权继续其他Host、平台、通用代码工具或发布。
+
+# 2026-10-07 Windows Pi Host 安装交付：历史记录
 
 **本地预览安装包与本阶段 Windows 安装态验收通过；公共门未通过；真实 Pi 模型任务按用户最新决定跳过，未通过该项验收。** 本阶段从主工程第一阶段提交 `04d08db124329a70035ca209adf18c49bca2ac7b` 及接续 HEAD `4a778ca` 继续。授权仅覆盖必要编码、Windows 测试、独立安装、本地打包和提交；没有公开发布、生产更新、真实研究项目修改或其他 Host 接入。旧停止限制不再约束本阶段，但以下历史记录不作为新增能力已通过的证明。
 
