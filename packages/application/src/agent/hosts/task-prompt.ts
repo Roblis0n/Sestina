@@ -13,6 +13,7 @@ export function hostTaskPrompt(goal: string, researchContext: unknown, fragments
 }
 export function windowsPiOutboundPreview(runs: KernelRuns, runId: string) {
   const run = runs.read(runId), execution = run.scope.host?.execution;
+  if (run.scope.managedPi) return null;
   if (execution?.boundary !== "windows_lpac_brokered_v1" || !execution.network || !execution.requestedModel) return null;
   const prompt = hostTaskPrompt(run.goal, runs.context(runId), runs.previewOutboundSources(runId), run.scope.workflow ?? null);
   return { kind: "windows_pi_pipe", synthetic: execution.network.origin.startsWith("http://127.0.0.1:"),

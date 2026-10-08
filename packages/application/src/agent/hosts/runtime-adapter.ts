@@ -27,6 +27,7 @@ export interface HostRunPort {
     onSent: () => void,
     assertAuthorized?: () => void,
     maximumOutputTokens?: number,
+    managed?: RuntimeContext,
   ): Promise<HostTurnResult>;
   assertSafeOutput?(value: unknown): void;
   cancel(): { status: "requested" };
@@ -104,6 +105,17 @@ export class HostRuntimeAdapter implements AgentRuntimeAdapter {
         kernelHash(run.scope.host) !== kernelHash(this.expected)
       )
         agentFail("configuration_changed");
+      if (run.scope.managedPi) {
+        this.connection = await this.connectionFactory();
+        this.assertNotStopped();
+        if (kernelHash(this.connection.identity) !== kernelHash(this.expected)) agentFail("configuration_changed");
+        const result = await this.connection.start(context.goal, () => { /* Each exact send is recorded by RequestBroker. */ }, () => { /* Per-request managed pipe acknowledgement. */ }, () => {
+          this.assertNotStopped(); tools.assertOutbound(); runs.assertFence(fence);
+        }, tools.scope().budget.outputTokens, context);
+        if (result.status !== "completed") agentFail(result.status === "unknown" ? "operation_unknown" : "host_execution_failed");
+        await context.emit({ type: "end" });
+        return;
+      }
       const fragments: unknown[] = [];
       for (const material of tools.scope().materials) {
         if (!material.outbound) agentFail("outbound_permission_denied");

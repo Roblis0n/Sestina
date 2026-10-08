@@ -36,9 +36,10 @@ import { ResearchBranchCompare } from "./ResearchBranchCompare.js";
 import { ImpactReviewPanel } from "./ImpactReviewPanel.js";
 import "../../styles/continuity.css";
 
-export function AgentHostScopeDisclosure({ host, en }: {
+export function AgentHostScopeDisclosure({ host, en, managed = false }: {
   host: NonNullable<AgentScopeDto["host"]>;
   en: boolean;
+  managed?: boolean;
 }) {
   const execution = host.execution, network = execution?.network, authentication = execution?.authentication;
   const say = (zh: string, english: string) => en ? english : zh;
@@ -58,7 +59,7 @@ export function AgentHostScopeDisclosure({ host, en }: {
           <dd>{network?.origin ?? say("未授予网络权限", "No network permission granted")}</dd>
         </div>
         {network && <div>
-          <dt>{say("网络上限（连接数／字节／毫秒）", "Network limits (connections / bytes / milliseconds)")}</dt>
+          <dt>{managed ? say("网络上限（并发连接／任务累计字节／任务时窗毫秒）", "Network limits (concurrent connections / task bytes / task window milliseconds)") : say("网络上限（连接数／字节／毫秒）", "Network limits (connections / bytes / milliseconds)")}</dt>
           <dd>{network.maxConnections} / {network.maxBytes} / {network.maxDurationMs}</dd>
         </div>}
         <div>
@@ -70,7 +71,9 @@ export function AgentHostScopeDisclosure({ host, en }: {
           <div><dt>{say("凭证代次", "Credential generation")}</dt><dd>{authentication.generation}</dd></div>
         </>}
       </dl>
-      {execution?.boundary === "windows_lpac_brokered_v1" && <p>{say("独立 Pi：一个受限进程、512 MiB 内存、最多 120 秒 CPU 与 300 秒墙钟上限；无法直接联网、写盘或启动子进程。只发送已预览的正文一次，无重试、自动续跑或后台请求。", "Standalone Pi: one confined process, 512 MiB memory, at most 120 CPU seconds and 300 wall seconds. No direct network, disk writes or child processes. Sends the previewed body once, with no retry, automatic continuation or background requests.")}{network?.origin.startsWith("http://127.0.0.1:") && <strong>{say(" 本任务使用本地合成工程服务，未验证真实模型。", " This task uses a local synthetic engineering service; no real model has been validated.")}</strong>}</p>}
+      {execution?.boundary === "windows_lpac_brokered_v1" && <p>{say("独立 Pi：一个受限进程、512 MiB 内存、最多 120 秒 CPU 与 300 秒墙钟上限；无法直接联网、写盘或启动子进程。", "Standalone Pi: one confined process, 512 MiB memory, at most 120 CPU seconds and 300 wall seconds. No direct network, disk writes or child processes.")}{managed
+        ? say("受管多步模式可根据获准工具结果继续请求，每次发送均重新复核范围并计入任务总预算。未来正文未逐字预审；无自动重试、压缩或重开重放。", "Managed multi-step mode may continue from approved tool results. Every send is rechecked and charged to the total task budget. Future bodies are not individually pre-approved; no automatic retry, compaction or restart replay.")
+        : say("只发送已预览的正文一次，无重试、自动续跑或后台请求。", "Sends the previewed body once, with no retry, automatic continuation or background requests.")}{network?.origin.startsWith("http://127.0.0.1:") && <strong>{say(" 本任务使用本地合成工程服务，未验证真实模型。", " This task uses a local synthetic engineering service; no real model has been validated.")}</strong>}</p>}
       <p>{execution?.boundary === "windows_lpac_brokered_v1" ? say("配置、网络上限或凭证引用变化后需要重新授权。用量按实际响应记录；响应未提供时保持未知。费用与远端留存未核验。", "Configuration, network limits or credential reference changes require fresh approval. Usage is recorded only when supplied by the response; otherwise it remains unknown. Cost and remote retention are unverified.") : say(
         "配置、网络上限或凭证引用变化后需要重新授权。内部模型调用、token、费用与远端留存仍未知。",
         "Configuration, network limits or credential reference changes require fresh approval. Internal model calls, tokens, costs and remote retention remain unknown.",
@@ -107,6 +110,9 @@ export function AgentTaskPanel({
     [participants, setParticipants] = useState(3),
     [hostProduct, setHostProduct] = useState("chatgpt-desktop");
   const [executionHost,setExecutionHost] = useState("");
+  const [piMode, setPiMode] = useState("strict_request");
+  const [piTokens, setPiTokens] = useState(200000);
+  const [piSeconds, setPiSeconds] = useState(300);
   const [budget, setBudget] = useState<AgentBudgetDto>({
       requests: 12,
       tools: 60,
@@ -399,6 +405,7 @@ export function AgentTaskPanel({
             requestId: crypto.randomUUID(),
             goal,
             ...(executionHost ? {hostProduct:executionHost} : {}),
+            ...(executionHost === "pi-cli" && piMode === "delegated_task" ? { managedPi: { schemaVersion: "1.0.0", maxTokens: piTokens, maxDurationMs: piSeconds * 1000 } } : {}),
             materials: await scopeMaterials(),
             budget: { ...budget },
             ...(taskContext
@@ -496,6 +503,19 @@ export function AgentTaskPanel({
       <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} onExecutionSelect={setExecutionHost} />
       <p>{say("新任务执行身份：", "New task execution identity: ")}{executionHost || "Pi embedded 0.87.0"}</p>
       {executionHost && <><p>{say("外部 Host 当前仅单参与者。不会回退为内嵌 Pi；账号、隔离或能力缺失会明确停止。", "External Hosts currently require a single participant. No embedded Pi fallback; missing authentication, isolation or capabilities stops execution.")}</p><Button onClick={()=>{setExecutionHost("");}}>{say("改用内嵌 Pi", "Use embedded Pi")}</Button></>}
+      {executionHost === "pi-cli" && <fieldset disabled={busy || readOnly}>
+        <legend>{say("Windows Pi 执行方式", "Windows Pi execution mode")}</legend>
+        <label htmlFor="pi-authorization-mode">{say("请求授权方式", "Request authorization mode")}</label><select id="pi-authorization-mode" value={piMode} onChange={e => { setPiMode(e.target.value); }}>
+          <option value="strict_request">{say("单请求 · 精确正文预览", "One request · exact body preview")}</option>
+          <option value="delegated_task">{say("受管多步 · 任务范围授权", "Managed multi-step · task scope approval")}</option>
+        </select>
+        {piMode === "delegated_task" && <>
+          <p>{say("Pi 可按工具结果继续请求，只能读取获准材料并保存来源候选。后续正文尚未生成；可信窗口批准的是范围，不是逐字预审。", "Pi may continue from tool results, read approved sources and save source-linked candidates. Future request text is not yet generated; the trusted window approves scope, not each future word.")}</p>
+          <label>{say("累计 token 保守预留上限", "Cumulative conservative token reservation limit")}<input type="number" min={1} max={10000000} value={piTokens} onChange={e => { setPiTokens(Number(e.target.value)); }} /></label>
+          <label>{say("任务时限（秒，首次批准起，含暂停）", "Task time limit (seconds from first approval, including pauses)")}<input type="number" min={1} max={300} value={piSeconds} onChange={e => { setPiSeconds(Number(e.target.value)); }} /></label>
+          <p>{say("每次请求按正文 UTF-8 字节数、输出上限和协议余量保守预留；不是远端账单。请求、工具、候选和期限上限同属整个任务，恢复不重置。", "Each request conservatively reserves UTF-8 body bytes, output limit and protocol allowance; this is not a remote bill. Request, tool, candidate and time limits belong to the whole task and survive resume.")}</p>
+        </>}
+      </fieldset>}
       <details>
         <summary>{say("活动任务备份", "Backup with active tasks")}</summary>
         <p>
@@ -695,7 +715,7 @@ export function AgentTaskPanel({
             )}
           </label>
           <p>
-            {executionHost ? say("由所选外部 Host 执行；批准窗口将显示确切接收方、模型及完整外发正文。", "The selected external Host will execute this task. The approval window shows the exact recipient, model and complete outbound body.") : provider
+            {executionHost ? (executionHost === "pi-cli" && piMode === "delegated_task" ? say("批准窗口将显示材料版本、工具、接收方、模型和任务总预算。后续每次发送由 Sestina 复核并记账。", "The approval window shows source versions, tools, recipient, model and total task budget. Sestina checks and records every subsequent send.") : say("由所选外部 Host 执行；批准窗口将显示确切接收方、模型及完整外发正文。", "The selected external Host will execute this task. The approval window shows the exact recipient, model and complete outbound body.")) : provider
               ? `${provider.model} · ${provider.endpoint}`
               : say("尚未配置模型连接", "No model connection configured")}
           </p>
@@ -886,7 +906,8 @@ export function AgentTaskPanel({
               en ? "en" : "zh-CN",
             )}
           </p>
-          {detail.run.scope.host && <AgentHostScopeDisclosure host={detail.run.scope.host} en={en} />}
+          {detail.run.scope.host && <AgentHostScopeDisclosure host={detail.run.scope.host} en={en} managed={Boolean(detail.run.scope.managedPi)} />}
+          {detail.run.scope.managedPi && <p>{say("受管多步任务：累计 token 保守预留上限／时限（含暂停，与网络时窗取较短者）", "Managed multi-step: cumulative conservative token reservation / duration including pauses, capped by the network window")}: {detail.run.scope.managedPi.maxTokens} / {detail.run.scope.managedPi.maxDurationMs / 1000}s · {say("已计网络字节", "Accounted network bytes")}: {detail.budget.networkBytes ?? 0}</p>}
           <Button
             variant="quiet"
             onClick={() => {

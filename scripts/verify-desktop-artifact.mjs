@@ -69,7 +69,7 @@ if (
   throw new Error("candidate_identity_invalid");
 if (
   identity.minimumReadableKernelSchema !== 25 ||
-  identity.maximumProjectSchema !== 34 ||
+  identity.maximumProjectSchema !== 35 ||
   !/^[a-f0-9]{64}$/.test(identity.featureMigrationSourceSha256)
 )
   throw Error("desktop_schema_identity_invalid");
@@ -188,7 +188,7 @@ if(identity.platform === "win32" && identity.arch === "x64") {
   const prefix="dist/windows-execution/";
   const runtime=JSON.parse(await readFile(join(resources,"native/windows-execution/python/runtime-manifest.json"),"utf8"));
   if(runtime.runtime!=="CPython"||runtime.version!=="3.12.10"||!Array.isArray(runtime.files)||runtime.files.length>4096) throw Error("desktop_python_manifest_invalid");
-  for(const name of ["identity.json","sestina-windows-execution.exe","analysis-runner.py","pi-fetch.cjs","python/runtime-manifest.json"]) windowsResources.add(prefix+name);
+  for(const name of ["identity.json","sestina-windows-execution.exe","analysis-runner.py","pi-fetch.cjs","pi-managed.mjs","python/runtime-manifest.json"]) windowsResources.add(prefix+name);
   for(const item of runtime.files) {
     if(typeof item.path!=="string"||! /^(?:python(?:312|3)?\.(?:exe|dll)|python312\._pth|vcruntime140(?:_1)?\.dll|LICENSE\.txt|(?:Lib|DLLs)\/[A-Za-z0-9_.\-/]+)$/.test(item.path)||item.path.split('/').some(p=>!p||p==='.'||p==='..'||['site-packages','__pycache__'].includes(p))||! /^[a-f0-9]{64}$/.test(item.sha256)) throw Error("desktop_python_manifest_invalid");
     const path=prefix+"python/"+item.path;

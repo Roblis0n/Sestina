@@ -28,6 +28,7 @@ import {
   migration032,
   migration033,
   migration034,
+  migration035,
   openDatabase,
   readSchemaVersion,
   withTransaction,
@@ -69,6 +70,7 @@ const migrations = [
   migration032,
   migration033,
   migration034,
+  migration035,
 ];
 interface Journal {
   schemaVersion: "1.0.0";

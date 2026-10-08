@@ -319,7 +319,7 @@ export class KernelRuns {
       )
         agentFail("illegal_transition");
       this.verifyScope(run.scope);
-      if (run.scope.host?.execution?.boundary === "windows_lpac_brokered_v1" && !outboundRequestHash)
+      if (run.scope.host?.execution?.boundary === "windows_lpac_brokered_v1" && !run.scope.managedPi && !outboundRequestHash)
         agentFail("host_outbound_preview_required");
       const receipt = id("approval"),
         revision = run.grantRevision + 1;
@@ -541,6 +541,8 @@ export class KernelRuns {
   assertFence(f: AgentFence) {
     const run = this.read(f.runId);
     this.valid(run);
+    if (run.scope.managedPi && this.now() >= Date.parse(this.repository.grant(run.id, 1).createdAt) + Math.min(run.scope.managedPi.maxDurationMs, run.scope.host?.execution?.network?.maxDurationMs ?? 300000))
+      agentFail("budget_exhausted");
     if (
       run.status !== "running" ||
       run.runEpoch !== f.runEpoch ||
@@ -1395,6 +1397,21 @@ export class KernelRuns {
       }
       const b = this.budget(run.id),
         p = run.scope.budget;
+      if (run.scope.managedPi && type !== "tool") {
+        const value = input as { body?: unknown };
+        if (type !== "provider" || typeof value.body !== "string") agentFail("request_binding_changed");
+        // UTF-8 bytes plus protocol overhead is a conservative text-token
+        // reservation, not a claim about a remote tokenizer or billed cost.
+        const maximum = Buffer.byteLength(value.body) + p.outputTokens + 4096;
+        const spent = this.repository.records(run.id, "attempt").reduce((sum, a) => {
+          if (a.payload.type === "tool" || a.payload.state === "failed_before_send") return sum;
+          const priorInput = a.payload.input as { body?: unknown };
+          if (typeof priorInput.body !== "string") agentFail("request_binding_changed");
+          const reservation = this.repository.record(run.id, "reservation", a.id) ?? agentFail("corrupt_state");
+          return sum + Buffer.byteLength(priorInput.body) + Number(reservation.payload.outputTokens) + 4096;
+        }, 0);
+        if (Math.max(spent, b.knownTokens) + maximum > run.scope.managedPi.maxTokens) agentFail("budget_exhausted");
+      }
       if (f.taskId && type !== "tool") {
         const task =
           this.repository.record(run.id, "task", f.taskId) ??
@@ -1491,6 +1508,20 @@ export class KernelRuns {
         attemptId,
       );
       return next;
+    });
+  }
+  accountManagedNetwork(f: AgentFence, attemptId: string, totalBytes: number) {
+    agentInt(totalBytes, 33554432);
+    return this.repository.transaction(() => {
+      const run = this.assertFence(f), attempt = this.attemptFor(f, attemptId);
+      if (!run.scope.managedPi || attempt.payload.type !== "provider" ||
+        !["prepared", "dispatch_intent_saved", "sent"].includes(String(attempt.payload.state))) agentFail("illegal_transition");
+      const previous = Number(attempt.payload.networkBytes ?? 0);
+      if (totalBytes < previous) agentFail("idempotency_conflict");
+      const otherBytes = this.repository.records(run.id, "attempt").reduce((sum, record) =>
+        sum + (record.id === attempt.id || record.payload.state === "failed_before_send" ? 0 : Number(record.payload.networkBytes ?? 0)), 0);
+      if (otherBytes + totalBytes > (run.scope.host?.execution?.network?.maxBytes ?? 0)) agentFail("budget_exhausted");
+      return this.repository.update({ ...attempt, payload: { ...attempt.payload, networkBytes: totalBytes } });
     });
   }
   sent(f: AgentFence, attemptId: string) {
@@ -1634,6 +1665,7 @@ export class KernelRuns {
         0,
       );
     return {
+      ...(this.read(runId).scope.managedPi ? { networkBytes: attempts.reduce((sum, a) => sum + (a.payload.state === "failed_before_send" ? 0 : Number(a.payload.networkBytes ?? 0)), 0) } : {}),
       requests: count("requests"),
       tools: count("tools"),
       candidateBytes: count("candidateBytes"),

@@ -2,32 +2,34 @@ import { expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { migration034, AGENT_SCHEMA_VERSION } from "@sestina/storage";
+import { migration034, migration035, AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { migrateAgentProject } from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
 
-it("034 advances the feature ceiling without changing frozen migrations or table shape", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(34);
+it.each([33, 34])("migrates schema %s to 035 without changing frozen migrations or prior records", async sourceSchema => {
+  expect(AGENT_SCHEMA_VERSION).toBe(35);
+  expect(migration035).toMatchObject({ version: 35, name: "035-managed-pi-task" });
   expect(migration034).toMatchObject({ version: 34, name: "034-windows-pi-host" });
   const exec = vi.fn(), run = vi.fn();
   migration034.up({ exec, run } as never);
+  migration035.up({ exec, run } as never);
   expect(exec).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
   const f = await agentFixture();
   try {
     const before = f.runs.details(f.run.id);
     f.k.close();
     const path = join(f.root, ".sestina/state.sqlite"), db = new DatabaseSync(path);
-    db.exec("DELETE FROM migrations WHERE version=34"); db.close();
+    db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.close();
     const migrated = await migrateAgentProject({ projectRoot: f.root });
-    expect(migrated).toMatchObject({ sourceSchema: 33, targetSchema: 34, state: "upgraded" });
+    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 35, state: "upgraded" });
     const backup = new DatabaseSync(migrated.backupPath!, { readOnly: true });
-    expect(backup.prepare("SELECT max(version) v FROM migrations").get()!.v).toBe(33); backup.close();
+    expect(backup.prepare("SELECT max(version) v FROM migrations").get()!.v).toBe(sourceSchema); backup.close();
     const bytes = await readFile(path), writable = vi.fn();
-    // Independent frozen 0219f0b writer preflight. Never use today's ceiling.
+    // Frozen 0219f0b (33) / fcdbc5b9 (34) preflight, never today's ceiling.
     const old = new DatabaseSync(path, { readOnly: true });
     try {
       expect(() => {
-        if (Number(old.prepare("SELECT max(version) v FROM migrations WHERE status='completed'").get()!.v) > 33)
+        if (Number(old.prepare("SELECT max(version) v FROM migrations WHERE status='completed'").get()!.v) > sourceSchema)
           throw Error("future_schema");
         writable();
       }).toThrow("future_schema");

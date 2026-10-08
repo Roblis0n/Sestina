@@ -11,21 +11,25 @@ import { createHostLaunchPlan } from "./launch-plan.js";
 export const WINDOWS_HOST_PROFILE = Object.freeze({
   version: "windows_lpac_brokered_v1", platform: "win32/x64", network: "no_network_capabilities_pipe_fetch_only",
   processes: 1, diskWrites: 0, memoryBytes: 536870912, maxWallMs: 300000,
-  fetches: 1, provider: "openai-completions", credential: "parent_lease_only", retry: false,
+  strictFetches: 1, managedFetches: "delegated_task_ledger", provider: "openai-completions", credential: "parent_lease_only", retry: false,
 });
 export const WINDOWS_PI_SYSTEM_PROMPT = "Use only the approved Sestina task. Return public source-linked candidates. Only the user has research authority. Do not use tools or expose hidden reasoning.";
 let runtimeDirectory: string | undefined;
 /** Set exclusively by the desktop main process or explicit local engineering tests. */
 export function configureWindowsHostRuntime(directory: string | undefined) { runtimeDirectory = directory; }
-export async function windowsHostIsolationIdentity() {
+export async function windowsHostIsolationIdentity(assetsDirectory = runtimeDirectory) {
   if (process.platform !== "win32" || process.arch !== "x64" || !runtimeDirectory)
     return { kind: "unverified" as const, runtimeDigest: null };
   try {
     const launcher = await windowsLauncherIdentity(runtimeDirectory);
     await assertWindowsPath(join(runtimeDirectory, "pi-fetch.cjs"));
+    if (!assetsDirectory) agentFail("host_execution_boundary_unavailable");
+    await assertWindowsPath(join(assetsDirectory, "pi-fetch.cjs"));
+    await assertWindowsPath(join(assetsDirectory, "pi-managed.mjs"));
     return { kind: "windows_lpac_brokered_v1" as const, runtimeDigest: kernelHash({
       launcher: launcher.digest, profile: WINDOWS_HOST_PROFILE,
-      transport: createHash("sha256").update(await readFile(join(runtimeDirectory, "pi-fetch.cjs"))).digest("hex"),
+      transport: createHash("sha256").update(await readFile(join(assetsDirectory, "pi-fetch.cjs"))).digest("hex"),
+      managedExtension: createHash("sha256").update(await readFile(join(assetsDirectory, "pi-managed.mjs"))).digest("hex"),
       systemPrompt: WINDOWS_PI_SYSTEM_PROMPT,
     }) };
   } catch { return { kind: "unverified" as const, runtimeDigest: null }; }
@@ -115,7 +119,7 @@ export class WindowsHostWire implements HostWireTransport {
   onClose(listener: (code?: number | null) => void) { this.closed = listener; }
   onTransport(listener: (message: Wire) => void) { this.transport = listener; }
   async launch(input: { installation: HostInstallation; root: string; args: string[]; model: string; origin: string;
-    assetsDigest: string; runtimeDigest: string; timeoutMs: number; beforeExecute: () => void }) {
+    assetsDigest: string; runtimeDigest: string; timeoutMs: number; beforeExecute: () => void; managed?: boolean }) {
     if (!runtimeDirectory) agentFail("host_execution_boundary_unavailable");
     const snapshot = await windowsHostSnapshot(input.installation, input.root);
     if (snapshot.digest !== input.assetsDigest) agentFail("configuration_changed");
@@ -123,6 +127,10 @@ export class WindowsHostWire implements HostWireTransport {
     const identity = await windowsHostIsolationIdentity();
     if (identity.runtimeDigest !== input.runtimeDigest) agentFail("configuration_changed");
     await writeFile(join(input.root, "pi-fetch.cjs"), await readFile(join(runtimeDirectory, "pi-fetch.cjs")), { flag: "wx" });
+    await writeFile(join(input.root, "pi-managed.mjs"), await readFile(join(runtimeDirectory, "pi-managed.mjs")), { flag: "wx" });
+    // Bind the actual copied bytes, not only the mutable source path. Strict
+    // mode still disables all extensions; only managed mode explicitly loads it.
+    if ((await windowsHostIsolationIdentity(input.root)).runtimeDigest !== input.runtimeDigest) agentFail("configuration_changed");
     let started!: () => void, failed!: (error: unknown) => void;
     const ready = new Promise<void>((resolve, reject) => { started = resolve; failed = reject; });
     this.completion = executeWindows({ launcherDirectory: runtimeDirectory, root: input.root,

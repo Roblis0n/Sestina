@@ -810,7 +810,7 @@ try {
       analysisReport.runs?.length !== 1 ||
       analysisReport.providerRequests !== 0 ||
       analysisReport.schemaUpgrade?.from !== 33 ||
-      analysisReport.schemaUpgrade?.to !== 34 ||
+      analysisReport.schemaUpgrade?.to !== 35 ||
       analysisReport.schemaUpgrade?.backupPresent !== true ||
       analysisReport.schemaUpgrade?.backupRestored !== true ||
       analysisReport.schemaUpgrade?.source !== previousSchema33Project ||
@@ -883,7 +883,7 @@ try {
       },
       schema33Compatibility: {
         from: 33,
-        to: 34,
+        to: 35,
         priorProject: previousSchema33Project,
         sourceDatabaseSha256Before: previousSchema33OriginalSha256,
         sourceDatabaseSha256After: previousSchema33DatabaseSha256After,

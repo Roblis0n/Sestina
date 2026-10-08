@@ -210,6 +210,8 @@ export function parseAgentHost(input: unknown): AgentHostSelection {
   return h as unknown as AgentHostSelection;
 }
 export interface AgentScope {
+  /** Explicit opt-in; absence preserves the Windows single-request preview. */
+  managedPi?: { schemaVersion: "1.0.0"; maxTokens: number; maxDurationMs: number };
   host?: AgentHostSelection;
   context?: AgentContextScope;
   workflow?: WorkflowInput;
@@ -405,6 +407,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "workflow",
     "context",
     "host",
+    "managedPi",
   ]);
   if (
     ![kernelHash(AGENT_TOOL_LIMITS), kernelHash(WORKFLOW_TOOL_LIMITS)].includes(
@@ -492,11 +495,23 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  let managedPi: AgentScope["managedPi"];
+  if (v.managedPi !== undefined) {
+    const m = kernelRecord(v.managedPi, ["schemaVersion", "maxTokens", "maxDurationMs"]);
+    if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+    agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
+    if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
+      (v.host as AgentHostSelection | undefined)?.execution?.boundary !== "windows_lpac_brokered_v1" ||
+      workflow || (collaboration && collaboration.mode !== "single") ||
+      (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
+    managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
+  }
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single"))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   return {
     ...(v.host === undefined ? {} : { host: parseAgentHost(v.host) }),
+    ...(managedPi ? { managedPi } : {}),
     ...(v.context === undefined ? {} : { context: parseAgentContext(v.context) }),
     ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
@@ -550,6 +565,7 @@ export function isAgentScopeSubset(
     // Execution destination, credential generation and limits are one exact
     // authorization binding; even a lower limit requires fresh approval.
     kernelHash(child.host ?? null) === kernelHash(parent.host ?? null) &&
+    kernelHash(child.managedPi ?? null) === kernelHash(parent.managedPi ?? null) &&
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&
@@ -610,8 +626,9 @@ export function parseTaskGrant(input: unknown): TaskGrant {
   if (v.directionReceiptRef !== null) agentId(v.directionReceiptRef);
   if (v.scopeDelta !== null) kernelSha(v.scopeDelta);
   if (v.outboundRequestHash !== undefined) kernelSha(v.outboundRequestHash);
-  if ((v.scope as AgentScope).host?.execution?.boundary === "windows_lpac_brokered_v1" && v.outboundRequestHash === undefined)
+  if ((v.scope as AgentScope).host?.execution?.boundary === "windows_lpac_brokered_v1" && !(v.scope as AgentScope).managedPi && v.outboundRequestHash === undefined)
     agentFail("host_outbound_preview_required");
+  if ((v.scope as AgentScope).managedPi && v.outboundRequestHash !== undefined) agentFail("permission_denied");
   return v as unknown as TaskGrant;
 }
 export function parseAgentRun(input: unknown): AgentRun {

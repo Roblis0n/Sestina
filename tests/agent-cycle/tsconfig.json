@@ -42,6 +42,8 @@
     ]
   },
   "include": [
+    "./windows-pi-managed-boundary.test.ts",
+    "./windows-pi-multistep.test.ts",
     "./windows-pi-cycle.test.ts",
     "./host-code-continuation*.test.ts",
     "./host-execution*.test.ts",

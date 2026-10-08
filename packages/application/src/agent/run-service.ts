@@ -208,6 +208,18 @@ export class AgentRunService {
           }
         this.runs.checkpoint(fence, messages, tools.provenance(), latest.id);
       }
+      // A managed independent Pi can checkpoint a received assistant before its
+      // tool finishes. Reconcile that exact pending tool ID from the ledger.
+      if (run.scope.managedPi) {
+        if (latest?.payload.state === "response_received") this.runs.settle(runId, latest.id);
+        const assistant = messages.findLast(m => m.role === "assistant");
+        if (assistant?.role === "assistant") for (const call of assistant.content) {
+          if (call.type !== "toolCall" || messages.some(m => m.role === "toolResult" && m.toolCallId === call.id)) continue;
+          const result = await tools.call(call.id, call.name, call.arguments);
+          messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: result.text }], isError: false, timestamp: Date.now() });
+          this.runs.checkpoint(fence, messages, tools.provenance(), latest?.id ?? null);
+        }
+      }
       if (messages.at(-1)?.role === "assistant") {
         const candidates = records.filter(
           (r) =>

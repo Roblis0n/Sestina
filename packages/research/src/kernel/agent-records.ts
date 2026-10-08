@@ -197,7 +197,9 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     return agentFail("invalid_record");
   const kind = v.kind as AgentRecord["kind"];
   const extra =
-    v.schemaVersion === "2.0.0" && kind === "task"
+    kind === "attempt" && v.payload && typeof v.payload === "object" && "networkBytes" in v.payload
+      ? ["networkBytes"]
+    : v.schemaVersion === "2.0.0" && kind === "task"
       ? [
           "ownerAgentId",
           "parentTaskId",
@@ -228,6 +230,10 @@ export function parseAgentRecord(input: unknown): AgentRecord {
   if (Object.keys(p).length !== fields[kind].length + extra.length)
     agentFail("invalid_record");
   if (kind === "attempt") {
+    if (p.networkBytes !== undefined) {
+      agentInt(p.networkBytes, 16777216);
+      if (p.type !== "provider") agentFail("invalid_record");
+    }
     agentId(p.requestId);
     kernelSha(p.inputHash);
     agentId(p.adapterVersion);

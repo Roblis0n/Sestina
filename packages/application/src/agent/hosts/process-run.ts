@@ -12,7 +12,7 @@ import {
 } from "./connection.js";
 import { createHostLaunchPlan } from "./launch-plan.js";
 import { HostJsonLines, type Wire } from "./protocol.js";
-import { HostLifecycleSession, type HostWireTransport } from "./lifecycle.js";
+import { HostLifecycleSession, type HostWireTransport, type HostTurnResult } from "./lifecycle.js";
 import type { HostRunIdentity, HostRunPort } from "./runtime-adapter.js";
 import {
   hostExecutionIsolationIdentity,
@@ -29,6 +29,8 @@ import { assertHostPublicOutput } from "./public-output.js";
 import { HostConnectBroker } from "./connect-broker.js";
 import { WindowsHostWire, WINDOWS_PI_SYSTEM_PROMPT } from "./windows-isolation.js";
 import { WindowsFetchBroker } from "./windows-fetch-broker.js";
+import { ManagedPiBridge } from "./managed-pi.js";
+import type { RuntimeContext } from "../runtime-port.js";
 
 export async function hostExecutableDigest(installation: HostInstallation) {
   const digest = createHash("sha256");
@@ -205,6 +207,7 @@ export class ProcessHostRunConnection implements HostRunPort {
       /* Direct callers supply no project state. */
     },
     maximumOutputTokens = 4096,
+    managed?: RuntimeContext,
   ) {
     try {
       return await this.startOwned(
@@ -213,6 +216,7 @@ export class ProcessHostRunConnection implements HostRunPort {
         onSent,
         assertAuthorized,
         maximumOutputTokens,
+        managed,
       );
     } catch (error) {
       await this.dispose();
@@ -225,6 +229,7 @@ export class ProcessHostRunConnection implements HostRunPort {
     onSent: () => void,
     assertAuthorized: () => void,
     maximumOutputTokens: number,
+    managed?: RuntimeContext,
   ) {
     if (this.session || this.stopped || this.disposed)
       agentFail("illegal_transition");
@@ -295,22 +300,43 @@ export class ProcessHostRunConnection implements HostRunPort {
       plan.args.push(...hostAuthenticationRecipe(this.installation.product, this.identity.version, configuration).args,
         "--system-prompt", WINDOWS_PI_SYSTEM_PROMPT);
       const wire = this.windowsWire = new WindowsHostWire();
+      const bridge = managed ? new ManagedPiBridge(managed, assertCurrent, value => { this.assertSafeOutput(value); }, () => { this.cancel(); wire.terminate(); }) : undefined;
+      if (managed) {
+        // 0.99.1 --no-tools excludes extension tools as well. The explicit
+        // allowlist plus --no-builtin-tools admits only our registered tools.
+        plan.args[plan.args.indexOf("--no-tools")] = "--no-builtin-tools";
+        plan.args.push("--tools", managed.tools.scope().tools.join(","), "--extension", join(this.root, "pi-managed.mjs"));
+      }
       const broker = this.windowsBroker = new WindowsFetchBroker({ execution, prompt, root: this.root, maximumOutputTokens,
         credential: () => this.credential?.value ?? "", assertCurrent,
-        beforeSend: async () => { await revalidate(); dispatch(); }, onSent,
+        beforeSend: async () => { await revalidate(); if (!managed) dispatch(); }, onSent,
+        managed: bridge,
         reply: frame => { wire.write(frame); },
       });
-      wire.onTransport(frame => { broker.receive(frame); });
-      this.session = new HostLifecycleSession(this.installation.product, this.identity.version, wire, execution.network.maxDurationMs);
-      await wire.launch({ installation: this.installation, root: this.root, args: plan.args,
-        model: configuration.requestedModel, origin: execution.network.origin,
-        assetsDigest: await hostRuntimeAssetsIdentity(this.installation, configuration.runtimeReadPaths),
-        runtimeDigest: execution.runtimeDigest, timeoutMs: execution.network.maxDurationMs, beforeExecute: assertCurrent });
-      await this.session.initialize(this.root);
-      await revalidate();
-      const result = await this.session.turn(prompt, assertCurrent);
-      await broker.dispose();
-      await wire.dispose();
+      wire.onTransport(frame => { if (frame.sestinaTransport === "managed-v1" && bridge) bridge.receive(frame, reply => { wire.write(reply); }); else broker.receive(frame); });
+      const managedRun = managed?.tools.runs.assertFence(managed.tools.fence);
+      const timeoutMs = managedRun?.scope.managedPi && managed
+        ? Math.max(1, Date.parse(managed.tools.runs.repository.grant(managedRun.id, 1).createdAt) + Math.min(execution.network.maxDurationMs, managedRun.scope.managedPi.maxDurationMs) - Date.now())
+        : execution.network.maxDurationMs;
+      this.session = new HostLifecycleSession(this.installation.product, this.identity.version, wire, timeoutMs);
+      // The task deadline includes snapshot preparation and any idle upstream
+      // response; a per-request timeout must not restart its wall-clock budget.
+      const deadline = managed ? setTimeout(() => { this.cancel(); wire.terminate(); }, timeoutMs) : undefined;
+      let result: HostTurnResult;
+      try {
+        await wire.launch({ installation: this.installation, root: this.root, args: plan.args,
+          model: configuration.requestedModel, origin: execution.network.origin,
+          assetsDigest: await hostRuntimeAssetsIdentity(this.installation, configuration.runtimeReadPaths),
+          runtimeDigest: execution.runtimeDigest, timeoutMs, beforeExecute: assertCurrent, managed: Boolean(managed) });
+        await this.session.initialize(this.root);
+        await revalidate();
+        result = await this.session.turn(prompt, assertCurrent);
+      } finally {
+        clearTimeout(deadline);
+        await broker.dispose();
+        await wire.dispose();
+        await bridge?.finish(broker.failureCode);
+      }
       if (broker.failureCode) agentFail(broker.failureCode);
       this.assertSafeOutput(result.text);
       if (!broker.usageKnown) result.usage = result.usage.map(usage => ({ ...usage, tokens: null }));

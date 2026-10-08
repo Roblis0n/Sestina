@@ -7,6 +7,7 @@ import { resolveProviderEndpoint } from "../../provider-transport.js";
 import { WINDOWS_PI_SYSTEM_PROMPT } from "./windows-isolation.js";
 import type { HostExecutionMetadata } from "./execution-config.js";
 import type { Wire } from "./protocol.js";
+import type { ManagedPiBridge } from "./managed-pi.js";
 
 export function windowsPiRequest(prompt: string, model: string, maximumOutputTokens = 4096) {
   if (!Number.isSafeInteger(maximumOutputTokens) || maximumOutputTokens < 1) agentFail("budget_exceeded");
@@ -18,6 +19,7 @@ export function windowsPiRequest(prompt: string, model: string, maximumOutputTok
  * and removed; the approved task already contains all public instructions. */
 export class WindowsFetchBroker {
   private requested = false;
+  private sequence = 0;
   private stopped = false;
   private request: ClientRequest | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -25,35 +27,45 @@ export class WindowsFetchBroker {
   private sent = false;
   unknown = false;
   usageKnown = false;
-  failureCode: "host_authentication_rejected" | "host_response_rejected" | undefined;
+  failureCode: string | undefined;
   requestDigest: string | undefined;
   constructor(private readonly input: {
     execution: HostExecutionMetadata; prompt: string; root: string; credential: () => string;
     assertCurrent: () => void; beforeSend: () => Promise<void>; onSent: () => void;
     reply: (frame: Wire) => void;
     maximumOutputTokens?: number;
+    managed?: ManagedPiBridge;
   }) {}
   receive(frame: Wire) {
-    if (frame.sestinaTransport === "abort-v1" && frame.id === 1) { this.close(); return; }
+    if (frame.sestinaTransport === "abort-v1" && frame.id === this.sequence) { this.close(); return; }
     if (this.requested || this.stopped) agentFail("host_egress_rejected");
+    if (frame.id !== this.sequence + 1 || (!this.input.managed && this.sequence > 0)) agentFail("host_egress_rejected");
+    this.sequence++;
     this.requested = true;
-    this.completion = this.send(frame).catch(() => {
+    this.sent = false; this.usageKnown = false;
+    this.completion = this.send(frame).catch((error: unknown) => {
+      if (error && typeof error === "object" && "code" in error) this.failureCode ??= String(error.code);
       this.unknown = this.sent;
+      this.input.managed?.failActive();
       this.request?.destroy();
       if (!this.stopped) {
-        try { this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "error" }); }
+        try { this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "error" }); }
         catch { this.close(); /* The owned pipe is gone; sent facts remain unknown. */ }
       }
-    }).finally(() => { clearTimeout(this.timer); });
+      this.stopped = true;
+    }).finally(() => { clearTimeout(this.timer); if (this.input.managed) this.requested = false; });
   }
   private async send(frame: Wire) {
     const { execution, prompt, root } = this.input;
     const network = execution.network;
     if (!network || !execution.requestedModel || execution.authentication?.kind !== "broker") agentFail("host_authentication_required");
     kernelRecord(frame, ["sestinaTransport", "id", "url", "method", "body"]);
-    if (frame.sestinaTransport !== "request-v1" || frame.id !== 1 || frame.method !== "POST" ||
+    if (frame.sestinaTransport !== "request-v1" || frame.id !== this.sequence || frame.method !== "POST" ||
       frame.url !== `${network.origin}/v1/chat/completions` || typeof frame.body !== "string" || Buffer.byteLength(frame.body) > 1048576)
       agentFail("host_egress_rejected");
+    let text: string;
+    if (this.input.managed) text = this.input.managed.prepare(frame.body);
+    else {
     const body = kernelRecord(JSON.parse(frame.body), ["model", "messages", "stream", "max_tokens", "stream_options", "store", "temperature"]);
     if (body.model !== execution.requestedModel || body.stream !== true || body.max_tokens !== 4096 || !Array.isArray(body.messages) || body.messages.length !== 2)
       agentFail("host_request_mismatch");
@@ -64,8 +76,9 @@ export class WindowsFetchBroker {
     const content = typeof user.content === "string" ? user.content : part?.type === "text" ? part.text : null;
     if (content !== prompt) agentFail("host_request_mismatch");
     // No arbitrary headers, tools, history, cwd, session cache key or retries.
-    const approved = windowsPiRequest(prompt, execution.requestedModel, this.input.maximumOutputTokens), text = JSON.stringify(approved);
-    this.requestDigest = kernelHash(approved);
+    text = JSON.stringify(windowsPiRequest(prompt, execution.requestedModel, this.input.maximumOutputTokens));
+    }
+    this.requestDigest = kernelHash(JSON.parse(text));
     let bytes = Buffer.byteLength(text);
     const decoder = new StringDecoder("utf8");
     let usageLine = "";
@@ -75,6 +88,7 @@ export class WindowsFetchBroker {
     if (!local && network.origin !== "https://api.openai.com") agentFail("host_egress_rejected");
     const target = await resolveProviderEndpoint(frame.url, local ? "local" : "external");
     await this.input.beforeSend();
+    this.input.managed?.beforeSend();
     this.input.assertCurrent();
     if (this.stopped) agentFail("cancel_unconfirmed");
     const key = this.input.credential();
@@ -96,13 +110,14 @@ export class WindowsFetchBroker {
             ? "host_authentication_rejected" : "host_response_rejected";
           response.destroy(); reject(Error("host_response_rejected")); return;
         }
-        try { this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "headers", status: 200,
+        try { this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "headers", status: 200,
           headers: { "content-type": "text/event-stream" } }); }
         catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_disconnected")); return; }
         response.on("data", (chunk: Buffer) => {
           try {
             this.input.assertCurrent();
             if (this.stopped || (bytes += chunk.length) > network.maxBytes) throw Error("host_egress_rejected");
+            this.input.managed?.accountNetwork(bytes);
             usageLine += decoder.write(chunk);
             if (usageLine.length > 1048576) throw Error("host_response_rejected");
             let lf: number;
@@ -115,14 +130,15 @@ export class WindowsFetchBroker {
               }
             }
             for (let offset = 0; offset < chunk.length; offset += 16384)
-              this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "data", base64: chunk.subarray(offset, offset + 16384).toString("base64") });
+              this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "data", base64: chunk.subarray(offset, offset + 16384).toString("base64") });
           } catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_response_rejected")); }
         });
         response.once("error", reject);
         response.once("aborted", () => { reject(Error("host_response_incomplete")); });
         response.once("end", () => {
           try {
-            if (!this.stopped) this.input.reply({ sestinaTransport: "response-v1", id: 1, phase: "end" });
+            if (this.input.managed) { this.input.managed.responseComplete = true; this.input.managed.usageKnown = this.usageKnown; }
+            if (!this.stopped) this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "end" });
             resolve();
           } catch (error) { reject(error instanceof Error ? error : Error("host_disconnected")); }
         });
@@ -136,6 +152,7 @@ export class WindowsFetchBroker {
         this.sent = true;
         request.end(text);
         this.input.onSent();
+        this.input.managed?.sent();
       } catch (error) { request.destroy(); reject(error instanceof Error ? error : Error("host_request_failed")); }
     });
   }

@@ -38,6 +38,7 @@ export interface AgentHostSelectionDto {
   execution?: AgentHostExecutionDto;
 }
 export interface AgentScopeDto {
+  managedPi?: { schemaVersion: "1.0.0"; maxTokens: number; maxDurationMs: number };
   host?: AgentHostSelectionDto;
   workflow?: WorkflowInputDto;
   collaboration?: {
@@ -106,6 +107,7 @@ export interface AgentDetailDto {
     tools: number;
     candidateBytes: number;
     knownTokens: number;
+    networkBytes?: number;
     usageUnknown: boolean;
     unknownRequests: number;
     cost: string;
@@ -180,6 +182,11 @@ export function decodeAgentRun(input: unknown): AgentRunDto {
     throw Error("invalid_payload");
   if (s.workflow !== undefined) decodeWorkflowInput(s.workflow);
   if (s.host !== undefined) decodeAgentHost(s.host);
+  if (s.managedPi !== undefined) {
+    const m = exactRecord(s.managedPi, ["schemaVersion", "maxTokens", "maxDurationMs"]);
+    if (m.schemaVersion !== "1.0.0" || !positiveInteger(m.maxTokens, 10000000) || !positiveInteger(m.maxDurationMs, 300000) ||
+      (s.host as AgentHostSelectionDto | undefined)?.execution?.boundary !== "windows_lpac_brokered_v1") throw Error("invalid_payload");
+  }
   return v as unknown as AgentRunDto;
 }
 export function decodeAgentRuns(input: unknown): AgentRunDto[] {
