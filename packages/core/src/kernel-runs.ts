@@ -380,7 +380,7 @@ export class KernelRuns {
       this.verifyScope(scope);
       const parent = this.repository.grant(runId, run.grantRevision);
       // A new Windows task has a new exact request body and needs its own preview.
-      const subset = parent.scope.host?.execution?.boundary !== "windows_lpac_brokered_v1" && isAgentScopeSubset(scope, parent.scope);
+      const subset = (Boolean(parent.scope.managedPi) || parent.scope.host?.execution?.boundary !== "windows_lpac_brokered_v1") && isAgentScopeSubset(scope, parent.scope);
       for (const attempt of this.repository.records(runId, "attempt")) {
         if (attempt.payload.state !== "prepared") continue;
         this.repository.update({
@@ -496,7 +496,7 @@ export class KernelRuns {
       )
         agentFail("operation_unknown");
       const resumeTeam =
-        run.status === "awaiting_user" &&
+        ["awaiting_user", "paused", "failed"].includes(run.status) &&
         run.scope.collaboration &&
         run.scope.collaboration.mode !== "single";
       if (!["ready", "paused", "failed"].includes(run.status) && !resumeTeam)
@@ -602,6 +602,9 @@ export class KernelRuns {
       agentFail("relation_mismatch");
     return { ...f, taskId: key, agentId: String(task.payload.ownerAgentId) };
   }
+  private taskInstance(scope: AgentScope) {
+    return scope.managedPi ? { adapter: "pi-windows-managed-0.99.1", identity: { kind: "managed_host", host: scope.host }, contextIsolation: "per_task" } : { adapter: "pi-embedded-0.87.0", identity: { kind: "managed_provider", provider: scope.provider }, contextIsolation: "per_task" };
+  }
   initializeTeam(f: AgentFence) {
     const run = this.assertFence(f);
     if (!run.scope.collaboration || run.scope.collaboration.mode === "single")
@@ -627,14 +630,7 @@ export class KernelRuns {
             round: 0,
             outputIds: [],
             waiting: null,
-            instance: {
-              adapter: "pi-embedded-0.87.0",
-              identity: {
-                kind: "managed_provider",
-                provider: run.scope.provider,
-              },
-              contextIsolation: "per_task",
-            },
+            instance: this.taskInstance(run.scope),
           },
           `g${run.goalRevision}:task`,
           "runtime",
@@ -748,6 +744,7 @@ export class KernelRuns {
         ...run.scope,
         materials: v.materials,
         tools: v.tools,
+        budget: { ...run.scope.budget, requests: Number(v.requestLimit) },
       });
       if (
         !isAgentScopeSubset(scope, run.scope) ||
@@ -775,11 +772,7 @@ export class KernelRuns {
             round: 0,
             outputIds: [],
             waiting: dependsOn.length ? "dependencies" : null,
-            instance: {
-              adapter: "pi-embedded-0.87.0",
-              identity: { kind: "managed_provider", provider: scope.provider },
-              contextIsolation: "per_task",
-            },
+            instance: this.taskInstance(scope),
           },
           taskId,
           "runtime",
@@ -1280,6 +1273,7 @@ export class KernelRuns {
         : "paused";
     for (const item of this.teamTasks(run.id)) {
       if (
+        (item.payload.waiting === "paused" && status !== "cancelled") ||
         ["completed", "cancelled", "superseded"].includes(
           String(item.payload.state),
         )
@@ -1827,6 +1821,11 @@ export class KernelRuns {
           : complete
             ? "completed"
             : "awaiting_user";
+      // All owned processes have been disposed before the parent settles.
+      // A live member state must not survive a parent stop or failed execution.
+      if (status !== "completed") for (const member of this.teamTasks(run.id)) {
+        if (member.payload.state === "running") this.repository.update({ ...member, payload: { ...member.payload, state: "awaiting_user", waiting: "user" } });
+      }
       const lastError = uncertain
         ? errorCode === "host_authentication_rejected" ||
           errorCode === "host_response_rejected"

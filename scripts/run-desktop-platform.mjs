@@ -38,6 +38,8 @@ const { values } = parseArgs({
     "install-only": { type: "boolean", default: false },
     "installation-receipt": { type: "string" },
     "pi-installation-stage": { type: "boolean", default: false },
+    "pi-team-installation-stage": { type: "boolean", default: false },
+    "team-report": { type: "string" },
     "previous-schema33-project": { type: "string" },
     "pi-report": { type: "string" },
     "analysis-report": { type: "string" },
@@ -65,12 +67,12 @@ const node = (script, args = [], env = process.env) =>
 const artifacts = join(area, "artifacts");
 let publication;
 const piInstallationStage =
-  values["pi-installation-stage"] || values["execution-stage"];
-if (values["pi-installation-stage"] && values["execution-stage"])
+  values["pi-installation-stage"] || values["execution-stage"] || values["pi-team-installation-stage"];
+if ([values["pi-installation-stage"], values["execution-stage"], values["pi-team-installation-stage"]].filter(Boolean).length > 1)
   throw Error("choose_one_pi_installation_stage_flag");
 if (values["install-only"] && piInstallationStage)
   throw Error("install_only_and_pi_installation_stage_are_separate_invocations");
-if ((values["pi-report"] || values["analysis-report"]) && !piInstallationStage)
+if ((values["pi-report"] || values["analysis-report"] || values["team-report"]) && !piInstallationStage)
   throw Error("installed_report_reuse_requires_pi_installation_stage");
 try {
   if (
@@ -624,6 +626,21 @@ try {
         2,
       ),
     );
+  } else if (values["pi-team-installation-stage"]) {
+    const executable=join(installed,desktopExecutable(manifest,process.platform));
+    const artifactOutput=execFileSync(process.execPath,[resolve('scripts/verify-desktop-artifact.mjs'),installed,manifestPath,manifest.sourceCommit,installer],{encoding:'utf8',windowsHide:true});
+    await writeFile(join(area,'installed-artifact-verification.json'),artifactOutput);
+    const verified=JSON.parse(artifactOutput.trim().split(/\r?\n/).at(-1)); if(!verified.passed||verified.identity.sourceCommit!==manifest.sourceCommit)throw Error('installed_artifact_not_verified');
+    const environment={...process.env,SESTINA_TEST_INSTALLED_EXECUTABLE:executable}; delete environment.ELECTRON_RUN_AS_NODE;
+    if(!values['team-report'])node('tests/agent-cycle/electron-windows-pi-team.mjs',[],environment);
+    const reportPath=resolve(values['team-report']??'.tmp/agent-cycle/electron-windows-pi-team.json'), report=JSON.parse(await readFile(reportPath,'utf8'));
+    if(report.verificationScriptSha256!==fileSha256(resolve('tests/agent-cycle/electron-windows-pi-team.mjs'))||resolve(report.installedExecutable??'.')!==executable||report.packageIdentity?.sourceCommit!==manifest.sourceCommit||report.packageIdentity?.version!==manifest.version||!report.cleanup?.childExited)throw Error('installed_team_report_identity_mismatch');
+    const runtime=verified.identity.windowsPiRuntime;
+    if(!runtime||report.packageIdentity.runtime.runtimeManifestSha256!==runtime.manifestSha256||report.packageIdentity.runtime.runtimeIdentitySha256!==runtime.identitySha256||report.installedRuntime?.nodeSha256!==runtime.nodeSha256)throw Error('installed_team_runtime_changed');
+    if(!report.passed||report.evidence!=='actual_installed_electron_real_pi_team_synthetic_only'||report.installation?.packaged!==true||report.installation?.graphicsFlags!=='installed_default_chromium_configuration'||report.installedRuntime?.source!=='installer_resources'||report.team?.mode!=='independent'||report.team?.tasks?.length!==3||report.team.tasks.some(t=>t.state!=='completed')||new Set(report.team.candidates.flatMap(c=>c.sources.map(s=>s.artifactId))).size!==2||!report.team.messages.some(m=>m.kind==='critique'&&m.disputeId)||!report.reviewId||!report.reopenedWithoutReplay||!report.cancelledSocketClosed||report.appearance?.length!==6||report.schemaUpgrade?.from!==34||report.schemaUpgrade?.to!==36||!report.schemaUpgrade.backupRestored||!report.schemaUpgrade.sourceDatabaseUnchanged||!report.oldWriter?.passed||report.oldWriter.databaseSha256Before!==report.oldWriter.databaseSha256After)throw Error('installed_team_evidence_incomplete');
+    const evidence={passed:true,gate:'windows-pi-team-installation',sourceCommit:manifest.sourceCommit,installerSha256:fileSha256(installer),manifestSha256:fileSha256(manifestPath),installed,actualInstallerReceipt:{path:resolve(values['installation-receipt']),sha256:installationReceiptSha256,...installationReceipt},installedArtifact:verified.identity,team:{report:reportPath,reportSha256:fileSha256(reportPath),verificationScriptSha256:report.verificationScriptSha256,tasks:report.team.tasks,requests:report.requests.length,reviewId:report.reviewId,reopenedWithoutReplay:report.reopenedWithoutReplay,appearance:report.appearance},schema34Compatibility:report.schemaUpgrade,oldWriter:report.oldWriter,publicGate:'separate_required',realModel:'skipped_by_user',signing:'unsigned_local_preview',publication:'not_authorized'};
+    await writeFile(join(area,'windows-pi-installation.json'),JSON.stringify(evidence,null,2)+'\n',{flag:'wx'});
+    console.log(JSON.stringify({passed:true,gate:evidence.gate,sourceCommit:evidence.sourceCommit,report:join(area,'windows-pi-installation.json')}));
   } else if (piInstallationStage) {
     const evidencePath = join(area, "windows-pi-installation.json");
     if (
@@ -810,7 +827,7 @@ try {
       analysisReport.runs?.length !== 1 ||
       analysisReport.providerRequests !== 0 ||
       analysisReport.schemaUpgrade?.from !== 33 ||
-      analysisReport.schemaUpgrade?.to !== 35 ||
+      analysisReport.schemaUpgrade?.to !== 36 ||
       analysisReport.schemaUpgrade?.backupPresent !== true ||
       analysisReport.schemaUpgrade?.backupRestored !== true ||
       analysisReport.schemaUpgrade?.source !== previousSchema33Project ||
@@ -883,7 +900,7 @@ try {
       },
       schema33Compatibility: {
         from: 33,
-        to: 35,
+        to: 36,
         priorProject: previousSchema33Project,
         sourceDatabaseSha256Before: previousSchema33OriginalSha256,
         sourceDatabaseSha256After: previousSchema33DatabaseSha256After,

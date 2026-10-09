@@ -118,7 +118,7 @@ export class TeamExecution {
                   m.payload.recipientId === f.agentId &&
                   m.payload.status === "persisted",
               );
-          if (incoming && task.payload.state === "completed") {
+          if (incoming && task.payload.state === "completed" && this.instances.size < this.runs.read(f.runId).scope.budget.concurrency) {
             const ready = this.runs.wakeTask(this.fence, task.id);
             this.launch(ready, f);
             continue;
@@ -133,15 +133,16 @@ export class TeamExecution {
               tasks.some((t) => t.id === d && t.payload.state === "completed"),
           );
           const ready =
-            task.payload.state === "queued" ||
+            (task.payload.state === "queued" && dependenciesReady) ||
             (task.payload.state === "blocked_dependency" &&
               dependenciesReady &&
               (incoming ||
                 (task.agentId === "coordinator" && workersDone) ||
                 (task.payload.waiting === "dependencies" &&
                   (task.payload.dependsOn as string[]).length > 0)));
-          if (ready) this.launch(task, f);
+          if (ready && this.instances.size < this.runs.read(f.runId).scope.budget.concurrency) this.launch(task, f);
         }
+        if (this.failures.size) this.cancel();
         if (this.instances.size === 0) break;
         await new Promise<void>((resolve) => {
           this.wake = resolve;
@@ -218,6 +219,18 @@ export class TeamExecution {
             }
           if (tools.yielded) return;
           this.runs.checkpoint(f, messages, tools.provenance(), latest.id);
+        }
+        // Reconcile exact pending managed tool IDs before any new request.
+        if (tools.scope().managedPi) {
+          if (latest?.payload.state === "response_received") this.runs.settle(f.runId, latest.id);
+          const assistant = messages.findLast(m => m.role === "assistant");
+          if (assistant?.role === "assistant") for (const call of assistant.content) {
+            if (call.type !== "toolCall" || messages.some(m => m.role === "toolResult" && m.toolCallId === call.id)) continue;
+            const result = await tools.call(call.id, call.name, call.arguments);
+            messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, content: [{ type: "text", text: result.text }], isError: false, timestamp: Date.now() });
+            this.runs.checkpoint(f, messages, tools.provenance(), latest?.id ?? null);
+            if (tools.yielded) return;
+          }
         }
         const run = this.runs.read(f.runId),
           scope = tools.scope();

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { KernelRuns, kernelHash, parseAgentScope } from "@sestina/core";
-import { ToolBroker, RequestBroker } from "@sestina/application";
+import { ToolBroker, RequestBroker, AgentRunService } from "@sestina/application";
 import { ManagedPiBridge } from "../../packages/application/src/agent/hosts/managed-pi.js";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
@@ -61,7 +61,7 @@ it("token reservation and the original elapsed-time limit survive pause, directi
     expect(() => runs.reserve(resumed, "request-b", "provider", { body: "x".repeat(10000) }, [])).toThrow("budget_exhausted");
     runs.stop(f.run.id, "pause"); runs.finishStop(f.run.id);
     const directed = runs.direction(f.run.id, 1, "Refine the same bounded task", f.scope, "synthetic-user", "direction-1");
-    runs.approve(f.run.id, directed.revision, "synthetic-user");
+    expect(directed.status).toBe("paused");
     const continued = runs.claim(f.run.id, "owner-3");
     expect(() => runs.reserve(continued, "request-c", "provider", { body: "x".repeat(10000) }, [])).toThrow("budget_exhausted");
     time += 300001;
@@ -84,5 +84,22 @@ it("managed network bytes accumulate in existing attempts across pause and rejec
     const next = f.runs.reserve(nextFence, "second", "provider", { body: "synthetic", authorization: "grant_authorized" }, []);
     expect(() => f.runs.accountManagedNetwork(nextFence, next.id, 400000)).toThrow("budget_exhausted");
     expect(f.runs.budget(f.run.id).networkBytes).toBe(700000);
+  } finally { await f.close(); }
+});
+
+
+it("only the fixed managed Windows Pi may join teams; an embedded fallback never claims an external run", async () => {
+  const f = await managedFixture();
+  try {
+    const collaboration = { schemaVersion: "1.0.0", mode: "parallel", participants: 3, depth: 1 };
+    expect(parseAgentScope({ ...f.scope, collaboration }).host?.product).toBe("pi-cli");
+    expect(() => parseAgentScope({ ...f.scope, collaboration, managedPi: undefined })).toThrow("host_capability_missing");
+    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...f.scope.host!, product: "codex-cli" } })).toThrow();
+    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...f.scope.host!, version: "0.99.2" } })).toThrow();
+    const service = new AgentRunService(f.runs, syntheticTransport(f.scope));
+    expect(() => service.start(f.run.id)).toThrow("host_capability_missing");
+    expect(f.runs.read(f.run.id).status).toBe("ready");
+    expect(f.runs.budget(f.run.id).requests).toBe(0);
+    service.close();
   } finally { await f.close(); }
 });

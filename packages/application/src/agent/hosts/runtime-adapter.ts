@@ -112,7 +112,7 @@ export class HostRuntimeAdapter implements AgentRuntimeAdapter {
         const result = await this.connection.start(context.goal, () => { /* Each exact send is recorded by RequestBroker. */ }, () => { /* Per-request managed pipe acknowledgement. */ }, () => {
           this.assertNotStopped(); tools.assertOutbound(); runs.assertFence(fence);
         }, tools.scope().budget.outputTokens, context);
-        if (result.status !== "completed") agentFail(result.status === "unknown" ? "operation_unknown" : "host_execution_failed");
+        if (result.status !== "completed" && !tools.yielded) agentFail(result.status === "unknown" ? "operation_unknown" : "host_execution_failed");
         await context.emit({ type: "end" });
         return;
       }

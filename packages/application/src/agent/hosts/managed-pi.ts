@@ -32,8 +32,9 @@ export class ManagedPiBridge {
       if (this.failure) agentFail(this.failure);
       this.assertCurrent(); this.safe(frame.input);
       const result = await this.handle(String(frame.operation), frame.input);
-      this.assertCurrent();
+      if (!this.context.tools.yielded) this.assertCurrent();
       reply({ sestinaTransport: "managed-response-v1", id: frame.id, result });
+      if (this.context.tools.yielded) this.stop();
     }).catch((error: unknown) => {
       this.failure ??= error && typeof error === "object" && "code" in error ? String(error.code) : "adapter_protocol_error";
       this.failActive(); this.stop();
@@ -103,10 +104,15 @@ export class ManagedPiBridge {
   }
   beforeSend() {
     this.assertCurrent();
-    if (!this.attempt || !this.plan || kernelHash(this.context.requests.managedHostRequest(this.messages)) !== kernelHash(this.plan)) agentFail("request_binding_changed");
+    if (!this.attempt || !this.plan || kernelHash(this.context.requests.managedHostRequest(this.messages, this.plan.teamProjection)) !== kernelHash(this.plan)) agentFail("request_binding_changed");
     this.context.tools.runs.dispatch(this.context.tools.fence, this.attempt); this.dispatched = true;
   }
-  sent() { if (!this.attempt) agentFail("request_binding_changed"); this.context.tools.runs.sent(this.context.tools.fence, this.attempt); }
+  sent() {
+    if (!this.attempt) agentFail("request_binding_changed");
+    const { tools } = this.context; tools.runs.sent(tools.fence, this.attempt);
+    if (tools.fence.taskId && this.plan) for (const message of tools.runs.inbox(tools.fence))
+      if (message.payload.status === "delivered" && this.plan.body.includes(message.id)) tools.runs.acknowledge(tools.fence, message.id);
+  }
   failActive() {
     if (!this.attempt) return;
     this.context.tools.runs.observe(this.context.tools.fence, this.attempt, null, "host_request_failed", !this.dispatched);

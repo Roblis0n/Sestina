@@ -82,6 +82,8 @@ export function syntheticTeamTransport(
             purpose: `Check evidence ${taskId}`,
             expectedOutput: "opinion",
             dependsOn: [],
+            // Directed prose is source-bound: recipient scopes must cover the sender context.
+            // Both workers may receive the approved discussion sources; their initial reads differ.
             materials: scope.materials,
             tools: scope.tools.filter((t) => t !== "assign_task"),
             requestLimit: Math.min(scope.budget?.requests ?? 18,18),
@@ -112,6 +114,8 @@ export function syntheticTeamTransport(
             disputeId: "causal-claim",
           });
       } else if (!coordinator && !read) call("read_source", readArgs);
+      else if (!coordinator && context.execution.mode === "independent" && received.length && !count("source_statistics")) call("source_statistics", { artifactId: m.artifactId, revisionId: m.revisionId, fragmentId: m.fragmentIds[0]! });
+      else if (!coordinator && context.execution.mode === "independent" && received.length && !count("send_message")) call("send_message", { recipientId: received[0].from, kind: "critique", body: "Located statistics and source limitation checked. The interpretation remains unresolved; do not infer causation.", sources: [read.sourceKey], replyTo: received[0].id, disputeId: "causal-claim" });
       else if (
         !coordinator &&
         context.execution.mode !== "independent" &&
@@ -170,17 +174,17 @@ export function syntheticTeamTransport(
       else if (coordinator && count("read_candidate") < 2) {
         const outputs = context.tasks
           .filter((t: { agentId: string }) => t.agentId !== "coordinator")
-          .flatMap((t: { outputs: string[] }) => t.outputs);
+          .flatMap((t: { outputs: string[] }) => t.outputs.slice(-1));
         call("read_candidate", {
           candidateId: outputs[count("read_candidate")],
         });
       } else if (!read) call("read_source", readArgs);
-      else if (!count("submit_opinion"))
+      else if (!count("submit_opinion") || (!coordinator && context.execution.mode === "independent" && count("send_message") > 0 && count("submit_opinion") < 2))
         call("submit_opinion", {
-          name: coordinator ? "汇总候选.md" : `核查${agent.slice(-1)}.md`,
+          name: coordinator ? "汇总候选.md" : `核查${agent.slice(-1)}-${count("submit_opinion")}.md`,
           text: `# Synthetic candidate\n\n${read.text}\n\nSource: ${read.sourceKey}\n\nCorrelation is supported; causal interpretation remains unsupported. These are candidate findings, with unresolved interpretation preserved.`,
           rootHandle: scope.candidateRootHandle,
-          sources: [read.sourceKey],
+          sources: [...new Set([read.sourceKey, ...(coordinator ? results.filter(r => r.name === "read_candidate").flatMap(r => (r.value.sources ?? []).map((s: {artifactId: string; revisionId: string; fragmentId: string}) => `${s.artifactId}:${s.revisionId}:${s.fragmentId}`)) : [])])],
           verdict: "insufficient",
           publicReason: "The source does not randomize treatment.",
         });

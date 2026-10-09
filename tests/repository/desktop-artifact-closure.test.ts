@@ -94,7 +94,7 @@ async function fixture(
     ),
     schema: 25,
     minimumReadableKernelSchema: 25,
-    maximumProjectSchema: options.maximumProjectSchema ?? 35,
+    maximumProjectSchema: options.maximumProjectSchema ?? 36,
     platform: "linux",
     arch: "x64",
     version: "0.3.0-synthetic",
@@ -191,7 +191,7 @@ it("attests the feature migration digest against the declared committed source",
     "desktop_source_content_mismatch:featureMigrationSourceSha256",
   );
 });
-it.each([34, 36])("rejects an incorrect current project ceiling %s", async (maximumProjectSchema) => {
+it.each([35, 37])("rejects an incorrect current project ceiling %s", async (maximumProjectSchema) => {
   const result = await fixture({ maximumProjectSchema });
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("desktop_schema_identity_invalid");

@@ -40,6 +40,7 @@ export function AgentTaskRoom({
     superseded: say("此前方向", "Earlier direction"),
     cancelled: say("已取消", "Cancelled"),
   };
+  const waiting: Record<string, string> = { messages: say("等待定向回复", "Waiting for a directed reply"), dependencies: say("等待依赖任务交付", "Waiting for dependency outputs"), user: say("等待用户核对后继续", "Waiting for user verification") };
   const messages = (detail.highlights ?? detail.records)
     .filter(
       (r) =>
@@ -88,6 +89,7 @@ export function AgentTaskRoom({
                   )
                 : ""}
             </p>
+            {typeof t.payload.waiting === "string" && t.payload.waiting !== "paused" ? <p>{waiting[t.payload.waiting] ?? t.payload.waiting}</p> : null}
             {Array.isArray(t.payload.dependsOn) &&
               t.payload.dependsOn.length > 0 && (
                 <p>

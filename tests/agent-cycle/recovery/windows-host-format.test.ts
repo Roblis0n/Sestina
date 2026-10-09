@@ -2,17 +2,18 @@ import { expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { migration034, migration035, AGENT_SCHEMA_VERSION } from "@sestina/storage";
+import { migration034, migration035, migration036, AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { migrateAgentProject } from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
 
-it.each([33, 34])("migrates schema %s to 035 without changing frozen migrations or prior records", async sourceSchema => {
-  expect(AGENT_SCHEMA_VERSION).toBe(35);
+it.each([34, 35])("migrates schema %s to 036 without changing frozen migrations or prior records", async sourceSchema => {
+  expect(AGENT_SCHEMA_VERSION).toBe(36);
   expect(migration035).toMatchObject({ version: 35, name: "035-managed-pi-task" });
   expect(migration034).toMatchObject({ version: 34, name: "034-windows-pi-host" });
   const exec = vi.fn(), run = vi.fn();
   migration034.up({ exec, run } as never);
   migration035.up({ exec, run } as never);
+  expect(migration036).toMatchObject({version:36,name:"036-managed-pi-team"}); migration036.up({exec,run} as never);
   expect(exec).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
   const f = await agentFixture();
   try {
@@ -21,7 +22,7 @@ it.each([33, 34])("migrates schema %s to 035 without changing frozen migrations 
     const path = join(f.root, ".sestina/state.sqlite"), db = new DatabaseSync(path);
     db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.close();
     const migrated = await migrateAgentProject({ projectRoot: f.root });
-    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 35, state: "upgraded" });
+    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 36, state: "upgraded" });
     const backup = new DatabaseSync(migrated.backupPath!, { readOnly: true });
     expect(backup.prepare("SELECT max(version) v FROM migrations").get()!.v).toBe(sourceSchema); backup.close();
     const bytes = await readFile(path), writable = vi.fn();

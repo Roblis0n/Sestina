@@ -15,7 +15,7 @@ describe("installed Windows Pi discovery", () => {
       "packages/storage/src/agent-schema.ts",
       "utf8",
     );
-    expect(projectSchemaCeiling(source)).toBe(35);
+    expect(projectSchemaCeiling(source)).toBe(36);
     expect(
       projectSchemaCeiling("export const AGENT_SCHEMA_VERSION = 33;\n"),
     ).toBe(33);

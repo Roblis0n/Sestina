@@ -117,6 +117,11 @@ export class AgentRunService {
       run: AgentRun,
     ) => AgentRuntimeAdapter = () => new PiRuntimeAdapter(),
   ) {}
+  private runtimeFor(run: AgentRun) {
+    const runtime = this.runtimeFactory(run);
+    if (run.scope.host && runtime.describeCapabilities().hostLifecycle.support !== "supported") agentFail("host_capability_missing");
+    return runtime;
+  }
   start(runId: string) {
     if (this.closed) agentFail("illegal_transition");
     if (this.active.has(runId)) return this.runs.read(runId);
@@ -127,7 +132,7 @@ export class AgentRunService {
     ) {
       const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`);
       const runtime = new TeamExecution(this.runs, fence, this.transport, () =>
-        this.runtimeFactory(draft),
+        this.runtimeFor(draft),
       );
       const work = Promise.resolve().then(async () => {
         if (this.isClosed()) return;
@@ -139,9 +144,9 @@ export class AgentRunService {
       this.active.set(runId, { runtime, done });
       return this.runs.read(runId);
     }
+    const runtime = this.runtimeFor(draft);
     const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`),
       run = this.runs.read(runId),
-      runtime = this.runtimeFactory(run),
       tools = new ToolBroker(this.runs, fence),
       requests = new RequestBroker(tools, this.transport),
       guard = new ProgressGuard();

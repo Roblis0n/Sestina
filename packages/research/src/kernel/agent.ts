@@ -502,11 +502,12 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
       (v.host as AgentHostSelection | undefined)?.execution?.boundary !== "windows_lpac_brokered_v1" ||
-      workflow || (collaboration && collaboration.mode !== "single") ||
+      (v.host as AgentHostSelection | undefined)?.product !== "pi-cli" || (v.host as AgentHostSelection | undefined)?.version !== "0.99.1" ||
+      workflow ||
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
-  if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single"))) agentFail("host_capability_missing");
+  if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   return {
@@ -565,7 +566,7 @@ export function isAgentScopeSubset(
     // Execution destination, credential generation and limits are one exact
     // authorization binding; even a lower limit requires fresh approval.
     kernelHash(child.host ?? null) === kernelHash(parent.host ?? null) &&
-    kernelHash(child.managedPi ?? null) === kernelHash(parent.managedPi ?? null) &&
+    (child.managedPi ? Boolean(parent.managedPi && child.managedPi.maxTokens <= parent.managedPi.maxTokens && child.managedPi.maxDurationMs <= parent.managedPi.maxDurationMs) : !parent.managedPi) &&
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&

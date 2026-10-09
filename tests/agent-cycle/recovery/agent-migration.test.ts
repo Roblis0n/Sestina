@@ -38,7 +38,7 @@ it("W23 opening an S07 project upgrades a verified copy before exposing writable
     try {
       expect(
         db.get<{ v: number }>("SELECT max(version) v FROM migrations")?.v,
-      ).toBe(35);
+      ).toBe(36);
     } finally {
       db.close();
     }

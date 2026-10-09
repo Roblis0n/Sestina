@@ -1278,7 +1278,7 @@ async function journey() {
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
   await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
   const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
-  try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,35);} finally {migrated.close();}
+  try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,36);} finally {migrated.close();}
   const expectedPriorRuns=previousReport?.runs??report.runs;
   const upgradedRuns=await command("agent_list");
   for(const previous of expectedPriorRuns) {
@@ -1337,16 +1337,16 @@ async function journey() {
     await recovery.getByRole("button",{name:"打开恢复后的项目",exact:true}).click();
     await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible({timeout:30000});
     const restored=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
-    try {assert.equal(restored.prepare("SELECT max(version) version FROM migrations").get().version,35);} finally {restored.close();}
+    try {assert.equal(restored.prepare("SELECT max(version) version FROM migrations").get().version,36);} finally {restored.close();}
     const afterRestore=await command("agent_list");
     for(const previous of expectedPriorRuns) assert.ok(afterRestore.some(item=>item.id===previous.runId));
-    report.records.push("previous_local_preview_schema33_copy_upgraded_to35_backup_verified_restored_and_reopened_prior_runs_preserved");
-    report.schemaUpgrade={from:33,to:35,source:previousSchema33Project,sourceDatabaseSha256:sha256(originalDatabase),syntheticCopy:true,backupPresent:true,backupRestored:true,priorRunsPreserved:expectedPriorRuns.length,sourceDatabaseUnchanged:sha256(await readFile(join(previousSchema33Project,".sestina/state.sqlite")))===sha256(originalDatabase)};
+    report.records.push("previous_local_preview_schema33_copy_upgraded_to36_backup_verified_restored_and_reopened_prior_runs_preserved");
+    report.schemaUpgrade={from:33,to:36,source:previousSchema33Project,sourceDatabaseSha256:sha256(originalDatabase),syntheticCopy:true,backupPresent:true,backupRestored:true,priorRunsPreserved:expectedPriorRuns.length,sourceDatabaseUnchanged:sha256(await readFile(join(previousSchema33Project,".sestina/state.sqlite")))===sha256(originalDatabase)};
   } else {
     assert.deepEqual(await readFile(join(project,".sestina/state.sqlite")),originalDatabase);
     assert.ok(backups.some(name=>name.includes("v32")&&name.endsWith(".sqlite")));
-    report.records.push("schema32_synthetic_copy_upgrades_to35_with_backup_same_runs_original_unchanged");
-    report.schemaUpgrade={from:32,to:35,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
+    report.records.push("schema32_synthetic_copy_upgrades_to36_with_backup_same_runs_original_unchanged");
+    report.schemaUpgrade={from:32,to:36,syntheticCopy:true,backupPresent:true,originalUnchanged:true};
   }
   await providerIsAbsent();
   assert.deepEqual(report.rendererErrors, []);

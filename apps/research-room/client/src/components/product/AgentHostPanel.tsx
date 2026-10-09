@@ -107,8 +107,8 @@ export function AgentHostPanel({
       </summary>
       <p>
         {say(
-          "Windows 本地预览版随应用携带固定版本独立 Pi 0.99.1。发现入口后先探测能力，再配置会话凭证并批准任务。可选择单请求精确预览或受管多步范围授权；工具与每次模型发送均由 Sestina 控制。合成工程通过不代表真实模型验证。",
-          "Windows Local Preview includes pinned standalone Pi 0.99.1. Discover and probe its entry point, configure session credentials, then approve the task. Choose an exact single-request preview or a managed multi-step scope. Sestina controls tools and every model send. Synthetic engineering checks do not validate a real model.",
+          "Windows 本地预览版随应用携带固定版本独立 Pi 0.99.1。发现入口后先探测能力，再配置会话凭证并批准任务。可选择单请求精确预览，或受管多步范围授权下的单 Agent／团队协作；工具与每次模型发送均由 Sestina 控制。合成工程通过不代表真实模型验证。",
+          "Windows Local Preview includes pinned standalone Pi 0.99.1. Discover and probe its entry point, configure session credentials, then approve the task. Choose an exact single-request preview or a managed multi-step scope with single-agent or team execution. Sestina controls tools and every model send. Synthetic engineering checks do not validate a real model.",
         )}
       </p>
       <Button disabled={busy} onClick={() => void act("agent_hosts")}>

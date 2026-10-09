@@ -305,14 +305,17 @@ export function parseAgentRecord(input: unknown): AgentRecord {
         "contextIsolation",
       ]);
       if (
-        !["pi-embedded-0.87.0", "external-handoff"].includes(
+        !["pi-embedded-0.87.0", "pi-windows-managed-0.99.1", "external-handoff"].includes(
           String(instance.adapter),
         ) ||
         instance.contextIsolation !== "per_task"
       )
         agentFail("invalid_record");
       const scope = parseAgentScope(p.scope);
-      if (instance.adapter === "pi-embedded-0.87.0") {
+      if (instance.adapter === "pi-windows-managed-0.99.1") {
+        const identity = kernelRecord(instance.identity, ["kind", "host"]);
+        if (!scope.managedPi || identity.kind !== "managed_host" || kernelHash(identity.host) !== kernelHash(scope.host)) agentFail("invalid_record");
+      } else if (instance.adapter === "pi-embedded-0.87.0") {
         const identity = kernelRecord(instance.identity, ["kind", "provider"]);
         if (
           identity.kind !== "managed_provider" ||

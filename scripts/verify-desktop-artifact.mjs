@@ -69,7 +69,7 @@ if (
   throw new Error("candidate_identity_invalid");
 if (
   identity.minimumReadableKernelSchema !== 25 ||
-  identity.maximumProjectSchema !== 35 ||
+  identity.maximumProjectSchema !== 36 ||
   !/^[a-f0-9]{64}$/.test(identity.featureMigrationSourceSha256)
 )
   throw Error("desktop_schema_identity_invalid");

@@ -502,7 +502,7 @@ export function AgentTaskPanel({
       </p>
       <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} onExecutionSelect={setExecutionHost} />
       <p>{say("新任务执行身份：", "New task execution identity: ")}{executionHost || "Pi embedded 0.87.0"}</p>
-      {executionHost && <><p>{say("外部 Host 当前仅单参与者。不会回退为内嵌 Pi；账号、隔离或能力缺失会明确停止。", "External Hosts currently require a single participant. No embedded Pi fallback; missing authentication, isolation or capabilities stops execution.")}</p><Button onClick={()=>{setExecutionHost("");}}>{say("改用内嵌 Pi", "Use embedded Pi")}</Button></>}
+      {executionHost && <><p>{say("Windows 独立 Pi 的受管多步模式支持团队协作。其他外部 Host 保持单参与者；账号、隔离或能力缺失会明确停止。", "Managed multi-step Windows standalone Pi supports team collaboration. Other external Hosts require one participant; missing authentication, isolation or capabilities stops execution.")}</p><Button onClick={()=>{setExecutionHost("");}}>{say("改用内嵌 Pi", "Use embedded Pi")}</Button></>}
       {executionHost === "pi-cli" && <fieldset disabled={busy || readOnly}>
         <legend>{say("Windows Pi 执行方式", "Windows Pi execution mode")}</legend>
         <label htmlFor="pi-authorization-mode">{say("请求授权方式", "Request authorization mode")}</label><select id="pi-authorization-mode" value={piMode} onChange={e => { setPiMode(e.target.value); }}>
@@ -777,7 +777,7 @@ export function AgentTaskPanel({
             )}
           </p>
           <Button
-            disabled={(!provider && !executionHost) || !goal.trim() || !selected.length || Boolean(executionHost && mode !== "single")}
+            disabled={(!provider && !executionHost) || !goal.trim() || !selected.length || Boolean(executionHost && mode !== "single" && !(executionHost === "pi-cli" && piMode === "delegated_task"))}
             onClick={() => void create()}
           >
             {say("保存任务草稿", "Save task draft")}
@@ -925,6 +925,7 @@ export function AgentTaskPanel({
               )}
             </pre>
           )}
+          {detail.run.scope.managedPi && <p>{say("暂停会结束当前 Pi 进程；核验并继续会从已记录结果创建新执行实例。未知请求不能重发。", "Pause ends the current Pi processes. Verify and resume creates new instances from recorded results. Unknown requests cannot be resent.")}</p>}
           <div className="kernel-actions">
             {["draft", "awaiting_user"].includes(detail.run.status) && (
               <Button

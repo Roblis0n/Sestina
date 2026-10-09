@@ -61,7 +61,7 @@ it("G9: explicit candidate creation opens a real local project and never overwri
           confirmed: true,
         })
       ).body,
-    ).toMatchObject({ ok: true, value: { schema: 35 } });
+    ).toMatchObject({ ok: true, value: { schema: 36 } });
     const unknown = join(root, "unknown");
     await mkdir(join(unknown, ".sestina"), { recursive: true });
     await writeFile(
