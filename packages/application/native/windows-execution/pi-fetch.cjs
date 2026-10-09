@@ -40,9 +40,14 @@ lines.on('line', line => {
     const bytes = Buffer.from(message.base64, 'base64');
     buffered += bytes.length;
     if (buffered > 16777216) return process.exit(126);
-    pending.controller.enqueue(bytes);
+    // Pi can finish parsing SSE at [DONE] before HTTP EOF. Keep the bounded
+    // response until the parent confirms completion, so the next tool turn
+    // cannot overlap the previous pipe request or accept a truncated result.
+    pending.chunks.push(bytes);
   } else if (message.phase === 'end' && pending.controller) {
-    pending.controller.close(); pending.cleanup?.(); pending = undefined;
+    const completed = pending; pending = undefined; completed.cleanup?.();
+    for (const bytes of completed.chunks) completed.controller.enqueue(bytes);
+    completed.controller.close();
   } else if (message.phase === 'error') {
     const error = new Error('sestina_transport_failed');
     if (pending.controller) pending.controller.error(error); else pending.reject(error);
@@ -55,7 +60,7 @@ const brokerFetch = async (url, init = {}) => {
       Buffer.byteLength(init.body) > 1048576) throw new Error('sestina_transport_rejected');
   const id = ++sequence; buffered = 0;
   init.signal?.throwIfAborted();
-  const response = new Promise((resolve, reject) => { pending = { id, resolve, reject }; });
+  const response = new Promise((resolve, reject) => { pending = { id, resolve, reject, chunks: [] }; });
   output({ sestinaTransport: 'request-v1', id, url, method: init.method, body: init.body });
   const abort = () => {
     output({ sestinaTransport: 'abort-v1', id });

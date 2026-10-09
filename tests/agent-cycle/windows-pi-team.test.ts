@@ -73,6 +73,8 @@ for (const scenario of ["parallel", "independent", "open", "budget", "member_fai
     expect(new Set(records.filter(r=>r.kind==="attempt"&&r.payload.type==="provider").map(r=>r.agentId)).size).toBe(3);
     expect(result.budget.requests).toBe(observed.length); expect(result.budget.usageUnknown).toBe(false);
     expect(records.filter(r=>r.kind==="message"&&r.payload.disputeId)).not.toHaveLength(0);
+    const workerVerdicts = new Set(records.filter(r => r.kind === "candidate" && r.agentId !== "coordinator").map(r => (r.payload.opinion as { verdict: string }).verdict));
+    expect(workerVerdicts).toEqual(new Set(["partially_supported", "insufficient"]));
     const candidate=required(records.findLast(r=>r.kind==="candidate"&&r.agentId==="coordinator"));
     expect(f.runs.candidateText(run.id,candidate.id)).toContain("unresolved");
     const envelope={schemaVersion:"1.0.0",projectId:f.k.projectId,suggestion:f.runs.candidateText(run.id,candidate.id),source:{kind:"host",hostId:f.runs.candidateHostId(run.id,candidate.id),invocationId:candidate.id},createdAt:candidate.createdAt};

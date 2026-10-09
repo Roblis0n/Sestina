@@ -144,8 +144,11 @@ export class AgentRunService {
       this.active.set(runId, { runtime, done });
       return this.runs.read(runId);
     }
-    const runtime = this.runtimeFor(draft);
+    // External capability checks must precede claiming authority; embedded
+    // runtimes are allocated only after the Kernel accepts the transition.
+    const preparedRuntime = draft.scope.host ? this.runtimeFor(draft) : undefined;
     const fence = this.runs.claim(runId, `coordinator:${randomUUID()}`),
+      runtime = preparedRuntime ?? this.runtimeFor(draft),
       run = this.runs.read(runId),
       tools = new ToolBroker(this.runs, fence),
       requests = new RequestBroker(tools, this.transport),

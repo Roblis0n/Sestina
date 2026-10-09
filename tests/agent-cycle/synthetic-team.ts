@@ -115,7 +115,7 @@ export function syntheticTeamTransport(
           });
       } else if (!coordinator && !read) call("read_source", readArgs);
       else if (!coordinator && context.execution.mode === "independent" && received.length && !count("source_statistics")) call("source_statistics", { artifactId: m.artifactId, revisionId: m.revisionId, fragmentId: m.fragmentIds[0]! });
-      else if (!coordinator && context.execution.mode === "independent" && received.length && !count("send_message")) call("send_message", { recipientId: received[0].from, kind: "critique", body: "Located statistics and source limitation checked. The interpretation remains unresolved; do not infer causation.", sources: [read.sourceKey], replyTo: received[0].id, disputeId: "causal-claim" });
+      else if (!coordinator && context.execution.mode === "independent" && received.length && !count("send_message")) call("send_message", { recipientId: received[0].from, kind: "critique", body: agent === "worker:a" ? "Source A supports an observed association; the located statistics cannot establish causation. The interpretation remains unresolved." : "Source B flags selection bias; generalization remains insufficient and the interpretation unresolved.", sources: [read.sourceKey], replyTo: received[0].id, disputeId: "causal-claim" });
       else if (
         !coordinator &&
         context.execution.mode !== "independent" &&
@@ -182,11 +182,11 @@ export function syntheticTeamTransport(
       else if (!count("submit_opinion") || (!coordinator && context.execution.mode === "independent" && count("send_message") > 0 && count("submit_opinion") < 2))
         call("submit_opinion", {
           name: coordinator ? "汇总候选.md" : `核查${agent.slice(-1)}-${count("submit_opinion")}.md`,
-          text: `# Synthetic candidate\n\n${read.text}\n\nSource: ${read.sourceKey}\n\nCorrelation is supported; causal interpretation remains unsupported. These are candidate findings, with unresolved interpretation preserved.`,
+          text: `# Synthetic candidate\n\n${read.text}\n\nSource: ${read.sourceKey}\n\n${coordinator ? results.filter(r => r.name === "read_candidate").map(r => r.value.text).join("\n\n") + "\n\nUnresolved disagreement: worker:a retains a partially supported association; worker:b finds generalization insufficient because of selection bias. No consensus is required; the causal interpretation remains unresolved." : agent === "worker:a" ? "The observed association is partially supported by this source. Causation remains unresolved." : "Selection bias leaves generalization insufficient. The associational interpretation remains unresolved."}`,
           rootHandle: scope.candidateRootHandle,
           sources: [...new Set([read.sourceKey, ...(coordinator ? results.filter(r => r.name === "read_candidate").flatMap(r => (r.value.sources ?? []).map((s: {artifactId: string; revisionId: string; fragmentId: string}) => `${s.artifactId}:${s.revisionId}:${s.fragmentId}`)) : [])])],
-          verdict: "insufficient",
-          publicReason: "The source does not randomize treatment.",
+          verdict: agent === "worker:a" ? "partially_supported" : "insufficient",
+          publicReason: agent === "worker:a" ? "The observed association is supported, with no randomized causal evidence." : coordinator ? "The located worker findings disagree on the extent of support; both alternatives remain available to the user." : "The located comparison leaves selection bias and generalization unresolved.",
         });
       else if (!coordinator && awaitDirection)
         call("yield_task", { waiting: "user" });

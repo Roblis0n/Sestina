@@ -92,9 +92,11 @@ const verifyInstalledPi = async (resourcesPath) => {
   return piEntry;
 };
 
-const fixture = await transform(await readFile(join(root,'tests/agent-cycle/synthetic-team.ts'),'utf8'), { loader:'ts', format:'esm' });
+const syntheticSource = await readFile(join(root,'tests/agent-cycle/synthetic-team.ts'),'utf8');
+report.syntheticProtocolSha256 = sha256(syntheticSource);
+const fixture = await transform(syntheticSource, { loader:'ts', format:'esm' });
 const { syntheticTeamTransport } = await import('data:text/javascript,' + encodeURIComponent(fixture.code));
-let hold = false, held, fixtureError;
+let hold = false, held, fixtureError, holdKind = 'cancel';
 const server = createServer(async (req, res) => {
   try {
     let text = ''; for await (const bytes of req) text += bytes;
@@ -102,10 +104,10 @@ const server = createServer(async (req, res) => {
     const body = JSON.parse(text); report.requests.push(body);
     const task = JSON.parse(body.messages.find(m => m.role === 'user').content);
     const results = body.messages.filter(m => m.role === 'tool');
-    if (hold && results.length) { held = res; res.once('close',()=>report.cancelledSocketClosed = true); return; }
+    const names = new Map(body.messages.flatMap(m=>(m.tool_calls??[]).map(c=>[c.id,c.function.name])));
+    if (hold && results.some(r=>names.get(r.tool_call_id)==='read_source')) { const kind=holdKind; held = res; res.once('close',()=>{ if(kind==='close') report.closedSocketClosed=true; else report.cancelledSocketClosed = true; }); return; }
     const scope = { materials:task.materials, candidateRootHandle:task.candidateRootHandle, tools:body.tools.map(t=>t.function.name), budget:{ requests:80 } };
     const answer = await syntheticTeamTransport(scope).send(text, {}, new AbortController().signal, ()=>{}, ()=>{});
-    const names = new Map(body.messages.flatMap(m=>(m.tool_calls??[]).map(c=>[c.id,c.function.name])));
     for (const result of results) if (names.get(result.tool_call_id) === 'read_source') {
       const actual = JSON.parse(result.content); assert.ok(actual.sourceRef?.locator); assert.ok(actual.text.length > 0);
     }
@@ -186,18 +188,22 @@ try {
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(async () => (await read('agent_read', { runId: run.id })).run.status, { timeout: 300000 }).toBe('completed');
   assert.equal(fixtureError, undefined); assert.ok(report.requests.length > 10); report.successRequestCount = report.requests.length; await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByRole('button', { name: run.goal + ' · 候选已备齐', exact: true }).click(); await page.getByRole('button', {name:'进入审议',exact:true}).first().scrollIntoViewIfNeeded(); await shot('completed');
-  const detail = await read('agent_read', { runId: run.id }); assert.equal(detail.budget.requests,report.successRequestCount); assert.ok(detail.budget.tools > 10); const tasks=detail.tasks; assert.equal(tasks.length,3); assert.ok(tasks.every(t=>t.payload.state==='completed')); report.team={mode:'independent',tasks:tasks.map(t=>({id:t.id,agentId:t.agentId,state:t.payload.state})),messages:(detail.highlights??detail.records).filter(r=>r.kind==='message').map(m=>({from:m.payload.senderId,to:m.payload.recipientId,kind:m.payload.kind,disputeId:m.payload.disputeId})),candidates:(detail.highlights??detail.records).filter(c=>c.kind==='candidate').map(c=>({id:c.id,agentId:c.agentId,sources:c.payload.sources}))}; assert.equal(new Set(report.team.candidates.flatMap(c=>c.sources.map(s=>s.artifactId))).size,2);
+  const detail = await read('agent_read', { runId: run.id }); assert.equal(detail.budget.requests,report.successRequestCount); assert.ok(detail.budget.tools > 10); const tasks=detail.tasks; assert.equal(tasks.length,3); assert.ok(tasks.every(t=>t.payload.state==='completed')); report.team={mode:'independent',tasks:tasks.map(t=>({id:t.id,agentId:t.agentId,state:t.payload.state})),messages:(detail.highlights??detail.records).filter(r=>r.kind==='message').map(m=>({from:m.payload.senderId,to:m.payload.recipientId,kind:m.payload.kind,disputeId:m.payload.disputeId})),candidates:(detail.highlights??detail.records).filter(c=>c.kind==='candidate').map(c=>({id:c.id,agentId:c.agentId,sources:c.payload.sources,verdict:c.payload.opinion?.verdict}))}; assert.equal(new Set(report.team.candidates.flatMap(c=>c.sources.map(s=>s.artifactId))).size,2); assert.deepEqual(new Set(report.team.candidates.filter(c=>c.agentId!=='coordinator').map(c=>c.verdict)),new Set(['partially_supported','insufficient']));
   await page.getByRole('button', { name: '进入审议', exact: true }).first().click(); await page.waitForURL(/\/project\/reviews\/[^/]+$/);
   const reviewId = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1)); report.reviewId = reviewId;
-  assert.equal((await read('read', reviewId)).review.status, 'draft'); await shot('review');
+  assert.equal((await read('read', reviewId)).review.status, 'draft'); await expect(page.getByLabel('建议内容',{exact:true})).toHaveValue(/Unresolved disagreement: worker:a.*worker:b/s); await shot('review');
   report.stage = 'cancel-after-tool'; await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click(); await page.getByRole('button', { name: '发现本机入口', exact: true }).click(); await page.getByRole('region', { name: 'Pi CLI', exact: true }).getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click(); hold = true;
   const interrupted = await saveTask('合成团队取消：读取之后停止','parallel'); report.interruptedId = interrupted.id;
   await trusted(approve, ['未来请求正文并未逐字预审'], 'cancel-scope'); await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(() => Boolean(held), {timeout:120000}).toBe(true); await page.getByRole('button', { name: '取消任务', exact: true }).click();
   await expect.poll(async () => (await read('agent_read', { runId: interrupted.id })).run.status, { timeout: 45000 }).toBe('uncertain'); await shot('unknown-after-cancel');
+  report.stage='close-active-team'; held=undefined; holdKind='close';
+  const closing=await saveTask('合成团队窗口关闭：读取之后停止','parallel'); report.closedRunId=closing.id;
+  await trusted(approve,['未来请求正文并未逐字预审'],'close-active-scope'); await page.getByRole('button',{name:'开始任务',exact:true}).click();
+  await expect.poll(()=>Boolean(held),{timeout:120000}).toBe(true);
   await shutdown(); await launch(); await pick(); await page.getByRole('button', { name: '打开项目', exact: true }).click();
   await expect.poll(async () => (await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus())).value?.projectId).toBeTruthy();
-  report.cancelledRequestCount=(await read('agent_read',{runId:interrupted.id})).budget.requests; assert.ok(report.cancelledRequestCount>1); assert.equal(report.cancelledSocketClosed,true); report.reopenedWithoutReplay=report.requests.length===report.successRequestCount+report.cancelledRequestCount; assert.equal((await read('agent_read', { runId: interrupted.id })).budget.usageUnknown, true);
+  report.cancelledRequestCount=(await read('agent_read',{runId:interrupted.id})).budget.requests; assert.ok(report.cancelledRequestCount>1); assert.equal(report.cancelledSocketClosed,true); const closedDetail=await read('agent_read',{runId:closing.id}); report.closedRequestCount=closedDetail.budget.requests; assert.equal(closedDetail.run.status,'uncertain'); assert.equal(closedDetail.budget.usageUnknown,true); assert.ok(closedDetail.tasks.every(t=>t.payload.state!=='running')); assert.equal(report.closedSocketClosed,true); report.reopenedWithoutReplay=report.requests.length===report.successRequestCount+report.cancelledRequestCount+report.closedRequestCount; assert.equal((await read('agent_read', { runId: interrupted.id })).budget.usageUnknown, true);
   assert.equal((await read('read', reviewId)).review.status, 'draft'); assert.equal(report.requests.length,report.successRequestCount+report.cancelledRequestCount);
   report.stage = 'appearance'; await page.getByRole('button', { name: '研究任务', exact: true }).click();
   await page.getByRole('button', { name: `${run.goal} · 候选已备齐`, exact: true }).click();
@@ -220,6 +226,7 @@ try {
   }
 
   if (installedExecutable) {
+    await page.getByRole('button',{name:'中文',exact:true}).click(); await expect(page.getByRole('button',{name:'研究任务',exact:true})).toBeVisible();
     report.stage='schema34-upgrade-recovery'; await shutdown();
     const previous=resolve(process.env.SESTINA_TEST_PREVIOUS_SCHEMA34_PROJECT ?? '.tmp/agent-cycle/windows-pi-ui-tYmtud/合成研究');
     assert.ok(within(join(root,'.tmp'),previous));

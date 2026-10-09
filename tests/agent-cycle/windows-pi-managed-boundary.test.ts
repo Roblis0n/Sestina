@@ -103,3 +103,35 @@ it("only the fixed managed Windows Pi may join teams; an embedded fallback never
     service.close();
   } finally { await f.close(); }
 });
+
+
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+import { resolve } from "node:path";
+
+it("pipe fetch waits for HTTP completion before the next Pi tool turn", async () => {
+  const child = spawn(process.execPath, ["--require", resolve("packages/application/native/windows-execution/pi-fetch.cjs"), "--input-type=module", "--eval", `
+    process.stdin.on('data', () => setImmediate(() => console.log(JSON.stringify({type:'barrier'}))));
+    const response = await fetch('http://127.0.0.1:9/v1/chat/completions',{method:'POST',body:'{}'});
+    await response.body.getReader().read();
+    console.log(JSON.stringify({type:'first-read'}));
+    try { await fetch('http://127.0.0.1:9/v1/chat/completions',{method:'POST',body:'{}'}); }
+    catch { console.log(JSON.stringify({type:'next-error'})); }
+  `], { stdio: "pipe", windowsHide: true });
+  const frames: {type?:string;sestinaTransport?:string;id?:number}[] = [];
+  const lines = createInterface({ input: child.stdout });
+  lines.on("line", line => { frames.push(JSON.parse(line) as typeof frames[number]); });
+  child.stderr.resume();
+  const send = (frame: Record<string, unknown>) => { child.stdin.write(JSON.stringify(frame)+"\n"); };
+  try {
+    await expect.poll(() => frames.filter(f => f.sestinaTransport === "request-v1").length).toBe(1);
+    send({sestinaTransport:"response-v1",id:1,phase:"headers",status:200,headers:{"content-type":"text/event-stream"}});
+    send({sestinaTransport:"response-v1",id:1,phase:"data",base64:Buffer.from("data: [DONE]\n\n").toString("base64")});
+    send({type:"fixture_barrier"});
+    await expect.poll(() => frames.some(f => f.type === "barrier")).toBe(true);
+    expect(frames.filter(f => ["first-read","next-error"].includes(f.type ?? ""))).toEqual([]);
+    send({sestinaTransport:"response-v1",id:1,phase:"end"});
+    await expect.poll(() => frames.filter(f => f.sestinaTransport === "request-v1").length).toBe(2);
+    expect(frames.some(f => f.type === "next-error")).toBe(false);
+  } finally { lines.close(); child.kill(); await new Promise<void>(done => child.once("close", () => { done(); })); }
+});
