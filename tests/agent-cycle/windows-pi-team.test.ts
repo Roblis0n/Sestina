@@ -84,3 +84,20 @@ for (const scenario of ["parallel", "independent", "open", "budget", "member_fai
     expect(f.runs.read(run.id).status).toBe("completed"); expect(f.runs.repository.records(run.id,"candidate").length).toBe(records.filter(r=>r.kind==="candidate").length); expect(observed.length).toBe(count);
   } finally { await service?.quiesce(); f.k.close(); server.closeAllConnections(); await new Promise<void>(done=>server.close(()=>{ done(); })); await f.close(); }
 },300000);
+
+
+it("team cleanup settles running members when the parent budget ends", async () => {
+  const f = await agentFixture();
+  try {
+    const scope: AgentScope = { ...f.scope, tools: [...f.scope.tools, ...TEAM_TOOLS], collaboration: { schemaVersion: "1.0.0", mode: "parallel", participants: 3, depth: 1 } };
+    const run = f.runs.create({ requestId: "team-budget-cleanup", projectSessionId: "s", goal: "Check evidence", scope });
+    f.runs.approve(run.id, run.revision, "user");
+    const parent = f.runs.claim(run.id, "coordinator");
+    const coordinator = f.runs.taskFence(parent, "task");
+    f.runs.assignTask(coordinator, { taskId: "worker", purpose: "Check evidence", expectedOutput: "opinion", dependsOn: [], materials: scope.materials, tools: f.scope.tools, requestLimit: 4, priority: 0 });
+    f.runs.beginTask(f.runs.taskFence(parent, "worker"));
+    f.runs.finish(parent, "budget_exhausted");
+    expect(f.runs.read(run.id).status).toBe("paused");
+    expect(f.runs.teamTasks(run.id).some(t => t.payload.state === "running")).toBe(false);
+  } finally { await f.close(); }
+});

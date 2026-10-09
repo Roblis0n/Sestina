@@ -92,10 +92,12 @@ it("only the fixed managed Windows Pi may join teams; an embedded fallback never
   const f = await managedFixture();
   try {
     const collaboration = { schemaVersion: "1.0.0", mode: "parallel", participants: 3, depth: 1 };
+    const host = f.scope.host;
+    if (!host) throw Error("fixture_host_missing");
     expect(parseAgentScope({ ...f.scope, collaboration }).host?.product).toBe("pi-cli");
     expect(() => parseAgentScope({ ...f.scope, collaboration, managedPi: undefined })).toThrow("host_capability_missing");
-    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...f.scope.host!, product: "codex-cli" } })).toThrow();
-    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...f.scope.host!, version: "0.99.2" } })).toThrow();
+    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...host, product: "codex-cli" } })).toThrow();
+    expect(() => parseAgentScope({ ...f.scope, collaboration, host: { ...host, version: "0.99.2" } })).toThrow();
     const service = new AgentRunService(f.runs, syntheticTransport(f.scope));
     expect(() => service.start(f.run.id)).toThrow("host_capability_missing");
     expect(f.runs.read(f.run.id).status).toBe("ready");

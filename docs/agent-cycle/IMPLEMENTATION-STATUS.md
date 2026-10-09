@@ -1,16 +1,52 @@
 # 2026-10-09 Windows 独立 Pi 团队执行与安装交付：当前唯一接续入口
 
-本阶段根据用户直接授权，从 HEAD 257b132 及第一阶段产品提交 0425caded840bd54d0d6130f3f10a6325757eff3 增量实施。产品接线已完成，正在最终公共门和独立安装验收；尚未完成的安装态不宣称通过。真实外部模型继续跳过，不发布，不启用更新，不扩其他 Host、平台或任意代码分析。
+**本阶段团队工程闭环和 Windows 本次安装态门通过；完整 pnpm verify 和公共门未通过。真实外部模型按用户要求跳过，调用为0。** 从实际 HEAD 257b132 与第一阶段产品提交 0425caded840bd54d0d6130f3f10a6325757eff3 增量实施，本地预览包已经交付。没有公开发布、生产更新、新 Host、跨平台验收或团队任意代码分析。
 
-- 固定 Windows Pi 0.99.1 / LPAC 受管多步接入已有 TeamExecution、ToolBroker 和 RequestBroker。每个参与者使用自己的真实 Pi 实例、任务上下文与 checkpoint，任务和用量归属于同一父 Run；共享请求、工具、并发、时间、token、网络字节和候选总预算。其他 Host 的团队组合继续拒绝，内嵌运行时不能替代外部 Host。
-- 并行分工、独立首轮后讨论、有界开放协作复用已有协议。每次模型请求得到当前公开团队投影，发送前冻结此非权威快照并重核授权与正文；独立首轮结果保持隔离。消息继续要求接收方覆盖发送方的材料上下文，不因团队接入降低现有源范围规则。
-- 成员失败和自然预算停止后结束并清理全部所属执行实例，成员不再显示运行中。暂停保留已知结果；未知请求保持不确定且禁止重发。缩小范围派生既有授权，旧目标候选只保留为历史；明确继续时派发新目标任务。恢复不清零累计预算、不自动派发、不重复候选。
-- 现有任务工作台选择随包 Pi 和协作方式，展示父授权、任务、等待原因、定向公开消息与来源候选，进入既有待定 Review。暂停明确说明结束进程、继续创建新实例，研究决定只由用户与 Kernel 完成。
-- 追加无 DDL migration036，使 schema35 旧 writer 不能读写新增的 managed_host 团队实例。034、035 迁移和既有数据保持原样。安装态将实际验证上一版 schema34 合成副本升级、完整备份恢复和旧安装程序拒写。
-- 定向工程结果保存在 .tmp/windows-pi-team-*.json；工作台真实 Electron 合成闭环 .tmp/agent-cycle/windows-pi-team-ui-qYOqNl/report.json 已通过（28 次成功流程请求与2次取消流程请求，3个任务、5个候选、draft Review、重开无重放、中英文三主题与200%文字）。这些仅证明工程连接，不证明科研结论或团队优越性。
-- 完整 pnpm verify 首轮停在全目录 lint（13741 errors / 576 warnings）；该次新增测试尚未纳入已有专用类型入口，现已补入并修正自身问题，最终值按后续记录更新。公共门首轮生产 lint 与14项类型检查通过，但格式35旧断言及未提交源码的制品身份导致单元组失败；直接关联断言已更新，将在产品提交后核对。前阶段历史报告 shape 阻碍仍原样保留，符号链接夹具已获系统批准并实际创建。
+最终安装包中的产品提交为 **aca9e4257e2c9990ba7bd4e332be895d6122f81a**，tree **d17c5dde23913c0ba4ca56e821aad8687bea0816**；主团队接线提交为7741958528d1de37e4b3730df4906e0915b796ae。其后收口只整理验证代码和本记录，apps / packages / scripts 的产品与打包代码没有后续差异。
 
-接续仅为：完成当前公共门、Windows 独立安装与真实团队 UI/格式兼容验收，交付本地预览安装器与校验和，然后更新本记录并本地提交。用户原有 progressive-brief.test.ts、参考目录、真实研究项目和已有安装必须保留。
+## 实际新增能力
+
+- 固定 Windows Pi 0.99.1 / Node24.13.0 / windows_lpac_brokered_v1 的受管多步执行接入已有 TeamExecution、ToolBroker 与 RequestBroker。每个参与者使用独立真实 Pi 实例、任务上下文、任务身份和 checkpoint；请求、工具、消息、候选、用量归属于同一父 Run 下的具体任务。只批准已经验证的固定 Windows Pi，其他 Host 的团队组合继续拒绝；没有内嵌运行时替代外部 Host。
+- 并行分工、独立首轮后讨论、有界开放协作沿用既有调度、依赖、独立首轮屏障、消息交付和进展检测。每次请求使用当前公开团队投影，发送前冻结非权威快照并重核实际授权、正文和来源。独立首轮隔离彼此结果，讨论后保留不同判断，不以共识替代完成。消息接收方仍必须覆盖发送方材料上下文；合成 worker 初次实际读取不同来源，但公开讨论范围明确覆盖父任务获准的两份材料，没有降低来源规则。
+- 团队共享请求、工具、并发、时限、token 保守预留、网络字节和候选总预算，子任务请求上限进一步限制，没有各自领取完整父预算。累计预算和首次授权截止在继续与重开后保留。
+- 成员失败、预算停止、取消与关闭会清理所属执行实例并结算成员状态，不遗留“运行中”。暂停结束当前进程，核验并明确继续时创建新实例；未知请求保持不确定，禁止重发。依赖等待和用户等待分别展示，恢复只派发已核对且允许继续的任务，不自动继续、不重复候选。
+- 方向修改或排除材料派生既有未扩大授权；旧目标结果保留为执行历史，不能进入新目标候选。增加材料、接收方、工具或预算仍需要新的范围确认。真实研究决定只经用户与 Kernel。
+- 现有 AgentTaskPanel / AgentHostPanel 选择随包独立 Pi 与三种协作方式，显示总授权、真实任务与等待原因、公开消息和分歧、来源候选及停止原因；候选进入既有 Review，保持待定，未增加同义采纳确认或消息复制要求。
+- 追加无 DDL 的 migration036，最高项目格式36，基础/最低可读 Kernel 仍25。036标记 managed_host 团队实例以拒绝旧 writer；冻结034、035未改写。旧项目、备份与恢复入口沿用既有实现。
+- 修正真实 Pi 管道的 HTTP 完成竞态：Pi 可能在 HTTP EOF 前读到 SSE [DONE] 并请求下一轮。pi-fetch 现在在父管道确认完成前保留有界响应，在清除前一请求与 abort listener 后交付正文；仍有16MiB上限，断流保留 unknown，没有自动重试。确定性回归先得到 first-read / next-error 的 RED，修复后 GREEN。最终 pi-fetch.cjs SHA256为 **8f8e8bca06d59a0ab8e9cc3a702df395a118bb9b4b15b5dd8f2ab89522cdc928**；pi-managed.mjs为8d040d80156e3a30137842d8d1942700c7fc7d1830aef5562c89465aa3075f61，两者均进入归档与安装资源清单。
+
+## 验证结论与证据
+
+| 检查 | 结论与实际范围 |
+| --- | --- |
+| 真实独立 Pi 团队工程 | **通过**：.tmp/windows-pi-team-fixed-final.json 为9/9，无跳过。分别验证 parallel / independent / open、总预算、单成员失败、取消、暂停、排除材料后明确继续、关闭重开后明确继续。真实 ProcessHostRunConnection + HostRuntimeAdapter；外部 Host 的内嵌回退直接报错。合成服务按各参与者实际工具结果与消息响应。 |
+| 直接关联边界与恢复 | **通过**：管道/预算/固定 Host 边界5/5，.tmp/windows-pi-team-pipe-race-green.json；生命周期与恢复16/16，.tmp/windows-pi-team-cleanup-repair.json。单 Pi 完成、断流、取消、截止4项通过，另外8项由过滤未执行，.tmp/windows-pi-team-single-compat-final.json，不能记为12项通过。 |
+| 既有团队语义与收口 | **通过**：类型整理后的团队语义11/11，.tmp/windows-pi-team-helper-final.json。新增预算清理回归从旧类型入口移到已受检的 windows-pi-team.test.ts，固定 Host 负控补显式 fixture 核对；补测2项通过、13项过滤，.tmp/windows-pi-team-own-regression-final.json。自身合成协议/团队/受管边界 lint零错误零警告与 Agent 测试类型检查通过，.tmp/windows-pi-team-own-final-{lint,types}.log。 |
+| 公共门 | **未通过**。正式命令在77419585执行：生产lint和14项类型检查通过，public-unit444/444；agent-cycle492通过、6失败/498，无跳过，.tmp/windows-pi-team-public-final/。失败是2项资源清理、1项未来schema负控、3项真实Pi竞态；已修复并用上述直接关联检查验证，没有改写原失败报告或声称正式全组已重新通过。 |
+| 公共门剩余段 | **396/396基础测试通过，命令整体未通过**：保留官方检查顺序的剩余段实际完成，.tmp/windows-pi-team-public-remainder-completed.log。来源/旧发布夹具/发现/schema/syntax/仓库/文档链接检查完成后，shape仍被上一阶段 release/windows-local-preview-20261007/public-unit.json 中负控测试名称的 mustache 字样阻断。该历史报告未修改或移走，检查器未放宽。架构、仓库与公开历史另行检查退出0，.tmp/windows-pi-team-final-{architecture,repository,history}.log；不冒充整条公共门通过。 |
+| 完整 pnpm verify | **未通过**：最终 .tmp/windows-pi-team-verify-closure.log，停在全目录lint，**13,322 errors + 558 warnings =13,880诊断**，后续串联步骤未执行。本阶段新增辅助类型和清理回归自身诊断已收掉；现存全目录债务未做无关清理。此前失败日志保留，不把它们重标为通过。 |
+| Windows 本次安装态平台门 | **通过**：最终 pnpm verify:platform win32 x64 --pi-team-installation-stage，退出0，.tmp/windows-pi-team-20261009/platform-accepted-final/windows-pi-installation.json。该门绑定最终安装器、实际安装收据、源码/锁/格式/资源身份、验证脚本及合成协议字节，并执行下述使用闭环；它是本阶段选定的安装态门，不声称全平台发布门通过。 |
+
+Windows文件符号链接沿用已准备夹具与系统实际批准结果，正式public-unit444组包含普通权限真实断言。结束后用同一辅助入口核验并清理，.tmp/windows-pi-team-symlink-cleanup.log 为marker_restored / cleaned，没有junction、mock或跳过，不重复请求同一权限。
+
+## 最终独立安装闭环
+
+- 实际NSIS安装到 .tmp/windows-pi-team-20261009/install-accepted/installed，使用独立profile和合成项目。原有 .tmp/windows-stage/platform-44bcfaf/installed 的3个程序文件、2个快捷方式和2处完整注册值在安装前保护、安装后恢复并逐项相同，previous-installation-final.json为passed=true。安装收据只证明真实安装完成，native wizard交互未另立证据；团队验收由后续实际安装程序执行。
+- 最终报告 .tmp/agent-cycle/windows-pi-team-ui-dnpnae/report.json 为passed=true。独立首轮的协调者+两个worker完成 **28次成功流程请求、3个任务、5个候选**；worker分别读取两份来源，判断为partially_supported与insufficient，通过定向question / critique补证，协调者真实读取两份最新候选并保存双来源、未决分歧的汇总。汇总经既有“进入审议”成为draft Review，正文仍保留两方判断，未自动采纳。可信范围确认取消时0请求。
+- 另有 **5次取消流程请求和6次执行中关闭流程请求，合计39次**。两个场景都在真实read_source结果后保留在途未知状态并关闭socket。使用产品关闭窗口入口而非显式取消关闭任务；重开保留任务、消息、候选、draft和unknown，成员没有运行中状态，未重发请求；所有所属子进程已退出。运行程序的PATH / HOME / profile与开发环境隔离，Pi来自安装resources，核对140个固定Pi资源，产品不依赖开发源码、缓存或全局Pi；验证驱动与本地合成服务仍是独立测试设施。
+- 真实安装窗口完成中英文×浅/深/高对比、1440/1100桌面宽度、200%文字、键盘和长内容路径，有41张实际窗口截图和6项appearance记录。目视复核最终新增参与者、消息、选择/完成/Review/停止状态；未变化的范围和恢复页面布局复用本阶段前次有效实际安装检查。没有假进度或生成式页面截图。
+- 复制上一版schema34合成项目到新的验证目录，在新安装中实际创建完整备份、升级36、保留4个旧Run、恢复schema34备份并重新打开升级36。原schema34副本数据库字节相同。恢复的OS确认响应由测试明确注入并记为test_injected_os_dialog_response，存储操作走产品维护服务。实际上一版安装 fcdbc5b9c271fa89aee2c4c52cc0e503aba62fa7 拒绝新36格式，拒绝前后数据库SHA256相同。未触碰真实研究项目。
+- 最终安装首轮 qDuheo 的团队与draft已完成，但新增Review文本断言的label定位失败，原报告保留；只修正为实际textbox定位及新增关闭请求计数，最终dnpnae完整闭环通过。没有重新打包相同产品或删掉失败断言。
+
+## 本地预览交付与剩余条件
+
+工作目录下最终交付为 **release/windows-local-preview-20261009/Sestina-0.3.0-g10.aca9e425-win32-x64.exe**，**180,361,965字节**，SHA256 **a279cbd5b88fced54797cc5cc6a2b9de44e53a629940108d48bf1cf40f22fc3b**。对应上述aca9e425产品提交和d17c5dde tree。名称Sestina Local Preview、appId org.sestina.desktop.localpreview；安装器和主程序Authenticode均实测NotSigned，unsigned candidate仅作本地预览，update.roots为空。
+
+同目录有candidate-manifest.json（SHA256 **c33eeb16dec19b9a793e01d6f9b9a1e3038cf869d2eff41788f2a564b61a9831**）、SHA256SUMS、blockmap、unsigned-core.tar.gz（SHA256 **b69a063116ec6fd3498e3c18f9b5a5880c20db47522f846dfe2adeb877cf350b**），以及实际安装、团队窗口、归档和旧安装保护证据。最终核心881个条目的path / size / SHA256逐项符合清单，桥接资源与产品源字节相同；四项校验和与复制后的交付文件一致。同一已核验条目集确定性重压缩得到同一核心SHA256，本阶段没有另做独立机器重建，不将此结果说成NSIS外壳逐字节可复现。临时77419585交付仅移到本阶段.tmp留存，旧20261007交付原样保留。
+
+**剩余条件**：公共门的历史shape阻碍及全目录lint债务仍在，正式完整公共门尚无本阶段最终全绿结果，因此不具备完整公共/发布门验收结论。真实外部模型继续按用户决定跳过，不要求为收口新增真实调用；真实Pi+合成服务只证明工程接通，不证明科研判断正确或多Agent优于单Agent。未签名、未发布、未启用生产更新。
+
+用户原有 progressive-brief.test.ts 的SHA256仍为5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd，未暂存；参考源码、已有安装、历史交付和真实研究项目保留。达到本阶段本地交付范围后停止，不接续其他Host、平台、发布、更新或新功能。
 
 # 2026-10-08 Windows 独立 Pi 受管多步研究执行：历史记录
 
