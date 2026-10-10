@@ -48,6 +48,18 @@ describe("Pi task analysis authorization", () => {
       expect(result(first.text).status).toBe("completed");
       const read = await broker.call("read", "read_analysis", { planId, artifactName: "statistics.json", offset: 0, limit: 6000 });
       expect(JSON.parse(result(read.text).text)).toMatchObject({ inputRows: 6, uniqueRows: 5, duplicateRows: 1, missingValueRows: 1, sum: 36, mean: 9, groups: [{ group: "A", mean: 3 }, { group: "B", mean: 15 }] });
+      const published = JSON.parse(read.text) as { artifact: { candidateId: string } };
+      const decoy = f.runs.candidate(broker.fence, "unrelated-identical-output", { name: "statistics.json", text: result(read.text).text, rootHandle: f.scope.candidateRootHandle, opinion: null }, broker.provenance());
+      const records = f.runs.repository.records.bind(f.runs.repository);
+      const shuffled = vi.spyOn(f.runs.repository, "records").mockImplementation((runId, kind) => {
+        const found = records(runId, kind);
+        return kind === "candidate" ? [decoy, ...found.filter(candidate => candidate.id !== decoy.id)] : found;
+      });
+      try {
+        const checked = JSON.parse((await broker.call("read-specific-job", "read_analysis", { planId, artifactName: "statistics.json", offset: 0, limit: 6000 })).text) as { artifact: { candidateId: string } };
+        expect(checked.artifact.candidateId).toBe(published.artifact.candidateId);
+        expect(checked.artifact.candidateId).not.toBe(decoy.id);
+      } finally { shuffled.mockRestore(); }
       const repeat = await broker.call("execute-repeat", "execute_analysis", { planId });
       expect(result(repeat.text).executionIdentity).toBe(result(first.text).executionIdentity);
       expect(execution).toHaveBeenCalledTimes(1);

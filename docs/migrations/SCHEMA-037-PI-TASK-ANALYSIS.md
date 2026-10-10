@@ -34,7 +34,9 @@ only. Pause, cancel, revoke, direction change and quiescent close revoke the
 parent fence and stop the owned Python Job through its existing native handle.
 
 Result reads resolve a persisted attempt, validate its input/code/execution
-identity and artifact digest, and check managed candidate bytes. Imported
+identity and artifact digest, and check the job-specific managed candidate's
+direction, source refs, digest and bytes. A same-name, same-digest candidate
+from another publication cannot supply the result reference. Imported
 Notebook counts/outputs, model numbers and exit zero are insufficient evidence.
 The retained script, generated unexecuted Notebook, JSON/CSV/TXT outputs,
 execution manifest and reproduction package inherit all input source refs.

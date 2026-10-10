@@ -131,7 +131,8 @@ export function readPiAnalysis(broker: ToolBroker, input: { planId: string; arti
   inputFor(broker, plan.request.artifactId, plan.request.revisionId, plan.request.format);
   const { job, result } = observedJob(broker, plan);
   const file = result.outcome.artifacts?.find(a => a.name === input.artifactName) ?? agentFail("source_missing");
-  const candidate = broker.runs.repository.records(broker.fence.runId, "candidate").find(c => c.payload.inputHash && c.payload.name === file.name && c.payload.digest === file.digest) ?? agentFail("source_missing");
+  const candidate = broker.runs.repository.record(broker.fence.runId, "candidate", `analysis-file:${plan.planId}:${file.name}`) ?? agentFail("source_missing");
+  if (candidate.actorKind !== "runtime" || candidate.goalRevision !== job.goalRevision || candidate.payload.name !== file.name || candidate.payload.digest !== file.digest || candidate.payload.bytes !== file.bytes || kernelHash(candidate.payload.sources) !== kernelHash(job.payload.sources)) agentFail("source_changed");
   const text = broker.runs.candidateText(broker.fence.runId, candidate.id);
   if (text !== file.text) agentFail("source_changed");
   return { text: JSON.stringify({ planId: plan.planId, jobAttemptId: job.id, executionIdentity: result.manifest.executionIdentity, codeDigest: plan.codeDigest, input: plan.input, status: result.outcome.status, artifact: { name: file.name, candidateId: candidate.id, digest: file.digest, bytes: file.bytes }, text: text.slice(input.offset, input.offset + input.limit), nextOffset: input.offset + input.limit < text.length ? input.offset + input.limit : null }), sources: broker.provenance(), progressKey: `${job.id}:${input.artifactName}:${input.offset}` };
