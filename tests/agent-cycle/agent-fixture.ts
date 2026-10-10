@@ -71,7 +71,7 @@ export async function agentFixture(outbound = true, materialText = "A survey obs
     materials: [
       {
         artifactId: a.id,
-        revisionId: a.activeRevisionId!,
+        revisionId: a.activeRevisionId,
         fragmentIds: materialSource.fragments.map(fragment => fragment.id),
         contentHash: source.material.parsed.digest,
         permissionVersion: source.material.privacyVersion,
