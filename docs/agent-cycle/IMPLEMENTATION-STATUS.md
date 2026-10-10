@@ -1,6 +1,6 @@
 # 2026-10-10 Pi 任务内分析执行闭环：当前唯一接续入口
 
-**Windows 单任务合成产品闭环通过；完整 pnpm verify 未通过；最终完整公共门正在执行。真实外部模型请求为0。** 本阶段从实际 HEAD `6e7cfbeca92eb5a52153b941d013aa96b38ab93b`、最高格式36增量实施，依据本次用户明确授权替代旧停止限制。直接复用固定独立 Pi 0.99.1、多步工具桥、Windows 受限 Python 和既有 AnalysisJob 后端；没有重新接入源码包、第二个调度器、安装器或公开发布。主实现提交为 `b52649f4cf9669cf1631b27ae795e28157432471`，最终产品收口提交为 `96fd5ae66760d1dc216b4ac2a50079df4f6f6176`、tree `09224eac275241f171323fdc1d82614b1604372a`；包含既有合成夹具兼容修正和本作业产物引用的严格绑定。
+**Windows 单任务合成产品闭环与完整 pnpm verify:public 通过；完整 pnpm verify 因既有全目录 lint 债务未通过。本阶段实施已完成，真实外部模型请求为0。** 本阶段从实际 HEAD `6e7cfbeca92eb5a52153b941d013aa96b38ab93b`、最高格式36增量实施，依据本次用户明确授权替代旧停止限制。直接复用固定独立 Pi 0.99.1、多步工具桥、Windows 受限 Python 和既有 AnalysisJob 后端；没有重新接入源码包、第二个调度器、安装器或公开发布。主实现提交为 `b52649f4cf9669cf1631b27ae795e28157432471`，最终产品收口提交为 `96fd5ae66760d1dc216b4ac2a50079df4f6f6176`、tree `09224eac275241f171323fdc1d82614b1604372a`；包含既有合成夹具兼容修正和本作业产物引用的严格绑定。
 
 ## 实际能力与持久契约
 
@@ -15,21 +15,22 @@
 ## 本轮验证与实际窗口证据
 
 - 行为 RED 先于实现：`.tmp/pi-analysis-red.json`，报告/清单分类 RED `.tmp/pi-analysis-shape-red.json`；缺少原生执行证据的完成负控 RED `.tmp/pi-analysis-native-red.json`。授权、代码变化、越权读取、重复调用、暂停/取消/撤权、结果未知、仅补候选发布和仅本地来源回归由当前正式 Agent 测试入口执行。
-- 最终产品提交96fd5ae的桌面构建 `pnpm desktop:build` 退出0，`.tmp/pi-analysis-build-complete.log`；使用已有受限 Python 资源，未新增安装器。`node scripts/verify-desktop-runtime.mjs` 退出0，`.tmp/pi-analysis-runtime-complete.log`。构建路径 `apps/desktop/dist`，本地运行沿用 `pnpm start`。本次精确引用修复不改变既有正常单作业的界面与操作，复用29张实际窗口证据；后续只有验证记录更新，不再改变构建输入。
+- 最终产品提交96fd5ae的桌面构建 `pnpm desktop:build` 退出0，`.tmp/pi-analysis-build-complete.log`；使用已有受限 Python 资源，未新增安装器。`node scripts/verify-desktop-runtime.mjs` 退出0，`.tmp/pi-analysis-runtime-complete.log`。构建路径 `apps/desktop/dist`，本地运行沿用 `pnpm start`。本次精确引用修复不改变既有正常单作业的界面与操作，复用29张实际窗口证据；后续仅测试夹具与验证记录更新，`git diff 96fd5ae HEAD -- apps packages scripts` 为空，构建输入未改变。
 - 最终实际窗口报告 `.tmp/agent-cycle/windows-pi-analysis-ui-a6kXWa/report.json` 为 **passed=true**。真实独立 Pi0.99.1 / 真实 Windows 受限 Python / 明确本地合成服务完成6次模型协议请求、1个分析作业、5个复现/执行产物以及解释和核查候选。首轮提出计划后暂停，取消具体方法确认没有执行，批准后才执行；服务核对后续请求携带本次 Python 输出，再由该输出构造解释，不预置最终数字替代运行。解释进入 draft Review，关闭重开后仍同一结果、预算与 Review，未增加请求或作业。
 - JSON / CSV 合成输入均预先约定6行、1行重复、1个缺失值；按 subject/group/value 保留首行去重，缺失值不参与数值计算但保留记录。手算：去重5行、非缺失4行、总和36、均值9，A组总和6/均值3，B组总和30/均值15。工程结果只证明本阶段调用与身份闭环，不证明真实模型或科研方法质量。
 - 实际窗口有29张截图：中英文×浅/深/高对比、1440/1100桌面宽度、200%文字、完整环境与长代码、键盘、取消/批准、结果候选及待定 Review。目视复核相关新交互；未变化的隔离与原页面证据继续复用。窗口驱动早期失败报告原样留存：60秒范围被视觉检查耗尽时产品按预算停止；随后明确通过现有界面批准300秒范围。候选按钮定位修正为实际 group，未删断言。
 - 最终本阶段生产文件/新增测试 lint **零错误零警告**，`.tmp/pi-analysis-lint-final.log`；Agent 测试类型检查退出0，`.tmp/pi-analysis-types-final.log`。仓库 shape 正式命令退出0，`.tmp/pi-analysis-shape-final.log`。历史 release/public-unit.json 原件仍在，生成 Vitest 报告文本与实际发布清单分类检查，发布清单未展开变量仍拒绝；没有排除整个 release。
-- **完整 pnpm verify 未通过**：最终稳定内容的 `.tmp/pi-analysis-verify-final-accepted.log`，退出1，停在全目录 lint，**13,321 errors +556 warnings =13,877诊断**，后续串联步骤未执行。本轮夹具新增诊断已消除；原有多余断言被显式存在检查收窄，较前轮减少1条警告。未开展历史 lint 全面清理，局部与公共门不能替代这条命令。
-- **前轮完整公共门未通过**：`pnpm verify:public`，日志 `.tmp/pi-analysis-public-final.log`，正式报告目录 `.tmp/pi-analysis-public-final/`。生产 lint、14项类型检查、public-unit446/446通过；Agent/恢复513项中503通过、10失败，后续基础与末段没有执行。失败源自本轮 CSV 夹具改变旧 sourceRef 接口，以及直接产物预算遗忘后回退；已修正原接口和累计统计，并复测受影响行为。前次 format36夹具失败及 lint诊断报告均保留，没有重标为通过。最终正式公共门仍须取得完整退出结果。
+- **最终完整公共门通过**：`pnpm verify:public` 退出0，日志 `.tmp/pi-analysis-public-closed.log`，收据 `.tmp/pi-analysis-public-closed/shared-public.json` 绑定源码提交 `d4d7ff2ccd8eeb128a60061752aa1b7d9801c94e`。生产 lint、14项类型检查、public-unit **446/446**、Agent **513/513**、foundation **396/396** 全部通过，三组 Vitest 合计 **1,355项、零失败、零跳过**。正式命令的独立 Node/offline 契约、固定来源/配方、结构、脚本语法、仓库、文档、shape、架构及公开历史末段全部执行通过；三份报告的 SHA256 与收据逐项相符。此后的最终记录提交仅修改本文件，产品与已验证测试输入不再改变。
+- **完整 pnpm verify 未通过**：最终稳定内容的 `.tmp/pi-analysis-verify-closed.log`，退出1，停在全目录 lint，**13,321 errors +556 warnings =13,877诊断**，后续串联步骤未执行。本轮夹具新增诊断已消除；原有多余断言被显式存在检查收窄，较前轮减少1条警告。未开展历史 lint 全面清理，局部与公共门不能替代这条命令。
+- **前轮完整公共门未通过**：`pnpm verify:public`，日志 `.tmp/pi-analysis-public-final.log`，正式报告目录 `.tmp/pi-analysis-public-final/`。生产 lint、14项类型检查、public-unit446/446通过；Agent/恢复513项中503通过、10失败，后续基础与末段没有执行。失败源自本轮 CSV 夹具改变旧 sourceRef 接口，以及直接产物预算遗忘后回退；已修正原接口和累计统计，并复测受影响行为。前次 format36夹具失败及 lint诊断报告均保留，没有重标为通过；最终正式通过结果另见本轮完整收据。
 - CSV 实际产物发布中断后，反转已读来源顺序再关闭/重开；回归先得到 idempotency_conflict 的 RED，修正为按持久化作业的来源发布和生成复现记录。`.tmp/pi-analysis-publication-canonical-green.json` 两项通过，Python 均只执行一次；完整行为与隐私回归入口为 `.tmp/pi-analysis-budget-privacy-green.json`。
 - 修复后定向行为 **15/15通过**（11项分析 +4项遗忘/隐私预算），`.tmp/pi-analysis-budget-privacy-green.json`；其余四个旧接口回归文件合计10/10通过，`.tmp/pi-analysis-fixture-compatibility.json` 中两项预算遗忘失败原样保留，由随后的15/15回归确认修复。跨任务负控强化为拥有相同分析工具权限的另一个任务仍拒绝读取，`.tmp/pi-analysis-foreign-run-green.json` 1项执行通过、10项因筛选未执行。最终预算/发布 lint退出0，`.tmp/pi-analysis-budget-lint.log`；Agent测试类型退出0，`.tmp/pi-analysis-fixture-final-types-2.log`。
 - 结果回读的同名同摘要候选负控先得到 RED（`.tmp/pi-analysis-job-candidate-red.json`）：无关候选的字节完全相同也不能代替本作业的引用。改为按计划身份读取确定候选，额外核对运行方向、来源、摘要和字节；`.tmp/pi-analysis-job-candidate-green.json` 两项执行通过、9项因筛选未执行，兼容发布中断与重开且Python不重跑。相关 lint和类型均退出0，`.tmp/pi-analysis-job-candidate-lint.log` / `.tmp/pi-analysis-job-candidate-types.log`。
 - 精确产物绑定修复前的公共门已中断。`.tmp/pi-analysis-public-committed.log` / `.tmp/pi-analysis-public-committed/` 保留了中断前生产 lint、14项类型、public-unit446/446，以及原有 Windows Pi团队10项、多步12项、新分析JSON/CSV2项和后端/迁移等已通过结果，不作为完整通过证据。`.tmp/pi-analysis-public-delivery.log` 同为中断前轮。
 - 精确产物绑定后的完整公共门 `.tmp/pi-analysis-public-complete.log` 退出1：生产 lint、14项类型与public-unit446/446通过；Agent513项中512通过，仅既有CPU负控失败，基础与末段未执行。11项新增分析、JSON/CSV真实Pi两项和前轮十项接口/隐私回归均通过。原样独立复测 `.tmp/pi-analysis-cpu-recheck-1.json` 同处失败，未忽略或重标为通过。
-- 定点调整既有CPU负控的观察窗口：1秒Job CPU配额与全部原断言保留，CPU测试的墙钟观察从5秒改20秒；单独100毫秒墙钟、输出1024字节和内存64MiB负控保持原参数。依据 [微软Job时间限制说明](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information) 的周期检查语义区分两种限制。`.tmp/pi-analysis-cpu-observation-{1,2,3}.json` 连续三次资源负控通过（每次执行1项、筛选未执行7项）。未改变Launcher、受限Python后端或产品的5秒代码墙钟/4秒CPU配置。最终完整公共门待此夹具修正提交后执行。
+- 定点调整既有CPU负控的观察窗口：1秒Job CPU配额与全部原断言保留，CPU测试的墙钟观察从5秒改20秒；单独100毫秒墙钟、输出1024字节和内存64MiB负控保持原参数。依据 [微软Job时间限制说明](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information) 的周期检查语义区分两种限制。`.tmp/pi-analysis-cpu-observation-{1,2,3}.json` 连续三次资源负控通过（每次执行1项、筛选未执行7项）。未改变Launcher、受限Python后端或产品的5秒代码墙钟/4秒CPU配置；最终正式公共门包含并通过该8项Windows执行边界回归。
 - 提交37d4c34的完整公共门 `.tmp/pi-analysis-public-final-accepted.log` 退出1：生产 lint、14项类型、public-unit446/446、Agent513/513（零跳过）均通过，Windows资源8项包含CPU观察修复也通过；基础396项中394通过，只有项目创建/备份的两个当前格式断言仍为36，实际37。其余末段未执行。此为migration037配套测试遗漏，未改写旧迁移或研究行为。
-- 定点更新 `foundation/kernel-start.test.ts` 当前创建格式与 `foundation/desktop-recovery.test.ts` 当前备份格式为37，未知项目/历史格式/完整性/网络/恢复保护断言均保持。`.tmp/pi-analysis-foundation-format-green.json` 两文件12/12通过，原有 `progressive-brief.test.ts` 未修改。最终完整公共门待此配套修正提交后重跑；产品构建输入仍为96fd5ae。
+- 定点更新 `foundation/kernel-start.test.ts` 当前创建格式与 `foundation/desktop-recovery.test.ts` 当前备份格式为37，未知项目/历史格式/完整性/网络/恢复保护断言均保持。`.tmp/pi-analysis-foundation-format-green.json` 两文件12/12通过，原有 `progressive-brief.test.ts` 未修改。配套测试修正提交为d4d7ff2，最终完整公共门已在此提交上通过；产品构建输入仍为96fd5ae。
 
 ## 运行入口、接续接口与停止边界
 
@@ -37,7 +38,7 @@
 
 后续团队阶段需沿用现有 plan / approval / analysis Attempt 契约、父 fence、完整 SourceRef 与累计预算，显式绑定具体成员和 task，再核对消息/产物接收方范围及同一执行所有者。**当前工具授权和绑定主动拒绝团队分析，本轮没有实施团队分析或其他 Host。** 不自动接续该阶段、真实调用、采集、自动化、平台扩展或发布。
 
-用户原有 `progressive-brief.test.ts` SHA256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；参考资料、历史报告/安装交付和真实研究项目未修改。Windows 文件符号链接沿用既有夹具入口与普通权限真实断言；完成公共门后按同一入口恢复/清理。本轮待办只剩正式公共门收尾、此记录的最终结论和本地提交。
+用户原有 `progressive-brief.test.ts` SHA256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；参考资料、历史报告/安装交付和真实研究项目未修改。Windows 文件符号链接沿用既有夹具入口与普通权限真实断言；公共门结束后同一入口恢复/清理均退出0，`.tmp/pi-analysis-symlink-restore.log` 为marker_restored，`.tmp/pi-analysis-symlink-cleanup.log` 为cleaned。授权的单任务实施、联调、桌面构建与验证均已结束；剩余全目录lint债务明确保留，不自动扩展为团队分析或其他阶段。
 
 # 2026-10-09 Windows 独立 Pi 团队执行与安装交付：历史记录
 
