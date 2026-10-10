@@ -63,8 +63,10 @@ export async function agentFixture(outbound = true, materialText = "A survey obs
         revisionId: a.activeRevisionId!,
       },
       cap,
-    ),
-    source = k.readMaterialSource({ artifactId: a.id, revisionId: a.activeRevisionId!, fragmentId: materialSource.fragments[0]!.id }, cap);
+    );
+  const firstFragment = materialSource.fragments[0];
+  if (!a.activeRevisionId || !firstFragment) throw Error("fixture_source_missing");
+  const source = k.readMaterialSource({ artifactId: a.id, revisionId: a.activeRevisionId, fragmentId: firstFragment.id }, cap);
   const scope: AgentScope = {
     materials: [
       {
