@@ -27,6 +27,7 @@ import { AgentTaskRoom } from "./AgentTaskRoom.js";
 import { AgentHostPanel } from "./AgentHostPanel.js";
 import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
 import { WorkflowResults } from "./WorkflowResults.js";
+import { AgentAnalysisPanel } from "./AgentAnalysisPanel.js";
 import {
   AgentContextSelection,
   type AgentContextDraft,
@@ -111,6 +112,7 @@ export function AgentTaskPanel({
     [hostProduct, setHostProduct] = useState("chatgpt-desktop");
   const [executionHost,setExecutionHost] = useState("");
   const [piMode, setPiMode] = useState("strict_request");
+  const [analysisEnabled, setAnalysisEnabled] = useState(false);
   const [piTokens, setPiTokens] = useState(200000);
   const [piSeconds, setPiSeconds] = useState(300);
   const [budget, setBudget] = useState<AgentBudgetDto>({
@@ -406,6 +408,7 @@ export function AgentTaskPanel({
             goal,
             ...(executionHost ? {hostProduct:executionHost} : {}),
             ...(executionHost === "pi-cli" && piMode === "delegated_task" ? { managedPi: { schemaVersion: "1.0.0", maxTokens: piTokens, maxDurationMs: piSeconds * 1000 } } : {}),
+            ...(executionHost === "pi-cli" && piMode === "delegated_task" && mode === "single" && analysisEnabled ? { analysis: true } : {}),
             materials: await scopeMaterials(),
             budget: { ...budget },
             ...(taskContext
@@ -513,6 +516,7 @@ export function AgentTaskPanel({
           <p>{say("Pi 可按工具结果继续请求，只能读取获准材料并保存来源候选。后续正文尚未生成；可信窗口批准的是范围，不是逐字预审。", "Pi may continue from tool results, read approved sources and save source-linked candidates. Future request text is not yet generated; the trusted window approves scope, not each future word.")}</p>
           <label>{say("累计 token 保守预留上限", "Cumulative conservative token reservation limit")}<input type="number" min={1} max={10000000} value={piTokens} onChange={e => { setPiTokens(Number(e.target.value)); }} /></label>
           <label>{say("任务时限（秒，首次批准起，含暂停）", "Task time limit (seconds from first approval, including pauses)")}<input type="number" min={1} max={300} value={piSeconds} onChange={e => { setPiSeconds(Number(e.target.value)); }} /></label>
+          {mode === "single" && <label><input type="checkbox" checked={analysisEnabled} onChange={e => { setAnalysisEnabled(e.target.checked); }} />{say("允许 Pi 提出任务内分析方案（具体方案另行确认）", "Allow Pi to propose task analysis plans (approve each exact plan separately)")}</label>}
           <p>{say("每次请求按正文 UTF-8 字节数、输出上限和协议余量保守预留；不是远端账单。请求、工具、候选和期限上限同属整个任务，恢复不重置。", "Each request conservatively reserves UTF-8 body bytes, output limit and protocol allowance; this is not a remote bill. Request, tool, candidate and time limits belong to the whole task and survive resume.")}</p>
         </>}
       </fieldset>}
@@ -835,6 +839,7 @@ export function AgentTaskPanel({
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
           <AgentRunContext detail={detail} en={en} />
+          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} en={en} busy={busy || readOnly} onChange={() => { void perform(load); }} />}
           <ResearchBranchCompare
             projectId={projectId}
             run={detail.run}
@@ -906,6 +911,7 @@ export function AgentTaskPanel({
               en ? "en" : "zh-CN",
             )}
           </p>
+          {detail.budget.analysis && <p>{say("分析累计：作业／产物／已知执行毫秒／未知作业", "Analysis totals: jobs / artifacts / known execution milliseconds / unknown jobs")}: {detail.budget.analysis.jobs}/{detail.budget.analysis.jobLimit} · {detail.budget.analysis.artifacts}/{detail.budget.analysis.artifactLimit} · {detail.budget.analysis.elapsedMsKnown} · {detail.budget.analysis.unknownJobs} · {say("已预留执行毫秒", "Reserved execution milliseconds")}: {detail.budget.analysis.reservedExecutionMs}/{detail.budget.analysis.executionMsLimit}</p>}
           {detail.run.scope.host && <AgentHostScopeDisclosure host={detail.run.scope.host} en={en} managed={Boolean(detail.run.scope.managedPi)} />}
           {detail.run.scope.managedPi && <p>{say("受管多步任务：累计 token 保守预留上限／时限（含暂停，与网络时窗取较短者）", "Managed multi-step: cumulative conservative token reservation / duration including pauses, capped by the network window")}: {detail.run.scope.managedPi.maxTokens} / {detail.run.scope.managedPi.maxDurationMs / 1000}s · {say("已计网络字节", "Accounted network bytes")}: {detail.budget.networkBytes ?? 0}</p>}
           <Button
@@ -1219,7 +1225,10 @@ export function AgentTaskPanel({
             <div key={c.id} role="group" aria-label={String(c.payload.name)}>
               <p>
                 {String(c.payload.name).endsWith(".py")
-                  ? say(
+                  ? c.id.startsWith("analysis-file:") ? say(
+                      "分析脚本（状态与身份见执行清单） · ",
+                      "Analysis script (status and identity in execution manifest) · ",
+                    ) : say(
                       "候选脚本（未运行） · ",
                       "Candidate script (not run) · ",
                     )

@@ -38,6 +38,7 @@ import {
   migration034,
   migration035,
   migration036,
+  migration037,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -559,7 +560,7 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
@@ -578,6 +579,7 @@ export function validateKernelDatabase(
               migration034,
               migration035,
   migration036,
+  migration037,
             ][i]?.name,
       )
     )

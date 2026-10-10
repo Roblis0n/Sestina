@@ -78,7 +78,7 @@ export interface AnalysisJobObservation {
 /** Reconstruct only CSV fields represented in the complete authorized source index.
  * Parsed CSV text is a field stream, not the original CSV. Its representation
  * version and separate snapshot digest are bound into the execution identity. */
-function executionSnapshot(
+export function executionSnapshot(
   source: ReturnType<KernelRuns["workflowMaterial"]>,
   format: string,
 ): string {
@@ -122,7 +122,7 @@ function executionSnapshot(
       .join("\n") + "\n"
   );
 }
-function filesFor(
+export function filesFor(
   code: string,
   notebook: string,
   outcome: AnalysisBackendResult,

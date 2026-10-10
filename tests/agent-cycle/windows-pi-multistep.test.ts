@@ -127,7 +127,7 @@ it.each(["completed", "resume", "budget", "unauthorized_tool", "unauthorized_sou
     if (mode === "completed") {
       const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
       if (!backup.ok) throw Error("backup_failed");
-      expect(backup.value.databaseSchemaVersion).toBe(36);
+      expect(backup.value.databaseSchemaVersion).toBe(37);
       const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
       const preview = await previewProjectStateRestore(restore); if (!preview.ok) throw Error("restore_preview_failed");
       expect(await restoreProjectState({ ...restore, confirmed: true, expectedStateHash: preview.value.currentStateHash, expectedManifestHash: preview.value.manifestHash })).toMatchObject({ ok: true });

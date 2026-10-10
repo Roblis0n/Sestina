@@ -1,5 +1,6 @@
 import { Type } from "typebox";
 import { TEAM_TOOL_DEFINITIONS } from "./team-tools.js";
+import { PI_ANALYSIS_TOOL_DEFINITIONS, proposePiAnalysis, executePiAnalysis, readPiAnalysis, analysisToolSources } from "../research-workflows/pi-analysis-job.js";
 import {
   agentFail,
   agentId,
@@ -10,6 +11,7 @@ import {
   type KernelRuns,
   type AgentFence,
   type AgentToolName,
+  parsePiAnalysisRequest,
 } from "@sestina/core";
 
 const sourceProperties = {
@@ -18,6 +20,7 @@ const sourceProperties = {
   fragmentId: Type.String(),
 };
 export const AGENT_TOOL_DEFINITIONS = Object.freeze([
+  ...PI_ANALYSIS_TOOL_DEFINITIONS,
   ...TEAM_TOOL_DEFINITIONS,
   {
     name: "read_source",
@@ -85,6 +88,7 @@ export interface BrokerToolResult {
   progressKey: string;
 }
 export class ToolBroker {
+  awaitingAnalysis = false;
   yielded = false;
   readonly sourceRefs = new Map<string, unknown>();
   readonly results = new Map<string, BrokerToolResult>();
@@ -125,6 +129,17 @@ export class ToolBroker {
     return `${String(r.artifactId)}:${String(r.revisionId)}:${String(r.fragmentId)}`;
   }
   private validate(name: string, input: unknown) {
+    if (name === "propose_analysis") return parsePiAnalysisRequest(input) as unknown as Record<string, unknown>;
+    if (name === "execute_analysis" || name === "read_analysis") {
+      const v = kernelRecord(input, name === "execute_analysis" ? ["planId"] : ["planId", "artifactName", "offset", "limit"]);
+      agentId(v.planId);
+      if (name === "read_analysis") {
+        if (!["statistics.json", "result.json", "result.csv", "result.txt"].includes(String(v.artifactName))) agentFail("invalid_record");
+        agentInt(v.offset); agentInt(v.limit, 6000);
+        if (v.limit < 1) agentFail("invalid_record");
+      }
+      return v;
+    }
     const definition = TEAM_TOOL_DEFINITIONS.find((t) => t.name === name);
     if (definition) {
       if (!this.fence.taskId) agentFail("permission_denied");
@@ -207,7 +222,10 @@ export class ToolBroker {
     if (!this.scope().tools.includes(name as AgentToolName))
       agentFail("permission_denied");
     let sources: unknown[];
-    if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name))
+    if (["propose_analysis", "execute_analysis", "read_analysis"].includes(name)) {
+      if (name !== "propose_analysis") this.runs.authorizedAnalysis(this.fence, String(v.planId));
+      sources = analysisToolSources(this, name, v);
+    } else if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name))
       sources = this.provenance();
     else if (name === "read_source" || name === "source_statistics")
       sources = [
@@ -240,6 +258,9 @@ export class ToolBroker {
       a.payload.state === "settled" ||
       a.payload.state === "response_received"
     ) {
+      const previous = a.payload.input as { name: string; arguments: Record<string, unknown> };
+      if (previous.name === "execute_analysis") return executePiAnalysis(this, String(previous.arguments.planId));
+      if (previous.name === "read_analysis") return readPiAnalysis(this, previous.arguments as unknown as Parameters<typeof readPiAnalysis>[1]);
       const result = a.payload.result as BrokerToolResult;
       this.restoreSources(result.sources);
       this.results.set(String(a.payload.requestId).slice(5), result);
@@ -255,7 +276,10 @@ export class ToolBroker {
     this.runs.dispatch(this.fence, a.id);
     let result: BrokerToolResult;
     try {
-      if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name)) {
+      if (name === "propose_analysis") result = await proposePiAnalysis(this, v);
+      else if (name === "execute_analysis") result = await executePiAnalysis(this, String(v.planId));
+      else if (name === "read_analysis") result = readPiAnalysis(this, v as unknown as Parameters<typeof readPiAnalysis>[1]);
+      else if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name)) {
         let value: unknown;
         if (name === "assign_task") value = this.runs.assignTask(this.fence, v);
         else if (name === "send_message")
@@ -416,6 +440,8 @@ export class ToolBroker {
         code,
         name === "read_source" ||
           name === "source_statistics" ||
+          name === "propose_analysis" || name === "read_analysis" ||
+          (name === "execute_analysis" && this.runs.repository.records(this.fence.runId, "attempt").some(job => job.payload.requestId === `analysis:${String(v.planId)}` && ["settled", "response_received"].includes(String(job.payload.state)))) ||
           [
             "output_incomplete",
             "permission_denied",

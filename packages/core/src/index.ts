@@ -157,6 +157,8 @@ export { normalizeBibliographyDoi } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";
 export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
 export type { AnalysisMethod, AnalysisStatistics, AnalysisExecutionManifest, AnalysisExecutionIdentityInput, AnalysisJobStatus } from "@sestina/research";
+export { ANALYSIS_AGENT_TOOLS, PI_ANALYSIS_LIMITS, parsePiAnalysisRequest, parsePiAnalysisPlan, piAnalysisCode } from "@sestina/research";
+export type { PiAnalysisPlan, PiAnalysisRequest } from "@sestina/research";
 export { importBibliography, exportBibliography, parseBibliographyEntry } from "@sestina/research";
 export type { BibliographyEntry, BibliographyFormat } from "@sestina/research";
 export type { WorkflowInput, WorkflowResult, WorkflowRow, WorkflowCitation, ClaimMapping, ScreeningRules } from "@sestina/research";

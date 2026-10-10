@@ -17,6 +17,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
     workflow_decide:["保存这些逐项人工裁定？","Save these human judgments?","保存人工裁定","Save judgments"],
     workflow_metadata_query:["发送这次文献元数据查询？","Send this bibliography metadata query?","发送这些查询字段","Send these query fields"],
     agent_approve:["批准这项研究任务的执行范围？","Approve this research task scope?","批准任务范围","Approve task scope"],
+    agent_analysis_approve:["批准这个具体分析方案？","Approve this exact analysis plan?","批准分析方案","Approve analysis plan"],
     agent_direction:["更改这项任务的目标和范围？","Change this task's goal and scope?","确认任务调整","Confirm task direction"],
     agent_handoff:["向指定的本机会话交接候选任务？","Hand off candidates to this local session?","批准本次交接","Approve this handoff"],
     agent_host_connect:["探测这个已安装的助手入口？","Probe this installed assistant?","执行无模型握手","Run no-model handshake"],
@@ -67,6 +68,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
       : labels[input.action];
   if (!label) throw new Error("invalid_confirmation_action");
   const detail: string[] = [(en ? "Project: " : "项目：") + input.projectId];
+  if (input.action === "agent_analysis_approve") detail.push(en ? "Exact input versions, variables, processing rules, code / selected visible notebook cells, environment, limits and output slots:" : "本次输入版本、变量、数据处理规则、代码／选定的可见 Notebook 单元、环境、资源上限和固定输出槽：", JSON.stringify(saved.preview, null, 2), en ? "This grants local execution only. Data and derived results may leave the machine only within the parent task's outbound permission. Results remain candidates for pending Review." : "本次仅批准本地执行。数据及派生结果只能在父任务的外发许可范围内发送。结果仍是待定审议候选。");
   if(input.action==="workflow_decide"||input.action==="workflow_metadata_query")detail.push(en?"Exact selected items, scope and consequences:":"本次真实选中项、范围与后果：",JSON.stringify(saved,null,2));
   if(input.action==="agent_host_connect")detail.push(en?"Run only version/help and isolated protocol initialization. No model prompt, account copy or access to existing sessions. Executable:":"仅执行版本、帮助与隔离协议初始化；不发送模型任务，不复制账号，不访问既有会话。可执行文件：",JSON.stringify(saved.input,null,2));
   if(["agent_approve","agent_direction","agent_handoff"].includes(input.action)) {
@@ -193,7 +195,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
           ? "This saves the selected memory change. Memory remains context and does not become Evidence."
           : "这会保存所选记忆修改。记忆仍是上下文，不会变成证据。",
     );
-  } else if(!["agent_host_connect", "agent_approve", "agent_direction", "agent_handoff"].includes(input.action))
+  } else if(!["agent_host_connect", "agent_approve", "agent_analysis_approve", "agent_direction", "agent_handoff"].includes(input.action))
     detail.push(
       en
         ? "For 10 minutes, the holder can submit drafts and read their status. It cannot send to a Provider or save research decisions. Closing the project or restarting disables access."

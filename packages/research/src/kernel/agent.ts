@@ -48,7 +48,7 @@ export const AGENT_DEFAULT_BUDGET = Object.freeze({
   concurrency: 1,
 });
 export type AgentToolName =
-  (typeof AGENT_TOOLS)[number] | (typeof TEAM_TOOLS)[number];
+  (typeof AGENT_TOOLS)[number] | (typeof TEAM_TOOLS)[number] | "propose_analysis" | "execute_analysis" | "read_analysis";
 export const AGENT_TOOL_LIMITS = Object.freeze({
   version: "1.0.0",
   readChunkCharacters: 6000,
@@ -444,7 +444,7 @@ export function parseAgentScope(input: unknown): AgentScope {
   const tools = agentStrings(v.tools);
   if (
     tools.some(
-      (t) => ![...AGENT_TOOLS, ...TEAM_TOOLS].includes(t as AgentToolName),
+      (t) => ![...AGENT_TOOLS, ...TEAM_TOOLS, "propose_analysis", "execute_analysis", "read_analysis"].includes(t),
     )
   )
     agentFail("permission_denied");
@@ -510,6 +510,7 @@ export function parseAgentScope(input: unknown): AgentScope {
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
+  if (tools.some(t => ["propose_analysis", "execute_analysis", "read_analysis"].includes(t)) && collaboration && collaboration.mode !== "single") agentFail("permission_denied");
   return {
     ...(v.host === undefined ? {} : { host: parseAgentHost(v.host) }),
     ...(managedPi ? { managedPi } : {}),

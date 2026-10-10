@@ -22,6 +22,9 @@ import {
   type AgentFence,
   type AgentRecord,
   type TaskGrant,
+  parsePiAnalysisPlan,
+  type PiAnalysisPlan,
+  PI_ANALYSIS_LIMITS,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
@@ -1658,11 +1661,20 @@ export class KernelRuns {
           sum + (r.payload.state === "released" ? 0 : Number(r.payload[field])),
         0,
       );
+    const directCandidates = this.repository.records(runId, "candidate").filter(c => !attempts.some(a => `candidate:${String(a.payload.requestId)}` === c.id));
+    const analysisJobs = attempts.filter(a => (a.payload.input as { name?: string } | null)?.name === "analysis_job");
     return {
+      ...(this.read(runId).scope.tools.includes("execute_analysis") ? { analysis: {
+        jobs: analysisJobs.length, jobLimit: PI_ANALYSIS_LIMITS.jobs,
+        artifacts: directCandidates.length, artifactLimit: PI_ANALYSIS_LIMITS.artifacts,
+        elapsedMsKnown: analysisJobs.reduce((sum, job) => sum + ((job.payload.result as { elapsedMs?: number } | null)?.elapsedMs ?? 0), 0),
+        unknownJobs: analysisJobs.filter(job => unknown.includes(String(job.payload.state))).length,
+        reservedExecutionMs: analysisJobs.length * 5000, executionMsLimit: PI_ANALYSIS_LIMITS.executionMs,
+      } } : {}),
       ...(this.read(runId).scope.managedPi ? { networkBytes: attempts.reduce((sum, a) => sum + (a.payload.state === "failed_before_send" ? 0 : Number(a.payload.networkBytes ?? 0)), 0) } : {}),
       requests: count("requests"),
       tools: count("tools"),
-      candidateBytes: count("candidateBytes"),
+      candidateBytes: count("candidateBytes") + directCandidates.reduce((sum, c) => sum + Number(c.payload.bytes), 0),
       reservedOutputTokens: count("outputTokens"),
       inFlight: rs.filter(
         (r) => r.payload.state === "reserved" && Number(r.payload.requests) > 0,
@@ -1958,6 +1970,16 @@ export class KernelRuns {
       else if (raw?.format === "sestina-workflow-result")
         agentFail("authority_required");
     }
+    if (run.scope.tools.includes("execute_analysis") && v.name.endsWith(".md")) {
+      const jobs = this.repository.records(run.id, "attempt").filter(a =>
+        a.goalRevision === run.goalRevision && (a.payload.input as { name?: string } | null)?.name === "analysis_job" && a.payload.state === "settled");
+      const identities = jobs.map(a => {
+        const result = a.payload.result as { manifest: { executionIdentity: string; identity: { codeDigest: string; inputs: unknown; environment: { planId: string } }; artifacts: unknown }; outcome: { status: string } };
+        for (const ref of a.payload.sources as unknown[]) if (!sources.some(source => kernelHash(source) === kernelHash(ref))) agentFail("source_missing");
+        return { jobAttemptId: a.id, executionIdentity: result.manifest.executionIdentity, planId: result.manifest.identity.environment.planId, codeDigest: result.manifest.identity.codeDigest, inputs: result.manifest.identity.inputs, artifacts: result.manifest.artifacts, status: result.outcome.status };
+      });
+      if (identities.length) v.text += `\n\nAnalysis execution provenance (product record; interpretation remains a candidate):\n${JSON.stringify(identities, null, 2)}`;
+    }
     const digest = kernelBytesHash(v.text),
       bytes = Buffer.byteLength(v.text),
       inputHash = kernelHash({ input: v, sources });
@@ -1978,13 +2000,14 @@ export class KernelRuns {
               .find((r) => r.payload.attemptId === attempt.id)
           : undefined;
       const budget = this.budget(run.id),
-        previous = Number(reservation?.payload.candidateBytes ?? 0);
+        previous = Number(reservation?.payload.candidateBytes ?? old?.payload.bytes ?? 0);
       const published = this.repository
         .records(run.id, "candidate")
         .filter((c) => c.id !== requestId && c.payload.status !== "forgotten")
         .reduce((sum, c) => sum + Number(c.payload.bytes), 0);
       if (
         bytes > 2097152 ||
+        (!old && budget.analysis && budget.analysis.artifacts >= PI_ANALYSIS_LIMITS.artifacts && !attempt) ||
         published + bytes > run.scope.budget.candidateBytes ||
         budget.candidateBytes - previous + bytes >
           run.scope.budget.candidateBytes
@@ -2070,6 +2093,96 @@ export class KernelRuns {
       artifactId,
       revisionId: material.revisionId,
       ...(fragmentId ? { fragmentId } : {}),
+    });
+  }
+  saveAnalysisPlan(f: AgentFence, plan: PiAnalysisPlan, sources: unknown[]) {
+    return this.repository.transaction(() => {
+      const run = this.assertFence(f);
+      parsePiAnalysisPlan(plan);
+      this.checkAnalysisBinding(run, plan, f);
+      const prior = this.repository.record(run.id, "message", plan.planId);
+      if (prior) {
+        if (prior.payload.body !== kernelCanonicalJson(plan)) agentFail("idempotency_conflict");
+        return plan;
+      }
+      const body = kernelCanonicalJson(plan);
+      kernelText(body, 65536);
+      this.repository.add(this.record(run, "message", {
+        messageId: plan.planId, senderId: f.agentId ?? "coordinator", recipientId: "user",
+        kind: "analysis_plan", body, sourceRefs: sources, status: "persisted", executed: false,
+        inputHash: kernelHash(plan),
+      }, plan.planId));
+      this.event(run, "analysis_proposed", plan.planId);
+      return plan;
+    });
+  }
+  private checkAnalysisBinding(run: AgentRun, plan: PiAnalysisPlan, f?: AgentFence) {
+    const b = plan.binding;
+    if (run.forgotten || b.projectId !== this.projectId || b.runId !== run.id ||
+      b.goalRevision !== run.goalRevision || b.grantRevision !== run.grantRevision ||
+      b.revocationEpoch !== run.revocationEpoch || b.scopeHash !== kernelHash(run.scope) ||
+      b.taskId !== (f?.taskId ?? "task") || b.agentId !== (f?.agentId ?? "coordinator") ||
+      run.scope.workflow || (run.scope.collaboration && run.scope.collaboration.mode !== "single") ||
+      (run.scope.host && !run.scope.managedPi)) agentFail("direction_stale");
+    this.valid(run);
+    const material = run.scope.materials.find(m => m.artifactId === plan.request.artifactId && m.revisionId === plan.request.revisionId);
+    if (material?.contentHash !== plan.input.digest || material.permissionVersion !== plan.input.permissionVersion || material.outbound !== plan.input.outbound) agentFail("source_changed");
+    this.verifyScope(run.scope);
+  }
+  readAnalysisPlan(runId: string, planId: string, f?: AgentFence) {
+    agentId(planId);
+    const run = this.read(runId), record = this.repository.record(runId, "message", planId);
+    if (record?.payload.kind !== "analysis_plan") agentFail("permission_denied");
+    const plan = parsePiAnalysisPlan(JSON.parse(String(record.payload.body)));
+    if (kernelHash(plan) !== record.payload.inputHash) agentFail("source_changed");
+    this.checkAnalysisBinding(run, plan, f);
+    return plan;
+  }
+  analysisPlans(runId: string) {
+    const run = this.read(runId);
+    if (run.forgotten) return [];
+    return this.repository.records(runId, "message").filter(m => m.payload.kind === "analysis_plan").map(m => {
+      const plan = parsePiAnalysisPlan(JSON.parse(String(m.payload.body)));
+      let current = true;
+      try { this.checkAnalysisBinding(run, plan); } catch { current = false; }
+      return { plan, planDigest: kernelHash(plan), current, approved: current && this.analysisApproved(runId, plan) };
+    });
+  }
+  private analysisApproved(runId: string, plan: PiAnalysisPlan) {
+    const approval = this.repository.record(runId, "message", `approval_${plan.planId}`);
+    return approval?.actorKind === "user" && approval.payload.body === kernelCanonicalJson({ planId: plan.planId, planDigest: kernelHash(plan) });
+  }
+  approveAnalysis(runId: string, planId: string, planDigest: string, actorId: string) {
+    agentId(actorId);
+    return this.repository.transaction(() => {
+      const run = this.read(runId), plan = this.readAnalysisPlan(runId, planId);
+      if (["cancelled", "cancel_requested", "completed", "uncertain"].includes(run.status)) agentFail("illegal_transition");
+      if (kernelHash(plan) !== planDigest) agentFail("source_changed");
+      const id = `approval_${planId}`, prior = this.repository.record(runId, "message", id);
+      if (prior) return prior;
+      const body = kernelCanonicalJson({ planId, planDigest });
+      const saved = this.repository.add(this.record(run, "message", {
+        messageId: id, senderId: actorId, recipientId: "coordinator", kind: "analysis_approval",
+        body, sourceRefs: [], status: "persisted", executed: true, inputHash: kernelHash({ planId, planDigest }),
+      }, id, "user"));
+      this.event(run, "analysis_approved", planId);
+      return saved;
+    });
+  }
+  authorizedAnalysis(f: AgentFence, planId: string) {
+    this.assertFence(f);
+    const plan = this.readAnalysisPlan(f.runId, planId, f);
+    if (!this.scopeFor(f).tools.includes("execute_analysis") || !this.analysisApproved(f.runId, plan)) agentFail("authority_required");
+    return plan;
+  }
+  reserveAnalysis(f: AgentFence, planId: string, input: unknown, sources: unknown[]) {
+    return this.repository.transaction(() => {
+      this.authorizedAnalysis(f, planId);
+      const jobs = this.repository.records(f.runId, "attempt").filter(a => (a.payload.input as { name?: string } | null)?.name === "analysis_job");
+      const existing = jobs.find(a => a.payload.requestId === `analysis:${planId}`);
+      const knownMs = jobs.reduce((sum, job) => sum + ((job.payload.result as { elapsedMs?: number } | null)?.elapsedMs ?? 0), 0);
+      if (!existing && (jobs.length >= PI_ANALYSIS_LIMITS.jobs || knownMs + 5000 > PI_ANALYSIS_LIMITS.executionMs || jobs.some(a => unknown.includes(String(a.payload.state)) || a.payload.state === "prepared"))) agentFail("budget_exhausted");
+      return this.reserve(f, `analysis:${planId}`, "tool", input, sources);
     });
   }
   workflowRead(runId: string, offset = 0, limit = 20) {

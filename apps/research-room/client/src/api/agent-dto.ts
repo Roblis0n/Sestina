@@ -103,6 +103,7 @@ export interface AgentDetailDto {
     payload: Record<string, unknown>;
   }[];
   budget: {
+    analysis?: { jobs: number; jobLimit: number; artifacts: number; artifactLimit: number; elapsedMsKnown: number; unknownJobs: number; reservedExecutionMs: number; executionMsLimit: number };
     requests: number;
     tools: number;
     candidateBytes: number;

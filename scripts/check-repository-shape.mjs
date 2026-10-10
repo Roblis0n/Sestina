@@ -584,6 +584,17 @@ function checkUnexpanded(dirRel) {
       continue;
     try {
       const content = readFileSync(resolve(ROOT, fileRel), "utf8");
+      // Generated Vitest evidence has a different responsibility from shipping
+      // manifests. Classify both its exact report filename and report envelope;
+      // a manifest cannot opt out merely by adding report-shaped properties.
+      if (/\/(public-unit|agent-cycle|foundation)\.json$/.test(fileRel)) {
+        let report;
+        try { report = JSON.parse(content); } catch { /* Malformed reports still undergo placeholder scanning. */ }
+        if (report && Number.isSafeInteger(report.numTotalTestSuites) && Number.isSafeInteger(report.numTotalTests) &&
+          Number.isSafeInteger(report.numPassedTests) && Number.isSafeInteger(report.numFailedTests) &&
+          typeof report.success === "boolean" && Array.isArray(report.testResults) &&
+          !["version", "artifacts", "files", "checksum", "sourceCommit"].some(key => Object.hasOwn(report, key))) continue;
+      }
       for (const p of UNEXPANDED_PATTERNS) {
         const m = p.exec(content);
         if (m) {

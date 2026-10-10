@@ -12,7 +12,7 @@ import type {
   ManagedAgentTransport,
   AgentResponse,
 } from "@sestina/application";
-export async function agentFixture(outbound = true) {
+export async function agentFixture(outbound = true, materialText = "A survey observed a correlation in 120 participants. It did not randomize treatment and cannot establish causation.", materialName = "Source-A.md") {
   const root = await mkdtemp(join(tmpdir(), "sestina-agent-")),
     cap = Object.freeze({}),
     options = {
@@ -30,9 +30,9 @@ export async function agentFixture(outbound = true) {
   const candidate = await k.intakeMaterial(
     {
       requestId: "source-a",
-      name: "Source-A.md",
+      name: materialName,
       mode: "text",
-      text: "A survey observed a correlation in 120 participants. It did not randomize treatment and cannot establish causation.",
+      text: materialText,
     },
     cap,
   );
@@ -57,20 +57,20 @@ export async function agentFixture(outbound = true) {
     cap,
   );
   const a = k.materials(cap).artifacts[0]!,
-    source = k.readMaterialSource(
+    materialSource = k.readMaterialSource(
       {
         artifactId: a.id,
         revisionId: a.activeRevisionId!,
-        fragmentId: "fragment-1",
       },
       cap,
-    );
+    ),
+    source = k.readMaterialSource({ artifactId: a.id, revisionId: a.activeRevisionId!, fragmentId: materialSource.fragments[0]!.id }, cap);
   const scope: AgentScope = {
     materials: [
       {
         artifactId: a.id,
         revisionId: a.activeRevisionId!,
-        fragmentIds: ["fragment-1"],
+        fragmentIds: materialSource.fragments.map(fragment => fragment.id),
         contentHash: source.material.parsed.digest,
         permissionVersion: source.material.privacyVersion,
         outbound,

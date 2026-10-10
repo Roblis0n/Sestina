@@ -272,6 +272,7 @@ export class AgentRunService {
           );
         },
         afterTool: (callId, name, error) => {
+          if (tools.awaitingAnalysis) return "pause";
           const result = tools.results.get(callId);
           const signal = guard.observe(
             name + ":" + (result?.sourceKey ?? ""),

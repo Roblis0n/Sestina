@@ -1,4 +1,38 @@
-# 2026-10-09 Windows 独立 Pi 团队执行与安装交付：当前唯一接续入口
+# 2026-10-10 Pi 任务内分析执行闭环：当前唯一接续入口
+
+**Windows 单任务合成产品闭环通过；完整 pnpm verify 未通过；本轮完整公共门待修正回归后重新执行。真实外部模型请求为0。** 本阶段从实际 HEAD `6e7cfbeca92eb5a52153b941d013aa96b38ab93b`、最高格式36增量实施，依据本次用户明确授权替代旧停止限制。直接复用固定独立 Pi 0.99.1、多步工具桥、Windows 受限 Python 和既有 AnalysisJob 后端；没有重新接入源码包、第二个调度器、安装器或公开发布。
+
+## 实际能力与持久契约
+
+- 现有单任务选择 Windows Pi 的“受管多步 · 任务范围授权”，勾选“允许 Pi 提出任务内分析方案（具体方案另行确认）”。Pi 获得窄的 `propose_analysis`、`execute_analysis`、`read_analysis` 工具。其他 Host、团队任务和手动 AnalysisJob 的运行入口保持原有边界。
+- 产品生成不可变 `analysis_plan` 身份，绑定项目、父 Run、当前任务/参与者、方向、授权/撤权代次、输入版本与原件/解析/快照摘要、方法/变量/处理规则、字典、代码或明确选定的 Notebook 可见单元、实际环境、隔离与资源、固定输出槽。现有任务界面展示完整方案和代码；主进程拥有的可信确认生成用户 `analysis_approval`，绑定准确 planId / planDigest。有效且完全相同的计划复用批准；改输入、方法、代码、环境或权限必须新绑定。模型不能用 approved 字段、路径、命令或环境变量启动执行。
+- 父 Agent Run 保持唯一执行所有者。分析服务在原账本使用 `analysis:<planId>` Attempt 和父 fence，直接复用原受限执行端口，不调用 `AnalysisJobService.start(parentRunId)` 再次 claim。执行事实先持久化，随后发布脚本、无继承输出的 Notebook、实际 JSON/CSV/TXT、执行清单和复现记录。Interpretation 仍是候选，产品追加来源、代码与执行身份，经原 Review 进入 draft，只有用户能作研究决定。
+- 回读重新校验准备/结果清单的完整执行身份、输入和代码、原生运行时/隔离证据、产物字节与摘要及受管候选。退出0、模型数字、Notebook 旧输出不足以成为已验证结果。同一调用或计划不重复执行；发布中断只补发布；可能已执行而结果丢失保留 unknown，禁止自动重跑。暂停、取消、撤权、改向与产品关闭通过父 fence 和所属原生 Job 停止 Python，未按进程名称终止用户进程。
+- 任务最多8个分析作业、64个分析产物和40,000毫秒累计分析时间；已知耗时包含原生探测/启动，未知执行保留预留。每次沿用标准库、256MiB、4秒 CPU、5秒代码执行、单进程及四个固定输出槽；任务时间、工具、候选字节、token 和网络预算同属父任务，暂停/恢复不重置。没有新增绘图库、包管理器、通用 shell 或任意文件系统工具。
+- 本地执行不授予外发。分析工具在预留前重建完整输入 SourceRef；方案、代码、实际输出和安全错误继承其输入与父任务许可。未覆盖来源阻止下一轮模型请求，内容留在本地。CSV 合成夹具按实际全部解析字段授权；不放宽输入完整性检查。
+- 追加无 DDL 的 migration037，最高项目格式37、基础/最低 Kernel 仍25。冻结026–036没有改写。当前迁移/备份/恢复/只读兼容入口识别37；34/35/36迁移保留旧记录与完整备份，旧 writer 写前拒绝新格式，未来38负控拒绝。最小契约见 [SCHEMA-037-PI-TASK-ANALYSIS](../migrations/SCHEMA-037-PI-TASK-ANALYSIS.md)。
+
+## 本轮验证与实际窗口证据
+
+- 行为 RED 先于实现：`.tmp/pi-analysis-red.json`，报告/清单分类 RED `.tmp/pi-analysis-shape-red.json`；缺少原生执行证据的完成负控 RED `.tmp/pi-analysis-native-red.json`。授权、代码变化、越权读取、重复调用、暂停/取消/撤权、结果未知、仅补候选发布和仅本地来源回归由当前正式 Agent 测试入口执行。
+- 桌面构建 `pnpm desktop:build` 退出0，`.tmp/pi-analysis-build-closure.log`；使用已有受限 Python 资源，未新增安装器。`node scripts/verify-desktop-runtime.mjs` 退出0，`.tmp/pi-analysis-runtime-closure.log`。构建路径 `apps/desktop/dist`，本地运行沿用 `pnpm start`。
+- 最终实际窗口报告 `.tmp/agent-cycle/windows-pi-analysis-ui-a6kXWa/report.json` 为 **passed=true**。真实独立 Pi0.99.1 / 真实 Windows 受限 Python / 明确本地合成服务完成6次模型协议请求、1个分析作业、5个复现/执行产物以及解释和核查候选。首轮提出计划后暂停，取消具体方法确认没有执行，批准后才执行；服务核对后续请求携带本次 Python 输出，再由该输出构造解释，不预置最终数字替代运行。解释进入 draft Review，关闭重开后仍同一结果、预算与 Review，未增加请求或作业。
+- JSON / CSV 合成输入均预先约定6行、1行重复、1个缺失值；按 subject/group/value 保留首行去重，缺失值不参与数值计算但保留记录。手算：去重5行、非缺失4行、总和36、均值9，A组总和6/均值3，B组总和30/均值15。工程结果只证明本阶段调用与身份闭环，不证明真实模型或科研方法质量。
+- 实际窗口有29张截图：中英文×浅/深/高对比、1440/1100桌面宽度、200%文字、完整环境与长代码、键盘、取消/批准、结果候选及待定 Review。目视复核相关新交互；未变化的隔离与原页面证据继续复用。窗口驱动早期失败报告原样留存：60秒范围被视觉检查耗尽时产品按预算停止；随后明确通过现有界面批准300秒范围。候选按钮定位修正为实际 group，未删断言。
+- 最终本阶段生产文件/新增测试 lint **零错误零警告**，`.tmp/pi-analysis-lint-final.log`；Agent 测试类型检查退出0，`.tmp/pi-analysis-types-final.log`。仓库 shape 正式命令退出0，`.tmp/pi-analysis-shape-final.log`。历史 release/public-unit.json 原件仍在，生成 Vitest 报告文本与实际发布清单分类检查，发布清单未展开变量仍拒绝；没有排除整个 release。
+- **完整 pnpm verify 未通过**：最终 `.tmp/pi-analysis-verify-final.log`，停在全目录 lint，**13,321 errors +557 warnings =13,878诊断**，后续串联步骤未执行。未开展历史 lint 全面清理，局部与公共门不能替代这条命令。
+- **前轮完整公共门未通过**：`pnpm verify:public`，日志 `.tmp/pi-analysis-public-final.log`，正式报告目录 `.tmp/pi-analysis-public-final/`。生产 lint、14项类型检查、public-unit446/446通过；Agent/恢复513项中503通过、10失败，后续基础与末段没有执行。失败源自本轮 CSV 夹具改变旧 sourceRef 接口，以及直接产物预算遗忘后回退；已修正原接口和累计统计，并复测受影响行为。前次 format36夹具失败及 lint诊断报告均保留，没有重标为通过。最终正式公共门仍须取得完整退出结果。
+- CSV 实际产物发布中断后，反转已读来源顺序再关闭/重开；回归先得到 idempotency_conflict 的 RED，修正为按持久化作业的来源发布和生成复现记录。`.tmp/pi-analysis-publication-canonical-green.json` 两项通过，Python 均只执行一次；完整行为与隐私回归入口为 `.tmp/pi-analysis-budget-privacy-green.json`。
+
+## 运行入口、接续接口与停止边界
+
+代码入口为 `agent/tool-broker.ts`、`research-workflows/pi-analysis-job.ts`、`kernel-runs.ts` 和 `AgentAnalysisPanel.tsx`；合成联调入口 `tests/agent-cycle/windows-pi-analysis.test.ts`，实际窗口入口 `node tests/agent-cycle/electron-windows-pi-analysis.mjs`。窗口验证使用已有构建，创建独立临时合成项目，接收方显式为本地合成 HTTP；其虚构测试凭证不代表真实账号。
+
+后续团队阶段需沿用现有 plan / approval / analysis Attempt 契约、父 fence、完整 SourceRef 与累计预算，显式绑定具体成员和 task，再核对消息/产物接收方范围及同一执行所有者。**当前工具授权和绑定主动拒绝团队分析，本轮没有实施团队分析或其他 Host。** 不自动接续该阶段、真实调用、采集、自动化、平台扩展或发布。
+
+用户原有 `progressive-brief.test.ts` SHA256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未暂存；参考资料、历史报告/安装交付和真实研究项目未修改。Windows 文件符号链接沿用既有夹具入口与普通权限真实断言；完成公共门后按同一入口恢复/清理。本轮待办只剩正式公共门收尾、此记录的最终结论和本地提交。
+
+# 2026-10-09 Windows 独立 Pi 团队执行与安装交付：历史记录
 
 **本阶段团队工程闭环和 Windows 本次安装态门通过；完整 pnpm verify 和公共门未通过。真实外部模型按用户要求跳过，调用为0。** 从实际 HEAD 257b132 与第一阶段产品提交 0425caded840bd54d0d6130f3f10a6325757eff3 增量实施，本地预览包已经交付。没有公开发布、生产更新、新 Host、跨平台验收或团队任意代码分析。
 

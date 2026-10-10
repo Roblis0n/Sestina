@@ -21,7 +21,7 @@ export const KERNEL_COMMANDS = [
   "workflow_read", "workflow_decision_preview", "workflow_decide", "workflow_review", "workflow_bibliography_import", "workflow_bibliography_export", "workflow_metadata_preview", "workflow_metadata_query",
   "agent_hosts", "agent_host_connect", "agent_host_disconnect", "agent_task_control",
   "agent_handoff_context", "agent_handoff_import",
-  "agent_list", "agent_options", "agent_create", "agent_preview", "agent_approve", "agent_read", "agent_start", "agent_pause", "agent_cancel", "agent_revoke", "agent_direction", "agent_candidate", "agent_review", "agent_handoff",
+  "agent_list", "agent_options", "agent_create", "agent_preview", "agent_approve", "agent_read", "agent_start", "agent_pause", "agent_cancel", "agent_revoke", "agent_direction", "agent_candidate", "agent_review", "agent_handoff", "agent_analysis_plans", "agent_analysis_preview", "agent_analysis_approve",
   "materials",
   "material_source",
   "intake_material",

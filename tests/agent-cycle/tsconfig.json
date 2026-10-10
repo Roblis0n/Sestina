@@ -42,6 +42,8 @@
     ]
   },
   "include": [
+    "./pi-analysis.test.ts",
+    "./windows-pi-analysis.test.ts",
     "./windows-pi-team.test.ts",
     "./windows-pi-managed-boundary.test.ts",
     "./windows-pi-multistep.test.ts",

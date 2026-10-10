@@ -497,6 +497,30 @@ describe("check-repository-shape negative fixtures", () => {
     expect(r.exitCode).not.toBe(0);
     expect(r.stderr).toMatch(/unexpanded variable/i);
   });
+
+  it("8c. classifies a generated Vitest report separately from release manifests", () => {
+    const r = runShapeCheck("report-text", (root) => {
+      createValidPackage(root, "packages/foo", "@sestina/foo", "export const FOO = 1;\n");
+      mkdirSync(join(root, "release/history"), { recursive: true });
+      writeFileSync(join(root, "release/history/public-unit.json"), JSON.stringify({
+        numTotalTestSuites: 1, numTotalTests: 1, numPassedTests: 1,
+        numFailedTests: 0, success: true, testResults: [{ assertionResults: [{ title: "rejects {{ mustache }} templates" }] }],
+      }));
+    });
+    expect(r.exitCode, r.stderr).toBe(0);
+  });
+
+  it("8d. a report-shaped release manifest still rejects template variables", () => {
+    const r = runShapeCheck("report-manifest", (root) => {
+      createValidPackage(root, "packages/foo", "@sestina/foo", "export const FOO = 1;\n");
+      mkdirSync(join(root, "release"), { recursive: true });
+      writeFileSync(join(root, "release/candidate-manifest.json"), JSON.stringify({
+        version: "{{ version }}", numTotalTestSuites: 1, numTotalTests: 0, testResults: [], success: true,
+      }));
+    });
+    expect(r.exitCode).not.toBe(0);
+    expect(r.stderr).toMatch(/unexpanded variable/i);
+  });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

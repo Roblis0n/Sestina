@@ -15,6 +15,7 @@ import {
   parseAgentScope,
 } from "./agent.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
+import { parsePiAnalysisPlan } from "./pi-analysis.js";
 /** Persist only public transcript fields, never provider-specific reasoning blocks. */
 export function parsePublicAgentMessages(input: unknown): unknown[] {
   if (!Array.isArray(input) || input.length > 512) agentFail("invalid_record");
@@ -405,6 +406,8 @@ export function parseAgentRecord(input: unknown): AgentRecord {
         "progress",
         "result",
         "escalation",
+        "analysis_plan",
+        "analysis_approval",
       ].includes(String(p.kind)) ||
       ![
         "drafted",
@@ -417,6 +420,15 @@ export function parseAgentRecord(input: unknown): AgentRecord {
       typeof p.executed !== "boolean"
     )
       agentFail("invalid_record");
+    if (p.kind === "analysis_plan") {
+      const plan = parsePiAnalysisPlan(JSON.parse(p.body));
+      if (plan.binding.runId !== v.runId || plan.binding.projectId !== v.projectId || v.actorKind !== "runtime") agentFail("relation_mismatch");
+    }
+    if (p.kind === "analysis_approval") {
+      const approval = kernelRecord(JSON.parse(p.body), ["planId", "planDigest"]);
+      agentId(approval.planId); kernelSha(approval.planDigest);
+      if (v.actorKind !== "user") agentFail("authority_required");
+    }
   } else if (kind === "usage") {
     for (const k of ["attemptId", "hostSessionId", "windowId"]) agentId(p[k]);
     kernelSha(p.inputHash);

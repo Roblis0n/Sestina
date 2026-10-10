@@ -84,7 +84,7 @@ export class ManagedPiBridge {
           content: [{ type: "text", text: result.text }], isError: false, timestamp: Date.now() });
         this.context.checkpoint(this.messages);
         await this.context.emit({ type: "tool_call" });
-        if (this.context.afterTool?.(expected.id, expected.name, false) === "pause") agentFail("stalled");
+        if (this.context.afterTool?.(expected.id, expected.name, false) === "pause") agentFail(tools.awaitingAnalysis ? "analysis_approval_required" : "stalled");
       }
       return result.text;
     }
