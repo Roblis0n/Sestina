@@ -194,11 +194,13 @@ describe("Windows execution boundary", () => {
     });
     const cpu = await nativeRun("while True:pass", {
       cpuSeconds: 1,
-      timeoutMs: 5000,
+      // Windows periodically samples Job CPU time. Keep this observation
+      // window separate from the independently asserted 100 ms wall limit.
+      timeoutMs: 20000,
     });
     expect(cpu.started).toBe(true);
     expect(cpu.exitCode).not.toBe(0);
-    expect(cpu.reason).not.toBe("time_limit_exceeded");
+    expect(cpu.reason, JSON.stringify({ ...cpu, stdout: cpu.stdout.toString(), stderr: cpu.stderr.toString() })).not.toBe("time_limit_exceeded");
     const memory = await nativeRun(
       "try:\n x=bytearray(256*1024*1024)\n print('unbounded')\nexcept MemoryError:print('memory-denied')",
       { memoryBytes: 67108864 },
