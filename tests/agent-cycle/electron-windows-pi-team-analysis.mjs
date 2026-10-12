@@ -444,7 +444,7 @@ try {
     observedExecutionStates: [...new Set(executionStates)],
     reviewerReadEvidence: reviewerReads.map(({ artifactName, candidateId, digest, bytes }) => ({ artifactName, candidateId, digest, bytes })) };
 
-  const reviewerDelivered = analysisPanel.getByText('复核候选已交付', { exact: true }).first();
+  const reviewerDelivered = analysisPanel.getByRole('listitem').filter({ hasText: '复核候选已交付' }).first();
   await expect(reviewerDelivered).toBeVisible();
   await shot('analysis-review-complete', page, { tag: 'li', text: '复核候选已交付' });
 
