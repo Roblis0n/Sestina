@@ -8,6 +8,7 @@ import {
   parseAgentCandidateInput,
   kernelRecord,
   kernelHash,
+  TEAM_ANALYSIS_ARTIFACT_NAMES,
   type KernelRuns,
   type AgentFence,
   type AgentToolName,
@@ -76,6 +77,7 @@ export const AGENT_TOOL_DEFINITIONS = Object.freeze([
           Type.Literal("mapping_uncertain"),
         ]),
         publicReason: Type.String(),
+        analysisRefs: Type.Optional(Type.Array(Type.Object({ planId: Type.String(), artifactName: Type.String() }, { additionalProperties: false }), { maxItems: 32 })),
       },
       { additionalProperties: false },
     ),
@@ -134,7 +136,7 @@ export class ToolBroker {
       const v = kernelRecord(input, name === "execute_analysis" ? ["planId"] : ["planId", "artifactName", "offset", "limit"]);
       agentId(v.planId);
       if (name === "read_analysis") {
-        if (!["statistics.json", "result.json", "result.csv", "result.txt"].includes(String(v.artifactName))) agentFail("invalid_record");
+        if (![...TEAM_ANALYSIS_ARTIFACT_NAMES, "input.json", "input.csv"].includes(String(v.artifactName))) agentFail("invalid_record");
         agentInt(v.offset); agentInt(v.limit, 6000);
         if (v.limit < 1) agentFail("invalid_record");
       }
@@ -145,7 +147,9 @@ export class ToolBroker {
       if (!this.fence.taskId) agentFail("permission_denied");
       const keys = Object.keys(definition.parameters.properties),
         v = kernelRecord(input, keys);
-      if (name !== "read_candidate" && Object.keys(v).length !== keys.length)
+      const required =
+        name === "assign_task" ? keys.filter((key) => key !== "analysisOwner") : keys;
+      if (name !== "read_candidate" && required.some((key) => !(key in v)))
         agentFail("invalid_record");
       if (
         name === "send_message" &&
@@ -178,10 +182,20 @@ export class ToolBroker {
                   "sources",
                   "verdict",
                   "publicReason",
+                  "analysisRefs",
                 ]
               : agentFail("permission_denied");
+    const required = name === "submit_opinion" ? allowed.filter((key) => key !== "analysisRefs") : allowed;
     const v = kernelRecord(input, allowed);
-    if (Object.keys(v).length !== allowed.length) agentFail("invalid_record");
+    if (required.some((key) => !(key in v))) agentFail("invalid_record");
+    if (v.analysisRefs !== undefined) {
+      if (name !== "submit_opinion" || !Array.isArray(v.analysisRefs) || v.analysisRefs.length > 32) agentFail("invalid_record");
+      for (const raw of v.analysisRefs) {
+        const ref = kernelRecord(raw, ["planId", "artifactName"]);
+        if (Object.keys(ref).length !== 2 || typeof ref.artifactName !== "string" || ref.artifactName.length > 128) agentFail("invalid_record");
+        agentId(ref.planId);
+      }
+    }
     if (name === "read_source" || name === "source_statistics") {
       agentId(v.artifactId);
       agentId(v.revisionId);
@@ -199,6 +213,7 @@ export class ToolBroker {
           name === "submit_opinion"
             ? { verdict: v.verdict, publicReason: v.publicReason }
             : null,
+        ...(Array.isArray(v.analysisRefs) ? { analysisRefs: v.analysisRefs } : {}),
       });
       if (
         !Array.isArray(v.sources) ||
@@ -223,7 +238,8 @@ export class ToolBroker {
       agentFail("permission_denied");
     let sources: unknown[];
     if (["propose_analysis", "execute_analysis", "read_analysis"].includes(name)) {
-      if (name !== "propose_analysis") this.runs.authorizedAnalysis(this.fence, String(v.planId));
+      if (name === "execute_analysis") this.runs.authorizedAnalysis(this.fence, String(v.planId));
+      else if (name === "read_analysis") this.runs.analysisForRead(this.fence, String(v.planId));
       sources = analysisToolSources(this, name, v);
     } else if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name))
       sources = this.provenance();
@@ -408,6 +424,7 @@ export class ToolBroker {
               name === "submit_opinion"
                 ? { verdict: v.verdict, publicReason: v.publicReason }
                 : null,
+          ...(Array.isArray(v.analysisRefs) ? { analysisRefs: v.analysisRefs } : {}),
           },
           sources,
         );

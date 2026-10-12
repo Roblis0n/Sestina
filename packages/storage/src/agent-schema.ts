@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 37;
+export const AGENT_SCHEMA_VERSION = 38;
 export const AGENT_TABLE_SQL = {
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -85,4 +85,11 @@ export const migration036: Migration = {
 export const migration037: Migration = {
   version: 37, name: "037-pi-task-analysis",
   up() { /* Format gate only; immutable history and tables are unchanged. */ },
+};
+
+/** Team analysis ownership and artifact provenance over the existing ledger. */
+export const migration038: Migration = {
+  version: 38,
+  name: "038-team-analysis-review",
+  up() { /* Format gate only; no DDL or historical rewrite. */ },
 };

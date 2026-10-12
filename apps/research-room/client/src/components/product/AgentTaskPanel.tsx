@@ -113,6 +113,7 @@ export function AgentTaskPanel({
   const [executionHost,setExecutionHost] = useState("");
   const [piMode, setPiMode] = useState("strict_request");
   const [analysisEnabled, setAnalysisEnabled] = useState(false);
+  const [teamAnalysisEnabled, setTeamAnalysisEnabled] = useState(false);
   const [piTokens, setPiTokens] = useState(200000);
   const [piSeconds, setPiSeconds] = useState(300);
   const [budget, setBudget] = useState<AgentBudgetDto>({
@@ -151,6 +152,7 @@ export function AgentTaskPanel({
     goal.trim() ||
     direction.trim() ||
     selected.length ||
+    teamAnalysisEnabled ||
     taskContext !== undefined ||
     adjustContext ||
     adjustMaterials ||
@@ -409,6 +411,7 @@ export function AgentTaskPanel({
             ...(executionHost ? {hostProduct:executionHost} : {}),
             ...(executionHost === "pi-cli" && piMode === "delegated_task" ? { managedPi: { schemaVersion: "1.0.0", maxTokens: piTokens, maxDurationMs: piSeconds * 1000 } } : {}),
             ...(executionHost === "pi-cli" && piMode === "delegated_task" && mode === "single" && analysisEnabled ? { analysis: true } : {}),
+            ...(executionHost === "pi-cli" && piMode === "delegated_task" && mode !== "single" && teamAnalysisEnabled ? { teamAnalysis: true } : {}),
             materials: await scopeMaterials(),
             budget: { ...budget },
             ...(taskContext
@@ -517,6 +520,10 @@ export function AgentTaskPanel({
           <label>{say("累计 token 保守预留上限", "Cumulative conservative token reservation limit")}<input type="number" min={1} max={10000000} value={piTokens} onChange={e => { setPiTokens(Number(e.target.value)); }} /></label>
           <label>{say("任务时限（秒，首次批准起，含暂停）", "Task time limit (seconds from first approval, including pauses)")}<input type="number" min={1} max={300} value={piSeconds} onChange={e => { setPiSeconds(Number(e.target.value)); }} /></label>
           {mode === "single" && <label><input type="checkbox" checked={analysisEnabled} onChange={e => { setAnalysisEnabled(e.target.checked); }} />{say("允许 Pi 提出任务内分析方案（具体方案另行确认）", "Allow Pi to propose task analysis plans (approve each exact plan separately)")}</label>}
+          {mode !== "single" && <>
+            <label><input type="checkbox" checked={teamAnalysisEnabled} onChange={e => { setTeamAnalysisEnabled(e.target.checked); }} />{say("允许团队分配一名分析负责人（方案仍须逐项确认）", "Allow the team to assign one analysis owner (approve each exact plan separately)")}</label>
+            {teamAnalysisEnabled && <p>{say("获准范围只允许协调者指定一项分析负责人任务；负责人才能提出和执行分析。其他参与者只可读取已批准作业的代码与完成产物。计划、负责人和方向版本均写入任务记录；执行成功本身不证明方法或解释正确。", "The approved scope lets the coordinator assign one analysis-owner task. Only its owner may propose and execute analysis; other participants can read code and completed outputs from an approved job. The plan, owner and direction revision are recorded with the task. Successful execution alone does not validate the method or interpretation.")}</p>}
+          </>}
           <p>{say("每次请求按正文 UTF-8 字节数、输出上限和协议余量保守预留；不是远端账单。请求、工具、候选和期限上限同属整个任务，恢复不重置。", "Each request conservatively reserves UTF-8 body bytes, output limit and protocol allowance; this is not a remote bill. Request, tool, candidate and time limits belong to the whole task and survive resume.")}</p>
         </>}
       </fieldset>}
@@ -776,8 +783,8 @@ export function AgentTaskPanel({
           </div>
           <p>
             {say(
-              "所有参与者共享下列总上限，增加参与者不会自动增加预算。费用未知。候选脚本不会自动执行；如需本地分析，请在上方科研工作流中明确选择和批准。",
-              "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Candidate scripts do not run automatically. Use the research workflow above to select and approve local analysis.",
+              "所有参与者共享下列总上限，增加参与者不会自动增加预算。费用未知。候选脚本不会自动执行。团队分析只在明确开启后由单一负责人按已批准方案执行。",
+              "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Candidate scripts do not run automatically. Team analysis runs only when enabled and follows an approved plan owned by one participant.",
             )}
           </p>
           <Button
@@ -839,7 +846,7 @@ export function AgentTaskPanel({
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
           <AgentRunContext detail={detail} en={en} />
-          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} en={en} busy={busy || readOnly} onChange={() => { void perform(load); }} />}
+          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} detail={detail} en={en} busy={busy || readOnly} onChange={() => { void perform(load); }} />}
           <ResearchBranchCompare
             projectId={projectId}
             run={detail.run}
@@ -1221,8 +1228,28 @@ export function AgentTaskPanel({
             </div>
           )}
           <h3>{say("候选成果", "Candidates")}</h3>
-          {candidates.map((c) => (
-            <div key={c.id} role="group" aria-label={String(c.payload.name)}>
+          {candidates.map((c) => {
+            const analysisRefs = Array.isArray(c.payload.analysisRefs)
+              ? c.payload.analysisRefs.filter((ref): ref is Record<string, unknown> => {
+                  if (!ref || typeof ref !== "object") return false;
+                  const value = ref as Record<string, unknown>;
+                  return typeof value.candidateId === "string" &&
+                    typeof value.planId === "string" &&
+                    ["analysis.py", "analysis.ipynb", "execution-manifest.json", "reproduction.json", "statistics.json", "result.json", "result.csv", "result.txt"].includes(String(value.artifactName)) &&
+                    typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) &&
+                    Number.isSafeInteger(value.bytes) && Number(value.bytes) >= 0 && Number(value.bytes) <= 2_097_152;
+                })
+              : [];
+            const sourceRefs = Array.isArray(c.payload.sources)
+              ? c.payload.sources.filter((source): source is Record<string, unknown> => {
+                  if (!source || typeof source !== "object" || Array.isArray(source)) return false;
+                  const value = source as Record<string, unknown>;
+                  return typeof value.artifactId === "string" && value.artifactId.length > 0 && value.artifactId.length <= 128 &&
+                    typeof value.revisionId === "string" && value.revisionId.length > 0 && value.revisionId.length <= 128 &&
+                    (value.fragmentId === undefined || typeof value.fragmentId === "string" && value.fragmentId.length > 0 && value.fragmentId.length <= 128);
+                })
+              : [];
+            return <div key={c.id} id={`agent-candidate-${encodeURIComponent(c.id)}`} role="group" aria-label={String(c.payload.name)}>
               <p>
                 {String(c.payload.name).endsWith(".py")
                   ? c.id.startsWith("analysis-file:") ? say(
@@ -1258,7 +1285,26 @@ export function AgentTaskPanel({
                     2,
                   )}
                 </pre>
+                {sourceRefs.length > 0 && <ul aria-label={say("返回原材料版本", "Return to source material versions")}>
+                  {sourceRefs.map((source) => {
+                    const fragmentId = typeof source.fragmentId === "string" ? source.fragmentId : "";
+                    return <li key={`${String(source.artifactId)}:${String(source.revisionId)}:${fragmentId}`}>
+                    <a href={`/project/materials?artifact=${encodeURIComponent(String(source.artifactId))}&revision=${encodeURIComponent(String(source.revisionId))}${typeof source.fragmentId === "string" ? `&fragment=${encodeURIComponent(source.fragmentId)}` : ""}`}>
+                      {say("查看来源材料与版本", "View source material and revision")}
+                    </a>
+                    <span> · {String(source.artifactId)} / {String(source.revisionId)}{fragmentId ? ` / ${fragmentId}` : ""}</span>
+                  </li>;})}
+                </ul>}
               </details>
+              {analysisRefs.length > 0 && <details>
+                <summary>{say("关联的分析计划与产物", "Linked analysis plans and artifacts")}</summary>
+                <ul>{analysisRefs.map((ref) => <li key={String(ref.candidateId)}>
+                  <a href={`#analysis-artifact-${encodeURIComponent(String(ref.candidateId))}`}>{String(ref.artifactName)}</a>
+                  {typeof ref.bytes === "number" ? ` · ${ref.bytes} bytes` : ""}
+                  {typeof ref.digest === "string" ? ` · SHA-256 ${ref.digest}` : ""}
+                  {typeof ref.planId === "string" ? ` · ${say("方案", "plan")} ${ref.planId}` : ""}
+                </li>)}</ul>
+              </details>}
               <Button variant="quiet" onClick={() => void showCandidate(c.id)}>
                 {say("查看候选", "View candidate")}
               </Button>
@@ -1323,8 +1369,8 @@ export function AgentTaskPanel({
                   }
                 />
               )}
-            </div>
-          ))}
+            </div>;
+          })}
           {candidate && candidatePage && (
             <>
               <p>

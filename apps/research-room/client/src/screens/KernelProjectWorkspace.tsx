@@ -493,6 +493,39 @@ export function KernelProjectWorkspace({
               if (
                 anchor instanceof HTMLAnchorElement &&
                 anchor.origin === window.location.origin &&
+                anchor.pathname === window.location.pathname &&
+                anchor.search === window.location.search &&
+                anchor.hash
+              ) {
+                const targetId = anchor.hash.slice(1);
+                let targetElement: HTMLElement | null = document.getElementById(targetId);
+                if (!targetElement) {
+                  try {
+                    targetElement = document.getElementById(decodeURIComponent(targetId));
+                  } catch {
+                    targetElement = null;
+                  }
+                }
+                if (targetElement) {
+                  event.preventDefault();
+                  let details = targetElement.closest("details");
+                  while (details) {
+                    details.open = true;
+                    details = details.parentElement?.closest("details") ?? null;
+                  }
+                  window.history.pushState(
+                    { sestinaPosition: ++historyPosition.current },
+                    "",
+                    anchor.pathname + anchor.search + anchor.hash,
+                  );
+                  requestAnimationFrame(() => { targetElement.scrollIntoView({ block: "center" }); });
+                  return;
+                }
+                return;
+              }
+              if (
+                anchor instanceof HTMLAnchorElement &&
+                anchor.origin === window.location.origin &&
                 anchor.pathname.startsWith("/project/")
               ) {
                 event.preventDefault();

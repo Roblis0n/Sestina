@@ -17,6 +17,10 @@ import {
   kernelHash,
   kernelBytesHash,
   kernelCanonicalJson,
+  createAnalysisExecutionManifest,
+  parseAnalysisArtifactRef,
+  parseAnalysisArtifactReference,
+  TEAM_ANALYSIS_ARTIFACT_NAMES,
   type AgentRun,
   type AgentScope,
   type AgentFence,
@@ -24,6 +28,8 @@ import {
   type TaskGrant,
   parsePiAnalysisPlan,
   type PiAnalysisPlan,
+  type AnalysisArtifactRef,
+  type TeamAnalysisArtifactName,
   PI_ANALYSIS_LIMITS,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
@@ -45,6 +51,58 @@ const unknown = [
   "unknown_after_dispatch",
   "cancel_requested",
 ];
+
+export interface TeamAnalysisReadArtifact {
+  name: TeamAnalysisArtifactName;
+  candidateId: string;
+  digest: string;
+  bytes: number;
+  analysisReference: { planId: string; artifactName: TeamAnalysisArtifactName };
+}
+
+export interface TeamAnalysisReadGrant {
+  plan: PiAnalysisPlan;
+  planDigest: string;
+  ownerTaskId: string;
+  ownerAgentId: string;
+  directionRevision: number;
+  approvalMessageId: string;
+  attemptId: string;
+  executionIdentity: string;
+  artifacts: TeamAnalysisReadArtifact[];
+}
+
+export interface TeamAnalysisPlanProjection {
+  plan: PiAnalysisPlan;
+  planDigest: string;
+  current: boolean;
+  approved: boolean;
+  ownerTaskId: string;
+  ownerAgentId: string;
+  directionRevision: number;
+  approval: { messageId: string; actorId: string; planDigest: string } | null;
+  execution: {
+    attemptId: string | null;
+    state: string;
+    outcome: string | null;
+    executionIdentity: string | null;
+    artifacts: TeamAnalysisReadArtifact[];
+    artifactsIntegrity: "verified" | "incomplete" | "unavailable";
+  };
+  team?: {
+    ownerTaskId: string;
+    ownerAgentId: string;
+    directionRevision: number;
+    approvalMessageId: string | null;
+    execution: {
+      status: "not_started" | "running" | "completed" | "failed" | "unknown";
+      jobAttemptId: string | null;
+      executionIdentity: string | null;
+    };
+    artifacts: (TeamAnalysisReadArtifact & { referencedByCandidateIds: string[] })[];
+  };
+}
+
 export class KernelRuns {
   readonly repository: RunRepository;
   constructor(
@@ -153,6 +211,7 @@ export class KernelRuns {
         "round",
         "outputIds",
         "instance",
+        "analysisOwner",
       ],
       attempt: ["requestId", "type", "state", "errorCode", "stale"],
       event: ["type", "operationId", "code", "stale"],
@@ -176,6 +235,7 @@ export class KernelRuns {
         "reviewId",
         "sources",
         "opinion",
+        "analysisRefs",
       ],
       reservation: [
         "attemptId",
@@ -634,6 +694,7 @@ export class KernelRuns {
             outputIds: [],
             waiting: null,
             instance: this.taskInstance(run.scope),
+            analysisOwner: false,
           },
           `g${run.goalRevision}:task`,
           "runtime",
@@ -693,6 +754,7 @@ export class KernelRuns {
               },
               contextIsolation: "per_task",
             },
+            analysisOwner: false,
           },
           taskId,
           "host",
@@ -712,6 +774,7 @@ export class KernelRuns {
       "tools",
       "requestLimit",
       "priority",
+      "analysisOwner",
     ]);
     agentId(v.taskId);
     kernelText(v.purpose, 8192);
@@ -720,7 +783,8 @@ export class KernelRuns {
     if (
       v.expectedOutput !== "opinion" ||
       !Array.isArray(v.dependsOn) ||
-      v.dependsOn.length > 8
+      v.dependsOn.length > 8 ||
+      (v.analysisOwner !== undefined && typeof v.analysisOwner !== "boolean")
     )
       agentFail("invalid_record");
     v.dependsOn.forEach(agentId);
@@ -756,6 +820,20 @@ export class KernelRuns {
         Number(v.requestLimit) > run.scope.budget.requests
       )
         agentFail("permission_denied");
+      const analysisOwner = v.analysisOwner === true;
+      const analysisTools = ["propose_analysis", "execute_analysis", "read_analysis"] as const;
+      if (analysisOwner) {
+        if (
+          !run.scope.managedPi ||
+          run.scope.collaboration.mode === "single" ||
+          !analysisTools.every((tool) => run.scope.tools.includes(tool)) ||
+          !analysisTools.every((tool) => scope.tools.includes(tool)) ||
+          tasks.some((member) => member.payload.analysisOwner === true)
+        )
+          agentFail("permission_denied");
+      } else if (scope.tools.some((tool) => tool === "propose_analysis" || tool === "execute_analysis")) {
+        agentFail("permission_denied");
+      }
       const task = this.repository.add(
         this.record(
           run,
@@ -776,6 +854,7 @@ export class KernelRuns {
             outputIds: [],
             waiting: dependsOn.length ? "dependencies" : null,
             instance: this.taskInstance(scope),
+            analysisOwner,
           },
           taskId,
           "runtime",
@@ -969,6 +1048,17 @@ export class KernelRuns {
       )
     )
       agentFail("message_scope_denied");
+    // Analysis output blobs are not ordinary same-scope candidates. Requiring
+    // a current Kernel grant here closes the alternate `read_candidate` path
+    // around `read_analysis` and its task dependency / blind-round checks.
+    const rawAnalysisPlanId = this.analysisCandidatePlanId(c.id);
+    if (rawAnalysisPlanId !== null) {
+      const grant = this.analysisReadGrant(f, rawAnalysisPlanId);
+      if (!grant.artifacts.some((artifact) => artifact.candidateId === c.id))
+        agentFail("permission_denied");
+    }
+    const analysisRefs = (c.payload.analysisRefs as AnalysisArtifactRef[] | undefined) ?? [];
+    for (const rawRef of analysisRefs) this.assertAnalysisArtifactRef(f, rawRef);
     for (const ref of c.payload.sources as {
       artifactId: string;
       revisionId: string;
@@ -982,7 +1072,103 @@ export class KernelRuns {
       taskId: c.taskId,
       agentId: c.agentId,
       opinion: c.payload.opinion,
+      analysisRefs,
     };
+  }
+
+  private analysisCandidatePlanId(candidateId: string): string | null {
+    const prefixes = ["analysis-file:", "analysis-manifest:", "analysis-reproduction:"];
+    const prefix = prefixes.find((value) => candidateId.startsWith(value));
+    if (!prefix) return null;
+    const rest = candidateId.slice(prefix.length), delimiter = rest.indexOf(":");
+    const planId = delimiter < 0 ? rest : rest.slice(0, delimiter);
+    if (!planId) agentFail("relation_mismatch");
+    return planId;
+  }
+
+  private analysisArtifactReference(
+    f: AgentFence,
+    reference: unknown,
+    candidateSources?: unknown[],
+  ): AnalysisArtifactRef {
+    const requested = parseAnalysisArtifactReference(reference),
+      grant = this.analysisReadGrant(f, requested.planId),
+      artifact = grant.artifacts.find((item) => item.name === requested.artifactName) ?? agentFail("source_missing"),
+      attempt = this.repository.record(f.runId, "attempt", grant.attemptId) ?? agentFail("source_missing");
+    if (candidateSources && !(attempt.payload.sources as unknown[]).every((source) =>
+      candidateSources.some((candidateSource) => kernelHash(candidateSource) === kernelHash(source)),
+    )) agentFail("source_missing");
+
+    // The model must have actually received this exact persisted output through
+    // a settled read_analysis call in its own task transcript before citing it.
+    const artifactText = this.candidateText(f.runId, artifact.candidateId),
+      readChunks: { offset: number; text: string; nextOffset: number | null }[] = [];
+    this.repository.records(f.runId, "attempt").forEach((read) => {
+      if (
+        read.kind !== "attempt" || read.taskId !== f.taskId || read.agentId !== f.agentId ||
+        read.goalRevision !== f.goalRevision || read.payload.type !== "tool" || read.payload.state !== "settled"
+      ) return;
+      try {
+        const input = kernelRecord(read.payload.input, ["name", "arguments"]);
+        if (input.name !== "read_analysis") return;
+        const args = kernelRecord(input.arguments, ["planId", "artifactName", "offset", "limit"]);
+        if (args.planId !== requested.planId || args.artifactName !== requested.artifactName) return;
+        const result = kernelRecord(read.payload.result, ["text", "sources", "progressKey"]),
+          observed = kernelRecord(JSON.parse(String(result.text)), ["planId", "planDigest", "ownerTaskId", "ownerAgentId", "directionRevision", "approvalMessageId", "attemptId", "jobAttemptId", "executionIdentity", "codeDigest", "input", "status", "artifact", "analysisReference", "text", "nextOffset"]),
+          observedArtifact = kernelRecord(observed.artifact, ["name", "candidateId", "digest", "bytes"]),
+          observedReference = parseAnalysisArtifactReference(observed.analysisReference);
+        const offset = args.offset, limit = args.limit;
+        agentInt(offset);
+        agentInt(limit, 6000);
+        kernelText(observed.text, 6000, true);
+        const end = Math.min(artifactText.length, offset + limit), chunk = observed.text;
+        if (offset < artifactText.length && limit > 0 && observed.status === "completed" &&
+          observed.planId === requested.planId && observed.planDigest === grant.planDigest &&
+          observed.ownerTaskId === grant.ownerTaskId && observed.ownerAgentId === grant.ownerAgentId &&
+          observed.directionRevision === grant.directionRevision && observed.approvalMessageId === grant.approvalMessageId &&
+          observed.attemptId === grant.attemptId && observed.jobAttemptId === grant.attemptId &&
+          observed.executionIdentity === grant.executionIdentity && observedArtifact.name === requested.artifactName &&
+          observedArtifact.candidateId === artifact.candidateId && observedArtifact.digest === artifact.digest &&
+          observedArtifact.bytes === artifact.bytes && observedReference.planId === requested.planId &&
+          observedReference.artifactName === requested.artifactName &&
+          kernelHash(observed.input) === kernelHash(grant.plan.input) &&
+          chunk === artifactText.slice(offset, end) && observed.nextOffset === (end < artifactText.length ? end : null)
+        ) readChunks.push({ offset, text: chunk, nextOffset: observed.nextOffset as number | null });
+      } catch { /* malformed or unrelated attempts do not count as read evidence */ }
+    });
+    readChunks.sort((a, b) => a.offset - b.offset);
+    let readCharacters = 0;
+    for (const chunk of readChunks) {
+      if (chunk.offset !== readCharacters || !chunk.text.length) continue;
+      readCharacters += chunk.text.length;
+      if (readCharacters >= artifactText.length) break;
+    }
+    if (readCharacters !== artifactText.length) agentFail("permission_denied");
+
+    return parseAnalysisArtifactRef({
+      schemaVersion: "1.0.0",
+      projectId: this.projectId,
+      runId: f.runId,
+      goalRevision: grant.directionRevision,
+      planId: grant.plan.planId,
+      planDigest: grant.planDigest,
+      ownerTaskId: grant.ownerTaskId,
+      ownerAgentId: grant.ownerAgentId,
+      approvalMessageId: grant.approvalMessageId,
+      attemptId: grant.attemptId,
+      executionIdentity: grant.executionIdentity,
+      candidateId: artifact.candidateId,
+      artifactName: artifact.name,
+      digest: artifact.digest,
+      bytes: artifact.bytes,
+    });
+  }
+
+  private assertAnalysisArtifactRef(f: AgentFence, raw: unknown): AnalysisArtifactRef {
+    const ref = parseAnalysisArtifactRef(raw),
+      actual = this.analysisArtifactReference(f, { planId: ref.planId, artifactName: ref.artifactName });
+    if (kernelHash(actual) !== kernelHash(ref)) agentFail("source_changed");
+    return actual;
   }
   completeTask(f: AgentFence) {
     return this.repository.transaction(() => {
@@ -1826,6 +2012,7 @@ export class KernelRuns {
           ? this.workflowRead(run.id).counts.unprocessed === 0
           : candidates.some((c) => String(c.payload.name).endsWith(".md")) &&
             candidates.some((c) => c.payload.opinion !== null));
+      const waitingForAnalysisApproval = !uncertain && !errorCode && !complete && this.hasPendingTeamAnalysisApproval(run);
       const status = uncertain
         ? "uncertain"
         : errorCode
@@ -1843,7 +2030,7 @@ export class KernelRuns {
           errorCode === "host_response_rejected"
           ? errorCode
           : "operation_unknown"
-        : (errorCode ?? (complete ? null : "output_incomplete"));
+        : (errorCode ?? (complete || waitingForAnalysisApproval ? null : "output_incomplete"));
       const next = this.save(run, {
         status,
         lastError,
@@ -1863,6 +2050,20 @@ export class KernelRuns {
       this.event(next, `run_${status}`, null, next.lastError);
       return next;
     });
+  }
+  private hasPendingTeamAnalysisApproval(run: AgentRun) {
+    if (!run.scope.collaboration || run.scope.collaboration.mode === "single") return false;
+    const owners = this.teamTasks(run.id).filter(task => task.payload.analysisOwner === true);
+    if (owners.length !== 1) return false;
+    const owner = owners[0];
+    if (
+      owner?.schemaVersion !== "2.0.0" || owner.goalRevision !== run.goalRevision ||
+      typeof owner.agentId !== "string" || owner.payload.ownerAgentId !== owner.agentId ||
+      owner.payload.state !== "awaiting_user" || owner.payload.waiting !== "user"
+    ) return false;
+    return this.analysisPlans(run.id).some(plan => plan.current && !plan.approved &&
+      plan.ownerTaskId === owner.id && plan.ownerAgentId === owner.agentId &&
+      plan.directionRevision === run.goalRevision);
   }
   source(
     f: AgentFence,
@@ -1963,6 +2164,10 @@ export class KernelRuns {
       if (kernelHash(actual.sourceRef) !== kernelHash(ref))
         agentFail("source_changed");
     }
+    const analysisRefs = v.analysisRefs?.length ? v.analysisRefs.map((reference) => {
+      if (v.opinion === null || !v.name.endsWith(".md")) agentFail("permission_denied");
+      return this.analysisArtifactReference(f, reference, sources);
+    }) : undefined;
     if (run.scope.workflow && v.name.endsWith(".json")) {
       const raw = JSON.parse(v.text) as Record<string, unknown>|null;
       if (raw?.kind === run.scope.workflow.kind)
@@ -1982,7 +2187,7 @@ export class KernelRuns {
     }
     const digest = kernelBytesHash(v.text),
       bytes = Buffer.byteLength(v.text),
-      inputHash = kernelHash({ input: v, sources });
+      inputHash = kernelHash({ input: { ...v, ...(analysisRefs ? { analysisRefs } : {}) }, sources });
     const old = this.repository.record(run.id, "candidate", requestId);
     if (old && old.payload.inputHash !== inputHash)
       agentFail("idempotency_conflict");
@@ -2036,6 +2241,7 @@ export class KernelRuns {
               status: "unavailable",
               reviewId: null,
               opinion: v.opinion,
+              ...(analysisRefs?.length ? { analysisRefs } : {}),
               inputHash,
             },
             requestId,
@@ -2051,7 +2257,11 @@ export class KernelRuns {
       this.assertFence(f);
       const saved = this.repository.update({
         ...record,
-        payload: { ...record.payload, status: "indexed" },
+        payload: {
+          ...record.payload,
+          ...(analysisRefs?.length ? { analysisRefs } : {}),
+          status: "indexed",
+        },
       });
       this.event(run, "candidate_created", record.id);
       return saved;
@@ -2100,6 +2310,8 @@ export class KernelRuns {
       const run = this.assertFence(f);
       parsePiAnalysisPlan(plan);
       this.checkAnalysisBinding(run, plan, f);
+      if (!this.scopeFor(f).tools.includes("propose_analysis"))
+        agentFail("permission_denied");
       const prior = this.repository.record(run.id, "message", plan.planId);
       if (prior) {
         if (prior.payload.body !== kernelCanonicalJson(plan)) agentFail("idempotency_conflict");
@@ -2121,9 +2333,35 @@ export class KernelRuns {
     if (run.forgotten || b.projectId !== this.projectId || b.runId !== run.id ||
       b.goalRevision !== run.goalRevision || b.grantRevision !== run.grantRevision ||
       b.revocationEpoch !== run.revocationEpoch || b.scopeHash !== kernelHash(run.scope) ||
-      b.taskId !== (f?.taskId ?? "task") || b.agentId !== (f?.agentId ?? "coordinator") ||
-      run.scope.workflow || (run.scope.collaboration && run.scope.collaboration.mode !== "single") ||
+      run.scope.workflow ||
       (run.scope.host && !run.scope.managedPi)) agentFail("direction_stale");
+    const teamAnalysis = Boolean(run.scope.collaboration && run.scope.collaboration.mode !== "single");
+    if (teamAnalysis) {
+      if (run.scope.collaboration?.mode === "independent" && this.independentHidden(run.id))
+        agentFail("permission_denied");
+      const owner = this.repository.record(run.id, "task", b.taskId);
+      const owners = this.teamTasks(run.id).filter((task) => task.payload.analysisOwner === true);
+      if (
+        !run.scope.managedPi ||
+        owners.length !== 1 ||
+        owners[0]?.id !== b.taskId ||
+        owner?.schemaVersion !== "2.0.0" ||
+        owner.goalRevision !== run.goalRevision ||
+        owner.agentId !== b.agentId ||
+        owner.payload.ownerAgentId !== b.agentId ||
+        owner.payload.analysisOwner !== true ||
+        owner.payload.expectedOutput !== "opinion" ||
+        !["propose_analysis", "execute_analysis", "read_analysis"].every((tool) =>
+          (parseAgentScope(owner.payload.scope).tools as readonly string[]).includes(tool),
+        )
+      )
+        agentFail("direction_stale");
+      if (f && (b.taskId !== f.taskId || b.agentId !== f.agentId))
+        agentFail("permission_denied");
+    } else if (
+      b.taskId !== (f?.taskId ?? "task") ||
+      b.agentId !== (f?.agentId ?? "coordinator")
+    ) agentFail("direction_stale");
     this.valid(run);
     const material = run.scope.materials.find(m => m.artifactId === plan.request.artifactId && m.revisionId === plan.request.revisionId);
     if (material?.contentHash !== plan.input.digest || material.permissionVersion !== plan.input.permissionVersion || material.outbound !== plan.input.outbound) agentFail("source_changed");
@@ -2142,15 +2380,319 @@ export class KernelRuns {
     const run = this.read(runId);
     if (run.forgotten) return [];
     return this.repository.records(runId, "message").filter(m => m.payload.kind === "analysis_plan").map(m => {
-      const plan = parsePiAnalysisPlan(JSON.parse(String(m.payload.body)));
+      const plan = parsePiAnalysisPlan(JSON.parse(String(m.payload.body))), planDigest = kernelHash(plan);
       let current = true;
       try { this.checkAnalysisBinding(run, plan); } catch { current = false; }
-      return { plan, planDigest: kernelHash(plan), current, approved: current && this.analysisApproved(runId, plan) };
+      const approved = this.analysisApproved(runId, plan), approvalRecord = this.repository.record(runId, "message", `approval_${plan.planId}`),
+        approval = approved && approvalRecord?.actorKind === "user" ? {
+          messageId: approvalRecord.id,
+          actorId: String(approvalRecord.payload.senderId),
+          planDigest,
+        } : null,
+        attempts = this.repository.records(runId, "attempt").filter(a => a.payload.requestId === `analysis:${plan.planId}`),
+        job = attempts.length === 1 ? attempts[0] : undefined,
+        result = job?.payload.result as { outcome?: { status?: unknown }; manifest?: { executionIdentity?: unknown } } | null,
+        rawInput = job?.payload.input as { arguments?: { manifest?: { executionIdentity?: unknown } } } | null,
+        rawIdentity = result?.manifest?.executionIdentity ?? rawInput?.arguments?.manifest?.executionIdentity,
+        executionIdentity = typeof rawIdentity === "string" && /^[a-f0-9]{64}$/.test(rawIdentity) ? rawIdentity : null;
+      let artifacts: TeamAnalysisReadArtifact[] = [], verifiedExecutionIdentity: string | null = null,
+        artifactsIntegrity: TeamAnalysisPlanProjection["execution"]["artifactsIntegrity"] = "unavailable";
+      if (job?.payload.state === "settled") {
+        try {
+          const verified = this.verifiedAnalysisExecution(run, plan);
+          artifacts = this.analysisArtifacts(run, plan, verified.job, verified.manifest);
+          verifiedExecutionIdentity = verified.manifest.executionIdentity;
+          artifactsIntegrity = artifacts.length ? "verified" : "incomplete";
+        } catch { artifactsIntegrity = "incomplete"; }
+      }
+      const team = run.scope.collaboration && run.scope.collaboration.mode !== "single" ? {
+        ownerTaskId: plan.binding.taskId,
+        ownerAgentId: plan.binding.agentId,
+        directionRevision: plan.binding.goalRevision,
+        approvalMessageId: approval?.messageId ?? null,
+        execution: {
+          status: !job ? "not_started" as const
+            : unknown.includes(String(job.payload.state)) ? "unknown" as const
+              : job.payload.state === "settled"
+                ? typeof result?.outcome?.status === "string" && result.outcome.status === "completed" ? "completed" as const : "failed" as const
+                : ["prepared", "dispatched", "response_received"].includes(String(job.payload.state)) ? "running" as const : "unknown" as const,
+          jobAttemptId: job?.id ?? null,
+          executionIdentity: verifiedExecutionIdentity,
+        },
+        artifacts: artifacts.map((artifact) => {
+          const expected = parseAnalysisArtifactRef({
+            schemaVersion: "1.0.0",
+            projectId: this.projectId,
+            runId,
+            goalRevision: plan.binding.goalRevision,
+            planId: plan.planId,
+            planDigest,
+            ownerTaskId: plan.binding.taskId,
+            ownerAgentId: plan.binding.agentId,
+            approvalMessageId: `approval_${plan.planId}`,
+            attemptId: job?.id ?? "missing-attempt",
+            executionIdentity: verifiedExecutionIdentity ?? "0".repeat(64),
+            candidateId: artifact.candidateId,
+            artifactName: artifact.name,
+            digest: artifact.digest,
+            bytes: artifact.bytes,
+          });
+          const referencedByCandidateIds = verifiedExecutionIdentity === null ? [] : this.repository.records(runId, "candidate")
+            .filter((candidate) => Array.isArray(candidate.payload.analysisRefs) && (candidate.payload.analysisRefs as unknown[]).some((raw) => {
+              try { return kernelHash(parseAnalysisArtifactRef(raw)) === kernelHash(expected); }
+              catch { return false; }
+            }))
+            .map((candidate) => candidate.id);
+          return { ...artifact, referencedByCandidateIds };
+        }),
+      } : undefined;
+      return {
+        plan, planDigest, current, approved,
+        ownerTaskId: plan.binding.taskId,
+        ownerAgentId: plan.binding.agentId,
+        directionRevision: plan.binding.goalRevision,
+        approval,
+        execution: {
+          attemptId: job?.id ?? null,
+          state: job ? typeof job.payload.state === "string" ? job.payload.state : "unknown" : "not_started",
+          outcome: typeof result?.outcome?.status === "string" ? result.outcome.status : null,
+          executionIdentity,
+          artifacts,
+          artifactsIntegrity,
+        },
+        ...(team ? { team } : {}),
+      } satisfies TeamAnalysisPlanProjection;
     });
   }
   private analysisApproved(runId: string, plan: PiAnalysisPlan) {
     const approval = this.repository.record(runId, "message", `approval_${plan.planId}`);
     return approval?.actorKind === "user" && approval.payload.body === kernelCanonicalJson({ planId: plan.planId, planDigest: kernelHash(plan) });
+  }
+  /** Returns the immutable plan only after the current task has a narrow read grant. */
+  analysisForRead(f: AgentFence, planId: string): PiAnalysisPlan {
+    const run = this.assertFence(f), scope = this.scopeFor(f);
+    if (!scope.tools.includes("read_analysis")) agentFail("permission_denied");
+    const plan = this.readAnalysisPlan(run.id, planId);
+    this.assertAnalysisReader(f, plan);
+    if (!this.analysisApproved(run.id, plan)) agentFail("authority_required");
+    this.verifiedAnalysisExecution(run, plan);
+    return plan;
+  }
+  /** A privacy-safe list of real, published candidates for this completed job. */
+  analysisReadGrant(f: AgentFence, planId: string): TeamAnalysisReadGrant {
+    const plan = this.analysisForRead(f, planId), run = this.read(f.runId),
+      { job, manifest } = this.verifiedAnalysisExecution(run, plan),
+      artifacts = this.analysisArtifacts(run, plan, job, manifest);
+    return {
+      plan,
+      planDigest: kernelHash(plan),
+      ownerTaskId: plan.binding.taskId,
+      ownerAgentId: plan.binding.agentId,
+      directionRevision: plan.binding.goalRevision,
+      approvalMessageId: `approval_${plan.planId}`,
+      attemptId: job.id,
+      executionIdentity: manifest.executionIdentity,
+      artifacts,
+    };
+  }
+  private assertAnalysisReader(f: AgentFence, plan: PiAnalysisPlan) {
+    const run = this.read(f.runId), b = plan.binding;
+    if (run.scope.collaboration?.mode === undefined || run.scope.collaboration.mode === "single") {
+      if (b.taskId !== (f.taskId ?? "task") || b.agentId !== (f.agentId ?? "coordinator"))
+        agentFail("permission_denied");
+      return;
+    }
+    const owner = this.repository.record(run.id, "task", b.taskId) ?? agentFail("relation_mismatch"),
+      ownerScope = parseAgentScope(owner.payload.scope),
+      callerScope = this.scopeFor(f),
+      material = plan.request;
+    if (
+      owner.payload.analysisOwner !== true ||
+      owner.agentId !== b.agentId ||
+      !ownerScope.tools.includes("execute_analysis") ||
+      !callerScope.materials.some((m) =>
+        m.artifactId === material.artifactId &&
+        m.revisionId === material.revisionId &&
+        m.contentHash === plan.input.digest &&
+        m.permissionVersion === plan.input.permissionVersion,
+      )
+    ) agentFail("permission_denied");
+
+    if (f.taskId === owner.id && f.agentId === owner.agentId) return;
+    if (this.independentHidden(run.id)) agentFail("permission_denied");
+    if (owner.payload.state !== "completed") agentFail("blocked_dependency");
+    if (f.agentId === "coordinator") return;
+
+    const caller = this.repository.record(run.id, "task", f.taskId ?? "");
+    if (
+      caller?.schemaVersion !== "2.0.0" ||
+      caller.agentId !== f.agentId ||
+      caller.goalRevision !== run.goalRevision ||
+      !(caller.payload.dependsOn as string[]).includes(owner.id) ||
+      caller.payload.state === "failed" ||
+      caller.payload.state === "cancelled" ||
+      caller.payload.state === "superseded"
+    ) agentFail("permission_denied");
+  }
+  private verifiedAnalysisExecution(run: AgentRun, plan: PiAnalysisPlan) {
+    const binding = plan.binding,
+      jobs = this.repository.records(run.id, "attempt").filter((a) => a.payload.requestId === `analysis:${plan.planId}`),
+      job = jobs[0];
+    if (!job) agentFail("source_missing");
+    if (jobs.length !== 1) agentFail("source_changed");
+    if (unknown.includes(String(job.payload.state))) agentFail("operation_unknown");
+    if (
+      job.actorKind !== "runtime" ||
+      job.taskId !== binding.taskId ||
+      job.agentId !== binding.agentId ||
+      job.goalRevision !== binding.goalRevision ||
+      job.grantRevision !== binding.grantRevision ||
+      job.payload.type !== "tool"
+    ) agentFail("source_changed");
+    if (job.payload.state !== "settled") agentFail("operation_unknown");
+    const input = kernelRecord(job.payload.input, ["name", "arguments"]);
+    if (input.name !== "analysis_job") agentFail("source_changed");
+    const args = kernelRecord(input.arguments, ["manifest"]);
+    const checkedManifest = (raw: unknown) => {
+      const value = kernelRecord(raw, ["schemaVersion", "executionIdentity", "identity", "status", "exitCode", "artifacts", "safeLog", "unfinishedSteps"]);
+      const parsed = createAnalysisExecutionManifest({
+        identity: value.identity as Parameters<typeof createAnalysisExecutionManifest>[0]["identity"],
+        status: value.status as Parameters<typeof createAnalysisExecutionManifest>[0]["status"],
+        exitCode: value.exitCode as number | null,
+        artifacts: value.artifacts as Parameters<typeof createAnalysisExecutionManifest>[0]["artifacts"],
+        safeLog: value.safeLog as string[],
+        unfinishedSteps: value.unfinishedSteps as string[],
+      });
+      if (value.schemaVersion !== "1.0.0" || parsed.executionIdentity !== value.executionIdentity)
+        agentFail("source_changed");
+      return parsed;
+    };
+    const prepared = checkedManifest(args.manifest),
+      result = kernelRecord(job.payload.result, ["outcome", "manifest", "elapsedMs"]),
+      manifest = checkedManifest(result.manifest),
+      outcome = kernelRecord(result.outcome, [
+        "status", "reason", "statistics", "outputText", "outputDigest", "exitCode", "backend", "environment",
+        "artifacts", "isolationEvidence", "executionEvidence", "processedRows", "inputRows", "unprocessedRows", "safeLog",
+      ]),
+      identity = manifest.identity,
+      expectedInputs = [{
+        materialId: plan.request.artifactId,
+        revision: plan.request.revisionId,
+        digest: plan.input.digest,
+        originalDigest: plan.input.originalDigest,
+        parser: plan.input.parser,
+      }];
+    agentInt(result.elapsedMs, PI_ANALYSIS_LIMITS.executionMs);
+    if (
+      prepared.status !== "prepared" ||
+      manifest.executionIdentity !== prepared.executionIdentity ||
+      kernelHash(identity) !== kernelHash(prepared.identity) ||
+      identity.projectId !== this.projectId || identity.runId !== run.id ||
+      identity.taskId !== binding.taskId || identity.agentId !== binding.agentId ||
+      identity.goalRevision !== binding.goalRevision ||
+      kernelHash(identity.inputs) !== kernelHash(expectedInputs) ||
+      kernelHash(identity.method) !== kernelHash(plan.request.method) ||
+      identity.codeDigest !== plan.codeDigest || identity.inputSnapshotDigest !== plan.input.snapshotDigest ||
+      identity.backend !== plan.backend ||
+      identity.environment.planId !== plan.planId ||
+      identity.environment.profileDigest !== plan.profileDigest ||
+      identity.environment.runtimeExecutableDigest !== plan.environment.runtimeExecutableDigest ||
+      identity.environment.runtimeIdentityDigest !== plan.environment.runtimeIdentityDigest ||
+      kernelHash(identity.method) !== kernelHash(plan.request.method) ||
+      kernelHash(identity.dataDictionary) !== kernelHash(plan.request.dataDictionary) ||
+      kernelHash(identity.expectedArtifacts) !== kernelHash(["analysis.py", "analysis.ipynb", ...plan.request.expectedArtifacts]) ||
+      kernelHash(identity.limits) !== kernelHash({
+        maxInputBytes: Number(plan.resources.maxInputBytes),
+        maxOutputBytes: Number(plan.resources.maxOutputBytes),
+        timeoutMs: Number(plan.resources.timeoutMs),
+        memoryBytes: Number(plan.resources.memoryBytes),
+        cpuSeconds: Number(plan.resources.cpuSeconds),
+        maxFiles: 4,
+        maxProcesses: 1,
+      }) ||
+      kernelHash(identity.permissions) !== kernelHash({
+        read: "approved_input_snapshot",
+        write: "managed_candidates",
+        network: false,
+        subprocesses: false,
+      }) ||
+      !Array.isArray(outcome.artifacts) ||
+      outcome.status !== "completed" || manifest.status !== "completed" ||
+      outcome.exitCode !== 0 || manifest.exitCode !== 0 || outcome.backend !== plan.backend
+    ) agentFail("source_changed");
+    const evidence = kernelRecord(outcome.executionEvidence, [
+      "codeDigest", "inputDigest", "profileDigest", "runtimeExecutableDigest",
+      "startedAt", "endedAt", "stdoutDigest", "stderrDigest",
+    ]);
+    if (
+      evidence.codeDigest !== plan.codeDigest ||
+      evidence.inputDigest !== plan.input.snapshotDigest ||
+      evidence.profileDigest !== plan.profileDigest ||
+      evidence.runtimeExecutableDigest !== plan.environment.runtimeExecutableDigest
+    ) agentFail("source_changed");
+    const hasStartedAt = evidence.startedAt !== undefined, hasEndedAt = evidence.endedAt !== undefined,
+      hasStdoutDigest = evidence.stdoutDigest !== undefined, hasStderrDigest = evidence.stderrDigest !== undefined;
+    if (
+      hasStartedAt !== hasEndedAt || hasStdoutDigest !== hasStderrDigest ||
+      (hasStartedAt && (
+        typeof evidence.startedAt !== "string" || typeof evidence.endedAt !== "string" ||
+        !Number.isFinite(Date.parse(evidence.startedAt)) || !Number.isFinite(Date.parse(evidence.endedAt)) ||
+        new Date(evidence.startedAt).toISOString() !== evidence.startedAt ||
+        new Date(evidence.endedAt).toISOString() !== evidence.endedAt ||
+        Date.parse(evidence.endedAt) < Date.parse(evidence.startedAt)
+      )) ||
+      ([evidence.stdoutDigest, evidence.stderrDigest].some((digest) => digest !== undefined && (typeof digest !== "string" || !/^[a-f0-9]{64}$/.test(digest))))
+    ) agentFail("source_changed");
+    for (const raw of outcome.artifacts) {
+      const file = kernelRecord(raw, ["name", "text", "digest", "bytes"]), name = String(file.name),
+        text = file.text;
+      kernelText(text, 1_048_576, true);
+      const digest = kernelBytesHash(text), bytes = Buffer.byteLength(text);
+      if (
+        !TEAM_ANALYSIS_ARTIFACT_NAMES.includes(name as TeamAnalysisArtifactName) ||
+        file.digest !== digest || file.bytes !== bytes ||
+        !manifest.artifacts.some((a) => a.name === name && a.digest === digest && a.bytes === bytes)
+      ) agentFail("source_changed");
+    }
+    return { job, manifest, outcome };
+  }
+  private analysisArtifacts(run: AgentRun, plan: PiAnalysisPlan, job: AgentRecord, manifest: ReturnType<typeof createAnalysisExecutionManifest>): TeamAnalysisReadArtifact[] {
+    const names = [
+      ...manifest.artifacts.map((artifact) => artifact.name),
+      "execution-manifest.json",
+      "reproduction.json",
+    ].filter((name, index, all) => all.indexOf(name) === index);
+    if (names.some((name) => !TEAM_ANALYSIS_ARTIFACT_NAMES.includes(name as TeamAnalysisArtifactName)))
+      agentFail("source_changed");
+    return names.map((name) => {
+      const candidateId = name === "execution-manifest.json"
+        ? `analysis-manifest:${plan.planId}`
+        : name === "reproduction.json"
+          ? `analysis-reproduction:${plan.planId}`
+          : `analysis-file:${plan.planId}:${name}`;
+      const candidate = this.repository.record(run.id, "candidate", candidateId) ?? agentFail("source_missing");
+      const sourceText = this.candidateText(run.id, candidateId), digest = kernelBytesHash(sourceText), bytes = Buffer.byteLength(sourceText),
+        manifestArtifact = manifest.artifacts.find((artifact) => artifact.name === name);
+      if (
+        candidate.actorKind !== "runtime" || candidate.projectId !== this.projectId || candidate.runId !== run.id ||
+        candidate.goalRevision !== plan.binding.goalRevision || candidate.grantRevision !== plan.binding.grantRevision ||
+        candidate.taskId !== plan.binding.taskId || candidate.agentId !== plan.binding.agentId ||
+        candidate.payload.status !== "indexed" || candidate.payload.name !== name ||
+        candidate.payload.digest !== digest || candidate.payload.bytes !== bytes ||
+        kernelHash(candidate.payload.sources) !== kernelHash(job.payload.sources) ||
+        (manifestArtifact && (manifestArtifact.digest !== digest || manifestArtifact.bytes !== bytes))
+      ) agentFail("source_changed");
+      if (name === "analysis.py" && (sourceText !== plan.code || digest !== plan.codeDigest))
+        agentFail("source_changed");
+      if (name === "execution-manifest.json" && kernelHash(JSON.parse(sourceText)) !== kernelHash(manifest))
+        agentFail("source_changed");
+      if (name === "reproduction.json") {
+        const reproduction = kernelRecord(JSON.parse(sourceText), ["format", "schemaVersion", "plan", "jobAttemptId", "manifest", "files", "inputReferences", "notebookExecution"]);
+        if (reproduction.format !== "sestina-reproduction" || reproduction.schemaVersion !== "1.0.0" || reproduction.jobAttemptId !== job.id || kernelHash(reproduction.plan) !== kernelHash(plan) || kernelHash(reproduction.manifest) !== kernelHash(manifest) || reproduction.notebookExecution !== "not_executed")
+          agentFail("source_changed");
+      }
+      return { name: name as TeamAnalysisArtifactName, candidateId, digest, bytes, analysisReference: { planId: plan.planId, artifactName: name as TeamAnalysisArtifactName } };
+    });
   }
   approveAnalysis(runId: string, planId: string, planDigest: string, actorId: string) {
     agentId(actorId);

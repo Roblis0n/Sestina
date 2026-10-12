@@ -6,11 +6,13 @@ import {
   cp,
   access,
   chmod,
+  unlink,
 } from "node:fs/promises";
 import { resolve, join, dirname, relative, sep, isAbsolute } from "node:path";
 import { parseArgs } from "node:util";
 import { desktopExecutable } from "./lib/desktop-distribution.mjs";
 import { fileSha256 } from "./lib/desktop-readiness.mjs";
+import { assertTeamAnalysisInstalledEvidence } from "./lib/team-analysis-evidence.mjs";
 import {
   desktopEvidenceArguments,
   inspectTargetRelease,
@@ -39,6 +41,8 @@ const { values } = parseArgs({
     "installation-receipt": { type: "string" },
     "pi-installation-stage": { type: "boolean", default: false },
     "pi-team-installation-stage": { type: "boolean", default: false },
+    "pi-team-analysis-installation-stage": { type: "boolean", default: false },
+    "team-analysis-report": { type: "string" },
     "team-report": { type: "string" },
     "previous-schema33-project": { type: "string" },
     "pi-report": { type: "string" },
@@ -67,13 +71,17 @@ const node = (script, args = [], env = process.env) =>
 const artifacts = join(area, "artifacts");
 let publication;
 const piInstallationStage =
-  values["pi-installation-stage"] || values["execution-stage"] || values["pi-team-installation-stage"];
-if ([values["pi-installation-stage"], values["execution-stage"], values["pi-team-installation-stage"]].filter(Boolean).length > 1)
+  values["pi-installation-stage"] || values["execution-stage"] || values["pi-team-installation-stage"] || values["pi-team-analysis-installation-stage"];
+if ([values["pi-installation-stage"], values["execution-stage"], values["pi-team-installation-stage"], values["pi-team-analysis-installation-stage"]].filter(Boolean).length > 1)
   throw Error("choose_one_pi_installation_stage_flag");
 if (values["install-only"] && piInstallationStage)
   throw Error("install_only_and_pi_installation_stage_are_separate_invocations");
-if ((values["pi-report"] || values["analysis-report"] || values["team-report"]) && !piInstallationStage)
+if ((values["pi-report"] || values["analysis-report"] || values["team-report"] || values["team-analysis-report"]) && !piInstallationStage)
   throw Error("installed_report_reuse_requires_pi_installation_stage");
+if (values["team-analysis-report"] && !values["pi-team-analysis-installation-stage"])
+  throw Error("team_analysis_report_requires_team_analysis_installation_stage");
+if (values["team-analysis-report"] && values["pi-team-analysis-installation-stage"])
+  throw Error("team_analysis_installation_requires_fresh_driver_execution");
 try {
   if (
     (values["install-only"] || piInstallationStage) &&
@@ -626,6 +634,57 @@ try {
         2,
       ),
     );
+  } else if (values["pi-team-analysis-installation-stage"]) {
+    const executable = join(installed, desktopExecutable(manifest, process.platform));
+    const artifactOutput = execFileSync(process.execPath, [
+      resolve("scripts/verify-desktop-artifact.mjs"), installed, manifestPath,
+      manifest.sourceCommit, installer,
+    ], { encoding: "utf8", windowsHide: true });
+    await writeFile(join(area, "installed-artifact-verification.json"), artifactOutput);
+    const verified = JSON.parse(artifactOutput.trim().split(/\r?\n/).at(-1));
+    if (!verified.passed || verified.identity.sourceCommit !== manifest.sourceCommit)
+      throw Error("installed_artifact_not_verified");
+    const script = "tests/agent-cycle/electron-windows-pi-team-analysis.mjs";
+    const environment = { ...process.env, SESTINA_TEST_INSTALLED_EXECUTABLE: executable };
+    delete environment.ELECTRON_RUN_AS_NODE;
+    const reportPath = resolve(".tmp/agent-cycle/electron-windows-pi-team-analysis.json");
+    await unlink(reportPath).catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    node(script, [], environment);
+    const report = JSON.parse(await readFile(reportPath, "utf8"));
+    assertTeamAnalysisInstalledEvidence(report, {
+      executable, sourceCommit: manifest.sourceCommit, version: manifest.version,
+      maximumProjectSchema: verified.identity.maximumProjectSchema,
+      piRuntime: verified.identity.windowsPiRuntime,
+      scriptSha256: fileSha256(resolve(script)),
+      syntheticSha256: fileSha256(resolve("tests/agent-cycle/synthetic-team-analysis.ts")),
+    });
+    const evidence = {
+      passed: true, gate: "windows-pi-team-analysis-installation",
+      sourceCommit: manifest.sourceCommit, installerSha256: fileSha256(installer),
+      manifestSha256: fileSha256(manifestPath), installed,
+      actualInstallerReceipt: { path: resolve(values["installation-receipt"]),
+        sha256: installationReceiptSha256, ...installationReceipt },
+      installedArtifact: verified.identity,
+      teamAnalysis: { report: reportPath, reportSha256: fileSha256(reportPath),
+        verificationScriptSha256: report.verificationScriptSha256,
+        syntheticProtocolSha256: report.syntheticProtocolSha256,
+        analysis: report.analysis, syntheticMethodError: report.syntheticMethodError,
+        reviewId: report.reviewId, correctReviewApplied: report.correctReviewApplied,
+        correctReviewReceiptId: report.correctReviewReceiptId,
+        reopenedWithoutReplay: report.reopenedWithoutReplay,
+        reopenedWithoutRecompute: report.reopenedWithoutRecompute,
+        cancelledAnalysisStopped: report.cancelledAnalysisStopped,
+        closedAnalysisStopped: report.closedAnalysisStopped, appearance: report.appearance },
+      schema36Compatibility: report.schemaUpgrade, oldWriter: report.oldWriter,
+      publicGate: "separate_required", realModel: "skipped_by_user",
+      signing: "unsigned_local_preview", publication: "not_authorized",
+    };
+    await writeFile(join(area, "windows-pi-installation.json"),
+      JSON.stringify(evidence, null, 2) + "\n", { flag: "wx" });
+    console.log(JSON.stringify({ passed: true, gate: evidence.gate,
+      sourceCommit: evidence.sourceCommit, report: join(area, "windows-pi-installation.json") }));
   } else if (values["pi-team-installation-stage"]) {
     const executable=join(installed,desktopExecutable(manifest,process.platform));
     const artifactOutput=execFileSync(process.execPath,[resolve('scripts/verify-desktop-artifact.mjs'),installed,manifestPath,manifest.sourceCommit,installer],{encoding:'utf8',windowsHide:true});

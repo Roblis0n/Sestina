@@ -1,8 +1,14 @@
 import { it, expect } from "vitest";
-import { ToolBroker, AgentRunService } from "@sestina/application";
+import { ToolBroker, AgentRunService, type AgentCapabilities, type AgentRuntimeAdapter, type RuntimeContext } from "@sestina/application";
 import {
+  AGENT_TOOLS,
   TEAM_TOOLS,
+  createIsolatedAnalysisCode,
+  kernelBytesHash,
+  kernelHash,
   openResearchDeliberationKernel,
+  parseAnalysisMethod,
+  WORKFLOW_TOOL_LIMITS,
   type AgentScope,
 } from "@sestina/core";
 import { syntheticTeamTransport } from "./synthetic-team.js";
@@ -53,6 +59,207 @@ it("W15 an explicitly approved two-participant team completes with one worker an
     expect(f.runs.teamTasks(run.id)).toHaveLength(2);
     expect(f.runs.budget(run.id).requests).toBe(8);
   } finally { service?.close(); await f.close(); }
+});
+
+it("does not wake a completed coordinator for a persisted analysis approval", async () => {
+  const f = await agentFixture();
+  let service: AgentRunService | undefined;
+  try {
+    const analysisTools = ["propose_analysis", "execute_analysis", "read_analysis"] as const;
+    const scope: AgentScope = {
+      ...f.scope,
+      provider: { ...f.scope.provider, locality: "external" },
+      host: {
+        schemaVersion: "1.0.0",
+        product: "pi-cli",
+        version: "0.99.1",
+        mode: "supervised_host",
+        executableDigest: "a".repeat(64),
+        configDigest: "b".repeat(64),
+        credentialScope: "sestina_parent_lease",
+        retention: "host_managed_unknown",
+        execution: {
+          schemaVersion: "2.0.0",
+          boundary: "windows_lpac_brokered_v1",
+          configurationId: "synthetic-team-analysis",
+          requestedModel: "synthetic-model",
+          runtimeDigest: "c".repeat(64),
+          network: { origin: "http://127.0.0.1:8123", maxConnections: 1, maxBytes: 8_388_608, maxDurationMs: 300_000 },
+          authentication: { kind: "broker", variable: "OPENAI_API_KEY", credentialId: "synthetic-team-analysis", generation: 1 },
+        },
+      },
+      collaboration: { schemaVersion: "1.0.0", mode: "parallel", participants: 2, depth: 1 },
+      managedPi: { schemaVersion: "1.0.0", maxTokens: 100_000, maxDurationMs: 300_000 },
+      toolLimits: WORKFLOW_TOOL_LIMITS,
+      tools: [...AGENT_TOOLS, ...TEAM_TOOLS, ...analysisTools],
+      budget: { ...f.scope.budget, requests: 20, tools: 60, concurrency: 2 },
+    };
+    const run = f.runs.create({ requestId: "approval-does-not-wake-team", projectSessionId: "s", goal: "Verify coordinator completion with a persisted approval record", scope });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    let approvalRecordId = "";
+
+    const supported = {
+      support: "supported" as const,
+      evidence: "probed_synthetic" as const,
+      version: "test",
+      testEvidence: "tests/agent-cycle/team-runtime.test.ts",
+    };
+    const unsupported = { ...supported, support: "unsupported" as const };
+    const capabilities: AgentCapabilities = {
+      start: supported,
+      events: supported,
+      steer: unsupported,
+      cancel: supported,
+      resume: supported,
+      usage: supported,
+      permissions: supported,
+      arbitraryCode: unsupported,
+      hostLifecycle: supported,
+    };
+    let coordinatorStarts = 0;
+    let callSequence = 0;
+    class ScriptedRuntime implements AgentRuntimeAdapter {
+      describeCapabilities() { return capabilities; }
+      steer() { return { status: "unsupported" as const }; }
+      pause() { return { status: "requested" as const }; }
+      cancel() { return { status: "requested" as const }; }
+      dispose() {}
+      async resume(context: RuntimeContext) { await this.start(context); }
+      async start(context: RuntimeContext) {
+        const execution = JSON.parse(context.goal).execution as { agentId: string },
+          agentId = execution.agentId;
+        if (agentId === "coordinator" && ++coordinatorStarts > 2) return;
+        const invoke = async (name: string, arguments_: Record<string, unknown>) => {
+          const id = `approval-wake-${++callSequence}`,
+            result = await context.tools.call(id, name, arguments_);
+          const action = context.afterTool?.(id, name, false);
+          if (action === "pause") return undefined;
+          return result;
+        };
+        const material = scope.materials[0]!;
+        if (agentId === "coordinator") {
+          const owner = f.runs.teamTasks(run.id).find((task) => task.agentId === "worker:analysis-owner");
+          if (!owner) {
+            await invoke("assign_task", {
+              taskId: "analysis-owner",
+              purpose: "Save an opinion and create an approved analysis plan.",
+              expectedOutput: "opinion",
+              dependsOn: [],
+              materials: scope.materials,
+              tools: scope.tools.filter((tool) => tool !== "assign_task"),
+              requestLimit: 12,
+              priority: 0,
+              analysisOwner: true,
+            });
+            await invoke("yield_task", { waiting: "dependencies" });
+            return;
+          }
+          const read = await invoke("read_source", {
+            artifactId: material.artifactId,
+            revisionId: material.revisionId,
+            fragmentId: "fragment-1",
+            offset: 0,
+            limit: 6000,
+          });
+          const sourceKey = JSON.parse(read!.text).sourceKey as string;
+          await invoke("submit_opinion", {
+            name: "协调者汇总.md",
+            text: "Synthetic summary; the user retains formal decision authority.",
+            rootHandle: scope.candidateRootHandle,
+            sources: [sourceKey],
+            verdict: "insufficient",
+            publicReason: "Synthetic scheduler regression evidence only.",
+          });
+          await invoke("complete_task", {});
+          return;
+        }
+
+        const read = await invoke("read_source", {
+          artifactId: material.artifactId,
+          revisionId: material.revisionId,
+          fragmentId: "fragment-1",
+          offset: 0,
+          limit: 6000,
+        });
+        const sourceKey = JSON.parse(read!.text).sourceKey as string;
+        await invoke("submit_opinion", {
+          name: "负责人意见.md",
+          text: "Synthetic owner opinion before analysis authorization.",
+          rootHandle: scope.candidateRootHandle,
+          sources: [sourceKey],
+          verdict: "insufficient",
+          publicReason: "The analysis plan has not been executed.",
+        });
+
+        const ownerFence = context.tools.fence,
+          currentRun = f.runs.read(run.id),
+          method = parseAnalysisMethod({
+            schemaVersion: "1.0.0",
+            id: "descriptive-statistics",
+            version: "1.0.0",
+            variables: { subject: "subject", group: "group", value: "value" },
+            missing: "exclude_value_keep_record",
+            duplicates: "subject_group_value_keep_first",
+            seed: 0,
+          }),
+          code = createIsolatedAnalysisCode(method),
+          identity = {
+            schemaVersion: "1.0.0" as const,
+            binding: {
+              projectId: currentRun.projectId,
+              runId: currentRun.id,
+              taskId: ownerFence.taskId!,
+              agentId: ownerFence.agentId!,
+              goalRevision: currentRun.goalRevision,
+              grantRevision: currentRun.grantRevision,
+              revocationEpoch: currentRun.revocationEpoch,
+              scopeHash: kernelHash(currentRun.scope),
+            },
+            request: {
+              artifactId: material.artifactId,
+              revisionId: material.revisionId,
+              format: "json" as const,
+              method,
+              dataDictionary: { value: "Synthetic value" },
+              code,
+              expectedArtifacts: ["statistics.json"],
+            },
+            input: {
+              digest: material.contentHash,
+              originalDigest: f.source.material.original.digest,
+              snapshotDigest: kernelBytesHash("synthetic execution input"),
+              parser: f.source.material.parser,
+              permissionVersion: material.permissionVersion,
+              outbound: material.outbound,
+            },
+            code,
+            codeDigest: kernelBytesHash(code),
+            backend: "sestina-windows-lpac/1.0.0",
+            environment: { runtimeExecutableDigest: "d".repeat(64), runtimeIdentityDigest: "e".repeat(64) },
+            resources: { maxInputBytes: 2_097_152, maxOutputBytes: 1_048_576, timeoutMs: 5_000, memoryBytes: 268_435_456, cpuSeconds: 4 },
+            profileDigest: "f".repeat(64),
+            permissions: { read: "approved_input_snapshot" as const, write: "fixed_output_slots" as const, network: false as const, subprocesses: false as const },
+          },
+          plan = { ...identity, planId: `analysis_${kernelHash(identity)}` };
+        f.runs.saveAnalysisPlan(ownerFence, plan, [f.source.sourceRef]);
+        approvalRecordId = `approval_${plan.planId}`;
+        f.runs.approveAnalysis(run.id, plan.planId, kernelHash(plan), "synthetic-user");
+        await invoke("complete_task", {});
+      }
+    }
+
+    service = new AgentRunService(
+      f.runs,
+      { identity: async () => scope.provider, send: async () => { throw new Error("scripted_runtime_does_not_use_provider_transport"); } },
+      () => new ScriptedRuntime(),
+    );
+    service.start(run.id);
+    const result = await service.wait(run.id),
+      approval = f.runs.repository.record(run.id, "message", approvalRecordId);
+    expect(coordinatorStarts).toBe(2);
+    expect(result.run.status).toBe("completed");
+    expect(approval).toMatchObject({ schemaVersion: "1.0.0", payload: { kind: "analysis_approval", recipientId: "coordinator", status: "persisted" } });
+  } finally { await service?.quiesce(); await f.close(); }
 });
 
 it("W15 independent task scopes, duplicate call IDs and parent budget", async () => {

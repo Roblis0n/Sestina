@@ -2,6 +2,7 @@ import {
   agentFail, kernelHash, kernelBytesHash, parsePiAnalysisRequest, piAnalysisCode,
   parsePiAnalysisPlan, createAnalysisExecutionManifest, createAnalysisNotebook,
   PI_ANALYSIS_LIMITS, type PiAnalysisPlan, type AnalysisExecutionIdentityInput,
+  TEAM_ANALYSIS_ARTIFACT_NAMES,
 } from "@sestina/core";
 import type { ToolBroker, BrokerToolResult } from "../agent/tool-broker.js";
 import { executionSnapshot, filesFor } from "./analysis-job.js";
@@ -17,7 +18,7 @@ export const PI_ANALYSIS_TOOL_DEFINITIONS = [
     },
   } },
   { name: "execute_analysis", description: "Execute an unchanged, user-approved product plan ID. Reads only its bound input; no paths, commands, environment overrides or approval fields.", parameters: { type: "object", additionalProperties: false, required: ["planId"], properties: { planId: { type: "string" } } } },
-  { name: "read_analysis", description: "Read a verified persisted output from this task's analysis plan, with digest and execution identity. Imported Notebook outputs and model-generated numbers are not execution results.", parameters: { type: "object", additionalProperties: false, required: ["planId", "artifactName", "offset", "limit"], properties: { planId: { type: "string" }, artifactName: { type: "string", enum: ["statistics.json", "result.json", "result.csv", "result.txt"] }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 6000 } } } },
+  { name: "read_analysis", description: "Read a same-run, user-approved analysis input snapshot or verified published code, execution manifest, reproduction record, or JSON/CSV/TXT output. Team reviewers use the owner's completed plan and may not execute it. Imported Notebook outputs and model-generated numbers are not execution results.", parameters: { type: "object", additionalProperties: false, required: ["planId", "artifactName", "offset", "limit"], properties: { planId: { type: "string" }, artifactName: { type: "string", enum: [...TEAM_ANALYSIS_ARTIFACT_NAMES, "input.json", "input.csv"] }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 6000 } } } },
 ];
 const reproductionNotebook = (code: string) => createAnalysisNotebook(code, "Reproduction only. Execution evidence belongs to the bound Python Job; no inherited outputs or counts.");
 
@@ -35,7 +36,11 @@ function inputFor(broker: ToolBroker, artifactId: string, revisionId: string, fo
   return { material, source, refs, snapshot: executionSnapshot(source, format) };
 }
 export function analysisToolSources(broker: ToolBroker, name: string, input: Record<string, unknown>) {
-  const request = name === "propose_analysis" ? parsePiAnalysisRequest(input) : broker.runs.authorizedAnalysis(broker.fence, String(input.planId)).request;
+  const request = name === "propose_analysis"
+    ? parsePiAnalysisRequest(input)
+    : name === "execute_analysis"
+      ? broker.runs.authorizedAnalysis(broker.fence, String(input.planId)).request
+      : broker.runs.analysisForRead(broker.fence, String(input.planId)).request;
   return inputFor(broker, request.artifactId, request.revisionId, request.format).refs;
 }
 export async function proposePiAnalysis(broker: ToolBroker, input: unknown): Promise<BrokerToolResult> {
@@ -127,13 +132,49 @@ export async function executePiAnalysis(broker: ToolBroker, planId: string): Pro
   } finally { clearInterval(timer); clearTimeout(budgetTimer); }
 }
 export function readPiAnalysis(broker: ToolBroker, input: { planId: string; artifactName: string; offset: number; limit: number }): BrokerToolResult {
-  const plan = broker.runs.authorizedAnalysis(broker.fence, input.planId);
-  inputFor(broker, plan.request.artifactId, plan.request.revisionId, plan.request.format);
-  const { job, result } = observedJob(broker, plan);
-  const file = result.outcome.artifacts?.find(a => a.name === input.artifactName) ?? agentFail("source_missing");
-  const candidate = broker.runs.repository.record(broker.fence.runId, "candidate", `analysis-file:${plan.planId}:${file.name}`) ?? agentFail("source_missing");
-  if (candidate.actorKind !== "runtime" || candidate.goalRevision !== job.goalRevision || candidate.payload.name !== file.name || candidate.payload.digest !== file.digest || candidate.payload.bytes !== file.bytes || kernelHash(candidate.payload.sources) !== kernelHash(job.payload.sources)) agentFail("source_changed");
-  const text = broker.runs.candidateText(broker.fence.runId, candidate.id);
-  if (text !== file.text) agentFail("source_changed");
-  return { text: JSON.stringify({ planId: plan.planId, jobAttemptId: job.id, executionIdentity: result.manifest.executionIdentity, codeDigest: plan.codeDigest, input: plan.input, status: result.outcome.status, artifact: { name: file.name, candidateId: candidate.id, digest: file.digest, bytes: file.bytes }, text: text.slice(input.offset, input.offset + input.limit), nextOffset: input.offset + input.limit < text.length ? input.offset + input.limit : null }), sources: broker.provenance(), progressKey: `${job.id}:${input.artifactName}:${input.offset}` };
+  const grant = broker.runs.analysisReadGrant(broker.fence, input.planId),
+    plan = grant.plan,
+    bound = inputFor(broker, plan.request.artifactId, plan.request.revisionId, plan.request.format);
+  let candidateId: string | null = null, digest: string, bytes: number, text: string,
+    analysisReference: { planId: string; artifactName: string } | null = null;
+  if (input.artifactName === `input.${plan.request.format}`) {
+    text = bound.snapshot;
+    digest = kernelBytesHash(text);
+    bytes = Buffer.byteLength(text);
+    if (digest !== plan.input.snapshotDigest) agentFail("source_changed");
+  } else {
+    const artifact = grant.artifacts.find((item) => item.name === input.artifactName) ?? agentFail("source_missing"),
+      candidate = broker.runs.repository.record(broker.fence.runId, "candidate", artifact.candidateId) ?? agentFail("source_missing");
+    if (candidate.actorKind !== "runtime" || candidate.taskId !== plan.binding.taskId || candidate.agentId !== plan.binding.agentId || candidate.goalRevision !== grant.directionRevision || candidate.payload.name !== artifact.name || candidate.payload.digest !== artifact.digest || candidate.payload.bytes !== artifact.bytes)
+      agentFail("source_changed");
+    text = broker.runs.candidateText(broker.fence.runId, candidate.id);
+    digest = kernelBytesHash(text);
+    bytes = Buffer.byteLength(text);
+    if (digest !== artifact.digest || bytes !== artifact.bytes) agentFail("source_changed");
+    candidateId = candidate.id;
+    analysisReference = artifact.analysisReference;
+  }
+  const nextOffset = input.offset + input.limit < text.length ? input.offset + input.limit : null;
+  return {
+    text: JSON.stringify({
+      planId: plan.planId,
+      planDigest: grant.planDigest,
+      ownerTaskId: grant.ownerTaskId,
+      ownerAgentId: grant.ownerAgentId,
+      directionRevision: grant.directionRevision,
+      approvalMessageId: grant.approvalMessageId,
+      attemptId: grant.attemptId,
+      jobAttemptId: grant.attemptId,
+      executionIdentity: grant.executionIdentity,
+      codeDigest: plan.codeDigest,
+      input: plan.input,
+      status: "completed",
+      artifact: { name: input.artifactName, candidateId, digest, bytes },
+      analysisReference,
+      text: text.slice(input.offset, input.offset + input.limit),
+      nextOffset,
+    }),
+    sources: broker.provenance(),
+    progressKey: `${grant.attemptId}:${input.artifactName}:${input.offset}`,
+  };
 }

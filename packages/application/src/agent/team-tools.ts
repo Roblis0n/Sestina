@@ -3,10 +3,11 @@ export const TEAM_TOOL_DEFINITIONS = [
   {
     name: "assign_task",
     description:
-      "Coordinator only: assign a one-level worker task inside the approved goal. Choose source subsets, dependencies and a request cap. Worker tools should include read_source, submit_opinion, send_message, read_messages, read_candidate, yield_task and complete_task. No new authority or budget is granted.",
+      "Coordinator only: assign a one-level worker task inside the approved goal. Choose source subsets, dependencies and a request cap. Set analysisOwner true for exactly one delegated task when the parent Run has explicitly enabled team analysis; that owner may propose and execute the approved plan. Dependent reviewers may receive read_analysis only. Worker tools should include read_source, submit_opinion, send_message, read_messages, read_candidate, yield_task and complete_task. No new authority or budget is granted.",
     parameters: Type.Object(
       {
         taskId: Type.String(),
+        analysisOwner: Type.Optional(Type.Boolean()),
         purpose: Type.String(),
         expectedOutput: Type.Literal("opinion"),
         dependsOn: Type.Array(Type.String()),

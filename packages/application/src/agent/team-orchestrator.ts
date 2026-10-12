@@ -114,6 +114,7 @@ export class TeamExecution {
               .records(f.runId, "message")
               .some(
                 (m) =>
+                  m.schemaVersion === "2.0.0" &&
                   m.goalRevision === f.goalRevision &&
                   m.payload.recipientId === f.agentId &&
                   m.payload.status === "persisted",
@@ -234,29 +235,38 @@ export class TeamExecution {
         }
         const run = this.runs.read(f.runId),
           scope = tools.scope();
+        const taskRecords = this.runs.teamTasks(f.runId);
+        const analysisOwner = taskRecords.find((member) => member.payload.analysisOwner === true);
         const instruction = {
           execution: {
             taskId: task.id,
             agentId: f.agentId,
             role: f.agentId === "coordinator" ? "coordinator" : "worker",
             mode: scope.collaboration?.mode,
+            analysisOwnerTaskId: analysisOwner?.id ?? null,
           },
           purpose: task.payload.purpose,
           approvedTools: scope.tools,
           participants: scope.collaboration?.participants,
           pendingMessageIds: this.runs.inbox(f).map((m) => m.id),
-          tasks: this.runs.teamTasks(f.runId).map((t) => ({
+          tasks: taskRecords.map((t) => ({
             taskId: t.id,
             agentId: t.agentId,
             state: t.payload.state,
+            waiting: t.payload.waiting ?? null,
+            round: t.payload.round,
+            expectedOutput: t.payload.expectedOutput,
+            analysisOwner: t.payload.analysisOwner === true,
             outputs: this.runs.independentHidden(f.runId)
               ? []
               : t.payload.outputIds,
           })),
           workflow:
             f.agentId === "coordinator"
-              ? "Assign source-check workers as needed within the approved participant limit (which includes you). Independent-first-round mode requires two independent workers; other team modes permit one worker. Retain the main manuscript. Yield for dependencies instead of polling. Read directed replies and candidate evidence. In open mode pursue concrete questions and counterexamples until output contracts or limits; no fixed round count. Preserve unresolved disagreements. Save a source-linked summary opinion, then complete_task only when workers are done."
-              : "Read your assigned sources. Save a source-linked initial opinion. For independent mode complete_task before reading peers. Otherwise direct specific questions and critiques using send_message. Read inbox on resumption; answer concrete questions, supplement source reading and revise candidates. Send result and candidate IDs to coordinator. Use yield_task to wait, complete_task when your output is ready.",
+              ? "Assign source-check workers as needed within the approved participant limit (which includes you). Independent-first-round mode requires two independent workers; other team modes permit one worker. When team analysis is enabled, assign exactly one analysisOwner task with propose_analysis, execute_analysis and read_analysis; other participating tasks may receive read_analysis only when they depend on that owner. Retain the main manuscript. Yield for dependencies or user approval instead of polling. Read directed replies and candidate evidence. In open mode pursue concrete questions and counterexamples until output contracts or limits; no fixed round count. Preserve unresolved disagreements. Cite the actual analysis artifact references in the summary opinion only after reading them through read_analysis. The user decides in Review."
+              : task.payload.analysisOwner === true
+                ? "Read your assigned sources and save a source-linked initial opinion before proposing analysis. In independent mode, finish that initial opinion with complete_task, then wait for the coordinator's directed analysis message so the blind first-round barrier stays intact. After coordinator authorization, submit one explicit plan through propose_analysis and stop for user approval. A repeated proposal of the same bound plan is not a new authorization. Execute only the exact approved plan once, read its actual code, bound input snapshot, execution manifest and result, report observed facts separately from interpretation, then notify the dependent checker and coordinator. Do not repair the method, rerun, or claim the output is valid without review. Yield for messages or user approval instead of polling."
+                : "Read your assigned sources. Save a source-linked initial opinion. For independent mode complete_task before reading peers. Otherwise direct specific questions and critiques using send_message. Read inbox on resumption; answer concrete questions, supplement source reading and revise candidates. If granted read_analysis, wait for the completed dependent owner's artifact and inspect its actual code, input snapshot, manifest and output; never execute the shared plan. Report processing or interpretation problems as a separate candidate and preserve disagreement for user Review. Send result and candidate IDs to coordinator. Use yield_task to wait, complete_task when your output is ready.",
         };
         if (messages.length)
           messages = [
@@ -286,6 +296,7 @@ export class TeamExecution {
             );
           },
           afterTool: (callId, name, error) => {
+            if (tools.awaitingAnalysis) return "pause";
             this.wake?.();
             const result = tools.results.get(callId),
               signal = guard.observe(
@@ -356,6 +367,14 @@ export class TeamExecution {
           error && typeof error === "object" && "code" in error
             ? String(error.code)
             : "worker_failed";
+        if (code === "analysis_approval_required") {
+          try {
+            this.runs.updateTask(f, { state: "awaiting_user", waiting: "user" });
+          } catch {
+            /* The current fence may already be superseded by a user intervention. */
+          }
+          return;
+        }
         this.failures.set(task.id, code);
         try {
           this.runs.updateTask(f, { state: "failed", waiting: "user" });

@@ -91,8 +91,13 @@ export class RequestBroker {
   private teamProjection() {
     const { runs, fence } = this.tools;
     if (!fence.taskId) return undefined;
-    const scope = this.tools.scope(), run = runs.read(fence.runId);
-    return { goal: run.goal, execution: { taskId: fence.taskId, agentId: fence.agentId, role: fence.agentId === "coordinator" ? "coordinator" : "worker", mode: scope.collaboration?.mode }, pendingMessageIds: runs.inbox(fence).map(m => m.id), tasks: runs.teamTasks(run.id).map(t => ({ taskId: t.id, agentId: t.agentId, state: t.payload.state, outputs: runs.independentHidden(run.id) ? [] : t.payload.outputIds })) };
+    const scope = this.tools.scope(), run = runs.read(fence.runId), tasks = runs.teamTasks(run.id), owner = tasks.find(t => t.payload.analysisOwner === true);
+    return { goal: run.goal,
+      execution: { taskId: fence.taskId, agentId: fence.agentId, role: fence.agentId === "coordinator" ? "coordinator" : "worker", mode: scope.collaboration?.mode, analysisOwnerTaskId: owner?.id ?? null },
+      pendingMessageIds: runs.inbox(fence).map(m => m.id),
+      tasks: tasks.map(t => ({ taskId: t.id, agentId: t.agentId, state: t.payload.state, waiting: t.payload.waiting ?? null,
+        round: t.payload.round, expectedOutput: t.payload.expectedOutput, analysisOwner: t.payload.analysisOwner === true,
+        outputs: runs.independentHidden(run.id) ? [] : t.payload.outputIds })) };
   }
   managedHostRequest(transcript: Message[], teamProjection = this.teamProjection()) {
     const { runs, fence } = this.tools, run = runs.assertFence(fence);

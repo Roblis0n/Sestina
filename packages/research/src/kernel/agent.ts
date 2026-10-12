@@ -28,6 +28,11 @@ export const TEAM_TOOLS = [
   "yield_task",
   "complete_task",
 ] as const;
+export const TEAM_ANALYSIS_TOOLS = [
+  "propose_analysis",
+  "execute_analysis",
+  "read_analysis",
+] as const;
 export const COLLABORATION_MODES = [
   "single",
   "parallel",
@@ -48,7 +53,9 @@ export const AGENT_DEFAULT_BUDGET = Object.freeze({
   concurrency: 1,
 });
 export type AgentToolName =
-  (typeof AGENT_TOOLS)[number] | (typeof TEAM_TOOLS)[number] | "propose_analysis" | "execute_analysis" | "read_analysis";
+  | (typeof AGENT_TOOLS)[number]
+  | (typeof TEAM_TOOLS)[number]
+  | (typeof TEAM_ANALYSIS_TOOLS)[number];
 export const AGENT_TOOL_LIMITS = Object.freeze({
   version: "1.0.0",
   readChunkCharacters: 6000,
@@ -63,7 +70,7 @@ export const WORKFLOW_TOOL_LIMITS = Object.freeze({
     "^[a-zA-Z0-9\\u3400-\\u9fff _-]+\\.(md|py|txt|json|csv|bib|ris|ipynb)$",
 });
 export function parseAgentCandidateInput(input: unknown) {
-  const v = kernelRecord(input, ["name", "text", "rootHandle", "opinion"]);
+  const v = kernelRecord(input, ["name", "text", "rootHandle", "opinion", "analysisRefs"]);
   kernelText(v.name, 128);
   kernelText(v.text, AGENT_TOOL_LIMITS.candidateTextCharacters);
   agentId(v.rootHandle);
@@ -85,11 +92,30 @@ export function parseAgentCandidateInput(input: unknown) {
       agentFail("invalid_record");
     kernelText(o.publicReason, 8192);
   }
-  return v as {
+  let analysisRefs: { planId: string; artifactName: string }[] | undefined;
+  if (v.analysisRefs !== undefined) {
+    if (!Array.isArray(v.analysisRefs) || v.analysisRefs.length > 32 || v.opinion === null || !v.name.endsWith(".md"))
+      agentFail("invalid_record");
+    const seen = new Set<string>();
+    analysisRefs = v.analysisRefs.map((raw) => {
+      const ref = kernelRecord(raw, ["planId", "artifactName"]);
+      agentId(ref.planId);
+      kernelText(ref.artifactName, 128);
+      const key = `${ref.planId}:${ref.artifactName}`;
+      if (seen.has(key)) agentFail("invalid_record");
+      seen.add(key);
+      return ref as { planId: string; artifactName: string };
+    });
+  }
+  return {
+    ...v,
+    ...(analysisRefs !== undefined ? { analysisRefs } : {}),
+  } as {
     name: string;
     text: string;
     rootHandle: string;
     opinion: null | { verdict: string; publicReason: string };
+    analysisRefs?: { planId: string; artifactName: string }[];
   };
 }
 export interface AgentBudget {
@@ -443,9 +469,9 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("invalid_record");
   const tools = agentStrings(v.tools);
   if (
-    tools.some(
-      (t) => ![...AGENT_TOOLS, ...TEAM_TOOLS, "propose_analysis", "execute_analysis", "read_analysis"].includes(t),
-    )
+      tools.some(
+        (t) => !([...AGENT_TOOLS, ...TEAM_TOOLS, ...TEAM_ANALYSIS_TOOLS] as readonly string[]).includes(t),
+      )
   )
     agentFail("permission_denied");
   const b = kernelRecord(v.budget, Object.keys(AGENT_DEFAULT_BUDGET));
@@ -510,7 +536,26 @@ export function parseAgentScope(input: unknown): AgentScope {
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
-  if (tools.some(t => ["propose_analysis", "execute_analysis", "read_analysis"].includes(t)) && collaboration && collaboration.mode !== "single") agentFail("permission_denied");
+  const analysisTools = tools.filter((tool) =>
+    (TEAM_ANALYSIS_TOOLS as readonly string[]).includes(tool),
+  );
+  if (collaboration && collaboration.mode !== "single" && analysisTools.length) {
+    const managedWindowsPi = Boolean(
+      managedPi &&
+      (v.host as AgentHostSelection | undefined)?.product === "pi-cli" &&
+      (v.host as AgentHostSelection | undefined)?.version === "0.99.1" &&
+      (v.host as AgentHostSelection | undefined)?.execution?.boundary ===
+        "windows_lpac_brokered_v1",
+    );
+    if (!managedWindowsPi) agentFail("host_capability_missing");
+    // A checker may receive read_analysis alone. Proposing or executing is a
+    // single owner capability and is granted only as the complete tool set.
+    if (
+      analysisTools.some((tool) => tool !== "read_analysis") &&
+      TEAM_ANALYSIS_TOOLS.some((tool) => !analysisTools.includes(tool))
+    )
+      agentFail("permission_denied");
+  }
   return {
     ...(v.host === undefined ? {} : { host: parseAgentHost(v.host) }),
     ...(managedPi ? { managedPi } : {}),

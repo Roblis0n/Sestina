@@ -118,7 +118,7 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authent
     if (mode === "completed") {
       const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
       expect(backup.ok).toBe(true); if (!backup.ok) throw Error("backup_failed");
-      expect(backup.value.databaseSchemaVersion).toBe(37);
+      expect(backup.value.databaseSchemaVersion).toBe(38);
       const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
       const preview = await previewProjectStateRestore(restore);
       expect(preview.ok).toBe(true); if (!preview.ok) throw Error("restore_preview_failed");

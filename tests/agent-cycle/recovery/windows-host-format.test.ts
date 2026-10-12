@@ -2,12 +2,12 @@ import { expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
-import { migration034, migration035, migration036, migration037, AGENT_SCHEMA_VERSION } from "@sestina/storage";
+import { migration034, migration035, migration036, migration037, migration038, AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { migrateAgentProject } from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
 
-it.each([34, 35, 36])("migrates schema %s to 037 without changing frozen migrations or prior records", async sourceSchema => {
-  expect(AGENT_SCHEMA_VERSION).toBe(37);
+it.each([34, 35, 36, 37])("migrates schema %s to 038 without changing frozen migrations or prior records", async sourceSchema => {
+  expect(AGENT_SCHEMA_VERSION).toBe(38);
   expect(migration035).toMatchObject({ version: 35, name: "035-managed-pi-task" });
   expect(migration034).toMatchObject({ version: 34, name: "034-windows-pi-host" });
   const exec = vi.fn(), run = vi.fn();
@@ -15,6 +15,7 @@ it.each([34, 35, 36])("migrates schema %s to 037 without changing frozen migrati
   migration035.up({ exec, run } as never);
   expect(migration036).toMatchObject({version:36,name:"036-managed-pi-team"}); migration036.up({exec,run} as never);
   expect(migration037).toMatchObject({version:37,name:"037-pi-task-analysis"}); migration037.up({exec,run} as never);
+  expect(migration038).toMatchObject({version:38,name:"038-team-analysis-review"}); migration038.up({exec,run} as never);
   expect(exec).not.toHaveBeenCalled(); expect(run).not.toHaveBeenCalled();
   const f = await agentFixture();
   try {
@@ -23,7 +24,7 @@ it.each([34, 35, 36])("migrates schema %s to 037 without changing frozen migrati
     const path = join(f.root, ".sestina/state.sqlite"), db = new DatabaseSync(path);
     db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.close();
     const migrated = await migrateAgentProject({ projectRoot: f.root });
-    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 37, state: "upgraded" });
+    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 38, state: "upgraded" });
     const backup = new DatabaseSync(migrated.backupPath, { readOnly: true });
     expect(backup.prepare("SELECT max(version) v FROM migrations").get()!.v).toBe(sourceSchema); backup.close();
     const bytes = await readFile(path), writable = vi.fn();

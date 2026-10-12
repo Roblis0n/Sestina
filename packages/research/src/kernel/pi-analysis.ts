@@ -1,10 +1,65 @@
 import { kernelRecord, kernelText, kernelSha, kernelHash } from "./records.js";
-import { agentFail, agentId } from "./agent.js";
+import { agentFail, agentId, agentInt } from "./agent.js";
 import { parseWorkflowInput } from "./workflows.js";
 import { approvedAnalysisCode, parseAnalysisMethod, type AnalysisMethod } from "./analysis-workflow.js";
 
 export const ANALYSIS_AGENT_TOOLS = ["propose_analysis", "execute_analysis", "read_analysis"] as const;
 export const PI_ANALYSIS_LIMITS = Object.freeze({ jobs: 8, artifacts: 64, executionMs: 40000 });
+export const TEAM_ANALYSIS_ARTIFACT_NAMES = Object.freeze([
+  "analysis.py",
+  "analysis.ipynb",
+  "execution-manifest.json",
+  "reproduction.json",
+  "statistics.json",
+  "result.json",
+  "result.csv",
+  "result.txt",
+] as const);
+export type TeamAnalysisArtifactName = (typeof TEAM_ANALYSIS_ARTIFACT_NAMES)[number];
+
+export interface AnalysisArtifactRef {
+  schemaVersion: "1.0.0";
+  projectId: string;
+  runId: string;
+  goalRevision: number;
+  planId: string;
+  planDigest: string;
+  ownerTaskId: string;
+  ownerAgentId: string;
+  approvalMessageId: string;
+  attemptId: string;
+  executionIdentity: string;
+  candidateId: string;
+  artifactName: TeamAnalysisArtifactName;
+  digest: string;
+  bytes: number;
+}
+
+export function parseAnalysisArtifactRef(input: unknown): AnalysisArtifactRef {
+  const ref = kernelRecord(input, [
+    "schemaVersion", "projectId", "runId", "goalRevision", "planId", "planDigest",
+    "ownerTaskId", "ownerAgentId", "approvalMessageId", "attemptId", "executionIdentity",
+    "candidateId", "artifactName", "digest", "bytes",
+  ]);
+  if (ref.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  for (const key of ["projectId", "runId", "planId", "ownerTaskId", "ownerAgentId", "approvalMessageId", "attemptId", "candidateId"])
+    agentId(ref[key]);
+  for (const key of ["planDigest", "executionIdentity", "digest"]) kernelSha(ref[key]);
+  agentInt(ref.goalRevision);
+  agentInt(ref.bytes, 2_097_152);
+  if (!TEAM_ANALYSIS_ARTIFACT_NAMES.includes(ref.artifactName as TeamAnalysisArtifactName))
+    agentFail("permission_denied");
+  return ref as unknown as AnalysisArtifactRef;
+}
+
+export function parseAnalysisArtifactReference(input: unknown): { planId: string; artifactName: TeamAnalysisArtifactName } {
+  const reference = kernelRecord(input, ["planId", "artifactName"]);
+  agentId(reference.planId);
+  if (!TEAM_ANALYSIS_ARTIFACT_NAMES.includes(reference.artifactName as TeamAnalysisArtifactName))
+    agentFail("permission_denied");
+  return reference as { planId: string; artifactName: TeamAnalysisArtifactName };
+}
+
 export interface PiAnalysisRequest {
   artifactId: string;
   revisionId: string;

@@ -42,6 +42,9 @@
     ]
   },
   "include": [
+    "./team-analysis.test.ts",
+    "./windows-pi-team-analysis.test.ts",
+    "./synthetic-team-analysis.ts",
     "./pi-analysis.test.ts",
     "./windows-pi-analysis.test.ts",
     "./windows-pi-team.test.ts",

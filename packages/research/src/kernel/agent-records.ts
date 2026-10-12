@@ -15,7 +15,7 @@ import {
   parseAgentScope,
 } from "./agent.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
-import { parsePiAnalysisPlan } from "./pi-analysis.js";
+import { parseAnalysisArtifactRef, parsePiAnalysisPlan } from "./pi-analysis.js";
 /** Persist only public transcript fields, never provider-specific reasoning blocks. */
 export function parsePublicAgentMessages(input: unknown): unknown[] {
   if (!Array.isArray(input) || input.length > 512) agentFail("invalid_record");
@@ -197,36 +197,23 @@ export function parseAgentRecord(input: unknown): AgentRecord {
   )
     return agentFail("invalid_record");
   const kind = v.kind as AgentRecord["kind"];
-  const extra =
-    kind === "attempt" && v.payload && typeof v.payload === "object" && "networkBytes" in v.payload
-      ? ["networkBytes"]
-    : v.schemaVersion === "2.0.0" && kind === "task"
+  const payloadObject = v.payload && typeof v.payload === "object"
+    ? v.payload as Record<string, unknown>
+    : {};
+  const extra = [
+    ...(kind === "attempt" && Object.hasOwn(payloadObject, "networkBytes") ? ["networkBytes"] : []),
+    ...(v.schemaVersion === "2.0.0" && kind === "task"
       ? [
-          "ownerAgentId",
-          "parentTaskId",
-          "dependsOn",
-          "scope",
-          "requestLimit",
-          "priority",
-          "checkpointRef",
-          "round",
-          "outputIds",
-          "waiting",
-          "instance",
+          "ownerAgentId", "parentTaskId", "dependsOn", "scope", "requestLimit", "priority",
+          "checkpointRef", "round", "outputIds", "waiting", "instance",
+          ...(Object.hasOwn(payloadObject, "analysisOwner") ? ["analysisOwner"] : []),
         ]
-      : kind === "candidate" &&
-          v.payload &&
-          typeof v.payload === "object" &&
-          "reviewSelections" in v.payload
-        ? ["reviewSelections"]
-        : v.schemaVersion === "2.0.0" && kind === "message"
-          ? ["replyTo", "disputeId"]
-          : kind === "host" &&
-              v.payload &&
-              typeof v.payload === "object" &&
-              "executionIdentity" in v.payload
-            ? ["executionIdentity"]
-            : [];
+      : []),
+    ...(kind === "candidate" && Object.hasOwn(payloadObject, "reviewSelections") ? ["reviewSelections"] : []),
+    ...(kind === "candidate" && Object.hasOwn(payloadObject, "analysisRefs") ? ["analysisRefs"] : []),
+    ...(v.schemaVersion === "2.0.0" && kind === "message" ? ["replyTo", "disputeId"] : []),
+    ...(kind === "host" && Object.hasOwn(payloadObject, "executionIdentity") ? ["executionIdentity"] : []),
+  ];
   const p = kernelRecord(v.payload, [...fields[kind], ...extra]);
   if (Object.keys(p).length !== fields[kind].length + extra.length)
     agentFail("invalid_record");
@@ -313,6 +300,8 @@ export function parseAgentRecord(input: unknown): AgentRecord {
       )
         agentFail("invalid_record");
       const scope = parseAgentScope(p.scope);
+      if (p.analysisOwner !== undefined && typeof p.analysisOwner !== "boolean")
+        agentFail("invalid_record");
       if (instance.adapter === "pi-windows-managed-0.99.1") {
         const identity = kernelRecord(instance.identity, ["kind", "host"]);
         if (!scope.managedPi || identity.kind !== "managed_host" || kernelHash(identity.host) !== kernelHash(scope.host)) agentFail("invalid_record");
@@ -362,6 +351,11 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     )
       agentFail("invalid_record");
   } else if (kind === "candidate") {
+    if (p.analysisRefs !== undefined) {
+      if (!Array.isArray(p.analysisRefs) || p.analysisRefs.length > 32)
+        agentFail("invalid_record");
+      p.analysisRefs.forEach(parseAnalysisArtifactRef);
+    }
     if (p.reviewSelections !== undefined) {
       if (
         !p.reviewSelections ||
