@@ -14,7 +14,7 @@ import { join, resolve, dirname, relative, sep, isAbsolute } from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 const area = await mkdtemp(join(root, '.tmp/agent-cycle/windows-pi-team-analysis-'));
 let project = join(area, '合成团队分析'); await mkdir(project);
-const report = { passed: false, stage: 'launch', evidence: 'built_electron_real_pi_team_analysis_synthetic_only', requestCount: 0, screenshots: [], viewportEvidence: [], errors: [], appearance: [], syntheticRuns: [], cleanupHistory: [] };
+const report = { passed: false, stage: 'launch', evidence: 'built_electron_real_pi_team_analysis_synthetic_only', requestCount: 0, screenshots: [], viewportEvidence: [], errors: [], appearance: [], syntheticRuns: [], cleanupHistory: [], readMetrics: {} };
 const installedExecutable = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE && resolve(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE);
 const installedResources = installedExecutable && join(dirname(installedExecutable), 'resources');
 const piRuntimeRoot = installedResources && join(installedResources, 'native', 'windows-pi');
@@ -248,11 +248,22 @@ const shot = async (name, target = page, viewportTarget = null) => {
   if (viewport) report.viewportEvidence.push({ name, screenshot: path, ...viewport });
   return path;
 };
-const read = (action, input) => page.evaluate(async ({ action, input }) => {
-  const session = (await window.sestinaDesktop.methods.kernelStatus()).value;
-  const result = await window.sestinaDesktop.commands[action]({ action, projectId: session.projectId, sessionGeneration: session.sessionGeneration, ...(action === 'read' ? { reviewId: input } : input ? { input } : {}) });
-  if (!result.ok) throw Error(JSON.stringify(result.error)); return result.value;
-}, { action, input });
+const read = async (action, input) => {
+  const started = process.hrtime.bigint();
+  try {
+    return await page.evaluate(async ({ action, input }) => {
+      const session = (await window.sestinaDesktop.methods.kernelStatus()).value;
+      const result = await window.sestinaDesktop.commands[action]({ action, projectId: session.projectId, sessionGeneration: session.sessionGeneration, ...(action === 'read' ? { reviewId: input } : input ? { input } : {}) });
+      if (!result.ok) throw Error(JSON.stringify(result.error)); return result.value;
+    }, { action, input });
+  } finally {
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    const metric = report.readMetrics[action] ??= { count: 0, totalMs: 0, maxMs: 0 };
+    metric.count++;
+    metric.totalMs = Number((metric.totalMs + elapsedMs).toFixed(3));
+    metric.maxMs = Math.max(metric.maxMs, Number(elapsedMs.toFixed(3)));
+  }
+};
 const pick = async () => { await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project); await page.getByRole('button', { name: '选择文件夹', exact: true }).click(); };
 const trusted = async (trigger, required, name, cancel = false, next = false) => {
   const pending = app.waitForEvent('window'); await trigger(); const modal = await pending; await modal.waitForURL(/trusted-preview\.html$/);
@@ -285,7 +296,7 @@ const approveScopeAndStart = async (run, stage) => {
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
 };
 const waitPlan = async (runId) => {
-  await expect.poll(async () => (await read('agent_analysis_plans', { runId })).length, { timeout: 180000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await read('agent_analysis_plans', { runId })).length, { timeout: 180000, intervals: [1000, 2000, 5000] }).toBeGreaterThan(0);
   const plans = await read('agent_analysis_plans', { runId }); return plans.at(-1);
 };
 const planReview = async (runId, name) => {
@@ -360,14 +371,14 @@ try {
     const status = (await read('agent_analysis_plans', { runId: correct.id }))[0]?.team.execution.status;
     if (status && executionStates.at(-1) !== status) executionStates.push(status);
     return status === 'running' || status === 'completed';
-  }, { timeout: 90000, intervals: [100, 250, 500, 1000] }).toBe(true);
+  }, { timeout: 90000, intervals: [1000, 2000, 5000] }).toBe(true);
   const observedExecutionStatus = (await read('agent_analysis_plans', { runId: correct.id }))[0].team.execution.status;
   assert.ok(observedExecutionStatus === 'running' || observedExecutionStatus === 'completed');
   if (observedExecutionStatus === 'running') await expect(analysisPanel).toContainText('正在分析');
   else await expect(analysisPanel).toContainText('分析作业已完成，等待团队复核');
   if (observedExecutionStatus === 'running') await expect(analysisPanel).toContainText('等待分析结果');
   await shot(observedExecutionStatus === 'running' ? 'analysis-running' : 'analysis-job-complete-awaiting-review', page, { selector: '[aria-label="团队分析状态"]' });
-  await expect.poll(async () => (await read('agent_read', { runId: correct.id })).run.status, { timeout: 300000 }).toBe('completed');
+  await expect.poll(async () => (await read('agent_read', { runId: correct.id })).run.status, { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
   assert.equal(fixtureError, undefined);
   const correctDetail = await read('agent_read', { runId: correct.id }); assert.equal(correctDetail.budget.analysis.jobs, 1); assert.equal(correctDetail.budget.analysis.unknownJobs, 0);
   correctPlan = (await read('agent_analysis_plans', { runId: correct.id }))[0]; assert.equal(correctPlan.team.execution.status, 'completed');
@@ -455,7 +466,7 @@ try {
   await approveScopeAndStart(errorRun, 'method-error'); await waitPlan(errorRun.id);
   const errorApprove = () => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click();
   await trusted(errorApprove, ['input', 'codeDigest', 'statistics.json', '本次仅批准本地执行'], 'method-error-approved');
-  await expect.poll(async () => (await read('agent_read', { runId: errorRun.id })).run.status, { timeout: 300000 }).toBe('completed');
+  await expect.poll(async () => (await read('agent_read', { runId: errorRun.id })).run.status, { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
   const errorDetail = await read('agent_read', { runId: errorRun.id }); assert.equal(errorDetail.budget.analysis.jobs, 1);
   const errorEntry = services.findLast((entry) => entry.options.scenario === 'method_error'); assert.ok(errorEntry);
   const errorEvents = errorEntry.service.events;
