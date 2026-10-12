@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { desktop } from "../../api/desktop.js";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import {
+  createRefreshCoordinator,
+  type RefreshCoordinator,
+} from "../../api/refresh-coordinator.js";
+import {
   requireLocalValue,
   decodeLocalJson,
   decodeReview,
@@ -147,7 +151,8 @@ export function AgentTaskPanel({
     backupInFlight = useRef(false),
     current = useRef<string | undefined>(undefined),
     dirty = useRef(false),
-    before = useRef<number | undefined>(undefined);
+    before = useRef<number | undefined>(undefined),
+    refreshCoordinator = useRef<RefreshCoordinator | undefined>(undefined);
   dirty.current = Boolean(
     goal.trim() ||
     direction.trim() ||
@@ -269,45 +274,76 @@ export function AgentTaskPanel({
       `${say("任务操作未完成，请检查范围或重新打开查看已保存结果。", "The operation did not complete. Check scope or reopen saved results.")} (${code})`
     );
   };
-  const load = async () => {
+  const load = async (isCurrent: () => boolean) => {
+    const selectedRunId = current.current;
+    const selectedBefore = before.current;
     const rows = await researchRoomApi.kernel(
       projectId,
       "agent_list",
       {},
       decodeAgentRuns,
     );
-    if (alive.current) setRuns(rows);
-    if (current.current) {
+    if (!isCurrent()) return;
+    setRuns(rows);
+    if (selectedRunId) {
       const d = await researchRoomApi.kernel(
         projectId,
         "agent_read",
         {
           input: {
-            runId: current.current,
-            ...(before.current === undefined ? {} : { before: before.current }),
+            runId: selectedRunId,
+            ...(selectedBefore === undefined ? {} : { before: selectedBefore }),
           },
         },
         decodeAgentDetail,
       );
-      if (alive.current) setDetail(d);
+      if (
+        isCurrent() &&
+        current.current === selectedRunId &&
+        before.current === selectedBefore
+      )
+        setDetail(d);
+    } else if (isCurrent() && current.current === undefined) {
+      setDetail(undefined);
     }
   };
-  const perform = async (work: () => Promise<unknown>) => {
+  const refreshNow = () => {
+    const coordinator = refreshCoordinator.current;
+    return coordinator
+      ? coordinator.refreshAfterCurrent()
+      : load(() => alive.current);
+  };
+  const selectReadTarget = (runId: string | undefined, beforeOffset?: number) => {
+    current.current = runId;
+    before.current = beforeOffset;
+    refreshCoordinator.current?.invalidate();
+    setDetail(undefined);
+  };
+  const perform = async (work?: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
+    refreshCoordinator.current?.invalidate();
+    let workFailed = false;
     try {
-      await work();
-      await load();
+      if (work) await work();
     } catch (e) {
+      workFailed = true;
       if (alive.current) setError(explain(e));
+    }
+    try {
+      await refreshNow();
+    } catch (e) {
+      if (!workFailed && alive.current) setError(explain(e));
     } finally {
       if (alive.current) setBusy(false);
     }
   };
   useEffect(() => {
     alive.current = true;
+    const coordinator = createRefreshCoordinator(load);
+    refreshCoordinator.current = coordinator;
     void Promise.all([
-      load(),
+      coordinator.request(),
       researchRoomApi
         .kernel(projectId, "materials", {}, decodeMaterials)
         .then((v) => {
@@ -337,7 +373,7 @@ export function AgentTaskPanel({
     });
     const interval = setInterval(() => {
       if (current.current && !backupInFlight.current)
-        void load().catch((e: unknown) => {
+        void coordinator.request().catch((e: unknown) => {
           if (
             e instanceof ResearchRoomApiError &&
             e.code === "confirmation_in_progress"
@@ -361,7 +397,8 @@ export function AgentTaskPanel({
     const invalidateContext = () => {
       setCandidate("");
       setCandidatePage(undefined);
-      void load().catch((e: unknown) => {
+      coordinator.invalidate();
+      void coordinator.refreshAfterCurrent().catch((e: unknown) => {
         if (alive.current) setError(explain(e));
       });
     };
@@ -370,6 +407,9 @@ export function AgentTaskPanel({
     window.addEventListener("sestina-kernel-context", invalidateContext);
     return () => {
       alive.current = false;
+      coordinator.dispose();
+      if (refreshCoordinator.current === coordinator)
+        refreshCoordinator.current = undefined;
       clearInterval(interval);
       contextChannel.close();
       window.removeEventListener("sestina-kernel-context", invalidateContext);
@@ -432,8 +472,7 @@ export function AgentTaskPanel({
         },
         decodeAgentRun,
       );
-      current.current = run.id;
-      before.current = undefined;
+      selectReadTarget(run.id);
       setGoal("");
       setSelected([]);
       setTaskContext(undefined);
@@ -581,10 +620,9 @@ export function AgentTaskPanel({
         provider={provider}
         runs={runs}
         onCreated={(run) => {
-          current.current = run.id;
-          before.current = undefined;
+          selectReadTarget(run.id);
           setCandidate("");
-          void perform(load);
+          void perform();
         }}
       />
       <details open={!detail}>
@@ -803,11 +841,10 @@ export function AgentTaskPanel({
               type="button"
               aria-pressed={detail?.run.id === run.id}
               onClick={() => {
-                current.current = run.id;
-                before.current = undefined;
+                selectReadTarget(run.id);
                 setCandidate("");
                 setDirection("");
-                void perform(load);
+                void perform();
               }}
             >
               {run.goal} · {labels[run.status] ?? run.status}
@@ -827,8 +864,8 @@ export function AgentTaskPanel({
               <Button
                 disabled={busy || detail.olderBefore === null}
                 onClick={() => {
-                  before.current = detail.olderBefore ?? undefined;
-                  void perform(load);
+                  selectReadTarget(current.current, detail.olderBefore ?? undefined);
+                  void perform();
                 }}
               >
                 {say("查看更早记录", "Earlier records")}
@@ -836,8 +873,8 @@ export function AgentTaskPanel({
               <Button
                 disabled={busy || before.current === undefined}
                 onClick={() => {
-                  before.current = undefined;
-                  void perform(load);
+                  selectReadTarget(current.current);
+                  void perform();
                 }}
               >
                 {say("返回最新记录", "Latest records")}
@@ -846,7 +883,7 @@ export function AgentTaskPanel({
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
           <AgentRunContext detail={detail} en={en} />
-          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} detail={detail} en={en} busy={busy || readOnly} onChange={() => { void perform(load); }} />}
+          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} detail={detail} en={en} busy={busy || readOnly} onChange={() => { void perform(); }} />}
           <ResearchBranchCompare
             projectId={projectId}
             run={detail.run}
@@ -861,10 +898,9 @@ export function AgentTaskPanel({
             en={en}
             readOnly={busy || readOnly}
             onPrepared={(runId) => {
-              current.current = runId;
-              before.current = undefined;
+              selectReadTarget(runId);
               setCandidate("");
-              void perform(load);
+              void perform();
             }}
           />
           {detail.run.scope.workflow && (

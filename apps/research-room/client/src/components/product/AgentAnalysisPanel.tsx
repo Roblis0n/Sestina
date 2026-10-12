@@ -1,5 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { researchRoomApi } from "../../api/client.js";
+import {
+  createRefreshCoordinator,
+  type RefreshCoordinator,
+} from "../../api/refresh-coordinator.js";
 import { decodeLocalJson } from "../../api/kernel-dto.js";
 import type { AgentRunDto, AgentDetailDto } from "../../api/agent-dto.js";
 import { Button } from "../primitives/Button.js";
@@ -219,12 +223,17 @@ export function AgentAnalysisPanel({
   const [pending, setPending] = useState(false);
   const [artifactView, setArtifactView] = useState<ArtifactView>();
   const [loadingArtifact, setLoadingArtifact] = useState("");
+  const refreshCoordinator = useRef<RefreshCoordinator | undefined>(undefined);
+  const pendingRef = useRef(false);
+  const busyRef = useRef(busy);
+  pendingRef.current = pending;
+  busyRef.current = busy;
   const say = (zh: string, english: string) => en ? english : zh;
   const teamMode = run.scope.collaboration?.mode !== undefined && run.scope.collaboration.mode !== "single";
 
   useEffect(() => {
     let live = true;
-    const load = async () => {
+    const coordinator = createRefreshCoordinator(async (isCurrent) => {
       try {
         const rows = await researchRoomApi.kernel(
           projectId,
@@ -232,20 +241,34 @@ export function AgentAnalysisPanel({
           { input: { runId: run.id } },
           (value) => decodePlans(value, teamMode),
         );
-        if (live) {
+        if (live && isCurrent()) {
           setPlans(rows);
           setError("");
         }
       } catch {
-        if (live) setError(say("无法读取分析方案", "Analysis plans could not be read"));
+        if (live && isCurrent())
+          setError(say("无法读取分析方案", "Analysis plans could not be read"));
       }
+    });
+    refreshCoordinator.current = coordinator;
+    void coordinator.request();
+    const timer = setInterval(() => {
+      if (!pendingRef.current && !busyRef.current)
+        void coordinator.request();
+    }, 1500);
+    return () => {
+      live = false;
+      coordinator.dispose();
+      if (refreshCoordinator.current === coordinator)
+        refreshCoordinator.current = undefined;
+      clearInterval(timer);
     };
-    void load();
-    const timer = setInterval(() => { void load(); }, 1500);
-    return () => { live = false; clearInterval(timer); };
   }, [projectId, run.id, en, teamMode]);
 
   const approve = async (row: PlanProjection) => {
+    const coordinator = refreshCoordinator.current;
+    pendingRef.current = true;
+    coordinator?.invalidate();
     setPending(true);
     setError("");
     try {
@@ -256,10 +279,17 @@ export function AgentAnalysisPanel({
         decodeLocalJson,
       );
       await researchRoomApi.kernel(projectId, "agent_start", { input: { runId: run.id } }, decodeLocalJson);
+      await coordinator?.refreshAfterCurrent();
       onChange();
     } catch (e) {
+      try {
+        await coordinator?.refreshAfterCurrent();
+      } catch {
+        // Keep the operation error visible when its status refresh also fails.
+      }
       setError(e instanceof Error ? e.message : say("分析未启动", "Analysis was not started"));
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   };
