@@ -1,5 +1,7 @@
-import { it, expect } from "vitest";
-import { ToolBroker, AgentRunService, type AgentCapabilities, type AgentResponse, type AgentRuntimeAdapter, type RuntimeContext } from "@sestina/application";
+import { it, expect, vi } from "vitest";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { AGENT_SYSTEM, AGENT_TOOL_DEFINITIONS, ToolBroker, RequestBroker, AgentRunService, type AgentCapabilities, type AgentResponse, type AgentRuntimeAdapter, type RuntimeContext } from "@sestina/application";
 import {
   AGENT_TOOLS,
   TEAM_TOOLS,
@@ -7,6 +9,7 @@ import {
   kernelBytesHash,
   kernelHash,
   openResearchDeliberationKernel,
+  parseAgentScope,
   parseAnalysisMethod,
   WORKFLOW_TOOL_LIMITS,
   type AgentScope,
@@ -738,6 +741,113 @@ it("W15 all instances stop at the parent's request limit and retain partial work
     await f.close();
   }
 }, 30000);
+
+it("checks one fresh scope for all outbound provenance refs and rechecks changed blobs on the next call", async () => {
+  const f = await agentFixture(true, "first source line\nsecond source line\nthird source line");
+  try {
+    const fence = f.runs.claim(f.run.id, "outbound-scope-check"),
+      broker = new ToolBroker(f.runs, fence),
+      material = f.scope.materials[0];
+    if (!material) throw new Error("Synthetic fixture did not create an approved source.");
+    const refs = material.fragmentIds.map((fragmentId) =>
+      f.runs.source(
+        fence,
+        material.artifactId,
+        material.revisionId,
+        fragmentId,
+      ).sourceRef,
+    );
+    expect(refs).toHaveLength(3);
+    broker.restoreSources(refs);
+
+    const scopeFor = vi.spyOn(f.runs, "scopeFor");
+    try {
+      broker.assertOutbound();
+      expect(scopeFor).toHaveBeenCalledTimes(1);
+    } finally {
+      scopeFor.mockRestore();
+    }
+
+    const digest = f.source.material.parsed.digest,
+      blobPath = join(f.root, ".sestina", "materials", "blobs", digest),
+      changed = await readFile(blobPath);
+    changed[0] = (changed[0] ?? 0) ^ 0xff;
+    await writeFile(blobPath, changed);
+
+    let failure: unknown;
+    try {
+      broker.assertOutbound();
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toMatchObject({ reasons: ["material_blob_changed"] });
+  } finally {
+    await f.close();
+  }
+});
+
+it("reads one current tool scope for each outbound request tool projection", async () => {
+  const f = await agentFixture();
+  try {
+    const scope = parseAgentScope({
+      ...f.scope,
+      provider: { ...f.scope.provider, locality: "external" },
+      managedPi: { schemaVersion: "1.0.0", maxTokens: 200000, maxDurationMs: 300000 },
+      host: {
+        schemaVersion: "1.0.0",
+        product: "pi-cli",
+        version: "0.99.1",
+        mode: "supervised_host",
+        executableDigest: kernelHash("synthetic-host"),
+        configDigest: kernelHash("synthetic-config"),
+        credentialScope: "sestina_parent_lease",
+        retention: "host_managed_unknown",
+        execution: {
+          schemaVersion: "2.0.0",
+          boundary: "windows_lpac_brokered_v1",
+          configurationId: "synthetic-request-broker",
+          requestedModel: "synthetic-model",
+          runtimeDigest: kernelHash("synthetic-runtime"),
+          network: { origin: "http://127.0.0.1:8123", maxConnections: 1, maxBytes: 1048576, maxDurationMs: 30000 },
+          authentication: { kind: "broker", variable: "OPENAI_API_KEY", credentialId: "synthetic-request-broker", generation: 1 },
+        },
+      },
+    });
+    const run = f.runs.create({ requestId: "request-tool-projection", projectSessionId: "synthetic", goal: f.run.goal, scope });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    const fence = f.runs.claim(run.id, "request-projection"),
+      tools = new ToolBroker(f.runs, fence),
+      requests = new RequestBroker(tools, {
+        identity: () => Promise.resolve(scope.provider),
+        send: () => Promise.reject(new Error("The request should fail before dispatch.")),
+      }),
+      scopeFor = vi.spyOn(f.runs, "scopeFor");
+
+    try {
+      const hostPlan = requests.managedHostRequest([]),
+        hostBody = JSON.parse(hostPlan.body) as { tools: { function: { name: string } }[] };
+      expect(hostBody.tools.map((tool) => tool.function.name)).toEqual(
+        AGENT_TOOL_DEFINITIONS.filter((tool) => scope.tools.includes(tool.name as never)).map((tool) => tool.name),
+      );
+      expect(scopeFor).toHaveBeenCalledTimes(2);
+
+      scopeFor.mockClear();
+      const messages: Parameters<RequestBroker["request"]>[0]["messages"] = [
+        { role: "system", content: AGENT_SYSTEM, toolsAdded: [], timestamp: 1 },
+        { role: "user", content: "Synthetic request", timestamp: 2 },
+      ];
+      await expect(requests.request(
+        { messages } as Parameters<RequestBroker["request"]>[0],
+        new AbortController().signal,
+      )).rejects.toMatchObject({ code: "request_binding_changed" });
+      expect(scopeFor).toHaveBeenCalledTimes(2);
+    } finally {
+      scopeFor.mockRestore();
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 it("W15 separate worker checkpoints survive close/reopen without duplicate candidates or requests", async () => {
   const f = await agentFixture();

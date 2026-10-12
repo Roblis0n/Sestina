@@ -104,7 +104,8 @@ export class RequestBroker {
     if (!run.scope.managedPi || !run.scope.host?.execution?.requestedModel) agentFail("permission_denied");
     this.tools.assertOutbound();
     const bundle = runs.context(run.id, fence);
-    const definitions = AGENT_TOOL_DEFINITIONS.filter(t => this.tools.scope().tools.includes(t.name as typeof run.scope.tools[number]));
+    const scope = this.tools.scope(),
+      definitions = AGENT_TOOL_DEFINITIONS.filter(t => scope.tools.includes(t.name as typeof run.scope.tools[number]));
     const messages: Record<string, unknown>[] = [{ role: "system", content: AGENT_SYSTEM }];
     for (const m of transcript) {
       if (m.role === "system") continue;
@@ -161,10 +162,9 @@ export class RequestBroker {
     const run = this.tools.runs.assertFence(this.tools.fence);
     if (compaction && this.tools.scope().context?.compression !== "model_summary") agentFail("permission_denied");
     this.tools.assertOutbound();
+    const scope = this.tools.scope();
     const expectedTools = AGENT_TOOL_DEFINITIONS.filter((t) =>
-      this.tools
-        .scope()
-        .tools.includes(t.name as (typeof run.scope.tools)[number]),
+      scope.tools.includes(t.name as (typeof run.scope.tools)[number]),
     );
     if (
       getCurrentSystemPrompt(context.messages) !== AGENT_SYSTEM ||

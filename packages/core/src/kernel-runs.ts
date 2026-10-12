@@ -2076,6 +2076,33 @@ export class KernelRuns {
     this.assertFence(f);
     return this.sourceInScope(this.scopeFor(f), artifactId, revisionId, fragmentId, offset, limit);
   }
+  assertOutboundProvenance(f: AgentFence, refs: readonly unknown[]) {
+    const scope = this.scopeFor(f);
+    // A claim workflow embeds source-derived claim text before its first read tool.
+    if (
+      scope.workflow?.kind === "claim_check" &&
+      scope.materials.some((material) => !material.outbound)
+    )
+      agentFail("outbound_permission_denied");
+    for (const ref of refs) {
+      const r = ref as {
+        artifactId: string;
+        revisionId: string;
+        fragmentId: string;
+      };
+      if (
+        !scope.materials.some(
+          (material) =>
+            material.artifactId === r.artifactId &&
+            material.revisionId === r.revisionId &&
+            material.outbound &&
+            material.fragmentIds.includes(r.fragmentId),
+        )
+      )
+        agentFail("outbound_permission_denied");
+      this.sourceInScope(scope, r.artifactId, r.revisionId, r.fragmentId, 0, 6000);
+    }
+  }
   /** Local preview only; this method grants no dispatch or tool-write authority. */
   previewOutboundSources(runId: string) {
     const scope = this.read(runId).scope;

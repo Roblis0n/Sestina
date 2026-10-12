@@ -485,30 +485,6 @@ export class ToolBroker {
     return [...this.sourceRefs.values()];
   }
   assertOutbound() {
-    this.runs.assertFence(this.fence);
-    // A claim workflow embeds source-derived claim text before the first read tool.
-    if (
-      this.scope().workflow?.kind === "claim_check" &&
-      this.scope().materials.some((m) => !m.outbound)
-    )
-      agentFail("outbound_permission_denied");
-    for (const ref of this.provenance()) {
-      const r = ref as {
-        artifactId: string;
-        revisionId: string;
-        fragmentId: string;
-      };
-      if (
-        !this.scope().materials.some(
-          (m) =>
-            m.artifactId === r.artifactId &&
-            m.revisionId === r.revisionId &&
-            m.outbound &&
-            m.fragmentIds.includes(r.fragmentId),
-        )
-      )
-        agentFail("outbound_permission_denied");
-      this.runs.source(this.fence, r.artifactId, r.revisionId, r.fragmentId);
-    }
+    this.runs.assertOutboundProvenance(this.fence, this.provenance());
   }
 }
