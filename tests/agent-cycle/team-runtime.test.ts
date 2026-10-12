@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { ToolBroker, AgentRunService, type AgentCapabilities, type AgentRuntimeAdapter, type RuntimeContext } from "@sestina/application";
+import { ToolBroker, AgentRunService, type AgentCapabilities, type AgentResponse, type AgentRuntimeAdapter, type RuntimeContext } from "@sestina/application";
 import {
   AGENT_TOOLS,
   TEAM_TOOLS,
@@ -26,31 +26,51 @@ it("W15 an explicitly approved two-participant team completes with one worker an
     const run = f.runs.create({ requestId: "two-participants", projectSessionId: "s", goal: "Check one source", scope });
     f.runs.approve(run.id, run.revision, "user");
     service = new AgentRunService(f.runs, {
-      identity: async () => scope.provider,
-      send: async (body, _identity, _signal, before, sent) => {
+      identity: () => Promise.resolve(scope.provider),
+      send: (body, _identity, _signal, before, sent) => {
         before(); sent();
-        const request = JSON.parse(body),
-          initial = JSON.parse(request.messages.find((m: any) => m.role === "user").content),
-          agent = JSON.parse(initial.goal).execution.agentId,
-          calls = request.messages.flatMap((m: any) => m.tool_calls ?? []).map((c: any) => c.function.name),
-          material = scope.materials[0]!;
-        const next = (name: string, args: Record<string, unknown>) => ({
+        const request = JSON.parse(body) as unknown as {
+          messages: {
+            role: string;
+            content?: string;
+            tool_calls?: { function: { name: string } }[];
+          }[];
+        };
+        const userMessage = request.messages.find((message) => message.role === "user");
+        if (typeof userMessage?.content !== "string") {
+          throw new Error("Synthetic runtime expected the agent user message.");
+        }
+        const initial = JSON.parse(userMessage.content) as unknown as { goal: string },
+          goal = JSON.parse(initial.goal) as unknown as { execution: { agentId: string } },
+          agent = goal.execution.agentId,
+          calls = request.messages.flatMap((message) => message.tool_calls ?? []).map((call) => call.function.name),
+          material = scope.materials[0];
+        if (!material) throw new Error("Synthetic runtime expected an approved source material.");
+        const next = (name: string, args: AgentResponse["calls"][number]["arguments"]): AgentResponse => ({
           text: "Synthetic two-participant verification", calls: [{ id: `step-${calls.length}`, name, arguments: args }],
           finish: "toolUse" as const, tokens: 10,
         });
-        if (agent === "coordinator" && !calls.includes("assign_task")) return next("assign_task", {
+        if (agent === "coordinator" && !calls.includes("assign_task")) return Promise.resolve(next("assign_task", {
           taskId: "one", purpose: "Verify assigned source", expectedOutput: "opinion", dependsOn: [],
-          materials: scope.materials, tools: [...f.scope.tools, "complete_task"], requestLimit: 4, priority: 0,
-        });
-        if (agent === "coordinator" && !calls.includes("yield_task")) return next("yield_task", { waiting: "dependencies" });
-        if (!calls.includes("read_source")) return next("read_source", {
+          materials: scope.materials.map((material) => ({
+            artifactId: material.artifactId,
+            revisionId: material.revisionId,
+            fragmentIds: material.fragmentIds,
+            contentHash: material.contentHash,
+            permissionVersion: material.permissionVersion,
+            outbound: material.outbound,
+          })),
+          tools: [...f.scope.tools, "complete_task"], requestLimit: 4, priority: 0,
+        }));
+        if (agent === "coordinator" && !calls.includes("yield_task")) return Promise.resolve(next("yield_task", { waiting: "dependencies" }));
+        if (!calls.includes("read_source")) return Promise.resolve(next("read_source", {
           artifactId: material.artifactId, revisionId: material.revisionId, fragmentId: "fragment-1", offset: 0, limit: 6000,
-        });
-        if (!calls.includes("submit_opinion")) return next("submit_opinion", {
-          name: `${String(agent).replace(":", "-")}.md`, text: "Synthetic association only; causation is not established.", rootHandle: scope.candidateRootHandle,
+        }));
+        if (!calls.includes("submit_opinion")) return Promise.resolve(next("submit_opinion", {
+          name: `${agent.replace(":", "-")}.md`, text: "Synthetic association only; causation is not established.", rootHandle: scope.candidateRootHandle,
           sources: [`${material.artifactId}:${material.revisionId}:fragment-1`], verdict: "insufficient", publicReason: "Observational evidence",
-        });
-        return next("complete_task", {});
+        }));
+        return Promise.resolve(next("complete_task", {}));
       },
     });
     service.start(run.id);
@@ -119,14 +139,17 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
     let coordinatorStarts = 0;
     let callSequence = 0;
     class ScriptedRuntime implements AgentRuntimeAdapter {
+      private disposed = false;
+
       describeCapabilities() { return capabilities; }
       steer() { return { status: "unsupported" as const }; }
       pause() { return { status: "requested" as const }; }
       cancel() { return { status: "requested" as const }; }
-      dispose() {}
+      dispose() { this.disposed = true; }
       async resume(context: RuntimeContext) { await this.start(context); }
       async start(context: RuntimeContext) {
-        const execution = JSON.parse(context.goal).execution as { agentId: string },
+        if (this.disposed) return;
+        const execution = (JSON.parse(context.goal) as unknown as { execution: { agentId: string } }).execution,
           agentId = execution.agentId;
         if (agentId === "coordinator" && ++coordinatorStarts > 2) return;
         const invoke = async (name: string, arguments_: Record<string, unknown>) => {
@@ -136,7 +159,8 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
           if (action === "pause") return undefined;
           return result;
         };
-        const material = scope.materials[0]!;
+        const material = scope.materials[0];
+        if (!material) throw new Error("Synthetic runtime expected an approved source material.");
         if (agentId === "coordinator") {
           const owner = f.runs.teamTasks(run.id).find((task) => task.agentId === "worker:analysis-owner");
           if (!owner) {
@@ -161,7 +185,8 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
             offset: 0,
             limit: 6000,
           });
-          const sourceKey = JSON.parse(read!.text).sourceKey as string;
+          if (!read) throw new Error("Coordinator source read paused unexpectedly.");
+          const sourceKey = (JSON.parse(read.text) as unknown as { sourceKey: string }).sourceKey;
           await invoke("submit_opinion", {
             name: "协调者汇总.md",
             text: "Synthetic summary; the user retains formal decision authority.",
@@ -181,7 +206,8 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
           offset: 0,
           limit: 6000,
         });
-        const sourceKey = JSON.parse(read!.text).sourceKey as string;
+        if (!read) throw new Error("Analysis owner source read paused unexpectedly.");
+        const sourceKey = (JSON.parse(read.text) as unknown as { sourceKey: string }).sourceKey;
         await invoke("submit_opinion", {
           name: "负责人意见.md",
           text: "Synthetic owner opinion before analysis authorization.",
@@ -191,8 +217,11 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
           publicReason: "The analysis plan has not been executed.",
         });
 
-        const ownerFence = context.tools.fence,
-          currentRun = f.runs.read(run.id),
+        const ownerFence = context.tools.fence;
+        if (!ownerFence.taskId || !ownerFence.agentId) {
+          throw new Error("Analysis owner is missing its assigned task fence.");
+        }
+        const currentRun = f.runs.read(run.id),
           method = parseAnalysisMethod({
             schemaVersion: "1.0.0",
             id: "descriptive-statistics",
@@ -208,8 +237,8 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
             binding: {
               projectId: currentRun.projectId,
               runId: currentRun.id,
-              taskId: ownerFence.taskId!,
-              agentId: ownerFence.agentId!,
+              taskId: ownerFence.taskId,
+              agentId: ownerFence.agentId,
               goalRevision: currentRun.goalRevision,
               grantRevision: currentRun.grantRevision,
               revocationEpoch: currentRun.revocationEpoch,

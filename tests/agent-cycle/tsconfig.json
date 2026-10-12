@@ -43,6 +43,7 @@
   },
   "include": [
     "./team-analysis.test.ts",
+    "./team-runtime.test.ts",
     "./windows-pi-team-analysis.test.ts",
     "./synthetic-team-analysis.ts",
     "./pi-analysis.test.ts",
