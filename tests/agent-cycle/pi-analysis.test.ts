@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
 import { ToolBroker, configureWindowsAnalysisRuntime } from "@sestina/application";
-import { agentFail, WORKFLOW_TOOL_LIMITS, createIsolatedAnalysisCode, parseAnalysisMethod, kernelHash, openResearchDeliberationKernel, type AgentScope } from "@sestina/core";
+import { agentFail, WORKFLOW_TOOL_LIMITS, createIsolatedAnalysisCode, parseAnalysisMethod, kernelHash, openResearchDeliberationKernel, type AgentRecord, type AgentScope } from "@sestina/core";
 import * as backend from "../../packages/application/src/research-workflows/analysis-backend.js";
 import { agentFixture } from "./agent-fixture.js";
 
@@ -49,6 +49,34 @@ describe("Pi task analysis authorization", () => {
       const read = await broker.call("read", "read_analysis", { planId, artifactName: "statistics.json", offset: 0, limit: 6000 });
       expect(JSON.parse(result(read.text).text)).toMatchObject({ inputRows: 6, uniqueRows: 5, duplicateRows: 1, missingValueRows: 1, sum: 36, mean: 9, groups: [{ group: "A", mean: 3 }, { group: "B", mean: 15 }] });
       const published = JSON.parse(read.text) as { artifact: { candidateId: string } };
+      const job = f.runs.repository.records(run.id, "attempt").find(record => record.payload.requestId === `analysis:${planId}`) ?? agentFail("fixture_missing"),
+        originalRecords = f.runs.repository.records.bind(f.runs.repository),
+        invalidOwners: AgentRecord[] = [
+          { ...job, taskId: "foreign-task" },
+          { ...job, agentId: "foreign-agent" },
+          { ...job, schemaVersion: "2.0.0", taskId: undefined, agentId: undefined },
+        ];
+      for (const [index, invalidOwner] of invalidOwners.entries()) {
+        const mocked = vi.spyOn(f.runs.repository, "records").mockImplementation((runId, kind) => {
+          const found = originalRecords(runId, kind);
+          return runId === run.id && kind === "attempt"
+            ? found.map(record => record.id === job.id ? invalidOwner : record)
+            : found;
+        });
+        try {
+          await expect(broker.call(`read-analysis-invalid-owner-${index}`, "read_analysis", { planId, artifactName: "statistics.json", offset: 0, limit: 6000 }))
+            .rejects.toMatchObject({ code: "source_changed" });
+        } finally { mocked.mockRestore(); }
+      }
+      const candidate = f.runs.repository.record(run.id, "candidate", published.artifact.candidateId) ?? agentFail("fixture_missing"),
+        record = f.runs.repository.record.bind(f.runs.repository),
+        foreignCandidate = { ...candidate, taskId: "foreign-task" };
+      const candidateMock = vi.spyOn(f.runs.repository, "record").mockImplementation((runId, kind, recordId) =>
+        runId === run.id && kind === "candidate" && recordId === candidate.id ? foreignCandidate : record(runId, kind, recordId));
+      try {
+        await expect(broker.call("read-analysis-foreign-candidate", "read_analysis", { planId, artifactName: "statistics.json", offset: 0, limit: 6000 }))
+          .rejects.toMatchObject({ code: "source_changed" });
+      } finally { candidateMock.mockRestore(); }
       const decoy = f.runs.candidate(broker.fence, "unrelated-identical-output", { name: "statistics.json", text: result(read.text).text, rootHandle: f.scope.candidateRootHandle, opinion: null }, broker.provenance());
       const records = f.runs.repository.records.bind(f.runs.repository);
       const shuffled = vi.spyOn(f.runs.repository, "records").mockImplementation((runId, kind) => {

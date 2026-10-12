@@ -2534,6 +2534,20 @@ export class KernelRuns {
       caller.payload.state === "superseded"
     ) agentFail("permission_denied");
   }
+  private analysisOwnerMatches(
+    run: AgentRun,
+    binding: PiAnalysisPlan["binding"],
+    record: AgentRecord,
+  ) {
+    if (record.schemaVersion === "2.0.0")
+      return record.taskId === binding.taskId && record.agentId === binding.agentId;
+    // The only remaining AgentRecord schema is AGENT_SCHEMA (1.0.0).
+    return (
+      (!run.scope.collaboration || run.scope.collaboration.mode === "single") &&
+      record.taskId === undefined && record.agentId === undefined &&
+      binding.taskId === "task" && binding.agentId === "coordinator"
+    );
+  }
   private verifiedAnalysisExecution(run: AgentRun, plan: PiAnalysisPlan) {
     const binding = plan.binding,
       jobs = this.repository.records(run.id, "attempt").filter((a) => a.payload.requestId === `analysis:${plan.planId}`),
@@ -2543,8 +2557,7 @@ export class KernelRuns {
     if (unknown.includes(String(job.payload.state))) agentFail("operation_unknown");
     if (
       job.actorKind !== "runtime" ||
-      job.taskId !== binding.taskId ||
-      job.agentId !== binding.agentId ||
+      !this.analysisOwnerMatches(run, binding, job) ||
       job.goalRevision !== binding.goalRevision ||
       job.grantRevision !== binding.grantRevision ||
       job.payload.type !== "tool"
@@ -2676,7 +2689,7 @@ export class KernelRuns {
       if (
         candidate.actorKind !== "runtime" || candidate.projectId !== this.projectId || candidate.runId !== run.id ||
         candidate.goalRevision !== plan.binding.goalRevision || candidate.grantRevision !== plan.binding.grantRevision ||
-        candidate.taskId !== plan.binding.taskId || candidate.agentId !== plan.binding.agentId ||
+        !this.analysisOwnerMatches(run, plan.binding, candidate) ||
         candidate.payload.status !== "indexed" || candidate.payload.name !== name ||
         candidate.payload.digest !== digest || candidate.payload.bytes !== bytes ||
         kernelHash(candidate.payload.sources) !== kernelHash(job.payload.sources) ||

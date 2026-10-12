@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   AGENT_TOOLS,
   AGENT_DEFAULT_BUDGET,
@@ -13,7 +13,9 @@ import {
   parseAnalysisMethod,
   parseAgentScope,
   openResearchDeliberationKernel,
+  AGENT_SCHEMA,
   type AgentFence,
+  type AgentRecord,
   type AgentScope,
 } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
@@ -442,7 +444,33 @@ it("publishes one completed owner execution as read-scoped artifacts and verifie
       planDigest: kernelHash(plan), ownerTaskId: owner.id, ownerAgentId: owner.agentId,
       attemptId: completed.job.id, executionIdentity: completed.manifest.executionIdentity,
     });
+    const executionRecord = f.runs.repository.record(run.id, "attempt", completed.job.id) ?? agentFail("fixture_missing"),
+      legacyTeamRecord: AgentRecord = { ...executionRecord, schemaVersion: AGENT_SCHEMA },
+      originalRecords = f.runs.repository.records.bind(f.runs.repository);
+    delete legacyTeamRecord.taskId;
+    delete legacyTeamRecord.agentId;
+    const expectRejectedOwner = (invalidOwner: AgentRecord) => {
+      const mocked = vi.spyOn(f.runs.repository, "records").mockImplementation((runId, kind) => {
+        const records = originalRecords(runId, kind);
+        return runId === run.id && kind === "attempt"
+          ? records.map(record => record.id === executionRecord.id ? invalidOwner : record)
+          : records;
+      });
+      try { expect(() => f.runs.analysisReadGrant(ownerFence, plan.planId)).toThrow(/source_changed/); }
+      finally { mocked.mockRestore(); }
+    };
+    expectRejectedOwner(legacyTeamRecord);
+    expectRejectedOwner({ ...executionRecord, agentId: "foreign-agent" });
+
     recordAnalysisRead(f, ownerFence, plan, "statistics.json", completed, { offset: 1, limit: 1 });
+    const statisticsRecord = f.runs.repository.record(run.id, "candidate", `analysis-file:${plan.planId}:statistics.json`) ?? agentFail("fixture_missing");
+    const originalRecord = f.runs.repository.record.bind(f.runs.repository), foreignStatisticsRecord = { ...statisticsRecord, agentId: "foreign-reviewer" },
+      candidateMock = vi.spyOn(f.runs.repository, "record").mockImplementation((runId, kind, recordId) =>
+        runId === run.id && kind === "candidate" && recordId === statisticsRecord.id
+          ? foreignStatisticsRecord
+          : originalRecord(runId, kind, recordId));
+    try { expect(() => f.runs.analysisReadGrant(ownerFence, plan.planId)).toThrow(/source_changed/); }
+    finally { candidateMock.mockRestore(); }
     const summaryInput = {
       ...output(f.runs.scopeFor(ownerFence), true),
       text: "# Analysis summary\n\nThe approved synthetic run returned a mean of 6; interpretation remains subject to review.",

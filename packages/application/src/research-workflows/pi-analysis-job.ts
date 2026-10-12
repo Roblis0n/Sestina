@@ -145,7 +145,8 @@ export function readPiAnalysis(broker: ToolBroker, input: { planId: string; arti
   } else {
     const artifact = grant.artifacts.find((item) => item.name === input.artifactName) ?? agentFail("source_missing"),
       candidate = broker.runs.repository.record(broker.fence.runId, "candidate", artifact.candidateId) ?? agentFail("source_missing");
-    if (candidate.actorKind !== "runtime" || candidate.taskId !== plan.binding.taskId || candidate.agentId !== plan.binding.agentId || candidate.goalRevision !== grant.directionRevision || candidate.payload.name !== artifact.name || candidate.payload.digest !== artifact.digest || candidate.payload.bytes !== artifact.bytes)
+    // analysisReadGrant has already checked this candidate's schema-aware owner binding in the Kernel.
+    if (candidate.actorKind !== "runtime" || candidate.goalRevision !== grant.directionRevision || candidate.payload.name !== artifact.name || candidate.payload.digest !== artifact.digest || candidate.payload.bytes !== artifact.bytes)
       agentFail("source_changed");
     text = broker.runs.candidateText(broker.fence.runId, candidate.id);
     digest = kernelBytesHash(text);
