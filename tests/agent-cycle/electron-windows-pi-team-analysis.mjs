@@ -248,20 +248,57 @@ const shot = async (name, target = page, viewportTarget = null) => {
   if (viewport) report.viewportEvidence.push({ name, screenshot: path, ...viewport });
   return path;
 };
-const read = async (action, input) => {
+const read = async (action, input, projection, projectionValue) => {
+  const projectionActions = {
+    run_status: 'agent_read',
+    plan_count: 'agent_analysis_plans',
+    plan_execution_status: 'agent_analysis_plans',
+    review_status: 'read',
+    run_goal_exists: 'agent_list',
+  };
+  if (projection !== undefined && projectionActions[projection] !== action)
+    throw Error('invalid_read_projection');
   const started = process.hrtime.bigint();
   try {
-    return await page.evaluate(async ({ action, input }) => {
+    return await page.evaluate(async ({ action, input, projection, projectionValue }) => {
       const session = (await window.sestinaDesktop.methods.kernelStatus()).value;
       const result = await window.sestinaDesktop.commands[action]({ action, projectId: session.projectId, sessionGeneration: session.sessionGeneration, ...(action === 'read' ? { reviewId: input } : input ? { input } : {}) });
-      if (!result.ok) throw Error(JSON.stringify(result.error)); return result.value;
-    }, { action, input });
+      if (!result.ok) throw Error(JSON.stringify(result.error));
+      const value = result.value;
+      if (projection === undefined) return value;
+      if (projection === 'run_status') {
+        if (typeof value?.run?.status !== 'string') throw Error('invalid_read_projection_result');
+        return value.run.status;
+      }
+      if (projection === 'plan_count') {
+        if (!Array.isArray(value)) throw Error('invalid_read_projection_result');
+        return value.length;
+      }
+      if (projection === 'plan_execution_status') {
+        if (!Array.isArray(value)) throw Error('invalid_read_projection_result');
+        const status = value[0]?.team?.execution?.status;
+        if (status !== undefined && typeof status !== 'string') throw Error('invalid_read_projection_result');
+        return status ?? null;
+      }
+      if (projection === 'review_status') {
+        if (typeof value?.review?.status !== 'string') throw Error('invalid_read_projection_result');
+        return value.review.status;
+      }
+      if (projection === 'run_goal_exists') {
+        if (!Array.isArray(value) || typeof projectionValue !== 'string') throw Error('invalid_read_projection_result');
+        return value.some((run) => run?.goal === projectionValue);
+      }
+      throw Error('invalid_read_projection');
+    }, { action, input, projection, projectionValue });
   } finally {
     const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    const metric = report.readMetrics[action] ??= { count: 0, totalMs: 0, maxMs: 0 };
-    metric.count++;
-    metric.totalMs = Number((metric.totalMs + elapsedMs).toFixed(3));
-    metric.maxMs = Math.max(metric.maxMs, Number(elapsedMs.toFixed(3)));
+    const metric = report.readMetrics[action] ??= { count: 0, totalMs: 0, maxMs: 0, byProjection: {} };
+    const projectionMetric = metric.byProjection[projection ?? 'full'] ??= { count: 0, totalMs: 0, maxMs: 0 };
+    for (const bucket of [metric, projectionMetric]) {
+      bucket.count++;
+      bucket.totalMs = Number((bucket.totalMs + elapsedMs).toFixed(3));
+      bucket.maxMs = Math.max(bucket.maxMs, Number(elapsedMs.toFixed(3)));
+    }
   }
 };
 const pick = async () => { await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project); await page.getByRole('button', { name: '选择文件夹', exact: true }).click(); };
@@ -286,7 +323,7 @@ const saveTask = async (goal, mode = 'independent') => {
   await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('工具调用总次数', { exact: true }).fill('120');
   await page.getByLabel('同时在途模型请求上限', { exact: true }).fill('2'); await page.getByLabel('累计 token 保守预留上限', { exact: true }).fill('10000000');
   await page.getByRole('button', { name: '保存任务草稿', exact: true }).click();
-  await expect.poll(async () => (await read('agent_list')).some((run) => run.goal === goal)).toBe(true);
+  await expect.poll(() => read('agent_list', undefined, 'run_goal_exists', goal)).toBe(true);
   return (await read('agent_list')).find((run) => run.goal === goal);
 };
 const approveScopeAndStart = async (run, stage) => {
@@ -296,7 +333,7 @@ const approveScopeAndStart = async (run, stage) => {
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
 };
 const waitPlan = async (runId) => {
-  await expect.poll(async () => (await read('agent_analysis_plans', { runId })).length, { timeout: 180000, intervals: [1000, 2000, 5000] }).toBeGreaterThan(0);
+  await expect.poll(() => read('agent_analysis_plans', { runId }, 'plan_count'), { timeout: 180000, intervals: [1000, 2000, 5000] }).toBeGreaterThan(0);
   const plans = await read('agent_analysis_plans', { runId }); return plans.at(-1);
 };
 const planReview = async (runId, name) => {
@@ -368,7 +405,7 @@ try {
   await expect(teamAnalysisStatus).toBeVisible();
   const executionStates = [];
   await expect.poll(async () => {
-    const status = (await read('agent_analysis_plans', { runId: correct.id }))[0]?.team.execution.status;
+    const status = await read('agent_analysis_plans', { runId: correct.id }, 'plan_execution_status');
     if (status && executionStates.at(-1) !== status) executionStates.push(status);
     return status === 'running' || status === 'completed';
   }, { timeout: 90000, intervals: [1000, 2000, 5000] }).toBe(true);
@@ -378,7 +415,7 @@ try {
   else await expect(analysisPanel).toContainText('分析作业已完成，等待团队复核');
   if (observedExecutionStatus === 'running') await expect(analysisPanel).toContainText('等待分析结果');
   await shot(observedExecutionStatus === 'running' ? 'analysis-running' : 'analysis-job-complete-awaiting-review', page, { selector: '[aria-label="团队分析状态"]' });
-  await expect.poll(async () => (await read('agent_read', { runId: correct.id })).run.status, { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
+  await expect.poll(() => read('agent_read', { runId: correct.id }, 'run_status'), { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
   assert.equal(fixtureError, undefined);
   const correctDetail = await read('agent_read', { runId: correct.id }); assert.equal(correctDetail.budget.analysis.jobs, 1); assert.equal(correctDetail.budget.analysis.unknownJobs, 0);
   correctPlan = (await read('agent_analysis_plans', { runId: correct.id }))[0]; assert.equal(correctPlan.team.execution.status, 'completed');
@@ -446,7 +483,7 @@ try {
     await shot(artifactName === 'analysis.py' ? 'analysis-code-return-to-summary' : 'analysis-results-return-to-summary', page, { selector: '[role="group"][aria-label="团队分析复核汇总.md"]' });
   }
   report.reviewId = await planReview(correct.id, '团队分析复核汇总.md');
-  await expect.poll(async () => (await read('read', report.reviewId)).review.status).toBe('draft');
+  await expect.poll(() => read('read', report.reviewId, 'review_status')).toBe('draft');
   await page.getByRole('button', { name: '跳过评估，继续处理', exact: true }).click();
   await page.getByRole('combobox', { name: '研究操作', exact: true }).selectOption('create_decision');
   await page.getByRole('textbox', { name: '具体内容', exact: true }).fill('采纳合成团队分析复核汇总；保留去重与缺失处理边界，不作因果推断。');
@@ -466,7 +503,7 @@ try {
   await approveScopeAndStart(errorRun, 'method-error'); await waitPlan(errorRun.id);
   const errorApprove = () => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click();
   await trusted(errorApprove, ['input', 'codeDigest', 'statistics.json', '本次仅批准本地执行'], 'method-error-approved');
-  await expect.poll(async () => (await read('agent_read', { runId: errorRun.id })).run.status, { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
+  await expect.poll(() => read('agent_read', { runId: errorRun.id }, 'run_status'), { timeout: 300000, intervals: [1000, 2000, 5000] }).toBe('completed');
   const errorDetail = await read('agent_read', { runId: errorRun.id }); assert.equal(errorDetail.budget.analysis.jobs, 1);
   const errorEntry = services.findLast((entry) => entry.options.scenario === 'method_error'); assert.ok(errorEntry);
   const errorEvents = errorEntry.service.events;
@@ -557,13 +594,13 @@ try {
   report.stage = 'cancel-active-analysis'; beginFixture({ mode: 'independent', scenario: 'correct', executionDelayMs: 25000 });
   const cancelRun = await saveTask('合成受限分析执行期间取消'); report.cancelRunId = cancelRun.id; await approveScopeAndStart(cancelRun, 'cancel-active');
   await waitPlan(cancelRun.id); await trusted(() => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click(), ['codeDigest', 'statistics.json'], 'cancel-analysis-plan');
-  await expect.poll(async () => (await read('agent_analysis_plans', { runId: cancelRun.id }))[0]?.team.execution.status, { timeout: 90000 }).toBe('running');
+  await expect.poll(() => read('agent_analysis_plans', { runId: cancelRun.id }, 'plan_execution_status'), { timeout: 90000 }).toBe('running');
   const cancelElectronPid = app.process().pid;
   const cancelPiProcesses = await waitForOwnedPiProcess(cancelElectronPid, 'cancel-active-pi');
   const cancelAnalysisProcesses = await waitForAnalysisProcess(cancelElectronPid, 'cancel-active-analysis');
   const requestsBeforeCancel = report.requestCount;
   await page.getByRole('button', { name: '取消任务', exact: true }).click();
-  await expect.poll(async () => (await read('agent_read', { runId: cancelRun.id })).run.status, { timeout: 90000 }).toBe('cancelled');
+  await expect.poll(() => read('agent_read', { runId: cancelRun.id }, 'run_status'), { timeout: 90000 }).toBe('cancelled');
   report.cancelledPiProcesses = await waitForOwnedProcessesExit(cancelPiProcesses, 'cancel-active-pi');
   report.cancelledAnalysisProcesses = await waitForOwnedProcessesExit(cancelAnalysisProcesses, 'cancel-active-analysis');
   assert.equal(report.requestCount, requestsBeforeCancel, 'cancelling must not replay the active Pi request');
@@ -582,7 +619,7 @@ try {
   report.stage = 'close-active-analysis'; beginFixture({ mode: 'independent', scenario: 'correct', executionDelayMs: 25000 });
   const closeRun = await saveTask('合成受限分析执行期间关闭窗口'); report.closeRunId = closeRun.id; await approveScopeAndStart(closeRun, 'close-active');
   await waitPlan(closeRun.id); await trusted(() => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click(), ['codeDigest', 'statistics.json'], 'close-analysis-plan');
-  await expect.poll(async () => (await read('agent_analysis_plans', { runId: closeRun.id }))[0]?.team.execution.status, { timeout: 90000 }).toBe('running');
+  await expect.poll(() => read('agent_analysis_plans', { runId: closeRun.id }, 'plan_execution_status'), { timeout: 90000 }).toBe('running');
   const closeElectronPid = app.process().pid;
   const closePiProcesses = await waitForOwnedPiProcess(closeElectronPid, 'close-active-pi');
   const closeAnalysisProcesses = await waitForAnalysisProcess(closeElectronPid, 'close-active-analysis');
