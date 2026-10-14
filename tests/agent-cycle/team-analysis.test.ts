@@ -18,6 +18,10 @@ import {
   type AgentRecord,
   type AgentScope,
 } from "@sestina/core";
+import { ToolBroker } from "@sestina/application";
+import * as analysisBackend from "../../packages/application/src/research-workflows/analysis-backend.js";
+import { executionSnapshot } from "../../packages/application/src/research-workflows/analysis-job.js";
+import { analysisPlansForApplication } from "../../packages/application/src/research-workflows/pi-analysis-job.js";
 import { agentFixture } from "./agent-fixture.js";
 
 const analysisTools = ["propose_analysis", "execute_analysis", "read_analysis"] as const;
@@ -384,6 +388,60 @@ it("treats a current unapproved owner plan as a legitimate user wait", async () 
       current: true, approved: false, ownerTaskId: owner.id, directionRevision: run.goalRevision,
     });
   } finally { await f.close(); }
+});
+
+it("shows an actually executing approved owner analysis as running", async () => {
+  const { f, scope, run, parent, owner } = await teamSetup();
+  const ownerFence = f.runs.taskFence(parent, owner.id), broker = new ToolBroker(f.runs, ownerFence);
+  let reopenedKernel: Awaited<ReturnType<typeof openResearchDeliberationKernel>> | undefined;
+  let enteredExecution!: () => void, rejectExecution!: (reason: Error) => void;
+  let pending: Promise<unknown> | undefined;
+  const entered = new Promise<void>(resolve => { enteredExecution = resolve; }),
+    blocked = new Promise<never>((_resolve, reject) => { rejectExecution = reject; }),
+    execution = vi.spyOn(analysisBackend, "runIsolatedAnalysis").mockImplementation(async () => {
+      enteredExecution();
+      return blocked;
+    });
+  try {
+    f.runs.beginTask(ownerFence);
+    const { planId: initialPlanId, ...planBase } = buildPlan(f, scope, run, owner), material = scope.materials[0] ?? agentFail("fixture_missing");
+    void initialPlanId;
+    const
+      source = f.runs.workflowMaterial(run.id, material.artifactId),
+      identity = { ...planBase, input: { ...planBase.input, snapshotDigest: kernelBytesHash(executionSnapshot(source, "json")) } },
+      plan = { ...identity, planId: `analysis_${kernelHash(identity)}` };
+    f.runs.saveAnalysisPlan(ownerFence, plan, [f.source.sourceRef]);
+    f.runs.approveAnalysis(run.id, plan.planId, kernelHash(plan), "synthetic-user");
+
+    pending = broker.call("live-analysis", "execute_analysis", { planId: plan.planId });
+    await entered;
+    const rawLive = f.runs.analysisPlans(run.id).find(item => item.plan.planId === plan.planId),
+      live = analysisPlansForApplication(f.runs, run.id).find(item => item.plan.planId === plan.planId);
+    expect(rawLive?.team?.execution.status).toBe("unknown");
+    expect(live?.execution.state).toBe("dispatch_intent_saved");
+    expect(live?.team?.execution.status).toBe("running");
+
+    rejectExecution(new Error("synthetic-result-lost"));
+    await expect(pending).rejects.toThrow();
+    const unknown = analysisPlansForApplication(f.runs, run.id).find(item => item.plan.planId === plan.planId);
+    expect(unknown?.team?.execution.status).toBe("unknown");
+    expect(f.runs.budget(run.id).analysis).toMatchObject({ jobs: 1, unknownJobs: 1 });
+    expect(execution).toHaveBeenCalledTimes(1);
+
+    f.k.close();
+    reopenedKernel = await openResearchDeliberationKernel(f.root, f.options);
+    f.k = reopenedKernel;
+    f.runs = await f.k.agentRuns(f.cap);
+    const reopened = analysisPlansForApplication(f.runs, run.id).find(item => item.plan.planId === plan.planId);
+    expect(reopened?.team?.execution.status).toBe("unknown");
+    expect(f.runs.repository.records(run.id, "attempt").filter(item => item.payload.requestId === `analysis:${plan.planId}`)).toHaveLength(1);
+  } finally {
+    rejectExecution(new Error("synthetic-test-cleanup"));
+    await pending?.catch(() => undefined);
+    execution.mockRestore();
+    reopenedKernel?.close();
+    await f.close();
+  }
 });
 
 it("shares only completed, approved owner artifacts with same-run dependents after the blind first round", async () => {

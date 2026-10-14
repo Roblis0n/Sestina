@@ -514,7 +514,10 @@ try {
   assert.equal(new URL(page.url()).searchParams.get('artifact'), correctPlan.plan.request.artifactId); assert.equal(new URL(page.url()).searchParams.get('revision'), correctPlan.plan.request.revisionId);
   const materialCard = page.locator('article').filter({ has: page.getByRole('heading', { name: /合成团队数据\.json/u }) }).first();
   await expect(materialCard.getByRole('button').filter({ hasText: /^v1/u }).first()).toHaveAttribute('aria-pressed', 'true');
-  await shot('source-return-link', page, { tag: 'article', text: '合成团队数据.json' });
+  const materialReader = page.getByRole('region', { name: '材料阅读区', exact: true });
+  await expect(materialReader).toContainText('sestina-json/1');
+  await expect(materialReader.getByRole('heading', { name: '合成团队数据.json', exact: true })).toBeVisible();
+  await shot('source-return-link', page, { selector: '[aria-label="材料阅读区"] h2' });
   await selectRun(correct.goal);
   const analysisRegion = page.getByRole('region', { name: '任务内分析', exact: true });
   for (const artifactName of ['analysis.py', 'statistics.json']) {
@@ -587,11 +590,11 @@ try {
       const desktopWidth = await setAppearance(en, theme);
       const baselineFontPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
       await page.evaluate(() => { document.documentElement.style.fontSize = '200%'; });
-      await expect(uiAnalysis).toContainText(en ? 'Team analysis status' : '团队分析状态');
-      await expect(uiAnalysis).toContainText(en ? 'Source material digest' : '源材料摘要');
-      await expect(uiAnalysis).toContainText(en ? 'Execution input snapshot digest' : '执行输入快照摘要');
       const openSummary = uiAnalysis.locator('details > summary').filter({ hasText: en ? 'Approved' : '已批准' }).last();
       if (!(await openSummary.evaluate((element) => element.parentElement?.getAttribute('open') !== null))) await openSummary.click();
+      await expect(uiAnalysis.getByRole('region', { name: en ? 'Team analysis status' : '团队分析状态', exact: true })).toBeVisible();
+      await expect(uiAnalysis).toContainText(en ? 'Source material digest' : '源材料摘要');
+      await expect(uiAnalysis).toContainText(en ? 'Execution input snapshot digest' : '执行输入快照摘要');
       const viewCode = uiAnalysis.getByRole('button', { name: en ? 'View analysis.py' : '查看 analysis.py', exact: true }); await viewCode.click();
       const preview = uiAnalysis.getByRole('region', { name: en ? 'Analysis artifact preview' : '分析产物预览', exact: true });
       await expect(preview).toContainText(en ? 'Candidate bytes and digest verified' : '已核对候选字节与摘要');
@@ -701,7 +704,7 @@ try {
     executionStatus: closedPlan.team.execution.status, analysisJobs: closedDetail.budget.analysis.jobs,
     unknownJobs: closedDetail.budget.analysis.unknownJobs, taskStates: closedDetail.tasks.map((task) => task.payload.state),
     closeWindowQuiesced: report.closeActiveCleanup.closeWindowQuiesced, receiptDelivery: report.closeActiveCleanup.receiptDelivery,
-    ownedPiProcesses: report.cancelledPiProcesses?.processIds, ownedAnalysisProcesses: report.closeActiveCleanup.ownedHostProcesses?.processIds,
+    ownedPiProcesses: closePiProcesses.map((process) => process.pid), ownedAnalysisProcesses: closeAnalysisProcesses.map((process) => process.pid),
     childExited: report.closeActiveCleanup.childExited };
   report.closedAnalysisStopped = true;
 

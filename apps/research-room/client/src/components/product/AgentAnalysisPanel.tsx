@@ -429,7 +429,7 @@ export function AgentAnalysisPanel({
             </li>)}</ul>
             <h4>{say("已发布的分析产物", "Published analysis artifacts")}</h4>
             {!row.team.artifacts.length && <p>{say("作业尚未发布可读取的产物。", "The job has not published readable artifacts yet.")}</p>}
-            <ul>{row.team.artifacts.map((artifact) => <li id={`analysis-artifact-${encodeURIComponent(artifact.candidateId)}`} key={artifact.candidateId}>
+            <ul style={{ overflowWrap: "anywhere" }}>{row.team.artifacts.map((artifact) => <li id={`analysis-artifact-${encodeURIComponent(artifact.candidateId)}`} key={artifact.candidateId}>
               <span>{artifact.name} · {artifact.bytes} bytes · SHA-256 {artifact.digest}</span>{" "}
               <Button type="button" variant="quiet" disabled={Boolean(loadingArtifact) || busy} onClick={() => void loadArtifact(artifact)}>
                 {loadingArtifact === artifact.candidateId ? say("正在核验并读取…", "Verifying and reading…") : say(`查看 ${artifact.name}`, `View ${artifact.name}`)}

@@ -2,7 +2,7 @@ import {
   agentFail, kernelHash, kernelBytesHash, parsePiAnalysisRequest, piAnalysisCode,
   parsePiAnalysisPlan, createAnalysisExecutionManifest, createAnalysisNotebook,
   PI_ANALYSIS_LIMITS, type PiAnalysisPlan, type AnalysisExecutionIdentityInput,
-  TEAM_ANALYSIS_ARTIFACT_NAMES,
+  TEAM_ANALYSIS_ARTIFACT_NAMES, type KernelRuns,
 } from "@sestina/core";
 import type { ToolBroker, BrokerToolResult } from "../agent/tool-broker.js";
 import { executionSnapshot, filesFor } from "./analysis-job.js";
@@ -21,6 +21,32 @@ export const PI_ANALYSIS_TOOL_DEFINITIONS = [
   { name: "read_analysis", description: "Read a same-run, user-approved analysis input snapshot or verified published code, execution manifest, reproduction record, or JSON/CSV/TXT output. Team reviewers use the owner's completed plan and may not execute it. Imported Notebook outputs and model-generated numbers are not execution results.", parameters: { type: "object", additionalProperties: false, required: ["planId", "artifactName", "offset", "limit"], properties: { planId: { type: "string" }, artifactName: { type: "string", enum: [...TEAM_ANALYSIS_ARTIFACT_NAMES, "input.json", "input.csv"] }, offset: { type: "integer", minimum: 0 }, limit: { type: "integer", minimum: 1, maximum: 6000 } } } },
 ];
 const reproductionNotebook = (code: string) => createAnalysisNotebook(code, "Reproduction only. Execution evidence belongs to the bound Python Job; no inherited outputs or counts.");
+
+interface ActivePiAnalysis { runId: string; planId: string; attemptId: string; taskId: string; agentId: string }
+const activePiAnalyses = new WeakMap<KernelRuns, Map<string, ActivePiAnalysis>>();
+function markPiAnalysisActive(runs: KernelRuns, plan: PiAnalysisPlan, attemptId: string) {
+  let jobs = activePiAnalyses.get(runs);
+  if (!jobs) { jobs = new Map(); activePiAnalyses.set(runs, jobs); }
+  const key = `${plan.binding.runId}:${attemptId}`,
+    active: ActivePiAnalysis = { runId: plan.binding.runId, planId: plan.planId, attemptId, taskId: plan.binding.taskId, agentId: plan.binding.agentId };
+  jobs.set(key, active);
+  return () => {
+    if (jobs.get(key) === active) jobs.delete(key);
+    if (jobs.size === 0) activePiAnalyses.delete(runs);
+  };
+}
+
+/** Adds only this process's live owner/job fact to the durable Kernel projection. */
+export function analysisPlansForApplication(runs: KernelRuns, runId: string) {
+  return runs.analysisPlans(runId).map(item => {
+    if (!item.team || !item.current || !item.approved || item.team.execution.status !== "unknown") return item;
+    const attemptId = item.execution.attemptId,
+      live = attemptId ? activePiAnalyses.get(runs)?.get(`${runId}:${attemptId}`) : undefined;
+    if (live?.runId !== runId || live.planId !== item.plan.planId || live.attemptId !== attemptId ||
+      live.taskId !== item.team.ownerTaskId || live.agentId !== item.team.ownerAgentId) return item;
+    return { ...item, team: { ...item.team, execution: { ...item.team.execution, status: "running" as const } } };
+  });
+}
 
 function inputFor(broker: ToolBroker, artifactId: string, revisionId: string, format: string) {
   const material = broker.scope().materials.find(m => m.artifactId === artifactId && m.revisionId === revisionId) ?? agentFail("permission_denied");
@@ -114,8 +140,10 @@ export async function executePiAnalysis(broker: ToolBroker, planId: string): Pro
   const remainingMs = PI_ANALYSIS_LIMITS.executionMs - (broker.runs.budget(broker.fence.runId).analysis?.elapsedMsKnown ?? 0);
   const budgetTimer = setTimeout(() => { abort.abort(); }, Math.max(1, remainingMs));
   const started = performance.now();
+  let clearActive: (() => void) | undefined;
   try {
     broker.runs.dispatch(broker.fence, job.id);
+    clearActive = markPiAnalysisActive(broker.runs, plan, job.id);
     let outcome = await runIsolatedAnalysis({ text: snapshot, format: plan.request.format, method: plan.request.method, code: plan.code, signal: abort.signal, expectedRuntimeIdentityDigest: plan.environment.runtimeIdentityDigest,
       beforeExecute: () => { abort.signal.throwIfAborted(); broker.runs.authorizedAnalysis(broker.fence, planId); } });
     if (outcome.status === "completed" && plan.request.expectedArtifacts.some(name => !outcome.artifacts?.some(a => a.name === name))) outcome = { ...outcome, status: "failed", reason: "expected_output_missing" };
@@ -129,7 +157,7 @@ export async function executePiAnalysis(broker: ToolBroker, planId: string): Pro
     const current = broker.runs.repository.record(broker.fence.runId, "attempt", job.id);
     if (!["response_received", "settled"].includes(String(current?.payload.state))) broker.runs.observe(broker.fence, job.id, null, "analysis_result_unknown");
     throw error;
-  } finally { clearInterval(timer); clearTimeout(budgetTimer); }
+  } finally { clearActive?.(); clearInterval(timer); clearTimeout(budgetTimer); }
 }
 export function readPiAnalysis(broker: ToolBroker, input: { planId: string; artifactName: string; offset: number; limit: number }): BrokerToolResult {
   const grant = broker.runs.analysisReadGrant(broker.fence, input.planId),

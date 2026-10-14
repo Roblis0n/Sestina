@@ -40,6 +40,7 @@ import type { ManagedAgentTransport } from "./agent/request-broker.js";
 import { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, importBibliography, exportBibliography, parseBibliographyEntry, type BibliographyFormat } from "@sestina/core";
 import { probeAnalysisIsolation } from "./research-workflows/analysis-backend.js";
 import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER, analysisPlan } from "./research-workflows/analysis-job.js";
+import { analysisPlansForApplication } from "./research-workflows/pi-analysis-job.js";
 import { ANALYSIS_AGENT_TOOLS } from "@sestina/core";
 import { prepareBibliographyMetadataQuery, queryBibliographyMetadata, type BibliographyMetadataCapability, type BibliographyMetadataQuery } from "./research-workflows/bibliography-service.js";
 
@@ -655,7 +656,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_memory_proposal"){const v=kernelRecord(body.input,["runId","candidateId"]);agentId(v.runId);agentId(v.candidateId);return runs.memoryProposal(v.runId,v.candidateId);}
       const fields=action==="agent_analysis_preview"?["runId","planId"]:action==="agent_analysis_approve"?["runId","planId","planDigest"]:action==="agent_task_control"?["runId","taskId","operation","priority"]:action==="agent_read"?["runId","before"]:action==="agent_handoff"?["runId","hostSessionId","hostProduct"]:action==="agent_direction"?["runId","expectedGoalRevision","goal","scope","messageId"]:action==="agent_approve"?["runId","expectedRevision"]:action==="agent_candidate"?["runId","candidateId","offset","limit"]:action==="agent_review"?["runId","candidateId"]:["runId"];
       const v=kernelRecord(body.input,fields);agentId(v.runId);const run=runs.read(v.runId);
-      if(action==="agent_analysis_plans")return runs.analysisPlans(run.id);
+      if(action==="agent_analysis_plans")return analysisPlansForApplication(runs,run.id);
       if(action==="agent_analysis_preview")return {plan:runs.readAnalysisPlan(run.id,String(v.planId)),planDigest:kernelHash(runs.readAnalysisPlan(run.id,String(v.planId)))};
       if(action==="agent_analysis_approve"){if(body.confirmed!==true)agentFail("authority_required");return runs.approveAnalysis(run.id,String(v.planId),String(v.planDigest),"local-research-owner");}
       if(action==="agent_read"){if(v.before!==undefined)kernelInteger(v.before);return runs.inspect(run.id,v.before);}
