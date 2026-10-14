@@ -224,7 +224,8 @@ const launch = async () => {
 const shot = async (name, target = page, viewportTarget = null) => {
   let viewport;
   if (target === page && viewportTarget) {
-    viewport = await target.evaluate(async (query) => {
+    await expect.poll(async () => {
+      viewport = await target.evaluate(async (query) => {
       const find = () => query.selector
         ? document.querySelector(query.selector)
         : [...document.querySelectorAll(query.tag)].find((element) => element.textContent?.includes(query.text)) ?? null;
@@ -238,7 +239,9 @@ const shot = async (name, target = page, viewportTarget = null) => {
       const rect = element.getBoundingClientRect();
       const visible = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < innerHeight && rect.left < innerWidth;
       return { visible, top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right, viewportHeight: innerHeight, viewportWidth: innerWidth };
-    }, viewportTarget);
+      }, viewportTarget);
+      return viewport?.visible === true;
+    }, { timeout: 5000, intervals: [100, 250, 500] }).toBe(true);
     assert.ok(viewport.visible, `${name}: screenshot target must be in the actual window viewport`);
   } else {
     await target.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))); await target.waitForTimeout(120);

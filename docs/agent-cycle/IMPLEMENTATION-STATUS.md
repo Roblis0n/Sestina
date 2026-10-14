@@ -1,4 +1,38 @@
-# 2026-10-10 Pi 任务内分析执行闭环：当前唯一接续入口
+# 2026-10-14 团队分析复核与 Windows 本地交付：当前唯一接续入口
+
+**按用户明确要求结束本轮，不再追加检查。产品代码、正式公共门、新安装包及独立安装已完成；最终完整 Windows 分析协作安装态验收未通过，不能宣布本阶段全部验收完成。** 最终产品提交为 `362778c89e24f295a538fdc394633ed9ae6faa06`，tree `199719faddafaa02c27ccff90085522df4b1957f`。本次收口提交仅更新本记录和安装验收驱动的滚动等待，不改变安装包产品。真实外部模型请求为0，继续按用户决定跳过；没有修改真实研究数据、公开发布、启用生产更新或扩展其他Host/后端/依赖。
+
+## 已实施的能力
+
+- 在现有Pi团队任务接入第一阶段受控分析，复用TeamExecution、AnalysisJob、父fence、调度及预算。计划明确owner/task/agent/方向版本/批准身份，批准后仅一个owner执行一次；检查者、协调者通过只读入口读取同一真实代码、方法、输入版本、manifest和结果，验证权限、任务与摘要，完整读取后才允许引用。独立首轮披露屏障保持，宿主路径/凭证/执行器内部信息不进入Pi。
+- 汇总候选区分实际数值、检查问题、解释及未解决分歧，保留输入、代码、清单和结果链接，复用已有脚本/Notebook/复现与导出入口。正式采纳只通过用户Review和Kernel。新方法/代码形成新计划及差异，继续讨论不授予执行权。
+- 工作台显示待确认、执行中、检查者等待、已完成待复核、失败/未知与复核交付。重复计划不重复执行，越权/跨任务/旧方向拒读，unknown不重发，发布中断仅补发布，成员失败保留完成产物。父任务300秒、8个作业/64个产物/40000毫秒累计分析预算不增加；沿用256MiB、4秒CPU、5秒执行、单进程、固定输出槽及标准库。
+- 无DDL格式38，026–037冻结。跨父任务同候选ID的Review接入绑定run+candidate，旧未linked草稿只按相同run/connection/envelope恢复；真实RED及相关回归通过。362778c修复活动投影：精确内存绑定KernelRuns/run/plan/attempt/owner，实际execute_analysis期间显示running，finally清除；持久dispatch仍unknown，fresh KernelRuns重开未知作业不重发。普通Windows定向team-analysis/pi-analysis20/20、相关生产lint/类型通过。200%产物列表长摘要仅窄加换行；实际built renderer和最终安装版六外观验证通过。
+
+## 公共门与分析协作工程：通过
+
+- 正式`pnpm verify:public`在产品362778c实际exit0、有效收据：`.tmp/windows-pi-team-analysis-20261014/public-full-362778c8/`；unit458/458、Agent533/533、foundation396/396，共1387、零失败零跳过，三份报告SHA256与shared-public.json逐一相符。生产lint、14项类型、冻结契约、脚本/文档/shape/架构/公开历史尾段执行通过；沿用第一阶段报告误判修复。
+- 正式Agent组中parallel/independent/open×correct/method_error六项全部通过：真实独立Pi、本地工具结果驱动合成服务、真实Windows受限Python，各批准作业执行一次。正确6行去重5、重复1、缺失1、非缺失4、sum36/mean9，A均值3/B均值15。明确错误代码绕过去重且正常退出，sum46/mean9.2，检查者读取真实代码及结果形成问题和分歧，协调者引用实际产物，不自动修改方法或正式结果。实际生成statistics.json，不将支持的CSV/TXT写成已实际生成读取。
+- 重复作业、跨任务/越权、旧方向、检查者失败保留产物、unknown恢复、发布中断及原单Pi/团队恢复由正式相关组覆盖；不重复未变化历史隔离矩阵。08:10中断公共门没有exit、保留为中断，随后正式全跑通过。授权的固定符号链接夹具UAC创建、普通用户核验，公共门后restore-target及cleanup均exit0，记录`public-full-362778c8/symlink-cleanup.json`，不改系统设置。
+- **完整pnpm verify未通过**：最后实际执行为ed70e79f，`.tmp/windows-pi-team-analysis-20261014/verify-final-ed70e79f/exit.json`记录exit1，停既有全仓lint（12621 errors、552 warnings），后续串联未执行。依用户收口要求不在362778c重复同一已知失败或处理历史lint；定向lint和公共门通过不能替代全仓verify。
+
+## Windows 最终安装态：部分完成，完整验收未通过
+
+- 最终新包真实NSIS独立安装exit0：`.tmp/windows-pi-team-analysis-20261014/install-362778c8/installed`。旧安装5个文件/2个HKCU键前后相同且完整恢复，新版本注册另行保留并核验。安装版packaged=true、默认Chromium配置，随包Pi/Node140个文件、CPython3.12.10标准库666个文件及身份验证；测试profile只用System32工具路径，不依赖开发目录或全局Pi/Python。原240字符保护保持，短目录233通过，旧长目录243被拒、0请求。
+- 最终实际原生报告`.tmp/agent-cycle/windows-pi-team-analysis-CYCHW4/report.json`：77次本地合成协议请求，真实外部模型0。正确流程一次执行，检查者完整读取analysis.py/input.json/execution-manifest.json/statistics.json，协调者三项实际引用；来源与代码/结果往返链接通过，用户实际Review采纳，reviewId `rrvw_58K83S8T7SV8H9SR9J6Z43WNA2`。独立错误情景一次执行，实际46/9.2、问题/分歧及draft Review保留，正确正式结果不变。关闭重开后批准/attempt/引用/产物/Review保留，无新增请求或重算。
+- 中英文×浅/深/高对比六组安装版真实原生截图及断言通过，1440/1100宽度、键盘、长代码、200%文字、实际视口和无文档横向溢出；六张已目视复核。早期来源跳转滚动失败3Ro799在同安装版已有合成项目窄验证后仅修有限5秒稳定等待，保留真实视口断言；语法和安装契约12/12通过。mcwdxV、0cZnP1及3Ro799旧失败不冒充最终通过。
+- **最终平台入口实际exit1**：`.tmp/windows-pi-team-analysis-20261014/installation-run-final-362778c8/20261014T113631415Z-ea29466735a44268895fa0a59a3579b8.json`；阶段`cancel-active-analysis`，waitForOwnedPiProcess等待45秒未捕获符合入口/归属条件的Pi。该合成父任务记录为paused、lastError=source_changed；不能仅凭此认定进程定位问题或产品无问题，原因未完成核对。窗口cleanup.childExited=true且无cleanupError，有限防休眠请求已释放。用户随后明确要求不再补检查，本轮结束。
+- **未通过完整验收：缺少最终安装版活跃取消/关闭收敛、schema36副本升级38/备份恢复及真实旧writer拒写的本次验证。** 这些阶段没有完成，不使用旧聊天/单请求或旧包证据替代。schema36合成原件`.tmp/agent-cycle/windows-pi-team-ui-dnpnae/合成多步研究`及旧安装保留，未修改真实项目。后续如明确恢复，先核对上述失败与作业事实，只补必要剩余路径，不重算正确/错误已完成分析。
+
+## 已生成的本地交付物
+
+- 安装包仓库相对路径：`release\windows-local-preview-20261014-362778c8\Sestina-0.3.0-g10.362778c8-win32-x64.exe`，180389001 bytes，SHA256 `f8fa839e8987d1e62498903c4ef0f6a0cf3130426d65034b7566efd82d54a1f3`，对应产品commit362778c/tree199719fa。只在产品稳定、正式公共门exit0后打包。
+- 同目录candidate-manifest.json SHA256 `0656cd8ab68fefef1541b5ea3d20906ab461abcf6c7f2de916d6df77948cc1a7`；unsigned-core.tar.gz为101532220 bytes、SHA256 `30fea6387139dfc5a9dfd104b8922d240370a5be5d9f106b698509eb73e43940`。SHA256SUMS四项一致，core881原项/881重压缩项逐项核验，使用既有确定性tar/gzip重压缩逐字节相同，展开277227406字节；不声称外层NSIS跨机器可重现。
+- 安装包及安装主程序Authenticode均NotSigned，未签名本地预览，生产更新根为空，未公开发布。完整平台验收缺项、全仓lint未通过、真实模型与研究语义质量未验均保留。旧安装、旧包、失败记录、用户改动与本文件历史正文保留；用户progressive-brief.test.ts原SHA256 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`未改、未暂存。不提交生成数据库/日志/缓存/安装包，不新增重复交接文档。
+
+---
+
+# 2026-10-10 Pi 任务内分析执行闭环：历史记录
 
 **Windows 单任务合成产品闭环与完整 pnpm verify:public 通过；完整 pnpm verify 因既有全目录 lint 债务未通过。本阶段实施已完成，真实外部模型请求为0。** 本阶段从实际 HEAD `6e7cfbeca92eb5a52153b941d013aa96b38ab93b`、最高格式36增量实施，依据本次用户明确授权替代旧停止限制。直接复用固定独立 Pi 0.99.1、多步工具桥、Windows 受限 Python 和既有 AnalysisJob 后端；没有重新接入源码包、第二个调度器、安装器或公开发布。主实现提交为 `b52649f4cf9669cf1631b27ae795e28157432471`，最终产品收口提交为 `96fd5ae66760d1dc216b4ac2a50079df4f6f6176`、tree `09224eac275241f171323fdc1d82614b1604372a`；包含既有合成夹具兼容修正和本作业产物引用的严格绑定。
 
