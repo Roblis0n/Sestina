@@ -29,8 +29,10 @@ describe("Research Room application Host selection routing (synthetic ports)",()
     expect(repeated.id).toBe(review.id);
     reviews.push(review);
    }
-   expect(reviews[0]!.id).toBe(legacyReviewId);
-   expect(reviews[0]!.id).not.toBe(reviews[1]!.id);
+   const [firstReview,secondReview]=reviews;
+   if(!firstReview||!secondReview)throw new Error("Expected both synthetic Review drafts.");
+   expect(firstReview.id).toBe(legacyReviewId);
+   expect(firstReview.id).not.toBe(secondReview.id);
    expect(reviews.map(review=>review.suggestion)).toEqual(["SYNTHETIC candidate from first run.","SYNTHETIC candidate from second run."]);
    expect(reviews.every(review=>review.status==="draft")).toBe(true);
   }finally{await api.quiesce();api.close();f.k.close();await f.close();}

@@ -55,6 +55,7 @@
     "./host-code-continuation*.test.ts",
     "./host-execution*.test.ts",
     "./host-managed-process.test.ts",
+    "./host-application-routing.test.ts",
     "./readonly-schema-continuation.test.ts",
     "./recovery/host-execution-format.test.ts",
     "./recovery/schema32-compatibility-fixture.ts",
