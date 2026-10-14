@@ -308,11 +308,47 @@ const trusted = async (trigger, required, name, cancel = false, next = false) =>
   assert.equal(await modal.evaluate(() => typeof window.sestinaDesktop), 'undefined'); await shot(name, modal);
   const following = next ? app.waitForEvent('window') : undefined; await modal.locator(cancel ? '#cancel' : '#confirm').click(); await expect.poll(() => modal.isClosed()).toBe(true); return following;
 };
+const clickWithSyntheticDraftNavigation = async (target) => {
+  await target.click();
+  const discard = page.getByRole('button', { name: /^(?:放弃修改并离开|Discard changes and leave)$/u });
+  if (await discard.isVisible()) {
+    await expect(page.getByRole('dialog')).toContainText(/未保存的文字只保留在当前窗口|Unsaved text is held only in this window/u);
+    await discard.click();
+    await expect(discard).not.toBeVisible();
+    report.syntheticDraftNavigationDiscards = (report.syntheticDraftNavigationDiscards ?? 0) + 1;
+  }
+};
 const selectRun = async (goal) => {
-  await page.getByRole('button', { name: '研究任务', exact: true }).click();
-  const button = page.getByRole('button').filter({ hasText: goal }).first(); await button.click();
+  await clickWithSyntheticDraftNavigation(page.getByRole('button', { name: '研究任务', exact: true }));
+  const button = page.getByRole('button').filter({ hasText: goal }).first(); await clickWithSyntheticDraftNavigation(button);
+};
+const ensurePiExecutionHost = async () => {
+  const discover = page.getByRole('button', { name: '发现本机入口', exact: true });
+  if (!(await discover.isVisible())) await page.getByText('外部助手接入与能力', { exact: true }).click();
+  await discover.click();
+  const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
+  await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
+  if (!(await card.innerText()).includes('可运行（任务须批准）')) {
+    await page.getByLabel('可选：指定已安装可执行文件（用于连接探测）', { exact: true }).fill(piEntry);
+    await trusted(() => card.getByRole('button', { name: '探测可用协议（不调用模型）', exact: true }).click(), ['pi-cli'], 'restored-host-probe');
+    await expect(card).toContainText('运行时可用，认证未配置', { timeout: 45000 });
+    await card.getByText('本次会话的网络与 API 凭证', { exact: true }).click();
+    await card.getByLabel('允许一个明确接收方（或本地合成服务）', { exact: true }).check();
+    await card.getByLabel('接收方来源（不含路径）', { exact: true }).fill(origin);
+    await card.getByLabel('请求模型标识（实际模型未经核验）', { exact: true }).fill('synthetic-model');
+    await card.getByLabel('最长连接窗口（毫秒，1–300000）', { exact: true }).fill('300000');
+    await card.getByLabel('最多双向字节数（1–16777216）', { exact: true }).fill('8388608');
+    await card.getByLabel('在独立原生窗口输入自己的 API 密钥（当前联网配方必需）', { exact: true }).check();
+    const key = await trusted(() => card.getByRole('button', { name: '原生确认后使用此会话配置', exact: true }).click(), [origin, '本地合成工程服务'], 'restored-host-session', false, true);
+    await key.waitForURL(/trusted-preview\.html$/);
+    await key.getByLabel('API 密钥', { exact: true }).fill('synthetic-ui-engineering-key'); await key.locator('#confirm').click();
+  }
+  await expect(card).toContainText('可运行（任务须批准）', { timeout: 90000 });
+  await card.getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click();
 };
 const saveTask = async (goal, mode = 'independent') => {
+  await clickWithSyntheticDraftNavigation(page.getByRole('button', { name: '研究任务', exact: true }));
+  await ensurePiExecutionHost();
   const input = page.getByLabel('待核查论断或任务目标', { exact: true });
   if (!(await input.isVisible())) await page.getByText('建立新的研究任务或调整材料选择', { exact: true }).click();
   await input.fill(goal); await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('合成团队数据.json · 当前版本', { exact: true }).check();
@@ -339,7 +375,7 @@ const waitPlan = async (runId) => {
 const planReview = async (runId, name) => {
   await selectRun((await read('agent_read', { runId })).run.goal);
   const summary = page.getByRole('group', { name, exact: true }); await summary.scrollIntoViewIfNeeded();
-  await summary.getByRole('button', { name: '进入审议', exact: true }).click(); await page.waitForURL(/\/project\/reviews\/[^/]+$/);
+  await clickWithSyntheticDraftNavigation(summary.getByRole('button', { name: '进入审议', exact: true })); await page.waitForURL(/\/project\/reviews\/[^/]+$/);
   const reviewId = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1)); assert.equal((await read('read', reviewId)).review.status, 'draft'); return reviewId;
 };
 const setAppearance = async (en, theme) => {
@@ -359,6 +395,24 @@ const setAppearance = async (en, theme) => {
 try {
   await launch(); await pick(); await page.getByText('在此文件夹创建项目', { exact: true }).click();
   await page.getByLabel('项目名称', { exact: true }).fill('Windows Pi 团队分析合成验收'); await page.getByRole('checkbox').check(); await page.getByRole('button', { name: '创建项目', exact: true }).click();
+  report.stage = 'synthetic-project-brief';
+  await page.getByRole('link', { name: '项目', exact: true }).click();
+  await page.getByRole('button', { name: '研究简报', exact: true }).click();
+  await page.getByRole('textbox', { name: '研究问题', exact: true }).fill('按预先确认的去重与缺失处理规则，怎样核对合成数据的描述统计与解释边界？');
+  await page.getByRole('textbox', { name: '当前任务', exact: true }).fill('由分析负责人执行一次批准的合成分析，检查者复核真实输入、代码和结果，由用户决定是否采纳汇总。');
+  await page.getByLabel('本次修改的理由', { exact: true }).fill('仅用于Windows安装态团队分析验收，不使用真实研究资料，不作因果推断。');
+  await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+  await expect(page.getByText('草稿已保存，请核对修改后再确认。', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '查看修改并确认', exact: true }).click();
+  await page.waitForURL(/\/project\/reviews\/[^/]+$/);
+  const briefReviewId = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1));
+  await expect(page.getByRole('heading', { name: '待确认的修改', exact: true })).toBeVisible();
+  await trusted(() => page.getByRole('button', { name: '确认并保存', exact: true }).click(), ['合成数据', 'patch_brief'], 'synthetic-project-brief');
+  await expect(page.getByRole('heading', { name: '保存结果', exact: true })).toBeVisible();
+  const briefReview = await read('read', briefReviewId);
+  assert.equal(briefReview.review.status, 'committed'); assert.ok(briefReview.review.terminalOutcome?.receiptId);
+  assert.ok(briefReview.review.terminalOutcome.resultingObjects.some((object) => object.kind === 'brief'));
+  report.syntheticBrief = { reviewId: briefReviewId, receiptId: briefReview.review.terminalOutcome.receiptId };
   report.stage = 'material'; await page.getByRole('button', { name: '材料与来源', exact: true }).click();
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, inputPath);
   await page.getByRole('button', { name: '选择本地文件', exact: true }).click(); await page.getByRole('button', { name: '准备采纳审议', exact: true }).click();
@@ -455,7 +509,7 @@ try {
   const sourceHref = await sourceLink.getAttribute('href'); assert.ok(sourceHref);
   const sourceTarget = new URL(sourceHref, page.url());
   assert.equal(sourceTarget.searchParams.get('artifact'), correctPlan.plan.request.artifactId); assert.equal(sourceTarget.searchParams.get('revision'), correctPlan.plan.request.revisionId);
-  await sourceLink.click();
+  await clickWithSyntheticDraftNavigation(sourceLink);
   await expect(page.getByRole('button', { name: '材料与来源', exact: true })).toBeVisible(); await expect(page.getByText('合成团队数据.json', { exact: false }).first()).toBeVisible();
   assert.equal(new URL(page.url()).searchParams.get('artifact'), correctPlan.plan.request.artifactId); assert.equal(new URL(page.url()).searchParams.get('revision'), correctPlan.plan.request.revisionId);
   const materialCard = page.locator('article').filter({ has: page.getByRole('heading', { name: /合成团队数据\.json/u }) }).first();
@@ -526,9 +580,9 @@ try {
   assert.equal((await read('read', report.errorReviewId)).review.status, 'draft'); report.syntheticMethodError.reviewPending = true;
 
   report.stage = 'appearance'; await selectRun(correct.goal);
-  const uiAnalysis = page.getByRole('region', { name: '任务内分析', exact: true });
   for (const en of [false, true]) {
     await page.getByRole('button', { name: en ? 'EN' : '中文', exact: true }).click();
+    const uiAnalysis = page.getByRole('region', { name: en ? 'Task analysis' : '任务内分析', exact: true });
     for (const theme of ['light', 'dark', 'high-contrast']) {
       const desktopWidth = await setAppearance(en, theme);
       const baselineFontPx = await page.evaluate(() => Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
@@ -555,6 +609,8 @@ try {
       await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     }
   }
+  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
 
   report.stage = 'reopen-no-replay'; const requestsBeforeReopen = report.requestCount; const jobsBeforeReopen = (await read('agent_read', { runId: correct.id })).budget.analysis.jobs;
   await shutdown(); await launch(); await pick(); await page.getByRole('button', { name: '打开项目', exact: true }).click();

@@ -670,7 +670,16 @@ export class KernelApplicationApi implements KernelApplicationPort {
         if(candidate.payload.reviewId){agentId(candidate.payload.reviewId);return k.readReview(candidate.payload.reviewId,cap).review;}
         const text=runs.candidateText(run.id,candidate.id);
         // The existing HostDraftBridge intake remains the only external-candidate draft path.
-          const envelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:text,source:{kind:"host",hostId:runs.candidateHostId(run.id,candidate.id),invocationId:candidate.id},createdAt:candidate.createdAt};
+        const legacyEnvelope={schemaVersion:"1.0.0",projectId:k.projectId,suggestion:text,source:{kind:"host",hostId:runs.candidateHostId(run.id,candidate.id),invocationId:candidate.id},createdAt:candidate.createdAt};
+        const legacyStatus=k.hostDraftStatus(`agent:${run.id}`,legacyEnvelope.source.invocationId);
+        if(legacyStatus){
+          const prior=k.readReview(legacyStatus.reviewId,cap).review;
+          if(prior.intake?.envelope.envelopeHash===kernelHash(legacyEnvelope)){
+            runs.linkReview(run.id,candidate.id,prior.id);return prior;
+          }
+        }
+        // Candidate IDs may repeat across runs, so only reuse an import identity scoped to this run.
+        const envelope={...legacyEnvelope,source:{...legacyEnvelope.source,invocationId:`agent-review:${kernelHash({runId:run.id,candidateId:candidate.id})}`}};
         const review=k.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${run.id}`);
         runs.linkReview(run.id,candidate.id,review.id);return review;
       }
