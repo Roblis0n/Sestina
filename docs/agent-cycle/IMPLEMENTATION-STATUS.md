@@ -1,4 +1,33 @@
-# 2026-10-14 团队分析复核与 Windows 本地交付：当前唯一接续入口
+# 2026-10-15 论断核查与资料筛选接入 Windows 独立 Pi：当前唯一接续入口
+
+**按用户明确要求停止所有测试，本轮到此交付。两个单 Agent 科研工作流、真实 Windows Pi 本地合成闭环与最终桌面构建已完成；公共门已中止，不能记为通过。** 本次从实际 HEAD `a6cbb94c543a2485bc8a812a24b97bebc95a4b9c`、最高格式38增量实施，依据本次用户授权替代相关历史停止限制。主实现提交 `e1b22291149dfcf58b42efefbcafb6e6118dfe7b`，当前格式配套测试提交 `377be48dd67b96d02e71389b657346f0a0f5dcff`，字段兼容修复提交 `3e054aead1165e11d908b36d78092b462aca8f45`。下方安装验收仍为历史记录，本轮没有恢复该流程。
+
+## 已完成的接线与边界
+
+- 研究任务中选择 Windows 独立 Pi、受管多步和任务上限后，科研工作流的 claim_check / screening 创建请求传递同一 hostProduct / managedPi。没有内嵌 Provider 仍可创建，界面显示实际 Pi0.99.1 身份与单 Agent 范围；严格单请求、其他 Host、独立首轮协作等不合法组合明确阻止，不切换执行器。内嵌工作流和离线分析保留。同时配置两种连接时，外发提示指向选定 Pi，不展示内嵌接收方。
+- Kernel 与 Application API 只开放固定 Pi0.99.1 / windows_lpac_brokered_v1 受管执行与这两个单 Agent 工作流的组合，沿用 Run、Grant、工具和累计预算。正文、映射及筛选规则首请求均要求非空材料范围且每项显式允许外发；来源引用继续逐项校验，空材料筛选或未授权材料拒发。
+- 从原 screening-reuse 提取共享校验构造。内嵌与受管 Pi 的实际请求携带 workflow、schema/revision/rulesRevision、复用项和输出合同；受管恢复消息缺少投影时补入当前校验投影，存在冲突则 request_binding_changed，预留和实际发送前重算完整绑定。原团队消息的纯文本 workflow 指令与科研投影区分；结构化 workflow 或任一绑定伴随字段仍严格校验。结果继续由原工具及 normalizeWorkflowResult 校验后进入原结构化界面。
+- 追加无 DDL 格式39：schema38 的封闭 AgentScope parser 拒绝新持久化组合，必须用格式门阻止旧 writer。026–038冻结，沿用校验副本升级、备份和恢复；34–38源格式升级、39备份恢复及旧 ceiling 预检拒写通过。契约说明为 docs/migrations/SCHEMA-039-MANAGED-PI-RESEARCH-WORKFLOWS.md。没有第二套工作流引擎、权限系统或账本。
+
+## 实际完成的两个用户闭环
+
+- **论断核查通过**：无内嵌 Provider，在真实 built Electron 中选择独立 Pi，配置正文、来源及映射，原生批准范围；真实 Pi 读取7个片段后通过工具保存结构化 JSON。可定位项展示真实摘录及 UTF-16 原文位置，证据不足保持 insufficient_evidence；缺原文和映射不确定项保持 source_unavailable / mapping_uncertain。仅选部分元数据结果进入既有 Review，经可信确认保存研究决定与 receipt，没有升级为已支持。
+- **资料筛选通过**：同一项目确认规则及4份材料范围，原生批准后真实 Pi 完整读取并保存3项结构化结果，包含正文纳入依据、实际重复文本候选及待人工项。分母保持 total4 / processed3 / unprocessed1 / needsHuman1；刻意未处理项使 Run 正确保留 awaiting_user / output_incomplete。实际完成人工排除、重复提交幂等及撤回，保留理由、历史和全部原件。
+- 桌面闭环合计15次本地合成协议请求（论断9、筛选6），真实外部模型0。服务根据实际工具读回构造响应，没有向数据库注入最终结果。分段继续使用同一项目，已完成论断未重跑，筛选保存后只继续人工、显示与重开；尾段 requests0。结果、撤回和已提交 Review receipt 重开后保留，无自动外发。最终报告 `.tmp/agent-cycle/windows-pi-workflows-6dC3gB/report.json` passed=true，明确区分本段0与此前9+6请求。
+- 窗口复用 tests/agent-cycle/electron-workflows.mjs 的 SESTINA_WORKFLOW_HOST=managed-pi 模式，默认 Chromium sandbox 保持。中英文×浅/深/高对比、1440/1100、键盘、长内容与200%文字均在实际窗口检查，capturePage 图像及代表状态目视复核保留。最终构建另在同一项目复核双连接接收方提示和既有结果，`.tmp/agent-cycle/windows-pi-workflows-6dC3gB/final-build-window.json` passed=true、requests0。早期 GPU 环境失败、页面重挂载后漏重选 Host、误要求未处理批次 completed 的驱动失败保留；仅局部修驱动并继续已有项目。
+
+## 验证、交付与剩余状态
+
+- **公共门未通过：按用户要求中止，缺少完整公共门收据。** 提交3e054ae，日志 `.tmp/windows-pi-workflows-public-3e054ae.log`，报告目录 `.tmp/windows-pi-workflows-public-3e054ae/`。中止前已通过生产 lint、14项类型、公共单元458/458及冻结契约；已观察到 Pi 分析授权11/11、原有 Windows Pi团队10/10及受管单 Pi多步组通过。其余 Agent、foundation与末段未完成，本轮没有完整正式结论。测试进程已结束，不继续补跑。
+- 首次公共门e1b2229 exit1，公共单元457/458，唯一失败是当前项目仍期待格式38；连同同类 foundation 创建断言修正为39，定向1/1及2/2通过。377be48公共门在中断前暴露6项团队分析失败，未生成完整exit收据，记录 interrupted；已确认本次 workflow 同名字符串误绑定回归，修复后13/13边界与真实 parallel/correct 场景通过（1执行、5筛选未执行），不将其记为全组通过。失败与中断证据均保留，不改标。
+- 本次最小行为测试包含真实 RED/GREEN：无 Provider 创建、授权组合、实际请求投影缺口、冲突恢复、空材料外发和旧团队指令兼容。真实 Pi 工作流集成4/4、受管边界13/13、工作流 UI8/8、同规则复用/改规则重读、错误来源/引用、暂停重开明确继续与重复候选保存通过。目标 lint零错误零警告、Agent测试类型及相关包类型通过；最终正式分组结论以完整公共门收据为准。
+- 最终 `pnpm desktop:build` exit0，日志 `.tmp/windows-pi-workflows-build-final.log`；构建位于 apps/desktop/dist，包含 main.cjs、client、固定 Pi/Node 与受限 Python。运行 `pnpm --filter @sestina/desktop start`。重建时将 SESTINA_PYTHON_BUILD_SOURCE 指向本项目既有 .tmp/windows-execution/python，再执行 pnpm desktop:build。未制作安装器或改动旧交付。
+- **完整 pnpm verify 不能记为通过**：前轮已确认全仓历史 lint 阻断，依本次“不运行已知失败命令”的要求没有重复执行或清理历史 lint；定向检查与公共门不能替代它。真实模型与科研语义质量未验，不声明安装或多平台验收通过。
+- 用户原有 tests/post-0.2/foundation/progressive-brief.test.ts SHA256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未改未暂存；参考源码、真实资料、历史交付与失败记录保留，生成项目/日志/构建不提交。已停止所有测试，仅收口本记录和本地提交，不追加验收、审计、安装或优化；本次固定合成路径夹具及证据留在 .tmp，未再执行清理脚本。
+
+---
+
+# 2026-10-14 团队分析复核与 Windows 本地交付：历史记录
 
 **按用户明确要求结束本轮，不再追加检查。产品代码、正式公共门、新安装包及独立安装已完成；最终完整 Windows 分析协作安装态验收未通过，不能宣布本阶段全部验收完成。** 最终产品提交为 `362778c89e24f295a538fdc394633ed9ae6faa06`，tree `199719faddafaa02c27ccff90085522df4b1957f`。本次收口提交仅更新本记录和安装验收驱动的滚动等待，不改变安装包产品。真实外部模型请求为0，继续按用户决定跳过；没有修改真实研究数据、公开发布、启用生产更新或扩展其他Host/后端/依赖。
 
