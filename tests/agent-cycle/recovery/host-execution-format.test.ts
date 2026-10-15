@@ -116,7 +116,7 @@ function fingerprints(db: storage.StorageDatabase) {
 
 it("033 advances only the feature-format ceiling and adds no DDL", () => {
   expect(storage.KERNEL_SCHEMA_VERSION).toBe(25);
-  expect(storage.AGENT_SCHEMA_VERSION).toBe(38);
+  expect(storage.AGENT_SCHEMA_VERSION).toBe(39);
   const migration = storage.migration033;
   expect(migration).toMatchObject({
     version: 33,
@@ -155,7 +155,7 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 32,
-      targetSchema: 38,
+      targetSchema: 39,
     });
     if (!result.backupPath) throw Error("missing_backup");
     const backup = await storage.openDatabase({
@@ -197,7 +197,7 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
   }
 });
 
-it("retains existing execution JSON at current schema38 and refuses the frozen max32 writer before any write", async () => {
+it("retains existing execution JSON at current schema39 and refuses the frozen max32 writer before any write", async () => {
   const f = await schema32Fixture();
   try {
     const k = await openResearchDeliberationKernel(f.root, f.options);
@@ -214,7 +214,7 @@ it("retains existing execution JSON at current schema38 and refuses the frozen m
     });
     const grant = runs.approve(run.id, run.revision, "synthetic-user");
     expect(grant.scope.host?.execution).toEqual(execution);
-    expect(storage.readSchemaVersion(k.database)).toBe(38);
+    expect(storage.readSchemaVersion(k.database)).toBe(39);
     k.close();
     const before = await inventory(f.root),
       writableOpen = vi.fn();
@@ -232,7 +232,7 @@ it("retains existing execution JSON at current schema38 and refuses the frozen m
       before[".sestina/state.sqlite"],
     );
     const beforeReadonly = await inventory(f.root);
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(38);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(39);
     expect(await inventory(f.root)).toEqual(beforeReadonly);
     const reopened = await openResearchDeliberationKernel(f.root, f.options);
     try {
@@ -247,14 +247,14 @@ it("retains existing execution JSON at current schema38 and refuses the frozen m
   }
 });
 
-it("refuses future schema39 without research writes or backup creation", async () => {
+it("refuses future schema40 without research writes or backup creation", async () => {
   const f = await agentFixture();
   try {
     f.k.close();
     const db = new DatabaseSync(databasePath(f.root));
     try {
       db.exec(
-        "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(39,'synthetic-future','completed','synthetic',1,1)",
+        "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(40,'synthetic-future','completed','synthetic',1,1)",
       );
     } finally {
       db.close();
@@ -328,7 +328,7 @@ it("rolls back a failed033 transaction in staging and keeps the source bytes rec
     up.mockRestore();
     await expect(
       migrateAgentProject({ projectRoot: f.root }),
-    ).resolves.toMatchObject({ sourceSchema: 32, targetSchema: 38 });
+    ).resolves.toMatchObject({ sourceSchema: 32, targetSchema: 39 });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     try {
       expect((await k.agentRuns(f.cap)).details(f.oldRun.id)).toEqual(
@@ -351,7 +351,7 @@ it("backs up schema35 and still refuses to restore an older execution ledger", a
     });
     expect(backup.ok).toBe(true);
     if (!backup.ok) throw Error("backup_failed");
-    expect(backup.value.databaseSchemaVersion).toBe(38);
+    expect(backup.value.databaseSchemaVersion).toBe(39);
     expect(
       await inspectProjectRecovery({
         projectRoot: f.root,
@@ -360,7 +360,7 @@ it("backs up schema35 and still refuses to restore an older execution ledger", a
     ).toMatchObject({
       ok: true,
       value: {
-        schema: { version: 38, supportedVersion: 38, supportedMinimum: 25 },
+        schema: { version: 39, supportedVersion: 39, supportedMinimum: 25 },
       },
     });
     f.runs.create({

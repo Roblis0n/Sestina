@@ -526,10 +526,14 @@ export function parseAgentScope(input: unknown): AgentScope {
     const m = kernelRecord(v.managedPi, ["schemaVersion", "maxTokens", "maxDurationMs"]);
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
+    const managedWorkflowAllowed = workflow === undefined || (
+      (workflow.kind === "claim_check" || workflow.kind === "screening") &&
+      (!collaboration || collaboration.mode === "single")
+    );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
       (v.host as AgentHostSelection | undefined)?.execution?.boundary !== "windows_lpac_brokered_v1" ||
       (v.host as AgentHostSelection | undefined)?.product !== "pi-cli" || (v.host as AgentHostSelection | undefined)?.version !== "0.99.1" ||
-      workflow ||
+      !managedWorkflowAllowed ||
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }

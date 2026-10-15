@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { ResearchWorkflowPanel } from "../../apps/research-room/client/src/components/product/ResearchWorkflowPanel.js";
 import {
+  addWorkflowExecutionSelection,
+  isWorkflowExecutionAvailable,
+} from "../../apps/research-room/client/src/components/product/ResearchWorkflowPanel.js";
+import type { AgentScopeDto } from "../../apps/research-room/client/src/api/agent-dto.js";
+import {
   extractClaimMappings,
   decodeWorkflowResults,
 } from "../../apps/research-room/client/src/api/workflow-dto.js";
@@ -19,6 +24,50 @@ const { renderToStaticMarkup } = appRequire("react-dom/server") as {
 };
 
 describe("S07 workflow renderer contracts", () => {
+  const managedPi = {
+    schemaVersion: "1.0.0" as const,
+    maxTokens: 200_000,
+    maxDurationMs: 300_000,
+  };
+  const embeddedProvider: AgentScopeDto["provider"] = {
+    endpoint: "https://provider.example.test/v1",
+    model: "synthetic-model",
+    maxOutputTokens: 4096,
+    configGeneration: 1,
+    credentialBinding: "synthetic-binding",
+    locality: "external",
+    timeoutMs: 30_000,
+  };
+
+  it("allows only managed standalone Pi to create claim and screening workflows without an embedded Provider", () => {
+    for (const kind of ["claim_check", "screening"] as const) {
+      expect(isWorkflowExecutionAvailable(kind, null, "pi-cli", managedPi)).toBe(true);
+      expect(isWorkflowExecutionAvailable(kind, null, "pi-cli", undefined)).toBe(false);
+      expect(isWorkflowExecutionAvailable(kind, embeddedProvider, "pi-cli", undefined)).toBe(false);
+      expect(isWorkflowExecutionAvailable(kind, null, "codex-cli", undefined)).toBe(false);
+      expect(isWorkflowExecutionAvailable(kind, null, "", undefined)).toBe(false);
+      expect(isWorkflowExecutionAvailable(kind, embeddedProvider, "", undefined)).toBe(true);
+    }
+    expect(isWorkflowExecutionAvailable("analysis", null, "", undefined)).toBe(true);
+    expect(isWorkflowExecutionAvailable("claim_check", null, "pi-cli", managedPi, true)).toBe(false);
+  });
+
+  it("binds both supported workflows to the selected Pi execution scope and rejects fallback selections", () => {
+    const input = { goal: "Synthetic workflow", workflow: { kind: "claim_check" } };
+    expect(addWorkflowExecutionSelection(input, "claim_check", "pi-cli", managedPi)).toEqual({
+      ...input,
+      hostProduct: "pi-cli",
+      managedPi,
+    });
+    expect(addWorkflowExecutionSelection(input, "screening", "pi-cli", managedPi)).toMatchObject({
+      hostProduct: "pi-cli",
+      managedPi,
+    });
+    expect(addWorkflowExecutionSelection(input, "claim_check", "", undefined)).toEqual(input);
+    expect(() => addWorkflowExecutionSelection(input, "claim_check", "pi-cli", undefined)).toThrow();
+    expect(() => addWorkflowExecutionSelection(input, "screening", "codex-cli", undefined)).toThrow();
+    expect(() => addWorkflowExecutionSelection(input, "claim_check", "pi-cli", managedPi, true)).toThrow();
+  });
   it("extracts editable mappings from actual fragment offsets without inventing pages or source support", () => {
     const text = "First claim [A].\n\nSecond claim [B].";
     const rows = extractClaimMappings("document", "revision", text, [
@@ -135,5 +184,31 @@ describe("S07 workflow renderer contracts", () => {
     expect(en).toContain("<summary>");
     expect(en).toContain("<fieldset");
     expect(en).not.toContain("dangerouslySetInnerHTML");
+  });
+
+  it("discloses the selected single-agent Pi identity in the workflow panel without an embedded Provider", () => {
+    const props = {
+      projectId: "synthetic-project",
+      en: true,
+      readOnly: false,
+      materials: { artifacts: [], candidates: [] },
+      provider: null,
+      executionHost: "pi-cli",
+      managedPi,
+      onCreated: () => undefined,
+    };
+    const markup = renderToStaticMarkup(createElement(ResearchWorkflowPanel, props));
+    expect(markup).toContain("Windows standalone Pi 0.99.1");
+    expect(markup).toContain("single Agent");
+    expect(markup).toContain("No embedded Provider is configured");
+
+    const withBothConnections = renderToStaticMarkup(
+      createElement(ResearchWorkflowPanel, {
+        ...props,
+        provider: embeddedProvider,
+      }),
+    );
+    expect(withBothConnections).toContain("Using the managed standalone Pi connection configured above");
+    expect(withBothConnections).not.toContain(embeddedProvider.endpoint);
   });
 });

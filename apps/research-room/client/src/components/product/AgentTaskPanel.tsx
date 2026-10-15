@@ -618,6 +618,10 @@ export function AgentTaskPanel({
         readOnly={readOnly || busy}
         materials={materials}
         provider={provider}
+        executionHost={executionHost}
+        managedPi={executionHost === "pi-cli" && piMode === "delegated_task"
+          ? { schemaVersion: "1.0.0", maxTokens: piTokens, maxDurationMs: piSeconds * 1000 }
+          : undefined}
         runs={runs}
         onCreated={(run) => {
           selectReadTarget(run.id);

@@ -646,6 +646,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_create") {
         const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context","hostProduct","managedPi","analysis","teamAnalysis"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis",teamAnalysis=v.teamAnalysis===true;
         const host = v.hostProduct === undefined ? undefined : await this.#hosts.selection(v.hostProduct as HostProduct);
+        const managedSingleAgentWorkflow = workflow?.kind === "claim_check" || workflow?.kind === "screening";
+        if (v.managedPi !== undefined && workflow && (!managedSingleAgentWorkflow || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");
+        if (v.managedPi !== undefined && workflow && (host?.product !== "pi-cli" || host.version !== "0.99.1" || host.execution?.boundary !== "windows_lpac_brokered_v1")) agentFail("host_capability_missing");
         if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single" && !(v.managedPi && host.product === "pi-cli" && host.version === "0.99.1" && host.execution?.boundary === "windows_lpac_brokered_v1")))) agentFail("host_capability_missing");
         if(!local&&!host&&!this.options.agentTransport)agentFail("provider_unavailable");
         if (v.analysis !== undefined && (v.analysis !== true || !v.managedPi || host?.product !== "pi-cli" || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");

@@ -2,6 +2,7 @@ import type { Message, ToolCall } from "@earendil-works/pi-ai";
 import { agentFail, kernelHash, kernelRecord } from "@sestina/core";
 import { AGENT_SYSTEM, type RequestBroker } from "../request-broker.js";
 import { AGENT_TOOL_DEFINITIONS } from "../tool-broker.js";
+import { workflowRequestContext } from "../../research-workflows/screening-reuse.js";
 import type { RuntimeContext } from "../runtime-port.js";
 import type { Wire } from "./protocol.js";
 
@@ -20,8 +21,13 @@ export class ManagedPiBridge {
   usageKnown = false;
   constructor(private readonly context: RuntimeContext, private readonly assertCurrent: () => void,
     private readonly safe: (value: unknown) => void, private readonly stop: () => void) {
+    const workflowContext = workflowRequestContext(
+      context.tools.runs,
+      context.tools.fence,
+    );
     this.messages = structuredClone(context.messages.length ? context.messages : [{ role: "user", timestamp: Date.now(), content: JSON.stringify({
       goal: context.goal, materials: context.materials, candidateRootHandle: context.candidateRootHandle,
+      ...(workflowContext ?? {}),
     }) }]);
   }
   receive(frame: Wire, reply: (frame: Wire) => void) {

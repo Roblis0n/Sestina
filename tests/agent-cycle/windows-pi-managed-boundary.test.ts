@@ -1,11 +1,11 @@
-import { expect, it } from "vitest";
-import { KernelRuns, kernelHash, parseAgentScope } from "@sestina/core";
-import { ToolBroker, RequestBroker, AgentRunService } from "@sestina/application";
+import { expect, it, vi } from "vitest";
+import { KernelRuns, WORKFLOW_TOOL_LIMITS, createProjectStateBackup, kernelHash, parseAgentScope, previewProjectStateRestore, restoreProjectState, type AgentRun } from "@sestina/core";
+import { ToolBroker, RequestBroker, AgentRunService, HostRegistry, KernelApplicationApi } from "@sestina/application";
 import { ManagedPiBridge } from "../../packages/application/src/agent/hosts/managed-pi.js";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
-async function managedFixture(maxTokens = 200000) {
-  const f = await agentFixture();
+async function managedFixture(maxTokens = 200000, outbound = true) {
+  const f = await agentFixture(outbound);
   const scope = parseAgentScope({ ...f.scope, provider: { ...f.scope.provider, locality: "external" },
     managedPi: { schemaVersion: "1.0.0", maxTokens, maxDurationMs: 300000 },
     host: { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host", executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
@@ -16,6 +16,93 @@ async function managedFixture(maxTokens = 200000) {
   f.runs.approve(run.id, run.revision, "synthetic-user");
   return { ...f, run, scope };
 }
+
+function workflowFor(kind: "claim_check" | "screening", scope: Awaited<ReturnType<typeof managedFixture>>["scope"], text: string) {
+  const material = scope.materials[0]; if (!material) throw Error("fixture_material_missing");
+  const fragmentId = material.fragmentIds[0]; if (!fragmentId) throw Error("fixture_fragment_missing");
+  const sourceKey = `${material.artifactId}:${material.revisionId}:${fragmentId}`;
+  return kind === "claim_check"
+    ? { schemaVersion: "1.0.0", kind, revision: 1, config: { document: sourceKey, mappings: [{ id: "claim-1", sourceKey, start: 0, end: text.length, claim: text, sourceKeys: [sourceKey], mappingStatus: "confirmed" }] } }
+    : { schemaVersion: "1.0.0", kind, revision: 1, config: { rules: { revision: 1, object: "synthetic participants", time: "any", region: "any", materialTypes: "original research", include: "body reports participants", exclude: "commentary only", confirmed: true }, previousRunId: null } };
+}
+
+it.each(["claim_check", "screening"] as const)("allows %s only on the fixed Windows Pi managed single-agent path without an embedded Provider", async kind => {
+  const f = await managedFixture(); f.k.close();
+  const api = new KernelApplicationApi({});
+  const host = f.scope.host;
+  if (!host) throw Error("fixture_host_missing");
+  const selection = vi.spyOn(HostRegistry.prototype, "selection").mockResolvedValue(host);
+  try {
+    await api.open({ projectPath: f.root });
+    const execute = <T = unknown>(action: string, input: Record<string, unknown>) => api.execute({ projectId: api.status().projectId, action, input }) as Promise<T>;
+    const workflow = workflowFor(kind, f.scope, f.source.text);
+    const run = await execute<AgentRun>("agent_create", {
+      requestId: `managed-${kind}`, goal: "Check the synthetic source", materials: f.scope.materials,
+      budget: f.scope.budget, validUntil: f.scope.validUntil, workflow, hostProduct: "pi-cli", managedPi: f.scope.managedPi,
+    });
+    expect(selection).toHaveBeenCalledWith("pi-cli");
+    expect(run.status).toBe("draft");
+    expect(run.scope.host).toEqual(host);
+    expect(run.scope.managedPi).toEqual(f.scope.managedPi);
+    expect(run.scope.workflow?.kind).toBe(kind);
+    await api.quiesce(); api.close();
+    const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
+    expect(backup.ok).toBe(true); if (!backup.ok) throw Error("backup_failed");
+    expect(backup.value.databaseSchemaVersion).toBe(39);
+    const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
+    const preview = await previewProjectStateRestore(restore);
+    expect(preview.ok).toBe(true); if (!preview.ok) throw Error("restore_preview_failed");
+    expect(await restoreProjectState({ ...restore, confirmed: true, expectedStateHash: preview.value.currentStateHash, expectedManifestHash: preview.value.manifestHash })).toMatchObject({ ok: true });
+    await api.open({ projectPath: f.root });
+    const reopened = await execute<{ run: AgentRun }>("agent_read", { runId: run.id });
+    expect(reopened.run.scope.workflow?.kind).toBe(kind);
+    expect(reopened.run.scope.managedPi).toEqual(f.scope.managedPi);
+  } finally { await api.quiesce(); api.close(); await f.close(); }
+});
+
+it.each(["claim_check", "screening"] as const)("keeps %s material and source outbound authorization enforced", async kind => {
+  const f = await managedFixture(200000, false);
+  try {
+    const workflow = workflowFor(kind, f.scope, f.source.text);
+    const scope = parseAgentScope({ ...f.scope, toolLimits: WORKFLOW_TOOL_LIMITS, workflow });
+    const run = f.runs.create({ requestId: `outbound-${kind}`, projectSessionId: "synthetic", goal: "Do not send without permission", scope });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    const fence = f.runs.claim(run.id, `outbound-${kind}`);
+    expect(() => { f.runs.assertOutboundProvenance(fence, []); }).toThrow("outbound_permission_denied");
+    expect(() => { f.runs.assertOutboundProvenance(fence, [f.source.sourceRef]); }).toThrow("outbound_permission_denied");
+  } finally { await f.close(); }
+});
+
+it("rejects a screening request when its material scope is empty", async () => {
+  const f = await managedFixture();
+  try {
+    const workflow = workflowFor("screening", f.scope, f.source.text);
+    const scope = parseAgentScope({ ...f.scope, materials: [], toolLimits: WORKFLOW_TOOL_LIMITS, workflow });
+    const run = f.runs.create({ requestId: "screening-empty-scope", projectSessionId: "synthetic", goal: "Do not send rules without material authorization", scope });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    const fence = f.runs.claim(run.id, "screening-empty-scope"),
+      broker = new RequestBroker(new ToolBroker(f.runs, fence), syntheticTransport(scope));
+    expect(() => broker.managedHostRequest([])).toThrow("outbound_permission_denied");
+  } finally { await f.close(); }
+});
+
+it("keeps managed Pi workflow authorization narrow and preserves claim mapping material bounds", async () => {
+  const f = await managedFixture();
+  try {
+    for (const kind of ["claim_check", "screening"] as const) {
+      const workflow = workflowFor(kind, f.scope, f.source.text);
+      const parsed = parseAgentScope({ ...f.scope, toolLimits: WORKFLOW_TOOL_LIMITS, workflow });
+      expect(parsed.workflow?.kind).toBe(kind);
+      expect(parsed.managedPi).toEqual(f.scope.managedPi);
+      expect(() => parseAgentScope({ ...parsed, collaboration: { schemaVersion: "1.0.0", mode: "parallel", participants: 2, depth: 1 } })).toThrow("permission_denied");
+    }
+    const claim = workflowFor("claim_check", f.scope, f.source.text);
+    const workflowScope = parseAgentScope({ ...f.scope, toolLimits: WORKFLOW_TOOL_LIMITS, workflow: claim });
+    expect(() => parseAgentScope({ ...workflowScope, materials: [] })).toThrow("permission_denied");
+    expect(() => parseAgentScope({ ...workflowScope, host: { ...f.scope.host, version: "0.99.2" } })).toThrow("permission_denied");
+    expect(() => parseAgentScope({ ...workflowScope, workflow: { ...claim, kind: "analysis" } })).toThrow();
+  } finally { await f.close(); }
+});
 
 it("duplicate managed tool events reuse a single result and reject changed final arguments", async () => {
   const f = await managedFixture();

@@ -2078,10 +2078,13 @@ export class KernelRuns {
   }
   assertOutboundProvenance(f: AgentFence, refs: readonly unknown[]) {
     const scope = this.scopeFor(f);
-    // A claim workflow embeds source-derived claim text before its first read tool.
+    // Workflow claims or screening rules enter the first request before a read
+    // tool can attach source provenance, so the confirmed material range itself
+    // must already grant outbound use. An empty scope cannot authorize sending
+    // screening rules or claims. Read source refs are still checked below.
     if (
-      scope.workflow?.kind === "claim_check" &&
-      scope.materials.some((material) => !material.outbound)
+      (scope.workflow?.kind === "claim_check" || scope.workflow?.kind === "screening") &&
+      (!scope.materials.length || scope.materials.some((material) => !material.outbound))
     )
       agentFail("outbound_permission_denied");
     for (const ref of refs) {

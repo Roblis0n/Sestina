@@ -207,7 +207,7 @@ it("W23 future-schema metadata rescue refuses to infer project or privacy author
     withTransaction(f.k.database, () =>
       f.k.database.withKernelWrite("migration", () =>
         f.k.database.run(
-          "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(39,'synthetic-future','completed','synthetic',1,1)",
+          "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(40,'synthetic-future','completed','synthetic',1,1)",
         ),
       ),
     );

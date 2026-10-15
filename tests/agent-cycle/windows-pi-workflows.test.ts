@@ -1,0 +1,957 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { createServer, type ServerResponse } from "node:http";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import {
+  kernelHash,
+  openResearchDeliberationKernel,
+  WORKFLOW_TOOL_LIMITS,
+  type AgentScope,
+} from "@sestina/core";
+import {
+  AgentRunService,
+  HostRuntimeAdapter,
+  ProcessHostRunConnection,
+  RequestBroker,
+  ToolBroker,
+  configureWindowsHostRuntime,
+  installationIdentity,
+  probeHost,
+  releaseHostProbe,
+  type HostExecutionConfigurationProvider,
+  type HostInstallation,
+} from "@sestina/application";
+import type { ScreeningRules, WorkflowInput, WorkflowRow } from "@sestina/research";
+import { agentFixture, syntheticTransport } from "./agent-fixture.js";
+
+let installation: HostInstallation | undefined;
+beforeAll(async () => {
+  if (process.platform !== "win32") return;
+  configureWindowsHostRuntime(resolve(".tmp/windows-execution"));
+  const probe = await probeHost(
+    "pi-cli",
+    resolve(
+      "runtimes/pi-windows/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+    ),
+  );
+  installation = probe.installation;
+  await releaseHostProbe(probe.root);
+}, 60000);
+afterAll(() => {
+  configureWindowsHostRuntime(undefined);
+});
+
+const screeningRules: ScreeningRules = {
+  revision: 1,
+  object: "adult participants",
+  time: "any date",
+  region: "any region",
+  materialTypes: "original research",
+  include: "body reports results from a randomized adult participant study",
+  exclude: "body reports only commentary without original observations",
+  confirmed: true,
+};
+
+function syntheticManagedHost(origin = "http://127.0.0.1:8123") {
+  return {
+    schemaVersion: "1.0.0" as const,
+    product: "pi-cli" as const,
+    version: "0.99.1",
+    mode: "supervised_host" as const,
+    executableDigest: kernelHash("synthetic-pi-executable"),
+    configDigest: kernelHash("synthetic-pi-config"),
+    credentialScope: "sestina_parent_lease" as const,
+    retention: "host_managed_unknown" as const,
+    execution: {
+      schemaVersion: "2.0.0" as const,
+      boundary: "windows_lpac_brokered_v1" as const,
+      configurationId: "synthetic",
+      requestedModel: "synthetic-model",
+      runtimeDigest: kernelHash("synthetic-pi-runtime"),
+      network: {
+        origin,
+        maxConnections: 1,
+        maxBytes: 2_097_152,
+        maxDurationMs: 300_000,
+      },
+      authentication: {
+        kind: "broker" as const,
+        variable: "OPENAI_API_KEY" as const,
+        credentialId: "synthetic",
+        generation: 1,
+      },
+    },
+  };
+}
+
+function withWorkflow(
+  base: AgentScope,
+  workflow: WorkflowInput,
+  host: NonNullable<AgentScope["host"]> = syntheticManagedHost(),
+): AgentScope {
+  return {
+    ...base,
+    provider: { ...base.provider, locality: "external" },
+    host,
+    managedPi: {
+      schemaVersion: "1.0.0",
+      maxTokens: 200_000,
+      maxDurationMs: 300_000,
+    },
+    toolLimits: WORKFLOW_TOOL_LIMITS,
+    workflow,
+  };
+}
+
+function claimInput(
+  sourceKey: string,
+  text: string,
+): WorkflowInput {
+  return {
+    schemaVersion: "1.0.0",
+    kind: "claim_check",
+    revision: 1,
+    config: {
+      document: sourceKey,
+      mappings: [
+        {
+          id: "claim-confirmed",
+          sourceKey,
+          start: 0,
+          end: text.length,
+          claim: text,
+          sourceKeys: [sourceKey],
+          mappingStatus: "confirmed",
+        },
+        {
+          id: "claim-uncertain",
+          sourceKey,
+          start: 0,
+          end: text.length,
+          claim: text,
+          sourceKeys: [sourceKey],
+          mappingStatus: "uncertain",
+        },
+      ],
+    },
+  };
+}
+
+function taskMessage(body: ProviderBody) {
+  for (const message of body.messages) {
+    if (message.role !== "user" || typeof message.content !== "string") continue;
+    try {
+      const value = JSON.parse(message.content) as Record<string, unknown>;
+      if (typeof value.goal === "string" && Array.isArray(value.materials))
+        return value as unknown as TaskProjection;
+    } catch {
+      // Other user messages carry research context, not the initial task.
+    }
+  }
+  throw new Error("managed_task_projection_missing");
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function fixtureValue<T>(value: T | null | undefined, name: string): T {
+  if (value === null || value === undefined) {
+    throw new Error(`synthetic_fixture_missing:${name}`);
+  }
+  return value;
+}
+
+function parsedUserMessages(body: ProviderBody) {
+  return body.messages.flatMap((message) => {
+    if (message.role !== "user" || typeof message.content !== "string") return [];
+    try {
+      const value = JSON.parse(message.content) as unknown;
+      return isRecord(value) ? [value] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+interface ProviderMessage {
+  role: string;
+  content: string;
+  tool_call_id?: string;
+  tool_calls?: {
+    id: string;
+    function: { name: string; arguments: string };
+  }[];
+}
+interface ProviderBody {
+  messages: ProviderMessage[];
+}
+interface TaskProjection {
+  goal: string;
+  materials: AgentScope["materials"];
+  candidateRootHandle: string;
+  workflow?: WorkflowInput;
+  workflowVersion?: {
+    schemaVersion: string;
+    revision: number;
+    rulesRevision: number | null;
+  };
+  reusedScreeningItems?: {
+    id: string;
+    status: string;
+    reusedFrom?: { runId: string; candidateId: string };
+  }[];
+  workflowOutputContract?: {
+    schemaVersion: string;
+    kind: string;
+    workflowRevision: number;
+    rulesRevision: number | null;
+    instruction: string;
+  };
+}
+
+function toolCall(res: ServerResponse, id: string, name: string, args: unknown) {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  const call = {
+    index: 0,
+    id,
+    type: "function",
+    function: { name, arguments: JSON.stringify(args) },
+  };
+  res.write(
+    `data: ${JSON.stringify({
+      id: "synthetic-workflow",
+      object: "chat.completion.chunk",
+      model: "synthetic-model",
+      created: 1,
+      choices: [{ index: 0, delta: { tool_calls: [call] }, finish_reason: null }],
+    })}\n\n`,
+  );
+  res.end(
+    `data: ${JSON.stringify({
+      id: "synthetic-workflow",
+      object: "chat.completion.chunk",
+      model: "synthetic-model",
+      created: 1,
+      choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
+      usage: { prompt_tokens: 12, completion_tokens: 16, total_tokens: 28 },
+    })}\n\ndata: [DONE]\n\n`,
+  );
+}
+
+function finalText(res: ServerResponse) {
+  res.writeHead(200, { "content-type": "text/event-stream" });
+  res.write(
+    `data: ${JSON.stringify({
+      id: "synthetic-workflow",
+      object: "chat.completion.chunk",
+      model: "synthetic-model",
+      created: 1,
+      choices: [
+        {
+          index: 0,
+          delta: { content: "Structured candidates are ready for user review." },
+          finish_reason: null,
+        },
+      ],
+    })}\n\n`,
+  );
+  res.end(
+    `data: ${JSON.stringify({
+      id: "synthetic-workflow",
+      object: "chat.completion.chunk",
+      model: "synthetic-model",
+      created: 1,
+      choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 12, completion_tokens: 16, total_tokens: 28 },
+    })}\n\ndata: [DONE]\n\n`,
+  );
+}
+
+function readResults(body: ProviderBody) {
+  return body.messages
+    .filter((message) => message.role === "tool")
+    .flatMap((message) => {
+      try {
+        const value = JSON.parse(message.content) as Record<string, unknown>;
+        return typeof value.sourceKey === "string" &&
+          typeof value.text === "string"
+          ? [{ ...value, sourceKey: value.sourceKey, text: value.text }]
+          : [];
+      } catch {
+        return [];
+      }
+    }) as { sourceKey: string; text: string }[];
+}
+
+function alreadySaved(body: ProviderBody) {
+  const calls = body.messages.flatMap((message) => message.tool_calls ?? []);
+  const results = new Set(
+    body.messages
+      .filter((message) => message.role === "tool")
+      .map((message) => message.tool_call_id),
+  );
+  return calls.some(
+    (call) => call.function.name === "save_candidate" && results.has(call.id),
+  );
+}
+
+function candidateArgs(
+  task: TaskProjection,
+  kind: "claim_check" | "screening",
+  rows: WorkflowRow[],
+  sources: string[],
+  workflowRevision: number,
+  rulesRevision: number | null,
+) {
+  return {
+    name: `${kind}-result.json`,
+    text: JSON.stringify({
+      schemaVersion: "1.0.0",
+      kind,
+      workflowRevision,
+      rulesRevision,
+      rows,
+    }),
+    rootHandle: task.candidateRootHandle,
+    sources,
+  };
+}
+
+function citation(read: { sourceKey: string; text: string }) {
+  return {
+    sourceKey: read.sourceKey,
+    start: 0,
+    end: read.text.length,
+    quote: read.text,
+  };
+}
+
+function workflowProvider(
+  handler: (body: ProviderBody, response: ServerResponse) => void,
+) {
+  const controller = new AbortController();
+  const requests: ProviderBody[] = [];
+  let fixtureError: unknown;
+  const server = createServer((request, response) => {
+    void (async () => {
+      try {
+        let text = "";
+        for await (const bytes of request) text += String(bytes);
+        const body = JSON.parse(text) as ProviderBody;
+        requests.push(body);
+        expect(request.headers.authorization).toBe("Bearer synthetic-key");
+        handler(body, response);
+      } catch (error) {
+        fixtureError = error;
+        response.destroy();
+      }
+    })();
+  });
+  server.listen(0, "127.0.0.1");
+  const ready = once(server, "listening");
+  return {
+    controller,
+    requests,
+    get fixtureError() {
+      return fixtureError;
+    },
+    async start() {
+      await ready;
+      const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+      const provider: HostExecutionConfigurationProvider = {
+        describe: () =>
+          Promise.resolve({
+            configurationId: "synthetic-workflow",
+            requestedModel: "synthetic-model",
+            runtimeReadPaths: [],
+            network: {
+              origin,
+              maxConnections: 1,
+              maxBytes: 2_097_152,
+              maxDurationMs: 300_000,
+            },
+            authentication: {
+              kind: "broker" as const,
+              variable: "OPENAI_API_KEY" as const,
+              credentialId: "synthetic",
+              generation: 1,
+            },
+          }),
+        assertCurrent() {
+          controller.signal.throwIfAborted();
+        },
+        acquire: () =>
+          Promise.resolve({
+            value: "synthetic-key",
+            signal: controller.signal,
+            release() {
+              // In-memory synthetic credential only.
+            },
+          }),
+      };
+      return { origin, provider };
+    },
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((done) => {
+        server.close(() => {
+          done();
+        });
+      });
+    },
+  };
+}
+
+async function registerMaterial(
+  f: Awaited<ReturnType<typeof agentFixture>>,
+  requestId: string,
+  name: string,
+  text: string,
+) {
+  const candidate = await f.k.intakeMaterial(
+    { requestId, name, mode: "text", text },
+    f.cap,
+  );
+  const review = f.k.createReview(`Register ${name}`, f.cap);
+  const ready = await f.k.skipAssessment(review.id, review.version, f.cap);
+  const prepared = f.k.prepareEffect(ready.id, ready.version, {
+    kind: "register_material",
+    candidateId: candidate.id,
+    reason: "Synthetic source retained for workflow testing",
+  }, f.cap);
+  const draft = fixtureValue(prepared.effectDraft, "register-material-effect-draft");
+  f.k.commitEffect(
+    prepared.id,
+    prepared.version,
+    draft.previewHash,
+    fixtureValue(draft.authorityCommandId, "register-material-authority-command"),
+    f.cap,
+  );
+  const artifact = f.k.materials(f.cap).artifacts.find((item) =>
+    item.revisions.some((revision) => revision.managedMaterial?.candidateId === candidate.id),
+  );
+  if (!artifact?.activeRevisionId) throw new Error("synthetic_material_missing");
+  const source = f.k.readMaterialSource({
+    artifactId: artifact.id,
+    revisionId: artifact.activeRevisionId,
+  }, f.cap);
+  return {
+    artifactId: artifact.id,
+    revisionId: artifact.activeRevisionId,
+    fragmentIds: source.fragments.map((fragment) => fragment.id),
+    contentHash: source.material.parsed.digest,
+    permissionVersion: source.material.privacyVersion,
+    outbound: true,
+  };
+}
+
+function makeRun(
+  f: Awaited<ReturnType<typeof agentFixture>>,
+  scope: AgentScope,
+  requestId: string,
+  goal: string,
+) {
+  const run = f.runs.create({
+    requestId,
+    projectSessionId: "synthetic-workflow-session",
+    goal,
+    scope,
+  });
+  f.runs.approve(run.id, run.revision, "synthetic-user");
+  return run;
+}
+
+async function runPi(
+  f: Awaited<ReturnType<typeof agentFixture>>,
+  scope: AgentScope,
+  runId: string,
+  identity: Awaited<ReturnType<typeof installationIdentity>>,
+  provider: HostExecutionConfigurationProvider,
+  pauseAfterFirstTool = false,
+) {
+  let pauseOnce = pauseAfterFirstTool;
+  class PausableHost extends HostRuntimeAdapter {
+    override start(context: Parameters<HostRuntimeAdapter["start"]>[0]) {
+      return super.start({
+        ...context,
+        afterTool: (id, name, error) => {
+          if (pauseOnce) {
+            pauseOnce = false;
+            return "pause";
+          }
+          return context.afterTool?.(id, name, error) ?? "continue";
+        },
+      });
+    }
+  }
+  const runtime = () =>
+    new PausableHost(
+      () => Promise.resolve(new ProcessHostRunConnection(
+        fixtureValue(installation, "pi-installation"),
+        identity,
+        provider,
+      )),
+      identity,
+    );
+  const service = new AgentRunService(f.runs, syntheticTransport(scope), runtime);
+  try {
+    service.start(runId);
+    const result = await service.wait(runId);
+    return { result, service };
+  } catch (error) {
+    await service.quiesce();
+    service.close();
+    throw error;
+  }
+}
+
+it("adds the current workflow to restored managed prompts and rejects conflicting checkpoint data", async () => {
+  const f = await agentFixture();
+  try {
+    const material = fixtureValue(f.scope.materials[0], "request-test-material");
+    const workflow = claimInput(
+      `${material.artifactId}:${material.revisionId}:${material.fragmentIds[0]}`,
+      f.source.text,
+    );
+    const scope = withWorkflow(f.scope, workflow);
+    const run = makeRun(f, scope, "managed-claim-request", "Check the selected claims.");
+    const fence = f.runs.claim(run.id, "coordinator");
+    const tools = new ToolBroker(f.runs, fence);
+    const requests = new RequestBroker(tools, syntheticTransport(scope));
+    const projection = {
+      goal: run.goal,
+      materials: scope.materials,
+      candidateRootHandle: scope.candidateRootHandle,
+    };
+    const first = requests.managedHostRequest([
+      {
+        role: "user",
+        timestamp: Date.now(),
+        content: JSON.stringify(projection),
+      },
+    ]);
+    const body = JSON.parse(first.body) as ProviderBody;
+    const projections = parsedUserMessages(body).filter((value) =>
+      Object.prototype.hasOwnProperty.call(value, "workflow"),
+    );
+    expect(projections).toHaveLength(1);
+    expect(projections[0]).toMatchObject({ workflow });
+    expect(projections[0]?.workflowVersion).toEqual({
+      schemaVersion: "1.0.0",
+      revision: 1,
+      rulesRevision: null,
+    });
+    expect(projections[0]?.workflowOutputContract).toMatchObject({
+      schemaVersion: "1.0.0",
+      kind: "claim_check",
+      workflowRevision: 1,
+      rulesRevision: null,
+    });
+
+    const stale = JSON.stringify({
+      ...projection,
+      workflow,
+      workflowVersion: { schemaVersion: "1.0.0", revision: 9, rulesRevision: null },
+      reusedScreeningItems: [],
+      workflowOutputContract: {
+        schemaVersion: "1.0.0",
+        kind: "claim_check",
+        workflowRevision: 1,
+        rulesRevision: null,
+        instruction: "stale checkpoint",
+      },
+    });
+    expect(() =>
+      requests.managedHostRequest([
+        {
+          role: "user",
+          timestamp: Date.now(),
+          content: stale,
+        },
+      ]),
+    ).toThrow("request_binding_changed");
+
+    const sourceKey = `${material.artifactId}:${material.revisionId}:${material.fragmentIds[0]}`;
+    await tools.call("workflow-read", "read_source", {
+      artifactId: material.artifactId,
+      revisionId: material.revisionId,
+      fragmentId: material.fragmentIds[0],
+      offset: 0,
+      limit: 6000,
+    });
+    const save = candidateArgs(
+      projection,
+      "claim_check",
+      [
+        {
+          id: "claim-confirmed",
+          status: "insufficient_evidence",
+          reason: "The source does not establish the causal claim.",
+          citations: [citation({ sourceKey, text: f.source.text })],
+          unverified: ["Study design remains unverified."],
+          inference: "causal",
+        },
+        {
+          id: "claim-uncertain",
+          status: "mapping_uncertain",
+          reason: "The source-to-claim mapping is unresolved.",
+          citations: [],
+          unverified: ["Mapping requires human review."],
+          inference: "not_applicable",
+        },
+      ],
+      [sourceKey],
+      1,
+      null,
+    );
+    const saved = await tools.call("workflow-save", "save_candidate", save);
+    expect(await tools.call("workflow-save", "save_candidate", save)).toEqual(
+      saved,
+    );
+    expect(f.runs.repository.records(run.id, "candidate")).toHaveLength(1);
+    expect(f.runs.workflowRead(run.id).counts).toMatchObject({
+      total: 2,
+      processed: 2,
+      unprocessed: 0,
+      needsHuman: 1,
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+it("executes claim_check in fixed independent Pi, preserves uncertain mappings, and resumes without resending", async () => {
+  if (process.platform !== "win32") return;
+  const f = await agentFixture();
+  const material = fixtureValue(f.scope.materials[0], "claim-test-material");
+  const sourceKey = `${material.artifactId}:${material.revisionId}:${material.fragmentIds[0]}`;
+  const workflow = claimInput(sourceKey, f.source.text);
+  let saveCall: { name: string; args: unknown } | undefined;
+  const local = workflowProvider((body, response) => {
+    const task = taskMessage(body);
+    expect(task.workflow).toEqual(workflow);
+    expect(task.workflowVersion).toEqual({ schemaVersion: "1.0.0", revision: 1, rulesRevision: null });
+    expect(task.workflowOutputContract).toMatchObject({ kind: "claim_check", workflowRevision: 1 });
+    if (alreadySaved(body)) {
+      finalText(response);
+      return;
+    }
+    const reads = readResults(body);
+    if (!reads.length) {
+      const first = fixtureValue(task.materials[0], "claim-task-material");
+      toolCall(response, "claim-read", "read_source", {
+        artifactId: first.artifactId,
+        revisionId: first.revisionId,
+        fragmentId: first.fragmentIds[0],
+        offset: 0,
+        limit: 6000,
+      });
+      return;
+    }
+    const read = fixtureValue(reads[0], "claim-read-result");
+    const mappings = workflow.config.mappings as { id: string; mappingStatus: string }[];
+    const rows: WorkflowRow[] = mappings.map((mapping) =>
+      mapping.mappingStatus === "uncertain"
+        ? {
+            id: mapping.id,
+            status: "mapping_uncertain",
+            reason: "The source-to-claim mapping is uncertain and remains unresolved.",
+            citations: [],
+            unverified: ["Claim mapping was not confirmed."],
+            inference: "not_applicable",
+          }
+        : {
+            id: mapping.id,
+            status: "insufficient_evidence",
+            reason: "This observational source does not establish a causal effect.",
+            citations: [citation(read)],
+            unverified: ["Causal design and population details remain unverified."],
+            inference: "causal",
+          },
+    );
+    const args = candidateArgs(task, "claim_check", rows, [read.sourceKey], 1, null);
+    saveCall = { name: args.name, args };
+    toolCall(response, "claim-save", "save_candidate", args);
+  });
+
+  let service: AgentRunService | undefined;
+  try {
+    const { provider } = await local.start();
+    const identity = await installationIdentity(
+      fixtureValue(installation, "claim-pi-installation"),
+      provider,
+    );
+    const scope = withWorkflow(f.scope, workflow, identity);
+    const run = makeRun(f, scope, "real-pi-claim-check", "Check the selected synthetic claims.");
+    const first = await runPi(f, scope, run.id, identity, provider, true);
+    service = first.service;
+    expect(first.result.run).toMatchObject({ status: "paused", lastError: "stalled" });
+    expect(local.requests).toHaveLength(1);
+    const firstRequest = fixtureValue(local.requests[0], "claim-first-provider-request");
+    expect(taskMessage(firstRequest).workflowVersion).toMatchObject({ revision: 1 });
+
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    f.k.close();
+    f.k = await openResearchDeliberationKernel(f.root, f.options);
+    f.runs = await f.k.agentRuns(f.cap);
+    f.runs.recover(true);
+    expect(local.requests).toHaveLength(1);
+
+    const resumed = await runPi(f, scope, run.id, identity, provider);
+    service = resumed.service;
+    expect(resumed.result.run).toMatchObject({ status: "completed", lastError: null });
+    expect(local.fixtureError).toBeUndefined();
+    expect(local.requests.length).toBeGreaterThanOrEqual(3);
+    expect(local.requests.every((request) => taskMessage(request).workflowVersion?.revision === 1)).toBe(true);
+    expect(saveCall).toBeDefined();
+    const candidate = f.runs.repository.records(run.id, "candidate").find((record) => record.payload.name === saveCall?.name);
+    expect(candidate).toBeDefined();
+    const page = f.runs.workflowRead(run.id);
+    expect(page.counts).toMatchObject({ total: 2, processed: 2, unprocessed: 0, needsHuman: 1 });
+    expect(page.results.flatMap((result) => result.rows)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: "claim-confirmed", status: "insufficient_evidence" }),
+        expect.objectContaining({ id: "claim-uncertain", status: "mapping_uncertain" }),
+      ]),
+    );
+    const uncertain = page.results.flatMap((result) => result.rows).find((row) => row.id === "claim-uncertain");
+    expect(uncertain?.citations).toEqual([]);
+    expect(uncertain?.unverified).not.toHaveLength(0);
+    expect(f.runs.read(run.id).scope.workflow).toEqual(workflow);
+    expect(f.runs.budget(run.id).requests).toBe(local.requests.length);
+
+    const requestCount = local.requests.length;
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    f.k.close();
+    f.k = await openResearchDeliberationKernel(f.root, f.options);
+    f.runs = await f.k.agentRuns(f.cap);
+    f.runs.recover(true);
+    expect(f.runs.read(run.id).status).toBe("completed");
+    expect(local.requests).toHaveLength(requestCount);
+    expect(f.runs.repository.records(run.id, "candidate")).toHaveLength(1);
+  } finally {
+    await service?.quiesce();
+    service?.close();
+    f.k.close();
+    await local.close();
+    await f.close();
+  }
+});
+
+it("executes screening with validated reuse projection, then re-reads all sources when rules change", async () => {
+  if (process.platform !== "win32") return;
+  const studyText = "A randomized adult participant study reported its prespecified outcome.";
+  const uncertainText = "A conference note mentions participants but does not identify the study design.";
+  const f = await agentFixture(true, studyText, "study-a.md");
+  const sourceA = fixtureValue(f.scope.materials[0], "screening-source-a");
+  const sourceB = await registerMaterial(f, "study-b", "study-duplicate.md", studyText);
+  const sourceC = await registerMaterial(f, "study-c", "study-uncertain.md", uncertainText);
+  const local = workflowProvider((body, response) => {
+    const task = taskMessage(body);
+    const workflow = task.workflow;
+    if (workflow?.kind !== "screening") throw new Error("screening_workflow_missing");
+    const rules = workflow.config.rules as ScreeningRules;
+    expect(task.workflowVersion).toEqual({
+      schemaVersion: "1.0.0",
+      revision: workflow.revision,
+      rulesRevision: rules.revision,
+    });
+    expect(task.workflowOutputContract).toMatchObject({
+      kind: "screening",
+      workflowRevision: workflow.revision,
+      rulesRevision: rules.revision,
+    });
+    const goal = task.goal;
+    const expectedReused = goal.includes("expanded-scope") && rules.revision === 1 ? [sourceA.artifactId] : [];
+    expect((task.reusedScreeningItems ?? []).map((row) => row.id)).toEqual(expectedReused);
+    if (goal.includes("expanded-scope")) expect(rules).toEqual(screeningRules);
+    if (goal.includes("changed-rules")) expect(rules.revision).toBe(2);
+
+    if (alreadySaved(body)) {
+      finalText(response);
+      return;
+    }
+    const reads = readResults(body);
+    const readKeys = new Set(reads.map((read) => read.sourceKey));
+    const unread = task.materials.flatMap((material) =>
+      material.fragmentIds
+        .map((fragmentId) => ({ material, fragmentId }))
+        .filter(({ material: item, fragmentId }) =>
+          !(task.reusedScreeningItems ?? []).some((row) => row.id === item.artifactId) &&
+          !readKeys.has(`${item.artifactId}:${item.revisionId}:${fragmentId}`),
+        ),
+    );
+    if (unread.length) {
+      const next = fixtureValue(unread[0], "unread-screening-item");
+      toolCall(response, `screen-read-${reads.length}`, "read_source", {
+        artifactId: next.material.artifactId,
+        revisionId: next.material.revisionId,
+        fragmentId: next.fragmentId,
+        offset: 0,
+        limit: 6000,
+      });
+      return;
+    }
+    const reusedIds = new Set((task.reusedScreeningItems ?? []).map((row) => row.id));
+    const current = task.materials.filter((material) => !reusedIds.has(material.artifactId));
+    const rows: WorkflowRow[] = current.map((material) => {
+      const read = reads.find((item) => item.sourceKey.startsWith(`${material.artifactId}:${material.revisionId}:`));
+      if (!read) throw new Error(`screening_read_missing:${material.artifactId}`);
+      const duplicate = material.artifactId === sourceB.artifactId;
+      const needsHuman = material.artifactId === sourceC.artifactId;
+      return {
+        id: material.artifactId,
+        status: duplicate ? "duplicate_candidate" : needsHuman ? "needs_human" : "include_candidate",
+        reason: duplicate
+          ? "The body matches an existing study; retain both originals for human duplicate handling."
+          : needsHuman
+            ? "The source leaves study design unclear; a person must assess eligibility."
+            : "The located body states a randomized adult participant study and reported outcome.",
+        citations: needsHuman ? [] : [citation(read)],
+        unverified: needsHuman ? ["Study design and eligibility are unclear."] : [],
+        inference: "not_applicable",
+      };
+    });
+    const args = candidateArgs(task, "screening", rows, reads.map((read) => read.sourceKey), workflow.revision, rules.revision);
+    toolCall(response, `screen-save-${workflow.revision}-${goal}`, "save_candidate", args);
+  });
+
+  let service: AgentRunService | undefined;
+  try {
+    const { provider } = await local.start();
+    const identity = await installationIdentity(
+      fixtureValue(installation, "screening-pi-installation"),
+      provider,
+    );
+    const oneSourceScope = withWorkflow(
+      { ...f.scope, tools: ["read_source", "save_candidate"] },
+      {
+        schemaVersion: "1.0.0",
+        kind: "screening",
+        revision: 1,
+        config: { rules: screeningRules, previousRunId: null },
+      },
+      identity,
+    );
+    const firstRun = makeRun(f, oneSourceScope, "pi-screening-original", "screening-original");
+    const first = await runPi(f, oneSourceScope, firstRun.id, identity, provider);
+    service = first.service;
+    expect(first.result.run.status).toBe("completed");
+    expect(local.fixtureError).toBeUndefined();
+    expect(f.runs.workflowRead(firstRun.id).counts).toMatchObject({ total: 1, processed: 1, unprocessed: 0 });
+    const firstCount = local.requests.length;
+    await service.quiesce();
+    service.close();
+    service = undefined;
+
+    const expandedWorkflow: WorkflowInput = {
+      schemaVersion: "1.0.0",
+      kind: "screening",
+      revision: 1,
+      config: { rules: screeningRules, previousRunId: firstRun.id },
+    };
+    const expandedScope = withWorkflow(
+      { ...oneSourceScope, materials: [sourceA, sourceB, sourceC] },
+      expandedWorkflow,
+      identity,
+    );
+    const expandedRun = makeRun(f, expandedScope, "pi-screening-expanded", "screening-expanded-scope");
+    const expanded = await runPi(f, expandedScope, expandedRun.id, identity, provider);
+    service = expanded.service;
+    expect(expanded.result.run.status).toBe("completed");
+    expect(local.fixtureError).toBeUndefined();
+    expect(local.requests.length).toBeGreaterThan(firstCount);
+    const expandedRequests = local.requests.slice(firstCount);
+    expect(expandedRequests.every((request) => {
+      const task = taskMessage(request);
+      return task.workflowVersion?.rulesRevision === 1 && task.reusedScreeningItems?.some((row) => row.id === sourceA.artifactId);
+    })).toBe(true);
+    const expandedPage = f.runs.workflowRead(expandedRun.id);
+    expect(expandedPage.counts).toMatchObject({ total: 3, processed: 3, unprocessed: 0, needsHuman: 1 });
+    expect(expandedPage.counts.byStatus).toMatchObject({ include_candidate: 1, duplicate_candidate: 1, needs_human: 1 });
+    expect(
+      f.runs.screeningReuse(expandedRun.id).rows.some(
+        (row) =>
+          row.id === sourceA.artifactId &&
+          row.reusedFrom?.runId === firstRun.id &&
+          typeof row.reusedFrom.candidateId === "string",
+      ),
+    ).toBe(true);
+    expect(expandedPage.duplicateRelations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ left: sourceA.artifactId, right: sourceB.artifactId, disposition: "all_originals_retained_pending_user" })]),
+    );
+
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    const changedRules: ScreeningRules = {
+      ...screeningRules,
+      revision: 2,
+      include: "body reports a randomized adult participant study with the prespecified outcome",
+    };
+    const changedWorkflow: WorkflowInput = {
+      schemaVersion: "1.0.0",
+      kind: "screening",
+      revision: 2,
+      config: { rules: changedRules, previousRunId: expandedRun.id },
+    };
+    const changedScope = withWorkflow(expandedScope, changedWorkflow, identity);
+    const changedRun = makeRun(f, changedScope, "pi-screening-changed-rules", "screening-changed-rules");
+    const changed = await runPi(f, changedScope, changedRun.id, identity, provider);
+    service = changed.service;
+    expect(changed.result.run.status).toBe("completed");
+    expect(local.fixtureError).toBeUndefined();
+    const changedRequests = local.requests.slice(firstCount + expandedRequests.length);
+    expect(changedRequests.length).toBeGreaterThan(0);
+    expect(changedRequests.every((request) => {
+      const task = taskMessage(request);
+      return task.workflowVersion?.rulesRevision === 2 && (task.reusedScreeningItems ?? []).length === 0;
+    })).toBe(true);
+    expect(f.runs.screeningReuse(changedRun.id).rows).toEqual([]);
+    expect(f.runs.workflowRead(changedRun.id).counts).toMatchObject({ total: 3, processed: 3, unprocessed: 0, needsHuman: 1 });
+
+    const requestCount = local.requests.length;
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    f.k.close();
+    f.k = await openResearchDeliberationKernel(f.root, f.options);
+    f.runs = await f.k.agentRuns(f.cap);
+    f.runs.recover(true);
+    expect(f.runs.read(changedRun.id).status).toBe("completed");
+    expect(local.requests).toHaveLength(requestCount);
+    expect(f.runs.workflowRead(expandedRun.id).counts.unprocessed).toBe(0);
+  } finally {
+    await service?.quiesce();
+    service?.close();
+    f.k.close();
+    await local.close();
+    await f.close();
+  }
+});
+
+it("rejects an unauthorized managed workflow before putting rules or source text on the wire", async () => {
+  const f = await agentFixture(false);
+  try {
+    const material = fixtureValue(f.scope.materials[0], "authorization-test-material");
+    const workflow: WorkflowInput = {
+      schemaVersion: "1.0.0",
+      kind: "screening",
+      revision: 1,
+      config: { rules: screeningRules, previousRunId: null },
+    };
+    const scope = withWorkflow(f.scope, workflow);
+    const run = makeRun(f, scope, "unauthorized-screening-request", "Do not disclose unapproved source.");
+    const fence = f.runs.claim(run.id, "coordinator");
+    const broker = new RequestBroker(new ToolBroker(f.runs, fence), syntheticTransport(scope));
+    expect(() => broker.managedHostRequest([])).toThrow("outbound_permission_denied");
+    expect(material.outbound).toBe(false);
+  } finally {
+    await f.close();
+  }
+});

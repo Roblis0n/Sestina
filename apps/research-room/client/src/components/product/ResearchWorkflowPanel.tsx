@@ -34,6 +34,8 @@ export function ResearchWorkflowPanel({
   readOnly,
   materials,
   provider,
+  executionHost = "",
+  managedPi,
   runs = [],
   onCreated,
 }: {
@@ -42,6 +44,8 @@ export function ResearchWorkflowPanel({
   readOnly: boolean;
   materials: MaterialListDto;
   provider: AgentScopeDto["provider"] | null;
+  executionHost?: string;
+  managedPi?: AgentScopeDto["managedPi"];
   runs?: AgentRunDto[];
   onCreated: (run: AgentRunDto) => void;
 }) {
@@ -286,7 +290,14 @@ export function ResearchWorkflowPanel({
             }
           : {}),
       };
-      const creationKey = JSON.stringify({ input, hours });
+      const scopedInput = addWorkflowExecutionSelection(
+        input,
+        kind,
+        executionHost,
+        managedPi,
+        independent,
+      );
+      const creationKey = JSON.stringify({ input: scopedInput, hours });
       if (pendingCreation.current?.key !== creationKey)
         pendingCreation.current = {
           key: creationKey,
@@ -298,7 +309,7 @@ export function ResearchWorkflowPanel({
         "agent_create",
         {
           input: {
-            ...input,
+            ...scopedInput,
             requestId: pendingCreation.current.requestId,
             validUntil: pendingCreation.current.validUntil,
           },
@@ -335,6 +346,26 @@ export function ResearchWorkflowPanel({
       })),
     );
   const needsProvider = kind !== "analysis";
+  const managedPiWorkflow = executionHost === "pi-cli" && Boolean(managedPi);
+  const workflowReady = isWorkflowExecutionAvailable(
+    kind,
+    provider,
+    executionHost,
+    managedPi,
+    independent,
+  );
+  const executionIdentity = kind === "analysis"
+    ? say("现有离线分析执行路径", "Existing offline analysis path")
+    : managedPiWorkflow
+      ? say("Windows 独立 Pi 0.99.1 · 受管多步", "Windows standalone Pi 0.99.1 · managed multi-step")
+      : executionHost === "pi-cli"
+        ? say("已选择 Windows 独立 Pi；需要受管多步授权", "Windows standalone Pi selected; managed multi-step approval is required")
+        : executionHost
+          ? `${executionHost} · ${say("不支持科研工作流执行", "not supported for research workflows")}`
+          : `${say("内嵌 Pi 0.87.0", "Pi embedded 0.87.0")}${provider ? ` · ${provider.model}` : ` · ${say("未配置模型连接", "no model connection configured")}`}`;
+  const executionScope = kind === "claim_check" && independent
+    ? say("两位 Agent 独立首轮", "two independent first-round Agents")
+    : say("单 Agent", "single Agent");
   const passageFor = (mapping: ClaimMappingDto) => {
     const source = loaded.find((item) =>
       mapping.sourceKey.startsWith(`${item.artifactId}:${item.revisionId}:`),
@@ -366,6 +397,18 @@ export function ResearchWorkflowPanel({
           "Check inputs and rules, then save, approve and start the task. Outputs remain candidates for your research judgment.",
         )}
       </p>
+      <p role="status">
+        {say("执行身份：", "Execution identity: ")}{executionIdentity} · {say("范围：", "Scope: ")}{executionScope}
+      </p>
+      {needsProvider && executionHost === "pi-cli" && !managedPiWorkflow && <p>
+        {say("在上方“Windows Pi 执行方式”中选择受管多步并设置任务上限。此工作流不会回退到内嵌 Provider。", "Choose managed multi-step and set its task limits in Windows Pi execution settings above. This workflow will not fall back to the embedded Provider.")}
+      </p>}
+      {needsProvider && executionHost && executionHost !== "pi-cli" && <p>
+        {say("当前外部 Host 未接入这两个科研工作流；不会自动切换到内嵌执行。", "The selected external Host is not connected to these research workflows; execution will not switch to the embedded runner.")}
+      </p>}
+      {needsProvider && managedPiWorkflow && kind === "claim_check" && independent && <p>
+        {say("独立首轮协作与受管 Pi 的单 Agent 范围不兼容。请手动关闭独立核查后继续。", "Independent first-round collaboration is outside the managed Pi single-agent scope. Turn it off explicitly to continue.")}
+      </p>}
       {error && (
         <p role="alert" className="error-message">
           {error}
@@ -959,12 +1002,27 @@ export function ResearchWorkflowPanel({
               )}
             </label>
             <p>
-              {provider
-                ? `${provider.model} · ${provider.endpoint}`
-                : say(
-                    "尚未配置模型连接；可继续整理输入。",
-                    "No model connection configured; you can still prepare inputs.",
-                  )}
+              {managedPiWorkflow
+                ? provider
+                  ? say(
+                      "将使用上方已配置的受管独立 Pi 连接；内嵌 Provider 不参与此工作流。",
+                      "Using the managed standalone Pi connection configured above; the embedded Provider will not be used for this workflow.",
+                    )
+                  : say(
+                      "未配置内嵌 Provider；将使用上方已配置的受管独立 Pi 连接。",
+                      "No embedded Provider is configured; using the managed standalone Pi connection configured above.",
+                    )
+                : executionHost
+                  ? say(
+                      "所选外部 Host 不可用于此工作流。",
+                      "The selected external Host cannot execute this workflow.",
+                    )
+                  : provider
+                    ? `${provider.model} · ${provider.endpoint}`
+                    : say(
+                        "尚未配置模型连接；可继续整理输入。",
+                        "No model connection configured; you can still prepare inputs.",
+                      )}
             </p>
           </>
         )}
@@ -1017,7 +1075,7 @@ export function ResearchWorkflowPanel({
         </details>
         <Button
           disabled={
-            (needsProvider && !provider) ||
+            !workflowReady ||
             (kind === "claim_check" &&
               (!mappings.length ||
                 !included.length ||
@@ -1051,4 +1109,33 @@ export function ResearchWorkflowPanel({
       />
     </details>
   );
+}
+
+export function isWorkflowExecutionAvailable(
+  kind: WorkflowInputDto["kind"],
+  provider: AgentScopeDto["provider"] | null,
+  executionHost: string,
+  managedPi: AgentScopeDto["managedPi"] | undefined,
+  independent = false,
+): boolean {
+  if (kind === "analysis") return true;
+  if (executionHost === "pi-cli")
+    return Boolean(managedPi) && !(kind === "claim_check" && independent);
+  if (executionHost) return false;
+  return provider !== null;
+}
+
+export function addWorkflowExecutionSelection<T extends Record<string, unknown>>(
+  input: T,
+  kind: WorkflowInputDto["kind"],
+  executionHost: string,
+  managedPi: AgentScopeDto["managedPi"] | undefined,
+  independent = false,
+): T | (T & { hostProduct: string; managedPi: NonNullable<AgentScopeDto["managedPi"]> }) {
+  if (kind === "analysis" || !executionHost) return input;
+  if (executionHost !== "pi-cli" || !managedPi)
+    throw Error("workflow_executor_unavailable");
+  if (kind === "claim_check" && independent)
+    throw Error("workflow_requires_single_agent");
+  return { ...input, hostProduct: executionHost, managedPi };
 }
