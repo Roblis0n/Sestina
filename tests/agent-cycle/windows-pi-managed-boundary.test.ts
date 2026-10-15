@@ -86,6 +86,70 @@ it("rejects a screening request when its material scope is empty", async () => {
   } finally { await f.close(); }
 });
 
+it.each(["ordinary", "team"] as const)("allows a legacy %s workflow instruction string without binding it as a research workflow", async scopeKind => {
+  const f = await managedFixture();
+  try {
+    const teamCollaboration = {
+      schemaVersion: "1.0.0",
+      mode: "parallel",
+      participants: 2,
+      depth: 1,
+    };
+    const scope = parseAgentScope({
+      ...f.scope,
+      ...(scopeKind === "team" ? { collaboration: teamCollaboration } : {}),
+    });
+    const run = f.runs.create({
+      requestId: `legacy-workflow-string-${scopeKind}`,
+      projectSessionId: "synthetic",
+      goal: "Continue the approved managed task",
+      scope,
+    });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    const fence = f.runs.claim(run.id, `legacy-${scopeKind}`);
+    const requests = new RequestBroker(
+      new ToolBroker(f.runs, fence),
+      syntheticTransport(scope),
+    );
+    const instruction = "Assign bounded source-check workers and preserve disagreement for Review.";
+    const message = (value: Record<string, unknown>) => ({
+      role: "user" as const,
+      timestamp: Date.now(),
+      content: JSON.stringify(value),
+    });
+    const legacy = {
+      goal: run.goal,
+      execution: {
+        taskId: `legacy-${scopeKind}`,
+        agentId: "coordinator",
+        role: "coordinator",
+        mode: scope.collaboration?.mode,
+      },
+      workflow: instruction,
+    };
+
+    const plan = requests.managedHostRequest([message(legacy)]);
+    const body = JSON.parse(plan.body) as {
+      messages: { role: string; content: string }[];
+    };
+    expect(body.messages.some(item => item.role === "user" && item.content === JSON.stringify(legacy))).toBe(true);
+
+    expect(() => requests.managedHostRequest([message({
+      ...legacy,
+      workflow: {
+        schemaVersion: "1.0.0",
+        kind: "claim_check",
+        revision: 1,
+        config: {},
+      },
+    })])).toThrow("request_binding_changed");
+    expect(() => requests.managedHostRequest([message({
+      ...legacy,
+      workflowVersion: null,
+    })])).toThrow("request_binding_changed");
+  } finally { await f.close(); }
+});
+
 it("keeps managed Pi workflow authorization narrow and preserves claim mapping material bounds", async () => {
   const f = await managedFixture();
   try {

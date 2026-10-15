@@ -86,10 +86,19 @@ function workflowProjection(text: string): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value))
     return undefined;
   const record = value as Record<string, unknown>;
+  const hasWorkflowBinding = [
+    "workflowVersion",
+    "reusedScreeningItems",
+    "workflowOutputContract",
+  ].some((key) => Object.prototype.hasOwnProperty.call(record, key));
+  // Older team task messages use `workflow` as a public instruction string.
+  // Only a structured projection or one of its bound companion fields enters
+  // the research workflow binding check.
+  if (!hasWorkflowBinding && typeof record.workflow === "string")
+    return undefined;
   if (
-    !["workflow", "workflowVersion", "reusedScreeningItems", "workflowOutputContract"].some(
-      (key) => Object.prototype.hasOwnProperty.call(record, key),
-    )
+    !hasWorkflowBinding &&
+    !Object.prototype.hasOwnProperty.call(record, "workflow")
   )
     return undefined;
   return {
