@@ -16,6 +16,8 @@ import {
   type MaterialSourceRef,
 } from "@sestina/research";
 import type { KernelRuns } from "./kernel-runs.js";
+import { recordClaimDependencies } from "./kernel-claim-impact.js";
+import { parseClaimIncremental } from "@sestina/research";
 import {
   createAnalysisExecutionManifest,
   createAnalysisPythonScript,
@@ -144,6 +146,7 @@ export function normalizeWorkflowResult(
       agentFail("permission_denied");
     let reused = false;
     if (row.reusedFrom) {
+      if(workflow.kind==="claim_check")agentFail("invalid_reuse");
       const available = screeningReuse(runs, run.id);
       const old = available.rows.find((r) => r.id === row.id);
       if (!old || kernelHash(old) !== kernelHash(row))
@@ -247,6 +250,7 @@ export function normalizeWorkflowResult(
       citations,
       humanStatus: "not_confirmed",
       ...(mapping ? { document: mapping } : {}),
+      ...(mapping ? { dependencies: recordClaimDependencies(runs,f) } : {}),
       ...(material
         ? {
             material,
@@ -570,7 +574,10 @@ export function workflowRead(
       digest: c.payload.digest,
     };
   });
-  const total =
+  const incremental=input.kind==="claim_check"&&input.config.incremental?parseClaimIncremental(input.config.incremental):null;
+  const reused=incremental?runs.claimReused(runId):[];
+  const reusedCount=reused.filter(r=>r.status==="historical_reuse").length;
+  const total = incremental ? incremental.selected.length :
     input.kind === "claim_check"
       ? (input.config.mappings as unknown[]).length
       : input.kind === "screening"
@@ -632,7 +639,7 @@ export function workflowRead(
     (a) => a.payload.errorCode !== null,
   ).length;
   const failed =
-    byStatus.failed ?? (failedAttempts && latest.size < total ? null : 0);
+    byStatus.failed ?? (failedAttempts && latest.size + reusedCount < total ? null : 0);
   return {
     input,
     results,
@@ -640,8 +647,9 @@ export function workflowRead(
     duplicateRelations,
     counts: {
       total,
-      processed: latest.size,
-      unprocessed: Math.max(0, total - latest.size),
+      processed: latest.size + reusedCount,
+      unprocessed: Math.max(0, total - latest.size - reusedCount),
+      ...(incremental?{newlyChecked:latest.size,historicalReused:reusedCount,pendingRecheck:Math.max(0,total-latest.size-reusedCount),notSelected:incremental.coverage.length-incremental.selected.length}:{}),
       unread,
       failed,
       failedAttempts,
@@ -651,6 +659,9 @@ export function workflowRead(
       byStatus,
     },
     offset,
+    ...(incremental?{claimCoverage:incremental.coverage.map(c=>{
+      const selected=incremental.selected.find(s=>s.rowId===c.rowId),reuse=reused.find(r=>r.rowId===c.rowId);
+      return {impactStatus:c.status,...(reuse??{rowId:c.rowId,status:!selected?"not_selected":latest.has(c.rowId)?"newly_checked":"pending_recheck"}),...(latest.has(c.rowId)?{row:latest.get(c.rowId)}:{})};})}:{}),
     limit,
     revision: decisions.length,
   };

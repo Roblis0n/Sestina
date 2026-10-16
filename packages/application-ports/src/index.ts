@@ -18,6 +18,7 @@ export const KERNEL_COMMANDS = [
   "agent_memory_proposal",
   "branch_list", "branch_create", "branch_compare", "branch_adopt", "branch_abandon",
   "impact_preview", "impact_prepare",
+  "workflow_text_revision", "workflow_text_revision_save", "workflow_text_revision_prepare",
   "workflow_read", "workflow_decision_preview", "workflow_decide", "workflow_review", "workflow_bibliography_import", "workflow_bibliography_export", "workflow_metadata_preview", "workflow_metadata_query",
   "agent_hosts", "agent_host_connect", "agent_host_disconnect", "agent_task_control",
   "agent_handoff_context", "agent_handoff_import",

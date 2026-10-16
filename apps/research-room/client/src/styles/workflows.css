@@ -51,3 +51,16 @@
   max-width: 100%;
   white-space: normal;
 }
+.claim-revision-panel .kernel-json {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.claim-revision-diff del,
+.claim-revision-diff ins {
+  text-decoration-thickness: 0.12em;
+}
+.claim-revision-diff ins {
+  text-underline-offset: 0.18em;
+  font-weight: 600;
+}

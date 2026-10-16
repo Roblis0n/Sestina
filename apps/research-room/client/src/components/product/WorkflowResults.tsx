@@ -16,6 +16,7 @@ import {
 } from "../../api/workflow-dto.js";
 import { Button } from "../primitives/Button.js";
 import "../../styles/workflows.css";
+import { ClaimRevisionPanel } from "./ClaimRevisionPanel.js";
 
 export function WorkflowResults({
   projectId,
@@ -158,6 +159,14 @@ export function WorkflowResults({
       needsHuman: ["待人工", "Pending human review"],
       duplicates: ["重复关系", "Duplicate relationships"],
       unprocessed: ["未处理", "Unprocessed"],
+      newlyChecked: ["本轮新检查", "Newly checked"],
+      historicalReused: ["历史复用", "Historical reuse"],
+      pendingRecheck: ["待复核", "Pending recheck"],
+      notSelected: ["未选择", "Not selected"],
+      newly_checked: ["本轮新检查", "Newly checked"],
+      historical_reuse: ["历史复用（本轮未执行）", "Historical reuse (not executed this round)"],
+      pending_recheck: ["待复核", "Pending recheck"],
+      not_selected: ["未处理（未选择）", "Unprocessed (not selected)"],
     };
     const key = typeof value === "string" ? value : "";
     const known = labels[key];
@@ -299,6 +308,11 @@ export function WorkflowResults({
               )}
             </p>
           )}
+          {data.claimCoverage && <section aria-label={say("逐论断覆盖", "Per-claim coverage")}>
+            <h4>{say("本轮选择与历史结果", "This selection and historical results")}</h4>
+            <p>{say("计数仅以本轮所选集合为分母；历史复用没有再次调用模型，未选择项未执行。", "Counts use this selection as the denominator. Historical reuse makes no new model call; unselected claims were not executed.")}</p>
+            <ul>{data.claimCoverage.map(c=><li key={c.rowId}><strong>{c.rowId} · {label(c.status)}</strong>{c.runId&&<p>{say("原运行／候选", "Original run / candidate")}: {c.runId} · {c.candidateId}</p>}{c.row&&<details><summary>{say("查看原判断、理由及引用", "Inspect judgment, reasons and citations")}</summary><pre className="kernel-json">{JSON.stringify(c.row,null,2)}</pre></details>}{c.reason&&<p>{c.reason === "complete_observed_context_and_dependencies_match" ? say("完整实际请求上下文及依赖绑定匹配，保留原判断来源。", "Complete observed context and dependency bindings match; the original judgment remains traceable.") : say("历史依赖已变化或无法核实，保留待复核。", "Historical dependencies changed or cannot be verified; recheck pending.")}</p>}</li>)}</ul>
+          </section>}
           {data.results.map((result) => {
             const chosen = selections[result.candidateId] ?? [];
             return (
@@ -601,6 +615,7 @@ export function WorkflowResults({
                     )}
                   </Button>
                 </div>
+                {result.kind === "claim_check" && <ClaimRevisionPanel projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} onReview={onReview} />}
                 <fieldset disabled={busy || readOnly}>
                   <legend>
                     {say("处理选中的结果", "Process selected results")}

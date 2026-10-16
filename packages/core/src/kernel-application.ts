@@ -3,10 +3,12 @@ import { KernelMaterials } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelBranches } from "./kernel-branches.js";
 import { KernelImpact } from "./kernel-impact.js";
+import { KernelClaimRevisions } from "./kernel-claim-revisions.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
   KernelFault,
+  AgentFault,
   KERNEL_TERMINAL_STATES,
   KERNEL_BRIEF_SECTIONS,
   kernelRecord,
@@ -316,6 +318,24 @@ export class ResearchDeliberationKernel {
   researchBranches(capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).list();}
   researchImpact(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).preview(input);}
   prepareIncrementalResearch(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).prepare(input);}
+  claimRevision(input:unknown,capability:unknown){this.user(capability);return new KernelClaimRevisions(this.database,this.projectId).read(input);}
+  async saveClaimRevision(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelClaimRevisions(this.database,this.projectId).save(input,actor.actorId);}
+  async prepareClaimRevision(input:unknown,capability:unknown){
+    this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");
+    const service=new KernelClaimRevisions(this.database,this.projectId),s=service.selection(input),p=s.preview;
+    const prior=this.hostDraftStatus(`agent:${p.runId}`,s.key);
+    if(prior){const review=this.readReview(prior.reviewId,capability).review;if(review.effectDraft||review.terminalOutcome)return review;}
+    if(p.conflict)throw new AgentFault("revision_baseline_changed");
+    const draft=service.materials.candidate(requireKernelValue(p.draftId)),candidate=await service.materials.intake({requestId:s.key,name:service.materials.read({artifactId:p.artifactId,revisionId:p.revisionId}).material.name,mode:"text",text:p.after,derivedFromCandidateIds:[draft.id,...(draft.material.derivedFromCandidateIds??[])]},undefined,{artifactId:p.artifactId,baseRevisionId:p.revisionId,draftCandidateId:draft.id,previewHash:p.previewHash});
+    this.user(capability);
+    const fresh=service.selection(input);if(fresh.preview.conflict)throw new AgentFault("revision_baseline_changed");
+    const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({kind:"exact_claim_text_revision",runId:p.runId,candidateId:p.candidateId,draftCandidateId:draft.id,preparedMaterialId:candidate.id,previewHash:p.previewHash,selectedRows:p.edits.filter(e=>e.selected).map(e=>e.rowId),reason:s.reason}),source:{kind:"host",hostId:"sestina-claim-revision",invocationId:s.key},createdAt:draft.createdAt};
+    let review=this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${p.runId}`);
+    service.runs.linkWorkflowReview(p.runId,p.candidateId,kernelHash(s.key),review.id);
+    if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
+    if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,{kind:"append_revision",candidateId:candidate.id,artifactId:p.artifactId,expectedCurrentRevision:p.revisionId,reason:s.reason},capability);
+    return review;
+  }
   createResearchBranch(input:unknown,capability:unknown){const actor=this.user(capability);return new KernelBranches(this.database,this.projectId).create(input,actor.actorId);}
   compareResearchBranch(input:unknown,capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).compare(input);}
   abandonResearchBranch(input:unknown,capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).abandon(input);}

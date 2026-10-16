@@ -37,6 +37,13 @@ export interface ManagedMaterial {
   readonly sourceUrl?: string;
   /** Candidate ancestry for derived exchanges; absent on historical standalone materials. */
   readonly derivedFromCandidateIds?: readonly string[];
+  /** Exact local edit provenance; text lives in a forgettable managed blob. */
+  readonly textRevision?: {
+    readonly artifactId: string;
+    readonly baseRevisionId: string;
+    readonly draftCandidateId: string;
+    readonly previewHash: string;
+  };
   readonly original: MaterialBlob;
   readonly parsed: MaterialBlob;
   readonly index: MaterialBlob;
@@ -99,6 +106,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "mode",
     "sourceUrl",
     "derivedFromCandidateIds",
+    "textRevision",
     "original",
     "parsed",
     "index",
@@ -146,6 +154,14 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (!Array.isArray(v.derivedFromCandidateIds) || v.derivedFromCandidateIds.length > 128 ||
       new Set(v.derivedFromCandidateIds).size !== v.derivedFromCandidateIds.length ||
       v.derivedFromCandidateIds.some((id: unknown) => typeof id !== "string" || !/^mat_[a-f0-9]{32}$/.test(id) || id === v.candidateId))
+      throw new KernelFault("invalid_record");
+  }
+  if (v.textRevision !== undefined) {
+    const r = kernelRecord(v.textRevision, ["artifactId", "baseRevisionId", "draftCandidateId", "previewHash"]);
+    kernelId(r.artifactId, "rart_"); kernelId(r.baseRevisionId, "rrev_"); kernelSha(r.previewHash);
+    kernelText(r.draftCandidateId, 80);
+    if (!/^mat_[a-f0-9]{32}$/.test(r.draftCandidateId) ||
+      !(v.derivedFromCandidateIds as string[] | undefined)?.includes(r.draftCandidateId))
       throw new KernelFault("invalid_record");
   }
   for (const key of ["original", "parsed", "index"]) {

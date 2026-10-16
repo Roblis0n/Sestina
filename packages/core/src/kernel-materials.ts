@@ -321,13 +321,14 @@ export class KernelMaterials {
   async intake(
     input: unknown,
     trustedBytes?: Uint8Array,
+    textRevision?: ManagedMaterial["textRevision"],
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes));
+      .then(() => this.prepare(immutable, bytes, textRevision));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -339,6 +340,7 @@ export class KernelMaterials {
   private async prepare(
     input: unknown,
     trustedBytes?: Uint8Array,
+    textRevision?: ManagedMaterial["textRevision"],
   ): Promise<MaterialCandidate> {
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
@@ -414,6 +416,7 @@ export class KernelMaterials {
       digest: digestBytes(bytes),
       url: v.url ?? null,
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
+      ...(textRevision ? { textRevision } : {}),
     });
     const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
       "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
@@ -450,6 +453,7 @@ export class KernelMaterials {
       mode: v.mode,
       ...(v.mode === "url" ? { sourceUrl: v.url } : {}),
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
+      ...(textRevision ? { textRevision } : {}),
       original,
       parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
       index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },
@@ -548,6 +552,12 @@ export class KernelMaterials {
     } finally { visiting.delete(id); }
     for (const ref of [m.original, m.parsed, m.index])
       this.blob(ref.digest, ref.bytes);
+    if(m.textRevision){
+      const draft=checked.get(m.textRevision.draftCandidateId)??fault("material_unavailable");
+      const text=this.blob(draft.material.parsed.digest,draft.material.parsed.bytes).toString("utf8");
+      const binding=JSON.parse(text) as {projectId:string;artifactId:string;revisionId:string};
+      if(binding.projectId!==this.projectId||binding.artifactId!==m.textRevision.artifactId||binding.revisionId!==m.textRevision.baseRevisionId||kernelHash({draftDigest:digestBytes(Buffer.from(text)),outputDigest:m.original.digest})!==m.textRevision.previewHash)throw new KernelFault("corrupt_state");
+    }
     checked.set(id, c);
     return c;
   }

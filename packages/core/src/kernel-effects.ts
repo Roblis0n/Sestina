@@ -520,6 +520,7 @@ export function buildCanonicalEffect(input: {
   if (p.kind === "register_material" || p.kind === "append_revision") {
     const material = requireKernelValue(input.material);
     if (material.candidateId !== p.candidateId) throw new KernelFault("relation_mismatch");
+    if (material.textRevision && (p.kind !== "append_revision" || p.artifactId !== material.textRevision.artifactId || p.expectedCurrentRevision !== material.textRevision.baseRevisionId)) throw new KernelFault("relation_mismatch");
     const before = p.kind === "append_revision" ? unwrapKernelDomain(parseResearchArtifact(bind("artifact", p.artifactId).data)) : null;
     if (p.kind === "append_revision" && (before?.activeRevisionId !== p.expectedCurrentRevision || before.tombstone)) throw new KernelFault("stale_object");
     const revision = unwrapKernelDomain(parseArtifactRevision({

@@ -21,10 +21,67 @@ import {
   type HostExecutionConfigurationProvider,
   type HostInstallation,
 } from "@sestina/application";
-import type { ScreeningRules, WorkflowInput, WorkflowRow } from "@sestina/research";
+import type { ClaimMapping, ScreeningRules, WorkflowInput, WorkflowRow } from "@sestina/research";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
 let installation: HostInstallation | undefined;
+
+it("runs exact manuscript adoption and selected incremental claims in real Pi with independent reuse and honest missing dependencies",async()=>{
+  if(process.platform!=="win32")return;
+  const original="甲断言。\n乙断言。\n丙断言。\n研究范围：三个独立的合成描述。\n";
+  const f=await agentFixture(true,original,"合成稿.md");
+  let service:AgentRunService|undefined;
+  const local=workflowProvider((body,response)=>{
+    const task=taskMessage(body),w=fixtureValue(task.workflow,"claim-cycle-workflow"),mappings=w.config.mappings as ClaimMapping[];
+    expect(w.kind).toBe("claim_check");expect(w.config).not.toHaveProperty("incremental");
+    if(alreadySaved(body)){finalText(response);return;}
+    const reads=readResults(body);
+    const needed=task.materials.flatMap(m=>m.fragmentIds.map(fragmentId=>({...m,fragmentId,key:`${m.artifactId}:${m.revisionId}:${fragmentId}`})));
+    // Deliberately incomplete first execution: a declared context paragraph was
+    // never read. All actual evidence citations must still come from tools.
+    const next=needed.find(m=>!(mappings.length===3&&m.fragmentId==="fragment-4")&&!reads.some(r=>r.sourceKey===m.key));
+    if(next){toolCall(response,`read-${reads.length}`,"read_source",{artifactId:next.artifactId,revisionId:next.revisionId,fragmentId:next.fragmentId,offset:0,limit:6000});return;}
+    const rows:WorkflowRow[]=mappings.map(m=>({id:m.id,status:"insufficient_evidence",reason:"合成描述仅为关联，未证明因果。",citations:m.sourceKeys.map(key=>citation(fixtureValue(reads.find(r=>r.sourceKey===key),"actual-source-read"))),unverified:["科研有效性尚未验证"],inference:"association",...(mappings.length===3?{textRevision:`${m.claim}（模型建议）`}:{})}));
+    toolCall(response,"claim-cycle-save","save_candidate",candidateArgs(task,"claim_check",rows,reads.map(r=>r.sourceKey),w.revision,null));
+  });
+  try{
+    const {provider}=await local.start(),identity=await installationIdentity(fixtureValue(installation,"claim-cycle-pi"),provider);
+    const sourceA=await registerMaterial(f,"source-a-extra","依据甲.txt","来源甲：这是一个相关观察。\n"),sourceB=await registerMaterial(f,"source-b-extra","独立依据.txt","来源乙丙：两个独立描述，不依赖来源甲。\n");
+    const manuscript=fixtureValue(f.scope.materials[0],"manuscript"),sourceKey=(m:AgentScope["materials"][number],fragmentId="fragment-1")=>`${m.artifactId}:${m.revisionId}:${fragmentId}`;
+    const mappings:ClaimMapping[]=["甲断言。","乙断言。","丙断言。"].map((claim,i)=>({id:`cycle-${i}`,sourceKey:sourceKey(manuscript,`fragment-${i+1}`),start:0,end:claim.length,claim,sourceKeys:[sourceKey(i===0?sourceA:sourceB)],mappingStatus:"confirmed"}));
+    const w:WorkflowInput={schemaVersion:"1.0.0",kind:"claim_check",revision:1,config:{document:sourceKey(manuscript),mappings}};
+    const scope=withWorkflow({...f.scope,materials:[manuscript,sourceA,sourceB]},w,identity),goal="核对合成稿的三条描述并保留科学判断边界";
+    const first=makeRun(f,scope,"claim-cycle-original",goal),executed=await runPi(f,scope,first.id,identity,provider);service=executed.service;
+    expect(executed.result.run.status).toBe("completed");await service.quiesce();service.close();service=undefined;
+    const candidateId=fixtureValue(f.runs.workflowRead(first.id).results[0],"original-result").candidateId;
+    const loaded=f.k.claimRevision({runId:first.id,candidateId},f.cap);
+    const draft=await f.k.saveClaimRevision({runId:first.id,candidateId,requestId:"edit-first",expectedDraftId:null,edits:loaded.edits.map((e,i)=>({rowId:e.rowId,selected:i===0,replacement:i===0?"甲仅为相关观察。":e.proposed}))},f.cap);
+    const review=await f.k.prepareClaimRevision({runId:first.id,candidateId,draftId:draft.draftId,previewHash:draft.previewHash,reason:"只修改甲的措辞"},f.cap),effect=fixtureValue(review.effectDraft,"revision-effect");
+    f.k.commitEffect(review.id,review.version,effect.previewHash,fixtureValue(effect.authorityCommandId,"revision-authority"),f.cap);
+    const a=fixtureValue(f.k.materials(f.cap).artifacts.find(a=>a.id===manuscript.artifactId),"revised-manuscript"),newRevision=fixtureValue(a.activeRevisionId,"new-revision"),newSource=f.k.readMaterialSource({artifactId:a.id,revisionId:newRevision},f.cap);
+    const currentManuscript={...manuscript,revisionId:newRevision,contentHash:newSource.material.parsed.digest,fragmentIds:newSource.fragments.map(f=>f.id)};
+    // A separately authorized, genuinely independent check of C retains ALL
+    // manuscript context and source B. Source A was never in this request.
+    const independentScope=withWorkflow({...f.scope,materials:[currentManuscript,sourceB]},{...w,config:{document:sourceKey(currentManuscript),mappings:[{...fixtureValue(mappings[2],"independent-mapping"),sourceKey:sourceKey(currentManuscript,"fragment-3")}] }},identity);
+    const independent=makeRun(f,independentScope,"claim-cycle-independent-c",goal),checked=await runPi(f,independentScope,independent.id,identity,provider);service=checked.service;
+    expect(checked.result.run.status).toBe("completed");await service.quiesce();service.close();service=undefined;
+    const changed=await f.k.intakeMaterial({requestId:"changed-source-a",name:"依据甲.txt",mode:"text",text:"来源甲：这是一个相关观察。\n新增限定：不能推及其他群体。\n"},f.cap);
+    let r=f.k.createReview("更新来源甲",f.cap);r=await f.k.skipAssessment(r.id,r.version,f.cap);r=f.k.prepareEffect(r.id,r.version,{kind:"append_revision",candidateId:changed.id,artifactId:sourceA.artifactId,expectedCurrentRevision:sourceA.revisionId,reason:"导入新的来源版本"},f.cap);const d=fixtureValue(r.effectDraft,"source-effect");f.k.commitEffect(r.id,r.version,d.previewHash,fixtureValue(d.authorityCommandId,"source-authority"),f.cap);
+    const plan=f.k.researchImpact({runId:first.id},f.cap),items=plan.items as unknown as {key:string;rowId:string;status:string;runId:string}[];
+    expect(items.map(i=>[i.rowId,i.status])).toEqual([["cycle-0","stale"],["cycle-1","unknown"],["cycle-2","reusable"]]);
+    expect(items[2]?.runId).toBe(independent.id);
+    const selected=items.filter(i=>i.rowId!=="cycle-1").map(i=>i.key),prepared=f.k.prepareIncrementalResearch({runId:first.id,planHash:plan.planHash,selectedKeys:selected,requestId:"claim-cycle-incremental"},f.cap),next=f.runs.read(prepared.runId);
+    expect((next.scope.workflow?.config.mappings as ClaimMapping[]).map(m=>m.id)).toEqual(["cycle-0"]);
+    expect(f.runs.workflowRead(next.id).counts).toMatchObject({total:2,processed:1,historicalReused:1,newlyChecked:0,notSelected:1});
+    const before=local.requests.length;f.runs.approve(next.id,next.revision,"synthetic-user");const incremental=await runPi(f,next.scope,next.id,identity,provider);service=incremental.service;
+    expect(incremental.result.run.status).toBe("completed");expect(local.fixtureError).toBeUndefined();
+    for(const request of local.requests.slice(before)){const task=taskMessage(request);expect((task.workflow?.config.mappings as ClaimMapping[]).map(m=>m.id)).toEqual(["cycle-0"]);expect(task.workflow?.config).not.toHaveProperty("incremental");}
+    const view=f.runs.workflowRead(next.id);expect(view.counts).toMatchObject({total:2,processed:2,unprocessed:0,newlyChecked:1,historicalReused:1,notSelected:1});expect(view.claimCoverage?.map(c=>c.status)).toEqual(["newly_checked","not_selected","historical_reuse"]);
+    await service.quiesce();service.close();service=undefined;const requests=local.requests.length;f.k.close();f.k=await openResearchDeliberationKernel(f.root,f.options);f.runs=await f.k.agentRuns(f.cap);
+    expect(f.runs.workflowRead(next.id).claimCoverage).toEqual(view.claimCoverage);expect(local.requests).toHaveLength(requests);
+    expect(f.k.exportMaterial({artifactId:a.id,revisionId:newRevision,part:"original"},f.cap).bytes.toString("utf8")).toBe(original.replace("甲断言。","甲仅为相关观察。"));
+  }finally{if(service){await service.quiesce();service.close();}await local.close();f.k.close();await f.close();}
+},180000);
 beforeAll(async () => {
   if (process.platform !== "win32") return;
   configureWindowsHostRuntime(resolve(".tmp/windows-execution"));

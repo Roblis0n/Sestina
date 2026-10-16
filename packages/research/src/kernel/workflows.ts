@@ -38,6 +38,30 @@ export interface ClaimMapping {
   sourceKeys: string[];
   mappingStatus: "confirmed" | "uncertain" | "unavailable";
 }
+export interface ClaimIncrementalSelection {
+  rowId: string;
+  runId: string;
+  candidateId: string;
+  rowDigest: string;
+  bindingHash: string;
+  mode: "recheck" | "reuse";
+}
+export interface ClaimIncremental {
+  originRunId: string;
+  planHash: string;
+  selected: ClaimIncrementalSelection[];
+  coverage: {rowId:string;status:string}[];
+}
+export function parseClaimIncremental(input: unknown): ClaimIncremental {
+  const v=kernelRecord(input,["originRunId","planHash","selected","coverage"]);
+  agentId(v.originRunId); kernelSha(v.planHash);
+  if(!Array.isArray(v.selected)||!v.selected.length||v.selected.length>256||!Array.isArray(v.coverage)||v.coverage.length>256)agentFail("invalid_record");
+  for(const raw of v.selected){const s=kernelRecord(raw,["rowId","runId","candidateId","rowDigest","bindingHash","mode"]);for(const k of ["rowId","runId","candidateId"])agentId(s[k]);kernelSha(s.rowDigest);kernelSha(s.bindingHash);if(!["recheck","reuse"].includes(String(s.mode)))agentFail("invalid_record");}
+  for(const raw of v.coverage){const c=kernelRecord(raw,["rowId","status"]);agentId(c.rowId);if(!["stale","blocked","needs_review","reusable","unknown"].includes(String(c.status)))agentFail("invalid_record");}
+  const selected=v.selected as ClaimIncrementalSelection[],coverage=v.coverage as ClaimIncremental["coverage"];
+  if(new Set(selected.map(s=>s.rowId)).size!==selected.length||new Set(coverage.map(c=>c.rowId)).size!==coverage.length||selected.some(s=>!coverage.some(c=>c.rowId===s.rowId)))agentFail("invalid_record");
+  return v as unknown as ClaimIncremental;
+}
 export interface ScreeningRules {
   revision: number;
   object: string;
@@ -150,15 +174,16 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
   if (v.schemaVersion !== WORKFLOW_SCHEMA) agentFail("unsupported_schema");
   kernelInteger(v.revision, 1);
   if (v.kind === "claim_check") {
-    const c = kernelRecord(v.config, ["document", "mappings"]);
+    const c = kernelRecord(v.config, ["document", "mappings", "incremental"]);
     workflowKey(c.document);
     if (
       !Array.isArray(c.mappings) ||
-      !c.mappings.length ||
+      (!c.mappings.length && c.incremental === undefined) ||
       c.mappings.length > 256
     )
       agentFail("invalid_record");
     const rows = c.mappings.map(parseClaimMapping);
+    if(c.incremental!==undefined){const inc=parseClaimIncremental(c.incremental);if(kernelHash(inc.selected.filter(s=>s.mode==="recheck").map(s=>s.rowId).sort())!==kernelHash(rows.map(m=>m.id).sort()))agentFail("invalid_record");}
     if (
       new Set(rows.map((r) => r.id)).size !== rows.length ||
       rows.some(

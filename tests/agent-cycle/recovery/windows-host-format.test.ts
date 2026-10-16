@@ -7,12 +7,12 @@ import { migrateAgentProject } from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
 
 it("reserves a new project format for persisted managed workflow scopes", () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(39);
+  expect(AGENT_SCHEMA_VERSION).toBe(40);
   expect(migration039).toMatchObject({ version: 39, name: "039-managed-pi-research-workflows" });
 });
 
-it.each([34, 35, 36, 37, 38])("migrates schema %s to 039 without changing frozen migrations or prior records", async sourceSchema => {
-  expect(AGENT_SCHEMA_VERSION).toBe(39);
+it.each([34, 35, 36, 37, 38])("migrates schema %s to current format without changing frozen migrations or prior records", async sourceSchema => {
+  expect(AGENT_SCHEMA_VERSION).toBe(40);
   expect(migration035).toMatchObject({ version: 35, name: "035-managed-pi-task" });
   expect(migration034).toMatchObject({ version: 34, name: "034-windows-pi-host" });
   const exec = vi.fn(), run = vi.fn();
@@ -30,7 +30,7 @@ it.each([34, 35, 36, 37, 38])("migrates schema %s to 039 without changing frozen
     const path = join(f.root, ".sestina/state.sqlite"), db = new DatabaseSync(path);
     db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.close();
     const migrated = await migrateAgentProject({ projectRoot: f.root });
-    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 39, state: "upgraded" });
+    expect(migrated).toMatchObject({ sourceSchema, targetSchema: 40, state: "upgraded" });
     const backup = new DatabaseSync(migrated.backupPath, { readOnly: true });
     expect(backup.prepare("SELECT max(version) v FROM migrations").get()!.v).toBe(sourceSchema); backup.close();
     const bytes = await readFile(path), writable = vi.fn();

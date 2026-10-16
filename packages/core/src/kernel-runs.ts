@@ -33,6 +33,7 @@ import {
   PI_ANALYSIS_LIMITS,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
+import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import {
   assertWorkflowScope,
@@ -2772,6 +2773,25 @@ export class KernelRuns {
   }
   workflowRead(runId: string, offset = 0, limit = 20) {
     return workflowRead(this, runId, offset, limit);
+  }
+  claimReused(runId:string){return new KernelClaimImpact(this.db,this.projectId).reused(this.read(runId));}
+  textRevisionDraft(runId: string, candidateId: string) {
+    if (this.read(runId).forgotten) agentFail("source_forgotten");
+    return this.repository.records(runId, "message").filter(r => r.actorKind === "user" &&
+      String(r.payload.messageId).startsWith(`text-revision:${kernelHash(candidateId)}:`)).at(-1);
+  }
+  saveTextRevisionDraft(runId: string, candidateId: string, draftId: string, expectedDraftId: unknown, requestId: string, actorId: string, sources: unknown[]) {
+    return this.repository.transaction(() => {
+      const run = this.read(runId);
+      if (run.forgotten) agentFail("source_forgotten");
+      const id = `text-revision:${kernelHash(candidateId)}:${kernelHash(requestId)}`,
+        prior = this.repository.record(runId, "message", id),
+        inputHash = kernelHash({candidateId,draftId,expectedDraftId});
+      if (prior) { if (prior.payload.inputHash !== inputHash) agentFail("idempotency_conflict"); return prior; }
+      const old = this.textRevisionDraft(runId,candidateId);
+      if ((old ? (JSON.parse(String(old.payload.body)) as {draftId:string}).draftId : null) !== expectedDraftId) agentFail("stale_revision");
+      return this.repository.add(this.record(run,"message",{messageId:id,senderId:actorId,recipientId:"research-owner",kind:"result",body:JSON.stringify({candidateId,draftId}),sourceRefs:sources,status:"persisted",executed:true,inputHash},id,"user"));
+    });
   }
   screeningReuse(runId: string) {
     return screeningReuse(this, runId);

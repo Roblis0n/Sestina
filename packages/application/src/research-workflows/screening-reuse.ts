@@ -51,7 +51,8 @@ export function workflowRequestContext(runs: KernelRuns, fence: AgentFence) {
     instruction: WORKFLOW_OUTPUT_INSTRUCTION,
   };
   return {
-    workflow,
+    // Historical rows and unselected claim mappings are local-only projections.
+    workflow: workflow.kind === "claim_check" ? {...workflow,config:{document:workflow.config.document,mappings:workflow.config.mappings}} : workflow,
     workflowVersion: {
       schemaVersion: workflow.schemaVersion,
       revision: workflow.revision,

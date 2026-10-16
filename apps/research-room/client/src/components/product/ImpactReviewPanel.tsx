@@ -5,6 +5,10 @@ import { Button } from "../primitives/Button.js";
 import { contextReason } from "./AgentContextSelection.js";
 
 interface ImpactItem {
+  kind?: string;
+  rowId?: string;
+  canRecheck?: boolean;
+  mapping?: {sourceKey:string;claim:string;mappingStatus:string}|null;
   key: string;
   runId: string;
   candidateId: string;
@@ -37,6 +41,18 @@ function impactLabel(status: ImpactItem["status"], en: boolean) {
 function impactReason(reason: string, en: boolean) {
   const [code = "", ...identity] = reason.split(":");
   const copy: Record<string, [string, string]> = {
+    claim_location_unresolved: ["论断已删除或无法唯一定位，保留待确认", "Claim removed or not uniquely located; confirmation required"],
+    claim_text_changed: ["论断文字已修订，需要重核", "Claim text changed; recheck required"],
+    claim_context_changed: ["相关上下文发生变化，需要确认适用性", "Relevant context changed; review applicability"],
+    citation_relation_unresolved: ["新来源无法验证原片段对应关系，需要重新确认映射", "The citation fragment cannot be verified in the new source; confirm its mapping"],
+    mapping_confirmation_required: ["论断或来源映射尚未确认", "Claim or source mapping needs confirmation"],
+    shared_document_context_changed: ["原执行实际读取的共同正文上下文已变化", "Document context read by the original execution changed"],
+    shared_request_mapping_changed: ["原请求包含的其他论断或上下文已变化，不能假定独立", "Other claims or context in the original request changed; independence is unproven"],
+    execution_permission_changed: ["原执行授权已变化，禁止复用", "Original execution permission changed; reuse blocked"],
+    method_goal_or_execution_changed: ["目标、工作流配置或执行身份已变化", "Goal, workflow configuration or execution identity changed"],
+    execution_identity_unproven: ["原执行请求身份无法核实", "Original request identity cannot be verified"],
+    mapping_identity_changed: ["原结果与当前论断绑定不同", "Original result and current claim binding differ"],
+    complete_observed_context_and_dependencies_match: ["已核对原请求、完整实际上下文、来源版本、方法、目标与权限；引用原结果，不重新执行", "Original requests, full observed context, source revisions, method, goal and permissions match; cite the historical result without rerunning"],
     source_revision_changed: ["材料版本已更新", "Material revision changed"],
     missing_dependencies: [
       "缺少可核对的依赖记录",
@@ -191,6 +207,8 @@ export function ImpactResults({
               {item.reusedFrom.candidateId}
             </p>
           )}
+          {item.kind === "claim" && <p>{say("原论断结果", "Original claim result")}: {item.runId} · {item.candidateId} · {item.rowId}</p>}
+          {item.mapping && <p>{say("当前稿件位置", "Current document location")}: {item.mapping.sourceKey} · {item.mapping.claim}</p>}
           {item.requiredPermissions.length > 0 && (
             <>
               <p>
@@ -220,7 +238,7 @@ export function ImpactResults({
             <input
               type="checkbox"
               disabled={
-                disabled || !["stale", "needs_review"].includes(item.status)
+                disabled || (item.kind === "claim" ? !item.canRecheck && item.status !== "reusable" : !["stale", "needs_review"].includes(item.status))
               }
               checked={selected.includes(item.key)}
               onChange={(event) => {
@@ -231,7 +249,7 @@ export function ImpactResults({
                 );
               }}
             />
-            {say("纳入本次增量复核", "Include in this incremental recheck")}
+            {item.status === "reusable" ? say("纳入本轮覆盖，复用原结果", "Include in coverage using the historical result") : say("纳入本次增量复核", "Include in this incremental recheck")}
           </label>
         </li>
       ))}

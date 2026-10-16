@@ -48,7 +48,7 @@ it.each(["claim_check", "screening"] as const)("allows %s only on the fixed Wind
     await api.quiesce(); api.close();
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     expect(backup.ok).toBe(true); if (!backup.ok) throw Error("backup_failed");
-    expect(backup.value.databaseSchemaVersion).toBe(39);
+    expect(backup.value.databaseSchemaVersion).toBe(40);
     const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
     const preview = await previewProjectStateRestore(restore);
     expect(preview.ok).toBe(true); if (!preview.ok) throw Error("restore_preview_failed");

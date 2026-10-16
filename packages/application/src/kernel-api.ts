@@ -419,7 +419,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       ![
         "workspace",
         "materials",
-        "workflow_read", "branch_list", "branch_compare", "impact_preview",
+        "workflow_read", "workflow_text_revision", "branch_list", "branch_compare", "impact_preview",
         "workflow_metadata_preview",
         "agent_list", "agent_read", "agent_candidate", "agent_options",
         "material_source",
@@ -448,6 +448,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
+      workflow_text_revision:["input"],workflow_text_revision_save:["input"],workflow_text_revision_prepare:["input"],
       workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
       agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],agent_analysis_plans:["input"],agent_analysis_preview:["input"],agent_analysis_approve:["input","confirmed"],
       enable_host_bridge: [],
@@ -601,6 +602,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
         metadataQueries.set(key,{queryDigest:prepared.queryDigest,pending});
         try{return await pending;}finally{if(metadataQueries.get(key)?.pending===pending)metadataQueries.delete(key);}
       }
+      if(action==="workflow_text_revision")return k.claimRevision(body.input,cap);
+      if(action==="workflow_text_revision_save")return k.saveClaimRevision(body.input,cap);
+      if(action==="workflow_text_revision_prepare")return k.prepareClaimRevision(body.input,cap);
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="workflow_decision_preview")return runs.workflowDecisionPreview(body.input);
       if(action==="workflow_decide"){if(body.confirmed!==true)agentFail("authority_required");return runs.workflowDecide(body.input,"local-research-owner");}

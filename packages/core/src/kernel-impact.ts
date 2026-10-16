@@ -19,12 +19,13 @@ import { KernelMaterials } from "./kernel-materials.js";
 import { projectMemory } from "./kernel-memory.js";
 import { KernelBranches } from "./kernel-branches.js";
 import { dependencyCycles } from "./kernel-dependencies.js";
+import { KernelClaimImpact, type ClaimImpactItem } from "./kernel-claim-impact.js";
 
 type ImpactStatus =
   "stale" | "blocked" | "needs_review" | "reusable" | "unknown";
 export interface ImpactItem {
   key: string;
-  kind: "candidate" | "memory" | "branch";
+  kind: "candidate" | "memory" | "branch" | "claim";
   runId: string;
   candidateId: string;
   name: string;
@@ -56,6 +57,7 @@ export class KernelImpact {
     const target = this.runs.read(v.runId),
       items: ImpactItem[] = [],
       artifacts = this.materials.list().artifacts;
+    if(target.scope.workflow?.kind==="claim_check")return new KernelClaimImpact(this.db,this.projectId).preview(target);
     const inspect = (
       sources: MaterialSourceRef[],
       origin: AgentRun,
@@ -484,7 +486,11 @@ export class KernelImpact {
       (key) =>
         plan.items.find((i) => i.key === key) ?? agentFail("relation_mismatch"),
     );
+    const claimTarget=this.runs.read(v.runId);
+    const claimScope=claimTarget.scope.workflow?.kind==="claim_check"
+      ? new KernelClaimImpact(this.db,this.projectId).scope(claimTarget,plan as ReturnType<KernelClaimImpact["preview"]>,selected as ClaimImpactItem[]) : undefined;
     if (
+      !claimScope &&
       selected.some(
         (i) =>
           i.kind !== "candidate" ||
@@ -511,7 +517,7 @@ export class KernelImpact {
           previousRunId: (selected[0] ?? agentFail("invalid_record")).runId,
         },
       };
-    const scope = {
+    const scope = claimScope ?? {
       ...target.scope,
       ...(workflow ? { workflow } : {}),
       materials: target.scope.materials.filter((m) => ids.has(m.artifactId)),

@@ -68,6 +68,7 @@ export interface WorkflowResultsDto {
   input: WorkflowInputDto;
   results: WorkflowResultDto[];
   decisions: Record<string, unknown>[];
+  claimCoverage?: {rowId:string;impactStatus:string;status:string;reason?:string;runId?:string;candidateId?:string;row?:Record<string,unknown>}[];
   duplicateRelations?: {
     left: string;
     right: string;
