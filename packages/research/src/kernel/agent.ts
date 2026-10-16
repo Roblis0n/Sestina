@@ -460,7 +460,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (
       typeof m.outbound !== "boolean" ||
       (!(m.fragmentIds as string[]).length &&
-        (v.workflow as { kind?: unknown } | undefined)?.kind !== "screening")
+        !["screening", "evidence_matrix", "literature_draft"].includes(String((v.workflow as { kind?: unknown } | undefined)?.kind)))
     )
       agentFail("invalid_record");
     return m as unknown as AgentMaterialScope;
@@ -527,7 +527,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     const managedWorkflowAllowed = workflow === undefined || (
-      (workflow.kind === "claim_check" || workflow.kind === "screening") &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft"].includes(workflow.kind) &&
       (!collaboration || collaboration.mode === "single")
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
@@ -537,6 +537,7 @@ export function parseAgentScope(input: unknown): AgentScope {
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
+  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");

@@ -20,6 +20,7 @@ import {
 } from "../../api/workflow-dto.js";
 import { Button } from "../primitives/Button.js";
 import { BibliographyPanel } from "./BibliographyPanel.js";
+import type { LiteratureInputDto } from "../../api/literature-dto.js";
 
 interface LoadedMaterial {
   artifactId: string;
@@ -50,6 +51,7 @@ export function ResearchWorkflowPanel({
   onCreated: (run: AgentRunDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
+  const panelRef = useRef<HTMLDetailsElement>(null);
   const [kind, setKind] = useState<WorkflowInputDto["kind"]>("claim_check");
   const [selected, setSelected] = useState<string[]>([]),
     [document, setDocument] = useState("");
@@ -115,6 +117,17 @@ export function ResearchWorkflowPanel({
     mappings.length ||
     Object.values(rules).some((v) => typeof v === "string" && v),
   );
+  useEffect(()=>{
+    const prefill=(event:Event)=>{void (async()=>{
+      const p=(event as CustomEvent<LiteratureInputDto>).detail;
+      if(p.workflow.kind!=="claim_check")throw Error("invalid_workflow_projection");
+      const sources:LoadedMaterial[]=[];
+      for(const material of p.materials){const source=await researchRoomApi.kernel(projectId,"material_source",{input:{artifactId:material.artifactId,revisionId:material.revisionId}},decodeMaterialSource);sources.push({artifactId:material.artifactId,revisionId:material.revisionId,title:source.material.name,source});}
+      setKind("claim_check");setGoal(p.question??"");setDocument(p.workflow.config.document.split(":")[1]??"");setSelected(p.materials.slice(1).map(m=>m.revisionId));setLoaded(sources);setMappings(p.workflow.config.mappings);setIncluded(p.workflow.config.mappings.map(m=>m.id));setOutbound(false);setConfirmed(false);setMappingPage(0);
+      if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}
+    })().catch((e:unknown)=>{ setError(`${say("预填核查未完成，请检查来源依赖。","Claim prefill failed; check source dependencies.")} (${e instanceof Error?e.message:"operation_failed"})`); });};
+    window.addEventListener("sestina-workflow-prefill",prefill);return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);};
+  },[projectId]);
   useEffect(() => {
     alive.current = true;
     const leave = (event: Event) => {
@@ -384,7 +397,7 @@ export function ResearchWorkflowPanel({
     Boolean(mapping.claim.trim()) &&
     passageFor(mapping).slice(mapping.start, mapping.end) === mapping.claim;
   return (
-    <details className="kernel-workflow-panel">
+    <details className="kernel-workflow-panel" ref={panelRef}>
       <summary>
         {say(
           "科研工作流：引用核查、资料筛选与数据分析",

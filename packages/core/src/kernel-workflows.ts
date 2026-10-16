@@ -17,6 +17,7 @@ import {
 } from "@sestina/research";
 import type { KernelRuns } from "./kernel-runs.js";
 import { recordClaimDependencies } from "./kernel-claim-impact.js";
+import { normalizeLiteratureResult } from "./kernel-literature.js";
 import { parseClaimIncremental } from "@sestina/research";
 import {
   createAnalysisExecutionManifest,
@@ -107,6 +108,8 @@ export function normalizeWorkflowResult(
 ) {
   const run = runs.assertFence(f),
     workflow = run.scope.workflow ?? agentFail("invalid_record");
+  if (workflow.kind === "evidence_matrix" || workflow.kind === "literature_draft")
+    return normalizeLiteratureResult(runs, f, text, sources as MaterialSourceRef[]);
   if (workflow.kind === "analysis")
     return normalizeAnalysisResult(
       runs,
@@ -577,7 +580,10 @@ export function workflowRead(
   const incremental=input.kind==="claim_check"&&input.config.incremental?parseClaimIncremental(input.config.incremental):null;
   const reused=incremental?runs.claimReused(runId):[];
   const reusedCount=reused.filter(r=>r.status==="historical_reuse").length;
-  const total = incremental ? incremental.selected.length :
+  const literature = input.kind === "evidence_matrix" || input.kind === "literature_draft";
+  const literatureCoverage = literature ? all.at(-1)?.value?.coverage as {materialCount:number;evidenceCount:number;unread:number;partial:number;materials:{readState:string}[]} | undefined : undefined;
+  const literatureProcessed = input.kind === "evidence_matrix" ? new Set([...latest.values()].map(r=>(r as unknown as {materialId:string}).materialId)).size : latest.size ? 1 : 0;
+  const total = literature ? input.kind === "evidence_matrix" ? run.scope.materials.length : 1 : incremental ? incremental.selected.length :
     input.kind === "claim_check"
       ? (input.config.mappings as unknown[]).length
       : input.kind === "screening"
@@ -593,7 +599,7 @@ export function workflowRead(
   const decisionRows = decisions.map(
     (r) => JSON.parse(String(r.payload.body)) as Record<string, unknown>,
   );
-  const byStatus = Object.fromEntries(
+  const byStatus: Record<string, number> = literature ? {} : Object.fromEntries(
     [...new Set([...latest.values()].map((r) => r.status))].map((s) => [
       s,
       [...latest.values()].filter((r) => r.status === s).length,
@@ -647,10 +653,11 @@ export function workflowRead(
     duplicateRelations,
     counts: {
       total,
-      processed: latest.size + reusedCount,
-      unprocessed: Math.max(0, total - latest.size - reusedCount),
+      processed: literature ? literatureProcessed : latest.size + reusedCount,
+      unprocessed: Math.max(0, total - (literature ? literatureProcessed : latest.size + reusedCount)),
+      ...(literature ? {materialCount:literatureCoverage?.materialCount??run.scope.materials.length,evidenceCount:latest.size,partiallyRead:literatureCoverage?.partial??0} : {}),
       ...(incremental?{newlyChecked:latest.size,historicalReused:reusedCount,pendingRecheck:Math.max(0,total-latest.size-reusedCount),notSelected:incremental.coverage.length-incremental.selected.length}:{}),
-      unread,
+      unread: literature ? literatureCoverage?.unread ?? run.scope.materials.length : unread,
       failed,
       failedAttempts,
       needsHuman:

@@ -42,6 +42,9 @@
     ]
   },
   "include": [
+    "./literature-workflow.test.ts",
+    "./synthetic-literature.ts",
+    "./recovery/literature-format.test.ts",
     "./claim-revision.test.ts",
     "./claim-impact.test.ts",
     "./recovery/claim-format.test.ts",

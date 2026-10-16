@@ -1,3 +1,4 @@
+import { KernelLiterature } from "./kernel-literature.js";
 import { channel } from "node:diagnostics_channel";
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
@@ -9,6 +10,7 @@ import { clearKernelReadCache } from "@sestina/research-store";
 import {
   KernelFault,
   AgentFault,
+  agentFail,
   KERNEL_TERMINAL_STATES,
   KERNEL_BRIEF_SECTIONS,
   kernelRecord,
@@ -318,6 +320,24 @@ export class ResearchDeliberationKernel {
   researchBranches(capability:unknown){this.user(capability);return new KernelBranches(this.database,this.projectId).list();}
   researchImpact(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).preview(input);}
   prepareIncrementalResearch(input:unknown,capability:unknown){this.user(capability);return new KernelImpact(this.database,this.projectId).prepare(input);}
+  literatureRead(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).read(input);}
+  literatureInput(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).input(input);}
+  literatureClaims(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).claims(input);}
+  async saveLiterature(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelLiterature(this.database,this.projectId).save(input,actor.actorId);}
+  async prepareLiterature(input:unknown,capability:unknown){
+    this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");
+    const service=new KernelLiterature(this.database,this.projectId),s=service.selection(input),{doc}=s;
+    const prior=this.hostDraftStatus(`agent:${doc.runId}`,s.key);
+    if(prior){const review=this.readReview(prior.reviewId,capability).review;if(review.effectDraft||review.terminalOutcome)return review;}
+    const candidate=await service.prepareCandidate(s);this.user(capability);
+    const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({kind:doc.kind,runId:doc.runId,candidateId:doc.candidateId,draftCandidateId:s.preview.draftId,preparedMaterialId:candidate.id,previewHash:s.preview.previewHash,reason:s.reason,scientificValidity:"not_established"}),source:{kind:"host",hostId:"sestina-literature",invocationId:s.key},createdAt:service.materials.candidate(s.preview.draftId??agentFail("invalid_record")).createdAt};
+    let review=this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${doc.runId}`);
+    service.runs.linkWorkflowReview(doc.runId,doc.candidateId,kernelHash(s.key),review.id);
+    if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
+    if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,s.target?{kind:"append_revision",candidateId:candidate.id,artifactId:s.target.artifactId,expectedCurrentRevision:s.target.revisionId,reason:s.reason}:{kind:"register_material",candidateId:candidate.id,reason:s.reason},capability);
+    return review;
+  }
+  private adoptableMaterial(candidateId:string){const material=this.materialStore().candidate(candidateId,true).material;new KernelLiterature(this.database,this.projectId).validateMaterial(material);return material;}
   claimRevision(input:unknown,capability:unknown){this.user(capability);return new KernelClaimRevisions(this.database,this.projectId).read(input);}
   async saveClaimRevision(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelClaimRevisions(this.database,this.projectId).save(input,actor.actorId);}
   async prepareClaimRevision(input:unknown,capability:unknown){
@@ -369,7 +389,7 @@ export class ResearchDeliberationKernel {
   materials(capability: unknown) { this.user(capability); return this.materialStore().list(); }
   materialCandidateByRequest(requestId: string, capability: unknown) { this.user(capability); return this.materialStore().byRequest(requestId); }
   readMaterialSource(input: unknown, capability: unknown) { this.user(capability); return this.materialStore().read(input); }
-  exportMaterial(input:unknown, capability:unknown) {this.user(capability);return this.materialStore().export(input);}
+  exportMaterial(input:unknown, capability:unknown) {this.user(capability);const v=kernelRecord(input,["artifactId","revisionId","part"]);return v.part==="literature_markdown"?new KernelLiterature(this.database,this.projectId).exportMatrix({artifactId:v.artifactId,revisionId:v.revisionId}):this.materialStore().export(input);}
   previewForgetMaterial(artifactId: string, capability: unknown) {
     this.user(capability);
     const snapshot = readKernelSnapshot(this.database, this.projectId);
@@ -1831,7 +1851,7 @@ export class ResearchDeliberationKernel {
             at,
             allocatedIds,
             verifySource: ref => { this.verifyMaterialSource(ref); },
-            ...(["register_material", "append_revision"].includes(parsed.kind) ? { material: this.materialStore().candidate((parsed as {candidateId:string}).candidateId, true).material } : {}),
+            ...(["register_material", "append_revision"].includes(parsed.kind) ? { material: this.adoptableMaterial((parsed as {candidateId:string}).candidateId) } : {}),
           });
         const affected =
           parsed.kind === "formal_direction_change"
@@ -1967,7 +1987,7 @@ export class ResearchDeliberationKernel {
           at: requireKernelValue(d.preparedAt),
           allocatedIds: requireKernelValue(d.allocatedIds),
           verifySource: ref => { this.verifyMaterialSource(ref); },
-          ...(["register_material", "append_revision"].includes(p.kind) ? { material: this.materialStore().candidate((p as {candidateId:string}).candidateId, true).material } : {}),
+          ...(["register_material", "append_revision"].includes(p.kind) ? { material: this.adoptableMaterial((p as {candidateId:string}).candidateId) } : {}),
         });
         const preview = d.preview as {
           objects: unknown;

@@ -17,6 +17,7 @@ import {
 import { Button } from "../primitives/Button.js";
 import "../../styles/workflows.css";
 import { ClaimRevisionPanel } from "./ClaimRevisionPanel.js";
+import { LiteratureResultPanel } from "./LiteratureResultPanel.js";
 
 export function WorkflowResults({
   projectId,
@@ -159,6 +160,9 @@ export function WorkflowResults({
       needsHuman: ["待人工", "Pending human review"],
       duplicates: ["重复关系", "Duplicate relationships"],
       unprocessed: ["未处理", "Unprocessed"],
+      materialCount: ["材料数", "Materials"],
+      evidenceCount: ["证据／文本条目数", "Evidence / text entries"],
+      partiallyRead: ["部分读取材料", "Partially read materials"],
       newlyChecked: ["本轮新检查", "Newly checked"],
       historicalReused: ["历史复用", "Historical reuse"],
       pendingRecheck: ["待复核", "Pending recheck"],
@@ -314,6 +318,7 @@ export function WorkflowResults({
             <ul>{data.claimCoverage.map(c=><li key={c.rowId}><strong>{c.rowId} · {label(c.status)}</strong>{c.runId&&<p>{say("原运行／候选", "Original run / candidate")}: {c.runId} · {c.candidateId}</p>}{c.row&&<details><summary>{say("查看原判断、理由及引用", "Inspect judgment, reasons and citations")}</summary><pre className="kernel-json">{JSON.stringify(c.row,null,2)}</pre></details>}{c.reason&&<p>{c.reason === "complete_observed_context_and_dependencies_match" ? say("完整实际请求上下文及依赖绑定匹配，保留原判断来源。", "Complete observed context and dependency bindings match; the original judgment remains traceable.") : say("历史依赖已变化或无法核实，保留待复核。", "Historical dependencies changed or cannot be verified; recheck pending.")}</p>}</li>)}</ul>
           </section>}
           {data.results.map((result) => {
+            if(result.kind === "evidence_matrix" || result.kind === "literature_draft") return <LiteratureResultPanel key={result.candidateId} projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} />;
             const chosen = selections[result.candidateId] ?? [];
             return (
               <article key={result.candidateId}>

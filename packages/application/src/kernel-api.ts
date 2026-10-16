@@ -419,7 +419,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       ![
         "workspace",
         "materials",
-        "workflow_read", "workflow_text_revision", "branch_list", "branch_compare", "impact_preview",
+        "workflow_read", "workflow_text_revision", "workflow_literature_read", "workflow_literature_input", "workflow_literature_claims", "branch_list", "branch_compare", "impact_preview",
         "workflow_metadata_preview",
         "agent_list", "agent_read", "agent_candidate", "agent_options",
         "material_source",
@@ -449,7 +449,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
       workflow_text_revision:["input"],workflow_text_revision_save:["input"],workflow_text_revision_prepare:["input"],
-      workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
+      workflow_literature_read:["input"],workflow_literature_input:["input"],workflow_literature_save:["input"],workflow_literature_prepare:["input"],workflow_literature_claims:["input"],workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
       agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],agent_analysis_plans:["input"],agent_analysis_preview:["input"],agent_analysis_approve:["input","confirmed"],
       enable_host_bridge: [],
       legacy_history: ["sourceKind", "limit", "cursor"],
@@ -602,6 +602,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
         metadataQueries.set(key,{queryDigest:prepared.queryDigest,pending});
         try{return await pending;}finally{if(metadataQueries.get(key)?.pending===pending)metadataQueries.delete(key);}
       }
+      if(action==="workflow_literature_read")return k.literatureRead(body.input,cap);
+      if(action==="workflow_literature_input")return k.literatureInput(body.input,cap);
+      if(action==="workflow_literature_save")return k.saveLiterature(body.input,cap);
+      if(action==="workflow_literature_prepare")return k.prepareLiterature(body.input,cap);
+      if(action==="workflow_literature_claims")return k.literatureClaims(body.input,cap);
       if(action==="workflow_text_revision")return k.claimRevision(body.input,cap);
       if(action==="workflow_text_revision_save")return k.saveClaimRevision(body.input,cap);
       if(action==="workflow_text_revision_prepare")return k.prepareClaimRevision(body.input,cap);
@@ -649,8 +654,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_list")return runs.list();
       if(action==="agent_create") {
         const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context","hostProduct","managedPi","analysis","teamAnalysis"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis",teamAnalysis=v.teamAnalysis===true;
+        if (["evidence_matrix", "literature_draft"].includes(workflow?.kind ?? "") && (v.hostProduct !== "pi-cli" || !v.managedPi)) agentFail("permission_denied");
         const host = v.hostProduct === undefined ? undefined : await this.#hosts.selection(v.hostProduct as HostProduct);
-        const managedSingleAgentWorkflow = workflow?.kind === "claim_check" || workflow?.kind === "screening";
+        const managedSingleAgentWorkflow = ["claim_check", "screening", "evidence_matrix", "literature_draft"].includes(workflow?.kind ?? "");
         if (v.managedPi !== undefined && workflow && (!managedSingleAgentWorkflow || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");
         if (v.managedPi !== undefined && workflow && (host?.product !== "pi-cli" || host.version !== "0.99.1" || host.execution?.boundary !== "windows_lpac_brokered_v1")) agentFail("host_capability_missing");
         if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single" && !(v.managedPi && host.product === "pi-cli" && host.version === "0.99.1" && host.execution?.boundary === "windows_lpac_brokered_v1")))) agentFail("host_capability_missing");

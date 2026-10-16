@@ -540,6 +540,7 @@ export { parseAgentMemoryOrigin } from "./memory/project-working-memory.js";
 export type { AgentMemoryOrigin } from "./memory/project-working-memory.js";
 export * from "./kernel/agent-records.js";
 export * from "./kernel/workflows.js";
+export * from "./kernel/literature.js";
 export * from "./kernel/analysis-workflow.js";
 export * from "./kernel/pi-analysis.js";
 export * from "./kernel/bibliography.js";

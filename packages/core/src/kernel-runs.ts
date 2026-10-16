@@ -34,6 +34,7 @@ import {
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelClaimImpact } from "./kernel-claim-impact.js";
+import { KernelLiterature } from "./kernel-literature.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import {
   assertWorkflowScope,
@@ -298,6 +299,7 @@ export class KernelRuns {
   verifyScope(scope: AgentScope) {
     if (Date.parse(scope.validUntil) <= this.now()) agentFail("grant_expired");
     const materials = new KernelMaterials(this.db, this.projectId);
+    const literature = new KernelLiterature(this.db, this.projectId);
     for (const m of scope.materials) {
       const source = materials.read({
         artifactId: m.artifactId,
@@ -309,7 +311,11 @@ export class KernelRuns {
         m.fragmentIds.some((f) => !source.fragments.some((s) => s.id === f))
       )
         agentFail("source_changed");
+      // A prefilled claim workflow must recheck its manuscript's matrix and
+      // original-source dependencies at dispatch, not only at prefill time.
+      literature.validateMaterial(source.material);
     }
+    literature.verifyScope(scope);
   }
   create(input: unknown) {
     const v = kernelRecord(input, [
@@ -2084,7 +2090,7 @@ export class KernelRuns {
     // must already grant outbound use. An empty scope cannot authorize sending
     // screening rules or claims. Read source refs are still checked below.
     if (
-      (scope.workflow?.kind === "claim_check" || scope.workflow?.kind === "screening") &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft"].includes(scope.workflow?.kind ?? "") &&
       (!scope.materials.length || scope.materials.some((material) => !material.outbound))
     )
       agentFail("outbound_permission_denied");
@@ -2775,20 +2781,20 @@ export class KernelRuns {
     return workflowRead(this, runId, offset, limit);
   }
   claimReused(runId:string){return new KernelClaimImpact(this.db,this.projectId).reused(this.read(runId));}
-  textRevisionDraft(runId: string, candidateId: string) {
+  textRevisionDraft(runId: string, candidateId: string, namespace = "text-revision") {
     if (this.read(runId).forgotten) agentFail("source_forgotten");
     return this.repository.records(runId, "message").filter(r => r.actorKind === "user" &&
-      String(r.payload.messageId).startsWith(`text-revision:${kernelHash(candidateId)}:`)).at(-1);
+      String(r.payload.messageId).startsWith(`${namespace}:${kernelHash(candidateId)}:`)).at(-1);
   }
-  saveTextRevisionDraft(runId: string, candidateId: string, draftId: string, expectedDraftId: unknown, requestId: string, actorId: string, sources: unknown[]) {
+  saveTextRevisionDraft(runId: string, candidateId: string, draftId: string, expectedDraftId: unknown, requestId: string, actorId: string, sources: unknown[], namespace = "text-revision") {
     return this.repository.transaction(() => {
       const run = this.read(runId);
       if (run.forgotten) agentFail("source_forgotten");
-      const id = `text-revision:${kernelHash(candidateId)}:${kernelHash(requestId)}`,
+      const id = `${namespace}:${kernelHash(candidateId)}:${kernelHash(requestId)}`,
         prior = this.repository.record(runId, "message", id),
         inputHash = kernelHash({candidateId,draftId,expectedDraftId});
       if (prior) { if (prior.payload.inputHash !== inputHash) agentFail("idempotency_conflict"); return prior; }
-      const old = this.textRevisionDraft(runId,candidateId);
+      const old = this.textRevisionDraft(runId,candidateId,namespace);
       if ((old ? (JSON.parse(String(old.payload.body)) as {draftId:string}).draftId : null) !== expectedDraftId) agentFail("stale_revision");
       return this.repository.add(this.record(run,"message",{messageId:id,senderId:actorId,recipientId:"research-owner",kind:"result",body:JSON.stringify({candidateId,draftId}),sourceRefs:sources,status:"persisted",executed:true,inputHash},id,"user"));
     });

@@ -44,6 +44,13 @@ export interface ManagedMaterial {
     readonly draftCandidateId: string;
     readonly previewHash: string;
   };
+  readonly literature?: {
+    readonly kind: "evidence_matrix" | "literature_draft";
+    readonly draftCandidateId: string;
+    readonly runId: string;
+    readonly candidateId: string;
+    readonly target?: { readonly artifactId: string; readonly revisionId: string };
+  };
   readonly original: MaterialBlob;
   readonly parsed: MaterialBlob;
   readonly index: MaterialBlob;
@@ -107,6 +114,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "sourceUrl",
     "derivedFromCandidateIds",
     "textRevision",
+    "literature",
     "original",
     "parsed",
     "index",
@@ -163,6 +171,13 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (!/^mat_[a-f0-9]{32}$/.test(r.draftCandidateId) ||
       !(v.derivedFromCandidateIds as string[] | undefined)?.includes(r.draftCandidateId))
       throw new KernelFault("invalid_record");
+  }
+  if (v.literature !== undefined) {
+    const p = kernelRecord(v.literature, ["kind", "draftCandidateId", "runId", "candidateId", "target"]);
+    if (!["evidence_matrix", "literature_draft"].includes(String(p.kind))) throw new KernelFault("invalid_record");
+    for (const field of ["draftCandidateId", "runId", "candidateId"]) kernelText(p[field], 160);
+    if (!(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
+    if (p.target !== undefined) { const t=kernelRecord(p.target,["artifactId","revisionId"]);kernelId(t.artifactId,"rart_");kernelId(t.revisionId,"rrev_"); }
   }
   for (const key of ["original", "parsed", "index"]) {
     const b = kernelRecord(v[key], ["digest", "bytes"]);

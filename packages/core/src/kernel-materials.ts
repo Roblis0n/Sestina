@@ -322,13 +322,14 @@ export class KernelMaterials {
     input: unknown,
     trustedBytes?: Uint8Array,
     textRevision?: ManagedMaterial["textRevision"],
+    literature?: ManagedMaterial["literature"],
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes, textRevision));
+      .then(() => this.prepare(immutable, bytes, textRevision, literature));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -341,6 +342,7 @@ export class KernelMaterials {
     input: unknown,
     trustedBytes?: Uint8Array,
     textRevision?: ManagedMaterial["textRevision"],
+    literature?: ManagedMaterial["literature"],
   ): Promise<MaterialCandidate> {
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
@@ -417,6 +419,7 @@ export class KernelMaterials {
       url: v.url ?? null,
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
+      ...(literature ? { literature } : {}),
     });
     const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
       "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
@@ -454,6 +457,7 @@ export class KernelMaterials {
       ...(v.mode === "url" ? { sourceUrl: v.url } : {}),
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
+      ...(literature ? { literature } : {}),
       original,
       parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
       index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },
@@ -614,7 +618,17 @@ export class KernelMaterials {
     } else {
       kernelText(v.artifactId, 160);
       kernelText(v.revisionId, 160);
-      const artifact = this.list().artifacts.find((a) => a.id === v.artifactId),
+      // Resolve this registered artifact and validate its complete candidate
+      // ancestry below. Listing every pending draft on each source read makes
+      // chained matrix/manuscript reads depend on unrelated pending products.
+      const row = this.db.get<{ data: string }>(
+        "SELECT data FROM research_artifacts WHERE project_id=? AND artifact_id=?",
+        this.projectId,
+        v.artifactId,
+      );
+      const parsed = row ? parseResearchArtifact(JSON.parse(row.data)) : null;
+      if (parsed && !parsed.ok) throw new KernelFault("corrupt_state");
+      const artifact = parsed?.ok ? parsed.value : undefined,
         revision = artifact?.revisions.find((r) => r.id === v.revisionId);
       if (!artifact || !revision?.managedMaterial || artifact.tombstone)
         return fault("material_unavailable");

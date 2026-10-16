@@ -23,8 +23,271 @@ import {
 } from "@sestina/application";
 import type { ClaimMapping, ScreeningRules, WorkflowInput, WorkflowRow } from "@sestina/research";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
+import { literatureProtocolReply } from "./synthetic-literature.js";
 
 let installation: HostInstallation | undefined;
+
+it("runs the literature matrix to selected editable synthesis and original claim checking in real standalone Pi", async () => {
+  if (process.platform !== "win32") return;
+  const f = await agentFixture(
+    true,
+    "合成正文：参与者报告改善。\n方法：访谈。\n限制：不能推断因果。",
+    "正文.md",
+  );
+  let service: AgentRunService | undefined;
+  const local = workflowProvider((body, response) => {
+    const call = literatureProtocolReply(body);
+    if (call) toolCall(response, call.id, call.name, call.arguments);
+    else finalText(response);
+  });
+  try {
+    const { provider } = await local.start(),
+      identity = await installationIdentity(
+        fixtureValue(installation, "literature-pi"),
+        provider,
+      );
+    const abstract = await registerMaterial(
+        f,
+        "abstract",
+        "仅摘要.md",
+        "摘要：观察到改善，方法细节未提供。",
+      ),
+      contrary = await registerMaterial(
+        f,
+        "contrary",
+        "分歧.md",
+        "另一语境未观察到改善。",
+      ),
+      unread = await registerMaterial(
+        f,
+        "unread",
+        "未读.md",
+        "本轮未读取的材料。",
+      );
+    const materials = [...f.scope.materials, abstract, contrary, unread],
+      workflow: WorkflowInput = {
+        schemaVersion: "1.0.0",
+        kind: "evidence_matrix",
+        revision: 1,
+        config: {
+          question: "改善的适用条件？",
+          extractionGoal: "比较研究语境、论点与限制",
+          screeningRunId: null,
+          confirmed: true,
+          materials: materials.map((m, i) => ({
+            artifactId: m.artifactId,
+            revisionId: m.revisionId,
+            providedScope:
+              i === 1 ? "abstract" : i === 3 ? "unknown" : "full_text",
+          })),
+        },
+      };
+    const scope = withWorkflow({ ...f.scope, materials }, workflow, identity),
+      first = makeRun(f, scope, "literature-matrix", "合成证据矩阵");
+    const initial = await runPi(f, scope, first.id, identity, provider);
+    service = initial.service;
+    expect(initial.result.run.status).toBe("awaiting_user");
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    const candidateId = fixtureValue(
+        f.runs.workflowRead(first.id).results[0],
+        "literature-fixture",
+      ).candidateId,
+      input = { runId: first.id, candidateId },
+      v = f.k.literatureRead(input, f.cap);
+    expect(v.coverage).toMatchObject({
+      materialCount: 4,
+      evidenceCount: 4,
+      unread: 1,
+      partial: 1,
+    });
+    const draft = await f.k.saveLiterature(
+      {
+        ...input,
+        expectedDraftId: null,
+        requestId: "edit-matrix",
+        edits: v.rows.map((r) => ({
+          id: r.id,
+          selected: true,
+          fields: r.fields,
+          note: r.id === "e0" ? "用户解释应与原文区分" : "",
+        })),
+      },
+      f.cap,
+    );
+    const adopt = async (input: unknown) => {
+      const r = await f.k.prepareLiterature(input, f.cap),
+        d = fixtureValue(r.effectDraft, "literature-fixture");
+      f.k.commitEffect(
+        r.id,
+        r.version,
+        d.previewHash,
+        fixtureValue(d.authorityCommandId, "literature-fixture"),
+        f.cap,
+      );
+      return r;
+    };
+    await adopt({
+      ...input,
+      draftId: draft.draftId,
+      previewHash: draft.previewHash,
+      reason: "采纳矩阵版本",
+      target: null,
+    });
+    const matrix = fixtureValue(
+      f.k
+        .materials(f.cap)
+        .artifacts.find((a) =>
+          a.revisions.some(
+            (r) => r.managedMaterial?.literature?.kind === "evidence_matrix",
+          ),
+        ),
+      "literature-fixture",
+    );
+    const prepared = f.k.literatureInput(
+      {
+        matrix: {
+          artifactId: matrix.id,
+          revisionId: fixtureValue(
+            matrix.activeRevisionId,
+            "literature-fixture",
+          ),
+        },
+        entryIds: ["e0", "e1", "e2"],
+        question: "改善的适用条件",
+        section: "共同点、分歧和缺口",
+        outbound: true,
+      },
+      f.cap,
+    );
+    const writingScope = withWorkflow(
+        { ...f.scope, materials: prepared.materials },
+        prepared.workflow,
+        identity,
+      ),
+      writing = makeRun(
+        f,
+        writingScope,
+        "literature-writing",
+        "所选条目的综述",
+      );
+    const generated = await runPi(
+      f,
+      writingScope,
+      writing.id,
+      identity,
+      provider,
+    );
+    service = generated.service;
+    expect(generated.result.run.status).toBe("completed");
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    const wi = {
+        runId: writing.id,
+        candidateId: fixtureValue(
+          f.runs.workflowRead(writing.id).results[0],
+          "literature-fixture",
+        ).candidateId,
+      },
+      wv = f.k.literatureRead(wi, f.cap);
+    const wd = await f.k.saveLiterature(
+      {
+        ...wi,
+        expectedDraftId: null,
+        requestId: "edit-writing",
+        edits: wv.rows.map((r, i) => ({
+          id: r.id,
+          selected: true,
+          text:
+            i === 0
+              ? "用户修改：所选材料存在语境差异，不能直接推断因果。"
+              : r.text,
+        })),
+      },
+      f.cap,
+    );
+    expect(wd.mappings[0]?.mappingStatus).toBe("uncertain");
+    await adopt({
+      ...wi,
+      draftId: wd.draftId,
+      previewHash: wd.previewHash,
+      reason: "采纳综述",
+      target: null,
+    });
+    const manuscript = fixtureValue(
+      f.k
+        .materials(f.cap)
+        .artifacts.find((a) =>
+          a.revisions.some(
+            (r) => r.managedMaterial?.literature?.kind === "literature_draft",
+          ),
+        ),
+      "literature-fixture",
+    );
+    const claims = f.k.literatureClaims(
+        {
+          artifactId: manuscript.id,
+          revisionId: fixtureValue(
+            manuscript.activeRevisionId,
+            "literature-fixture",
+          ),
+        },
+        f.cap,
+      ),
+      checkScope = withWorkflow(
+        { ...f.scope, materials: claims.materials },
+        claims.workflow,
+        identity,
+      ),
+      check = makeRun(f, checkScope, "literature-claims", "核查生成稿");
+    const checked = await runPi(f, checkScope, check.id, identity, provider);
+    service = checked.service;
+    expect(
+      checked.result.run.status,
+      JSON.stringify({
+        error: checked.result.run.lastError,
+        fixture: String(local.fixtureError),
+        requests: local.requests.length,
+      }),
+    ).toBe("completed");
+    expect(f.runs.workflowRead(check.id).counts.byStatus).toMatchObject({
+      mapping_uncertain: 1,
+      source_unavailable: 1,
+    });
+    await service.quiesce();
+    service.close();
+    service = undefined;
+    expect(local.fixtureError).toBeUndefined();
+    const writingRequests = local.requests.filter(
+      (b) => taskMessage(b).workflow?.kind === "literature_draft",
+    );
+    expect(writingRequests.length).toBeGreaterThan(0);
+    for (const b of writingRequests) {
+      expect(JSON.stringify(taskMessage(b).workflow)).not.toContain(
+        "第二条概念证据",
+      );
+      expect(JSON.stringify(taskMessage(b).workflow)).toContain(
+        "用户解释应与原文区分",
+      );
+    }
+    const n = local.requests.length;
+    f.k.close();
+    f.k = await openResearchDeliberationKernel(f.root, f.options);
+    f.runs = await f.k.agentRuns(f.cap);
+    expect(f.k.literatureRead(wi, f.cap).draftId).toBe(wd.draftId);
+    expect(local.requests.length).toBe(n);
+  } finally {
+    if (service) {
+      await service.quiesce();
+      service.close();
+    }
+    await local.close();
+    f.k.close();
+    await f.close();
+  }
+}, 360000);
 
 it("runs exact manuscript adoption and selected incremental claims in real Pi with independent reuse and honest missing dependencies",async()=>{
   if(process.platform!=="win32")return;
