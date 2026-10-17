@@ -323,13 +323,14 @@ export class KernelMaterials {
     trustedBytes?: Uint8Array,
     textRevision?: ManagedMaterial["textRevision"],
     literature?: ManagedMaterial["literature"],
+    results?: ManagedMaterial["results"],
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes, textRevision, literature));
+      .then(() => this.prepare(immutable, bytes, textRevision, literature, results));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -343,6 +344,7 @@ export class KernelMaterials {
     trustedBytes?: Uint8Array,
     textRevision?: ManagedMaterial["textRevision"],
     literature?: ManagedMaterial["literature"],
+    results?: ManagedMaterial["results"],
   ): Promise<MaterialCandidate> {
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
@@ -420,6 +422,7 @@ export class KernelMaterials {
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
       ...(literature ? { literature } : {}),
+      ...(results ? { results } : {}),
     });
     const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
       "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
@@ -458,6 +461,7 @@ export class KernelMaterials {
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
       ...(literature ? { literature } : {}),
+      ...(results ? { results } : {}),
       original,
       parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
       index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },

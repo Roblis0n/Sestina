@@ -8,6 +8,7 @@ import {
   parseAgentCandidateInput,
   kernelRecord,
   kernelHash,
+  resultsSourceId,
   TEAM_ANALYSIS_ARTIFACT_NAMES,
   type KernelRuns,
   type AgentFence,
@@ -22,6 +23,19 @@ const sourceProperties = {
 };
 export const AGENT_TOOL_DEFINITIONS = Object.freeze([
   ...PI_ANALYSIS_TOOL_DEFINITIONS,
+  {
+    name: "read_result",
+    description:
+      "Read a bounded page of one explicitly selected, Kernel-verified completed analysis result projection. Continue with nextOffset until null. This exposes statistics only, never raw data, code, or reproduction files.",
+    parameters: Type.Object(
+      {
+        sourceId: Type.String(),
+        offset: Type.Integer({ minimum: 0 }),
+        limit: Type.Integer({ minimum: 1, maximum: 6000 }),
+      },
+      { additionalProperties: false },
+    ),
+  },
   ...TEAM_TOOL_DEFINITIONS,
   {
     name: "read_source",
@@ -45,7 +59,7 @@ export const AGENT_TOOL_DEFINITIONS = Object.freeze([
   {
     name: "save_candidate",
     description:
-      "Save a managed candidate. For a workflow, save its structured JSON result as instructed in the workflow contract. Other allowed formats are in toolLimits. Scripts and Notebooks are NOT executed. sources lists source fragment keys returned by read_source.",
+      "Save a managed candidate. For a workflow, save its structured JSON result as instructed in the workflow contract. Other allowed formats are in toolLimits. Scripts and Notebooks are NOT executed. sources lists source fragment keys returned by read_source; results_draft requires sources:[] and verifies block sourceIds against actual read_result calls.",
     parameters: Type.Object(
       {
         name: Type.String(),
@@ -107,6 +121,15 @@ export class ToolBroker {
   }
   restoreSources(refs: unknown[]) {
     for (const ref of refs) {
+      if (ref && typeof ref === "object" &&
+        ["analysis-job", "pi-analysis-job"].includes(String((ref as { sourceKind?: unknown }).sourceKind))) {
+        if (this.scope().workflow?.kind !== "results_draft") agentFail("permission_denied");
+        const sourceId = resultsSourceId(ref),
+          actual = this.runs.readResultSource(this.fence, sourceId, 0, 1);
+        if (kernelHash(actual.identity) !== kernelHash(ref)) agentFail("source_changed");
+        this.sourceRefs.set(sourceId, ref);
+        continue;
+      }
       const r = ref as {
         artifactId: string;
         revisionId: string;
@@ -132,6 +155,14 @@ export class ToolBroker {
   }
   private validate(name: string, input: unknown) {
     if (name === "propose_analysis") return parsePiAnalysisRequest(input) as unknown as Record<string, unknown>;
+    if (name === "read_result") {
+      if (this.scope().workflow?.kind !== "results_draft") agentFail("permission_denied");
+      const v = kernelRecord(input, ["sourceId", "offset", "limit"]);
+      if (typeof v.sourceId !== "string" || !/^[a-f0-9]{64}$/.test(v.sourceId)) agentFail("invalid_record");
+      agentInt(v.offset); agentInt(v.limit, 6000);
+      if (v.limit < 1) agentFail("invalid_record");
+      return v;
+    }
     if (name === "execute_analysis" || name === "read_analysis") {
       const v = kernelRecord(input, name === "execute_analysis" ? ["planId"] : ["planId", "artifactName", "offset", "limit"]);
       agentId(v.planId);
@@ -205,6 +236,9 @@ export class ToolBroker {
         agentInt(v.limit, 6000);
       }
     } else {
+      if (this.scope().workflow?.kind === "results_draft" &&
+        (name !== "save_candidate" || v.name !== "results-draft.json"))
+        agentFail("permission_denied");
       parseAgentCandidateInput({
         name: v.name,
         text: v.text,
@@ -217,11 +251,13 @@ export class ToolBroker {
       });
       if (
         !Array.isArray(v.sources) ||
-        (!v.sources.length && this.scope().workflow?.kind !== "screening") ||
+        (!v.sources.length && !["screening", "results_draft"].includes(this.scope().workflow?.kind ?? "")) ||
         v.sources.length > 128 ||
         v.sources.some((s) => typeof s !== "string" || !this.sourceRefs.has(s))
       )
         agentFail("source_missing");
+      if (this.scope().workflow?.kind === "results_draft" && v.sources.length !== 0)
+        agentFail("permission_denied");
     }
     return v;
   }
@@ -241,6 +277,9 @@ export class ToolBroker {
       if (name === "execute_analysis") this.runs.authorizedAnalysis(this.fence, String(v.planId));
       else if (name === "read_analysis") this.runs.analysisForRead(this.fence, String(v.planId));
       sources = analysisToolSources(this, name, v);
+    } else if (name === "read_result") {
+      const page = this.runs.readResultSource(this.fence, String(v.sourceId), Number(v.offset), Number(v.limit));
+      sources = [page.identity];
     } else if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name))
       sources = this.provenance();
     else if (name === "read_source" || name === "source_statistics")
@@ -278,6 +317,18 @@ export class ToolBroker {
       if (previous.name === "execute_analysis") return executePiAnalysis(this, String(previous.arguments.planId));
       if (previous.name === "read_analysis") return readPiAnalysis(this, previous.arguments as unknown as Parameters<typeof readPiAnalysis>[1]);
       const result = a.payload.result as BrokerToolResult;
+      if (previous.name === "read_result") {
+        const page = this.runs.readResultSource(
+            this.fence,
+            String(previous.arguments.sourceId),
+            Number(previous.arguments.offset),
+            Number(previous.arguments.limit),
+          );
+        let cached: unknown;
+        try { cached = JSON.parse(result.text); }
+        catch { agentFail("source_changed"); }
+        if (kernelHash(cached) !== kernelHash(page)) agentFail("source_changed");
+      }
       this.restoreSources(result.sources);
       this.results.set(String(a.payload.requestId).slice(5), result);
       return result;
@@ -295,6 +346,11 @@ export class ToolBroker {
       if (name === "propose_analysis") result = await proposePiAnalysis(this, v);
       else if (name === "execute_analysis") result = await executePiAnalysis(this, String(v.planId));
       else if (name === "read_analysis") result = readPiAnalysis(this, v as unknown as Parameters<typeof readPiAnalysis>[1]);
+      else if (name === "read_result") {
+        const page = this.runs.readResultSource(this.fence, String(v.sourceId), Number(v.offset), Number(v.limit));
+        if (sources.length !== 1 || kernelHash(page.identity) !== kernelHash(sources[0])) agentFail("source_changed");
+        result = { text: JSON.stringify(page), sources: [page.identity], sourceKey: String(v.sourceId), progressKey: kernelHash({ sourceId: v.sourceId, offset: page.offset, nextOffset: page.nextOffset }) };
+      }
       else if (TEAM_TOOL_DEFINITIONS.some((t) => t.name === name)) {
         let value: unknown;
         if (name === "assign_task") value = this.runs.assignTask(this.fence, v);
@@ -457,6 +513,7 @@ export class ToolBroker {
         code,
         name === "read_source" ||
           name === "source_statistics" ||
+          name === "read_result" ||
           name === "propose_analysis" || name === "read_analysis" ||
           (name === "execute_analysis" && this.runs.repository.records(this.fence.runId, "attempt").some(job => job.payload.requestId === `analysis:${String(v.planId)}` && ["settled", "response_received"].includes(String(job.payload.state)))) ||
           [

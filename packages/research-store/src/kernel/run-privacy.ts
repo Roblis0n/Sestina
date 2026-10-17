@@ -2,9 +2,12 @@ import {
   KernelFault,
   kernelCanonicalJson,
   kernelHash,
+  kernelRecord,
   parseAgentRecord,
   parseAgentRun,
   parseAgentScope,
+  parseResultsDraftConfig,
+  parseResultsSourceRef,
   parseTaskGrant,
   type AgentScope,
 } from "@sestina/research";
@@ -28,7 +31,11 @@ function eraseScope(scope: AgentScope): AgentScope {
   const { context, workflow, ...remaining } = scope;
   void context;
   void workflow;
-  return parseAgentScope({ ...remaining, materials: [] });
+  return parseAgentScope({
+    ...remaining,
+    materials: [],
+    tools: remaining.tools.filter((tool) => tool !== "read_result"),
+  });
 }
 
 function redactBranchCopies(
@@ -106,13 +113,18 @@ export function redactAgentRunCopies(
   const memories = new Set(input.memoryIds ?? []);
   const matches = (scope: AgentScope) =>
     scope.materials.some((m) => artifacts.has(m.artifactId)) ||
-    scope.context?.memories.some((m) => memories.has(m.id)) === true;
+    scope.context?.memories.some((m) => memories.has(m.id)) === true ||
+    (scope.workflow?.kind === "results_draft" &&
+      parseResultsDraftConfig(scope.workflow.config).selectedSources.some((source) =>
+        artifacts.has(source.ref.input.artifactId),
+      ));
   const affected: string[] = [];
   for (const row of db.all<{ data: string }>(
     "SELECT data FROM research_agent_runs WHERE project_id=?",
     input.projectId,
   )) {
     const run = parseAgentRun(JSON.parse(row.data));
+    if (run.forgotten) continue;
     const grants = db
       .all<{ data: string }>(
         "SELECT data FROM research_agent_grants WHERE run_id=?",
@@ -133,7 +145,25 @@ export function redactAgentRunCopies(
           r.kind === "task" &&
           r.schemaVersion === "2.0.0" &&
           matches(parseAgentScope(r.payload.scope)),
-      )
+      ) &&
+      !records.some((record) => {
+        if (
+          record.kind !== "message" ||
+          record.payload.kind !== "result" ||
+          !record.id.startsWith("results-comparison:")
+        )
+          return false;
+        if (typeof record.payload.body !== "string")
+          throw new KernelFault("corrupt_state");
+        const body = kernelRecord(JSON.parse(record.payload.body), [
+          "comparison",
+          "newSourceRef",
+          "target",
+          "baseDraftId",
+        ]);
+        const source = parseResultsSourceRef(body.newSourceRef);
+        return artifacts.has(source.input.artifactId);
+      })
     )
       continue;
     affected.push(run.id);

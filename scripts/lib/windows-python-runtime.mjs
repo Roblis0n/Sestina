@@ -1,18 +1,41 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import {
-  copyFile,
   lstat,
   mkdir,
   readFile,
   readdir,
+  unlink,
   writeFile,
 } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** Selected CPython standard library only. Never copy site-packages, scripts,
  * user configuration, caches, installations or an ambient Python environment. */
 export async function snapshotWindowsPython(source, destination) {
+  source = resolve(source);
+  destination = resolve(destination);
+  const contains = (parent, child) => {
+    const path = relative(parent, child);
+    return path === "" || (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path));
+  };
+  if (contains(source, destination) || contains(destination, source))
+    throw Error("python_runtime_source_destination_overlap");
+  async function writeSnapshot(path, bytes) {
+    if (!contains(destination, path) || resolve(path) === destination)
+      throw Error("python_runtime_output_path_rejected");
+    try {
+      const previous = await lstat(path);
+      if (!previous.isFile() || previous.isSymbolicLink())
+        throw Error("python_runtime_output_type_rejected");
+      // Detach only this generated path. Never overwrite a historical peer
+      // through a hardlink retained by an earlier build or appearance probe.
+      await unlink(path);
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    await writeFile(path, bytes, { flag: "wx" });
+  }
   const version = execFileSync(
     join(source, "python.exe"),
     ["-I", "-S", "--version"],
@@ -57,7 +80,7 @@ export async function snapshotWindowsPython(source, destination) {
       )
         throw Error("python_runtime_limit");
       const bytes = await readFile(from);
-      await copyFile(from, to);
+      await writeSnapshot(to, bytes);
       records.push({
         path: relative(destination, to).replaceAll("\\", "/"),
         sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -77,7 +100,7 @@ export async function snapshotWindowsPython(source, destination) {
   ])
     await copy(join(source, name), join(destination, name));
   const paths = ".\nLib\nDLLs\n";
-  await writeFile(join(destination, "python312._pth"), paths);
+  await writeSnapshot(join(destination, "python312._pth"), paths);
   records.push({
     path: "python312._pth",
     sha256: createHash("sha256").update(paths).digest("hex"),
@@ -88,7 +111,7 @@ export async function snapshotWindowsPython(source, destination) {
     dependencies: "standard_library_only",
     files: records,
   };
-  await writeFile(
+  await writeSnapshot(
     join(destination, "runtime-manifest.json"),
     JSON.stringify(manifest, null, 2) + "\n",
   );

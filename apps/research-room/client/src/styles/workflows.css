@@ -60,6 +60,30 @@
 .claim-revision-diff ins {
   text-decoration-thickness: 0.12em;
 }
+.results-workflow fieldset,
+.results-draft fieldset {
+  min-inline-size: 0;
+  margin-block: 0.8rem;
+}
+.results-workflow label,
+.results-draft label {
+  display: block;
+  margin-block: 0.5rem;
+}
+.results-workflow textarea,
+.results-workflow select,
+.results-draft textarea,
+.results-draft select {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+.results-workflow .kernel-json,
+.results-draft .kernel-json {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}
 .literature-result fieldset,
 .literature-workflow fieldset {
   min-inline-size: 0;

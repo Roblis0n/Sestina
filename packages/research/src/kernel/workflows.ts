@@ -13,6 +13,7 @@ import {
 } from "./analysis-workflow.js";
 import { importBibliography } from "./bibliography.js";
 import { parseLiteratureConfig } from "./literature.js";
+import { parseResultsDraftConfig } from "./results.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -75,7 +76,7 @@ export interface ScreeningRules {
 }
 export interface WorkflowInput {
   schemaVersion: typeof WORKFLOW_SCHEMA;
-  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft";
+  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft";
   revision: number;
   config: Record<string, unknown>;
 }
@@ -200,6 +201,8 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     if (c.previousRunId !== null) agentId(c.previousRunId);
   } else if (v.kind === "evidence_matrix" || v.kind === "literature_draft") {
     parseLiteratureConfig(v.kind, v.config);
+  } else if (v.kind === "results_draft") {
+    v.config = parseResultsDraftConfig(v.config);
   } else if (v.kind === "analysis") {
     const c = kernelRecord(v.config, [
       "sourceKey",

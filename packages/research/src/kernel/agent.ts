@@ -33,6 +33,8 @@ export const TEAM_ANALYSIS_TOOLS = [
   "execute_analysis",
   "read_analysis",
 ] as const;
+/** Result projections are a separate, workflow-scoped read surface. */
+export const RESULTS_TOOLS = ["read_result"] as const;
 export const COLLABORATION_MODES = [
   "single",
   "parallel",
@@ -55,7 +57,8 @@ export const AGENT_DEFAULT_BUDGET = Object.freeze({
 export type AgentToolName =
   | (typeof AGENT_TOOLS)[number]
   | (typeof TEAM_TOOLS)[number]
-  | (typeof TEAM_ANALYSIS_TOOLS)[number];
+  | (typeof TEAM_ANALYSIS_TOOLS)[number]
+  | (typeof RESULTS_TOOLS)[number];
 export const AGENT_TOOL_LIMITS = Object.freeze({
   version: "1.0.0",
   readChunkCharacters: 6000,
@@ -460,7 +463,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (
       typeof m.outbound !== "boolean" ||
       (!(m.fragmentIds as string[]).length &&
-        !["screening", "evidence_matrix", "literature_draft"].includes(String((v.workflow as { kind?: unknown } | undefined)?.kind)))
+        !["screening", "evidence_matrix", "literature_draft", "results_draft"].includes(String((v.workflow as { kind?: unknown } | undefined)?.kind)))
     )
       agentFail("invalid_record");
     return m as unknown as AgentMaterialScope;
@@ -470,7 +473,7 @@ export function parseAgentScope(input: unknown): AgentScope {
   const tools = agentStrings(v.tools);
   if (
       tools.some(
-        (t) => !([...AGENT_TOOLS, ...TEAM_TOOLS, ...TEAM_ANALYSIS_TOOLS] as readonly string[]).includes(t),
+        (t) => !([...AGENT_TOOLS, ...TEAM_TOOLS, ...TEAM_ANALYSIS_TOOLS, ...RESULTS_TOOLS] as readonly string[]).includes(t),
       )
   )
     agentFail("permission_denied");
@@ -527,7 +530,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     const managedWorkflowAllowed = workflow === undefined || (
-      ["claim_check", "screening", "evidence_matrix", "literature_draft"].includes(workflow.kind) &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft"].includes(workflow.kind) &&
       (!collaboration || collaboration.mode === "single")
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
@@ -537,8 +540,13 @@ export function parseAgentScope(input: unknown): AgentScope {
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
-  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
+  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
+  const resultReaders = tools.filter((tool) => (RESULTS_TOOLS as readonly string[]).includes(tool));
+  if ((workflow?.kind === "results_draft") !== (resultReaders.length === 1))
+    agentFail("permission_denied");
+  if (workflow?.kind === "results_draft" && tools.some((tool) => !["read_result", "save_candidate"].includes(tool)))
+    agentFail("permission_denied");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   const analysisTools = tools.filter((tool) =>

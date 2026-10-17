@@ -7,6 +7,7 @@ import {
   kernelId,
   freezeKernel,
 } from "../kernel/records.js";
+import { parseResultsSourceRef, type ResultsSourceRef } from "../kernel/results.js";
 
 export interface MaterialBlob {
   readonly digest: string;
@@ -49,6 +50,17 @@ export interface ManagedMaterial {
     readonly draftCandidateId: string;
     readonly runId: string;
     readonly candidateId: string;
+    readonly target?: { readonly artifactId: string; readonly revisionId: string };
+  };
+  /** Structured numerical provenance for an adopted Results Markdown artifact. */
+  readonly results?: {
+    readonly kind: "results_draft";
+    readonly draftCandidateId: string;
+    readonly runId: string;
+    readonly candidateId: string;
+    readonly sourceRefs: readonly ResultsSourceRef[];
+    readonly comparisonId?: string;
+    readonly updateBlockIds?: readonly string[];
     readonly target?: { readonly artifactId: string; readonly revisionId: string };
   };
   readonly original: MaterialBlob;
@@ -115,6 +127,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "derivedFromCandidateIds",
     "textRevision",
     "literature",
+    "results",
     "original",
     "parsed",
     "index",
@@ -125,6 +138,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "gaps",
     "privacyVersion",
   ]);
+  let normalizedResults: ManagedMaterial["results"];
   if (
     v.schemaVersion !== "1.0.0" ||
     !["copy", "text", "url"].includes(String(v.mode)) ||
@@ -179,6 +193,22 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (!(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
     if (p.target !== undefined) { const t=kernelRecord(p.target,["artifactId","revisionId"]);kernelId(t.artifactId,"rart_");kernelId(t.revisionId,"rrev_"); }
   }
+  if (v.results !== undefined) {
+    const p = kernelRecord(v.results, ["kind", "draftCandidateId", "runId", "candidateId", "sourceRefs", "comparisonId", "updateBlockIds", "target"]);
+    if (p.kind !== "results_draft" || !(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
+    for (const field of ["draftCandidateId", "runId", "candidateId"]) kernelText(p[field], 160);
+    if (!/^mat_[a-f0-9]{32}$/.test(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
+    if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length < 1 || p.sourceRefs.length > 16) throw new KernelFault("invalid_record");
+    const sourceRefs = p.sourceRefs.map(parseResultsSourceRef);
+    if (new Set(sourceRefs.map((ref) => `${ref.runId}\0${ref.jobAttemptId}\0${ref.output.candidateId}`)).size !== sourceRefs.length) throw new KernelFault("invalid_record");
+    if (p.comparisonId !== undefined) kernelSha(p.comparisonId);
+    if (p.updateBlockIds !== undefined) {
+      if (!Array.isArray(p.updateBlockIds) || p.updateBlockIds.length > 64 || new Set(p.updateBlockIds).size !== p.updateBlockIds.length) throw new KernelFault("invalid_record");
+      p.updateBlockIds.forEach((id) => { kernelText(id, 160); });
+    }
+    if (p.target !== undefined) { const t=kernelRecord(p.target,["artifactId","revisionId"]);kernelId(t.artifactId,"rart_");kernelId(t.revisionId,"rrev_"); }
+    normalizedResults = { ...p, sourceRefs } as unknown as ManagedMaterial["results"];
+  }
   for (const key of ["original", "parsed", "index"]) {
     const b = kernelRecord(v[key], ["digest", "bytes"]);
     kernelSha(b.digest);
@@ -192,7 +222,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   });
   if (v.mode === "url" && (v.availability !== "metadata_only" || !v.sourceUrl))
     throw new KernelFault("invalid_record");
-  return freezeKernel(v as unknown as ManagedMaterial);
+  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}) } as unknown as ManagedMaterial);
 }
 export function parseMaterialSourceRef(input: unknown): MaterialSourceRef {
   const v = kernelRecord(input, [

@@ -13,14 +13,14 @@ import {
 import { AGENT_SCHEMA_VERSION, migration041 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades a schema40 copy to 41, keeps the ledger exact, backs up/restores and rejects the previous writer ceiling", async () => {
+it("upgrades a schema40 copy through the literature format to the current ceiling, keeps the ledger exact, backs up/restores and rejects the previous writer ceiling", async () => {
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
       before = f.runs.details(f.run.id);
     f.k.close();
     const old = new DatabaseSync(path);
-    old.exec("DELETE FROM migrations WHERE version=41");
+    old.exec("DELETE FROM migrations WHERE version>=41");
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({
@@ -33,11 +33,11 @@ it("upgrades a schema40 copy to 41, keeps the ledger exact, backs up/restores an
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 40,
-      targetSchema: 41,
+      targetSchema: AGENT_SCHEMA_VERSION,
     });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(before);
-    expect(k.schemaVersion).toBe(41);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     k.close();
     const writer = vi.fn(),
       unchanged = await readFile(path);
@@ -64,7 +64,7 @@ it("upgrades a schema40 copy to 41, keeps the ledger exact, backs up/restores an
       kernelRecovery: true,
     });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(41);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = {
         projectRoot: f.root,
         backupId: backup.value.backupId,
@@ -80,8 +80,10 @@ it("upgrades a schema40 copy to 41, keeps the ledger exact, backs up/restores an
         expectedManifestHash: preview.value.manifestHash,
       }),
     ).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(41);
-    expect(AGENT_SCHEMA_VERSION).toBe(41);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(
+      AGENT_SCHEMA_VERSION,
+    );
+    expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(41);
     const exec = vi.fn();
     migration041.up({ exec } as never);
     expect(exec).not.toHaveBeenCalled();

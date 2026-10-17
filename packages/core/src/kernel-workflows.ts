@@ -18,6 +18,7 @@ import {
 import type { KernelRuns } from "./kernel-runs.js";
 import { recordClaimDependencies } from "./kernel-claim-impact.js";
 import { normalizeLiteratureResult } from "./kernel-literature.js";
+import { normalizeResultsDraftResult } from "./kernel-results.js";
 import { parseClaimIncremental } from "@sestina/research";
 import {
   createAnalysisExecutionManifest,
@@ -110,6 +111,8 @@ export function normalizeWorkflowResult(
     workflow = run.scope.workflow ?? agentFail("invalid_record");
   if (workflow.kind === "evidence_matrix" || workflow.kind === "literature_draft")
     return normalizeLiteratureResult(runs, f, text, sources as MaterialSourceRef[]);
+  if (workflow.kind === "results_draft")
+    return normalizeResultsDraftResult(runs, f, text, sources);
   if (workflow.kind === "analysis")
     return normalizeAnalysisResult(
       runs,
@@ -559,11 +562,36 @@ export function workflowRead(
   const latest = new Map<string, WorkflowRow>();
   const results = all.map(({ c, value }) => {
     const v = value as {
-      result: { kind: string; rows: WorkflowRow[] };
+      result: {
+        kind?: string;
+        rows?: unknown;
+        format?: unknown;
+        blocks?: unknown;
+      };
       identity: unknown;
       executionStatus: string;
     };
-    const rows = v.result.rows;
+    if (input.kind === "results_draft") {
+      if (
+        v.result.format !== "sestina-results-draft" ||
+        !Array.isArray(v.result.blocks)
+      )
+        agentFail("invalid_record");
+      return {
+        candidateId: c.id,
+        name: String(c.payload.name),
+        kind: "results_draft",
+        rows: [] as WorkflowRow[],
+        total: 0,
+        shown: 0,
+        identity: v.identity,
+        executionStatus: v.executionStatus,
+        digest: c.payload.digest,
+        blockCount: v.result.blocks.length,
+      };
+    }
+    if (!Array.isArray(v.result.rows)) agentFail("invalid_record");
+    const rows = v.result.rows as WorkflowRow[];
     for (const row of rows) latest.set(row.id, row);
     return {
       candidateId: c.id,
@@ -581,9 +609,14 @@ export function workflowRead(
   const reused=incremental?runs.claimReused(runId):[];
   const reusedCount=reused.filter(r=>r.status==="historical_reuse").length;
   const literature = input.kind === "evidence_matrix" || input.kind === "literature_draft";
+  const resultsDraftProcessed =
+    input.kind === "results_draft" &&
+    results.some((result) => result.kind === "results_draft")
+      ? 1
+      : 0;
   const literatureCoverage = literature ? all.at(-1)?.value?.coverage as {materialCount:number;evidenceCount:number;unread:number;partial:number;materials:{readState:string}[]} | undefined : undefined;
   const literatureProcessed = input.kind === "evidence_matrix" ? new Set([...latest.values()].map(r=>(r as unknown as {materialId:string}).materialId)).size : latest.size ? 1 : 0;
-  const total = literature ? input.kind === "evidence_matrix" ? run.scope.materials.length : 1 : incremental ? incremental.selected.length :
+  const total = input.kind === "results_draft" ? 1 : literature ? input.kind === "evidence_matrix" ? run.scope.materials.length : 1 : incremental ? incremental.selected.length :
     input.kind === "claim_check"
       ? (input.config.mappings as unknown[]).length
       : input.kind === "screening"
@@ -653,11 +686,11 @@ export function workflowRead(
     duplicateRelations,
     counts: {
       total,
-      processed: literature ? literatureProcessed : latest.size + reusedCount,
-      unprocessed: Math.max(0, total - (literature ? literatureProcessed : latest.size + reusedCount)),
+      processed: input.kind === "results_draft" ? resultsDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount,
+      unprocessed: Math.max(0, total - (input.kind === "results_draft" ? resultsDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount)),
       ...(literature ? {materialCount:literatureCoverage?.materialCount??run.scope.materials.length,evidenceCount:latest.size,partiallyRead:literatureCoverage?.partial??0} : {}),
       ...(incremental?{newlyChecked:latest.size,historicalReused:reusedCount,pendingRecheck:Math.max(0,total-latest.size-reusedCount),notSelected:incremental.coverage.length-incremental.selected.length}:{}),
-      unread: literature ? literatureCoverage?.unread ?? run.scope.materials.length : unread,
+      unread: input.kind === "results_draft" ? (resultsDraftProcessed ? 0 : 1) : literature ? literatureCoverage?.unread ?? run.scope.materials.length : unread,
       failed,
       failedAttempts,
       needsHuman:

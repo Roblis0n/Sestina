@@ -6,6 +6,7 @@ export interface MaterialDto {
   mode: "copy" | "text" | "url";
   sourceUrl?: string;
   literature?: {kind:"evidence_matrix"|"literature_draft";draftCandidateId:string;runId:string;candidateId:string};
+  results?: {draftCandidateId:string;runId:string;candidateId:string};
   original: { digest: string; bytes: number };
   parsed: { digest: string; bytes: number };
   index: { digest: string; bytes: number };

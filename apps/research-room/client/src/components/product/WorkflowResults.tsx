@@ -18,6 +18,7 @@ import { Button } from "../primitives/Button.js";
 import "../../styles/workflows.css";
 import { ClaimRevisionPanel } from "./ClaimRevisionPanel.js";
 import { LiteratureResultPanel } from "./LiteratureResultPanel.js";
+import { ResultsDraftPanel } from "./ResultsDraftPanel.js";
 
 export function WorkflowResults({
   projectId,
@@ -318,11 +319,13 @@ export function WorkflowResults({
             <ul>{data.claimCoverage.map(c=><li key={c.rowId}><strong>{c.rowId} · {label(c.status)}</strong>{c.runId&&<p>{say("原运行／候选", "Original run / candidate")}: {c.runId} · {c.candidateId}</p>}{c.row&&<details><summary>{say("查看原判断、理由及引用", "Inspect judgment, reasons and citations")}</summary><pre className="kernel-json">{JSON.stringify(c.row,null,2)}</pre></details>}{c.reason&&<p>{c.reason === "complete_observed_context_and_dependencies_match" ? say("完整实际请求上下文及依赖绑定匹配，保留原判断来源。", "Complete observed context and dependency bindings match; the original judgment remains traceable.") : say("历史依赖已变化或无法核实，保留待复核。", "Historical dependencies changed or cannot be verified; recheck pending.")}</p>}</li>)}</ul>
           </section>}
           {data.results.map((result) => {
+            if(result.kind === "results_draft") return <ResultsDraftPanel key={result.candidateId} projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} />;
             if(result.kind === "evidence_matrix" || result.kind === "literature_draft") return <LiteratureResultPanel key={result.candidateId} projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} />;
             const chosen = selections[result.candidateId] ?? [];
             return (
               <article key={result.candidateId}>
                 <h4>{result.name}</h4>
+                {result.kind === "analysis" && <Button onClick={()=>window.dispatchEvent(new CustomEvent("sestina-results-select",{detail:{runId:run.id}}))}>{say("用实际输出写 Results", "Write Results from actual output")}</Button>}
                 <p>
                   {say("执行状态", "Execution state")}:{" "}
                   {label(result.executionStatus)} ·{" "}

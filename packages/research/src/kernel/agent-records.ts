@@ -16,6 +16,7 @@ import {
 } from "./agent.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 import { parseAnalysisArtifactRef, parsePiAnalysisPlan } from "./pi-analysis.js";
+import { parseResultsSourceRef } from "./results.js";
 /** Persist only public transcript fields, never provider-specific reasoning blocks. */
 export function parsePublicAgentMessages(input: unknown): unknown[] {
   if (!Array.isArray(input) || input.length > 512) agentFail("invalid_record");
@@ -461,13 +462,39 @@ export function parseAgentRecord(input: unknown): AgentRecord {
     parsePublicAgentMessages(p.messages);
     if (p.lastAttemptId !== null) agentId(p.lastAttemptId);
   }
+  const resultReadInput =
+    kind === "attempt" &&
+    p.type === "tool" &&
+    p.input !== null &&
+    typeof p.input === "object" &&
+    !Array.isArray(p.input) &&
+    (p.input as Record<string, unknown>).name === "read_result";
+  const resultReadSourceId =
+    resultReadInput
+      ? (() => {
+          const input = kernelRecord(p.input, ["name", "arguments"]);
+          const args = kernelRecord(input.arguments, ["sourceId", "offset", "limit"]);
+          kernelSha(args.sourceId);
+          return args.sourceId;
+        })()
+      : null;
+  if (resultReadSourceId !== null && !Array.isArray(p.sources))
+    agentFail("invalid_record");
   for (const k of ["sources", "sourceRefs"])
     if (k in p) {
       if (!Array.isArray(p[k]) || (p[k] as unknown[]).length > 20000)
         agentFail("invalid_record");
-      for (const ref of p[k] as unknown[])
-        if (parseMaterialSourceRef(ref).projectId !== v.projectId)
+      if (resultReadSourceId !== null && k === "sources" && (p[k] as unknown[]).length !== 1)
+        agentFail("invalid_record");
+      for (const ref of p[k] as unknown[]) {
+        if (resultReadSourceId !== null && k === "sources") {
+          const resultRef = parseResultsSourceRef(ref);
+          if (resultRef.projectId !== v.projectId || kernelHash(resultRef) !== resultReadSourceId)
+            agentFail("relation_mismatch");
+        } else if (parseMaterialSourceRef(ref).projectId !== v.projectId) {
           agentFail("relation_mismatch");
+        }
+      }
     }
   if (Buffer.byteLength(JSON.stringify(v)) > 2_097_152)
     agentFail("output_limit_exceeded");

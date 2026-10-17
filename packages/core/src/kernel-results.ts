@@ -1,0 +1,2489 @@
+import {
+  agentFail,
+  agentId,
+  agentInt,
+  kernelBytesHash,
+  kernelHash,
+  kernelRecord,
+  kernelSha,
+  kernelText,
+  parseAnalysisMethod,
+  approvedAnalysisCode,
+  createAnalysisPythonScript,
+  createAnalysisExecutionManifest,
+  parseResultsDraftConfig,
+  parseResultsDraftOutput,
+  parseResultsSourceRef,
+  parseResultsSourceProjection,
+  resultsSourceId,
+  buildResultsBindings,
+  resultsTableMarkdown,
+  renderResultsText,
+  type AgentFence,
+  type AgentRecord,
+  type AgentRun,
+  type ManagedMaterial,
+  type ResultMetricId,
+  type ResultsComparison,
+  type ResultsDocument,
+  type ResultsNumericBinding,
+  type ResultsSourceProjection,
+  type ResultsSourceState,
+  type ResultsSourceRef,
+  type ResultsTextBlock,
+  type PiAnalysisPlan,
+} from "@sestina/research";
+import type { StorageDatabase } from "@sestina/storage";
+import { KernelMaterials } from "./kernel-materials.js";
+import { KernelRuns } from "./kernel-runs.js";
+
+const sourceLimit = 1_048_576;
+const pageLimit = 6000;
+const outputNames = ["statistics.json", "result.json"] as const;
+const usableResultRunStatuses = [
+  "completed",
+  "failed",
+  "paused",
+  "awaiting_user",
+] as const;
+
+export function piAnalysisJobOwnerMatches(
+  run: { scope: { collaboration?: { mode: string } } },
+  job: Pick<AgentRecord, "schemaVersion" | "taskId" | "agentId">,
+  binding: Pick<PiAnalysisPlan["binding"], "taskId" | "agentId">,
+) {
+  if (job.schemaVersion === "2.0.0")
+    return job.taskId === binding.taskId && job.agentId === binding.agentId;
+  return (
+    (!run.scope.collaboration || run.scope.collaboration.mode === "single") &&
+    job.taskId === undefined &&
+    job.agentId === undefined &&
+    binding.taskId === "task" &&
+    binding.agentId === "coordinator"
+  );
+}
+
+function json(value: unknown) {
+  try {
+    return JSON.parse(String(value)) as unknown;
+  } catch {
+    return agentFail("result_unproven");
+  }
+}
+function merged(ranges: { start: number; end: number }[]) {
+  const out: { start: number; end: number }[] = [];
+  for (const range of [...ranges].sort((a, b) => a.start - b.start)) {
+    const prior = out.at(-1);
+    if (prior && prior.end >= range.start)
+      prior.end = Math.max(prior.end, range.end);
+    else out.push({ ...range });
+  }
+  return out;
+}
+function sourceRunUsable(run: AgentRun, runs: KernelRuns) {
+  if (
+    run.forgotten ||
+    !(usableResultRunStatuses as readonly string[]).includes(run.status) ||
+    run.grantRevision < 1
+  )
+    agentFail("source_missing");
+  const grant = runs.repository.grant(run.id, run.grantRevision);
+  if (
+    grant.revocationEpoch !== run.revocationEpoch ||
+    grant.goalRevision !== run.goalRevision ||
+    kernelHash(grant.scope) !== kernelHash(run.scope)
+  )
+    agentFail("grant_revoked");
+}
+function checkedJob(
+  runs: KernelRuns,
+  run: AgentRun,
+  attemptId: string,
+  expectedPlan?: {
+    planId: string;
+    plan: PiAnalysisPlan;
+    digest: string;
+    request: Record<string, unknown>;
+    binding: Record<string, unknown>;
+  },
+) {
+  sourceRunUsable(run, runs);
+  const job =
+    runs.repository.record(run.id, "attempt", attemptId) ??
+    agentFail("source_missing");
+  if (
+    job.actorKind !== "runtime" ||
+    job.projectId !== run.projectId ||
+    job.runId !== run.id ||
+    job.runEpoch !== run.runEpoch ||
+    job.payload.type !== "tool" ||
+    job.payload.state !== "settled" ||
+    job.goalRevision !== run.goalRevision ||
+    !job.grantRevision
+  )
+    agentFail("result_unproven");
+  const executionGrant = runs.repository.grant(run.id, job.grantRevision);
+  if (executionGrant.revocationEpoch !== run.revocationEpoch)
+    agentFail("grant_revoked");
+  const storedInput = kernelRecord(job.payload.input, ["name", "arguments"]);
+  if (storedInput.name !== "analysis_job") agentFail("result_unproven");
+  const args = kernelRecord(storedInput.arguments, ["manifest"]),
+    preparedRaw = kernelRecord(args.manifest, [
+      "schemaVersion",
+      "executionIdentity",
+      "identity",
+      "status",
+      "exitCode",
+      "artifacts",
+      "safeLog",
+      "unfinishedSteps",
+    ]);
+  const prepared = createAnalysisExecutionManifest({
+    identity: preparedRaw.identity as Parameters<
+      typeof createAnalysisExecutionManifest
+    >[0]["identity"],
+    status: preparedRaw.status as Parameters<
+      typeof createAnalysisExecutionManifest
+    >[0]["status"],
+    exitCode: preparedRaw.exitCode as number | null,
+    artifacts: preparedRaw.artifacts as Parameters<
+      typeof createAnalysisExecutionManifest
+    >[0]["artifacts"],
+    safeLog: preparedRaw.safeLog as string[],
+    unfinishedSteps: preparedRaw.unfinishedSteps as string[],
+  });
+  if (
+    preparedRaw.schemaVersion !== "1.0.0" ||
+    prepared.status !== "prepared" ||
+    prepared.executionIdentity !== preparedRaw.executionIdentity
+  )
+    agentFail("result_unproven");
+  const observation = kernelRecord(job.payload.result, [
+      "outcome",
+      "manifest",
+      "elapsedMs",
+    ]),
+    manifestRaw = kernelRecord(observation.manifest, [
+      "schemaVersion",
+      "executionIdentity",
+      "identity",
+      "status",
+      "exitCode",
+      "artifacts",
+      "safeLog",
+      "unfinishedSteps",
+    ]),
+    manifest = createAnalysisExecutionManifest({
+      identity: manifestRaw.identity as Parameters<
+        typeof createAnalysisExecutionManifest
+      >[0]["identity"],
+      status: manifestRaw.status as Parameters<
+        typeof createAnalysisExecutionManifest
+      >[0]["status"],
+      exitCode: manifestRaw.exitCode as number | null,
+      artifacts: manifestRaw.artifacts as Parameters<
+        typeof createAnalysisExecutionManifest
+      >[0]["artifacts"],
+      safeLog: manifestRaw.safeLog as string[],
+      unfinishedSteps: manifestRaw.unfinishedSteps as string[],
+    });
+  if (
+    manifestRaw.schemaVersion !== "1.0.0" ||
+    manifest.executionIdentity !== manifestRaw.executionIdentity ||
+    manifest.executionIdentity !== prepared.executionIdentity ||
+    kernelHash(manifest.identity) !== kernelHash(prepared.identity)
+  )
+    agentFail("result_unproven");
+  const outcome = kernelRecord(observation.outcome, [
+    "status",
+    "reason",
+    "statistics",
+    "outputText",
+    "outputDigest",
+    "exitCode",
+    "backend",
+    "environment",
+    "artifacts",
+    "isolationEvidence",
+    "executionEvidence",
+    "processedRows",
+    "inputRows",
+    "unprocessedRows",
+    "safeLog",
+  ]);
+  if (
+    outcome.status !== manifest.status ||
+    outcome.backend !== manifest.identity.backend ||
+    outcome.exitCode !== manifest.exitCode ||
+    !["completed", "failed"].includes(manifest.status)
+  )
+    agentFail("result_unproven");
+  if (expectedPlan) {
+    const b = expectedPlan.binding,
+      request = expectedPlan.request;
+    const plan = expectedPlan.plan;
+    if (
+      kernelHash(plan) !== expectedPlan.digest ||
+      b.runId !== run.id ||
+      b.projectId !== run.projectId ||
+      b.goalRevision !== job.goalRevision ||
+      b.grantRevision !== job.grantRevision ||
+      b.revocationEpoch !== run.revocationEpoch ||
+      b.scopeHash !== kernelHash(run.scope) ||
+      b.taskId !== plan.binding.taskId ||
+      b.agentId !== plan.binding.agentId ||
+      !piAnalysisJobOwnerMatches(run, job, plan.binding) ||
+      request.artifactId !== manifest.identity.inputs[0]?.materialId ||
+      request.revisionId !== manifest.identity.inputs[0]?.revision ||
+      kernelHash(request.method) !== kernelHash(manifest.identity.method) ||
+      kernelHash(request.dataDictionary) !==
+        kernelHash(manifest.identity.dataDictionary) ||
+      kernelHash({
+        artifactId: request.artifactId,
+        revisionId: request.revisionId,
+        digest: plan.input.digest,
+        originalDigest: plan.input.originalDigest,
+        parser: plan.input.parser,
+      }) !== kernelHash(inputRefOf(manifest.identity)) ||
+      plan.input.permissionVersion !==
+        executionGrant.scope.materials.find(
+          (material) =>
+            material.artifactId === request.artifactId &&
+            material.revisionId === request.revisionId,
+        )?.permissionVersion ||
+      manifest.identity.codeDigest !== plan.codeDigest ||
+      manifest.identity.inputSnapshotDigest !== plan.input.snapshotDigest ||
+      manifest.identity.backend !== plan.backend ||
+      manifest.identity.environment.planId !== plan.planId ||
+      manifest.identity.environment.profileDigest !== plan.profileDigest ||
+      manifest.identity.environment.runtimeExecutableDigest !==
+        plan.environment.runtimeExecutableDigest ||
+      manifest.identity.environment.runtimeIdentityDigest !==
+        plan.environment.runtimeIdentityDigest
+    )
+      agentFail("result_unproven");
+    const approval = runs.repository.record(
+      run.id,
+      "message",
+      `approval_${expectedPlan.planId}`,
+    );
+    if (
+      approval?.actorKind !== "user" ||
+      approval.payload.body !==
+        JSON.stringify({
+          planId: expectedPlan.planId,
+          planDigest: expectedPlan.digest,
+        })
+    ) {
+      // Canonical JSON may contain stable key order. Compare parsed content as a fallback.
+      const body = approval ? json(approval.payload.body) : null;
+      if (
+        approval?.actorKind !== "user" ||
+        kernelHash(body) !==
+          kernelHash({
+            planId: expectedPlan.planId,
+            planDigest: expectedPlan.digest,
+          })
+      )
+        agentFail("authority_required");
+    }
+    if (
+      manifest.identity.environment.planId !== expectedPlan.planId ||
+      manifest.identity.codeDigest !== expectedPlan.plan.codeDigest ||
+      manifest.identity.inputSnapshotDigest !==
+        expectedPlan.plan.input.snapshotDigest
+    )
+      agentFail("result_unproven");
+  }
+  return { job, prepared, manifest, outcome };
+}
+function inputRefOf(identity: unknown) {
+  if (!identity || typeof identity !== "object" || Array.isArray(identity))
+    agentFail("result_unproven");
+  const inputs = (identity as Record<string, unknown>).inputs;
+  if (!Array.isArray(inputs) || inputs.length !== 1)
+    agentFail("result_unproven");
+  const input = kernelRecord(inputs[0], [
+    "materialId",
+    "revision",
+    "digest",
+    "originalDigest",
+    "parser",
+  ]);
+  return {
+    artifactId: String(input.materialId),
+    revisionId: String(input.revision),
+    digest: String(input.digest),
+    originalDigest: String(input.originalDigest),
+    parser: String(input.parser),
+  };
+}
+function verifyInputAndReads(
+  runs: KernelRuns,
+  run: AgentRun,
+  job: AgentRecord,
+  identity: unknown,
+  input: ResultsSourceRef["input"],
+) {
+  const granted =
+    runs.repository
+      .grant(run.id, job.grantRevision)
+      .scope.materials.find(
+        (m) =>
+          m.artifactId === input.artifactId &&
+          m.revisionId === input.revisionId,
+      ) ?? agentFail("permission_denied");
+  const material =
+    run.scope.materials.find(
+      (m) =>
+        m.artifactId === input.artifactId && m.revisionId === input.revisionId,
+    ) ?? agentFail("permission_denied");
+  if (
+    material.contentHash !== input.digest ||
+    granted.contentHash !== input.digest ||
+    granted.permissionVersion !== material.permissionVersion
+  )
+    agentFail("source_changed");
+  const refs = job.payload.sources;
+  if (!Array.isArray(refs) || !refs.length) agentFail("source_not_read");
+  const current = refs.map((raw) => {
+    const r = kernelRecord(raw, [
+      "schemaVersion",
+      "projectId",
+      "artifactId",
+      "revisionId",
+      "digest",
+      "originalDigest",
+      "fragmentId",
+      "locator",
+      "availability",
+      "permissionVersion",
+    ]);
+    if (
+      r.projectId !== run.projectId ||
+      r.artifactId !== input.artifactId ||
+      r.revisionId !== input.revisionId ||
+      r.digest !== input.digest ||
+      r.originalDigest !== input.originalDigest ||
+      r.permissionVersion !== material.permissionVersion ||
+      !material.fragmentIds.includes(String(r.fragmentId))
+    )
+      agentFail("source_changed");
+    const actual = runs.workflowMaterial(
+      run.id,
+      input.artifactId,
+      String(r.fragmentId),
+    );
+    if (
+      !actual.sourceRef ||
+      kernelHash(actual.sourceRef) !== kernelHash(raw) ||
+      actual.material.parser !== input.parser ||
+      actual.material.original.digest !== input.originalDigest ||
+      actual.material.parsed.digest !== input.digest ||
+      actual.material.privacyVersion !== material.permissionVersion
+    )
+      agentFail("source_changed");
+    return actual.sourceRef;
+  });
+  if (
+    new Set(current.map((r) => r.fragmentId)).size !== current.length ||
+    current.length !== material.fragmentIds.length
+  )
+    agentFail("source_not_fully_read");
+  if (
+    !identity ||
+    typeof identity !== "object" ||
+    Array.isArray(identity) ||
+    kernelHash((identity as Record<string, unknown>).inputs) !==
+      kernelHash([
+        {
+          materialId: input.artifactId,
+          revision: input.revisionId,
+          digest: input.digest,
+          originalDigest: input.originalDigest,
+          parser: input.parser,
+        },
+      ])
+  )
+    agentFail("result_unproven");
+}
+function outputTextAndCandidate(
+  runs: KernelRuns,
+  run: AgentRun,
+  job: AgentRecord,
+  manifest: ReturnType<typeof createAnalysisExecutionManifest>,
+  outcome: Record<string, unknown>,
+  name: string,
+  candidateId?: string,
+) {
+  const files = manifest.artifacts.filter((a) => a.name === name);
+  if (files.length !== 1) agentFail("source_missing");
+  const artifact = files[0] ?? agentFail("result_unproven");
+  const candidates = runs.repository
+    .records(run.id, "candidate")
+    .filter(
+      (c) =>
+        c.payload.name === name &&
+        c.payload.status === "indexed" &&
+        (candidateId === undefined || c.id === candidateId),
+    );
+  if (candidates.length !== 1)
+    agentFail(candidates.length ? "source_changed" : "source_missing");
+  const candidate = candidates[0] ?? agentFail("result_unproven"),
+    text = runs.candidateText(run.id, candidate.id),
+    digest = kernelBytesHash(text),
+    bytes = Buffer.byteLength(text);
+  if (
+    candidate.actorKind !== "runtime" ||
+    candidate.projectId !== run.projectId ||
+    candidate.runId !== run.id ||
+    candidate.goalRevision !== job.goalRevision ||
+    candidate.grantRevision !== job.grantRevision ||
+    candidate.taskId !== job.taskId ||
+    candidate.agentId !== job.agentId ||
+    candidate.payload.digest !== digest ||
+    candidate.payload.bytes !== bytes ||
+    artifact.digest !== digest ||
+    artifact.bytes !== bytes ||
+    kernelHash(candidate.payload.sources) !== kernelHash(job.payload.sources)
+  )
+    agentFail("source_changed");
+  const outputFiles = outcome.artifacts;
+  if (Array.isArray(outputFiles)) {
+    const file = outputFiles
+      .map((raw) => kernelRecord(raw, ["name", "text", "digest", "bytes"]))
+      .find((f) => f.name === name);
+    if (file?.text !== text || file.digest !== digest || file.bytes !== bytes)
+      agentFail("source_changed");
+  } else if (name === "statistics.json" && outcome.outputText !== null) {
+    if (outcome.outputText !== text || outcome.outputDigest !== digest)
+      agentFail("source_changed");
+  } else agentFail("result_unproven");
+  if (bytes > sourceLimit) agentFail("result_unproven");
+  return { candidate, text, digest, bytes };
+}
+function planFor(runs: KernelRuns, runId: string, planId: string) {
+  const item =
+    runs.analysisPlans(runId).find((p) => p.plan.planId === planId) ??
+    agentFail("source_missing");
+  if (!item.approved || !item.approval || item.approval.actorId.length === 0)
+    agentFail("authority_required");
+  return {
+    planId: item.plan.planId,
+    plan: item.plan,
+    digest: item.planDigest,
+    request: item.plan.request as unknown as Record<string, unknown>,
+    binding: item.plan.binding as unknown as Record<string, unknown>,
+    approvalMessageId: item.approval.messageId,
+  };
+}
+function verifySource(
+  runs: KernelRuns,
+  refInput: unknown,
+): ResultsSourceProjection {
+  const ref = parseResultsSourceRef(refInput);
+  if (ref.projectId !== runs.projectId) agentFail("relation_mismatch");
+  const run = runs.read(ref.runId);
+  sourceRunUsable(run, runs);
+  if (ref.goalRevision !== run.goalRevision) agentFail("direction_stale");
+  const expectedPlan =
+    ref.sourceKind === "pi-analysis-job"
+      ? planFor(runs, run.id, String(ref.planId))
+      : undefined;
+  if (
+    ref.sourceKind === "analysis-job" &&
+    run.scope.workflow?.kind !== "analysis"
+  )
+    agentFail("relation_mismatch");
+  const { job, manifest, outcome } = checkedJob(
+    runs,
+    run,
+    ref.jobAttemptId,
+    expectedPlan,
+  );
+  if (
+    job.id !== ref.jobAttemptId ||
+    job.grantRevision !== ref.grantRevision ||
+    job.goalRevision !== ref.goalRevision
+  )
+    agentFail("source_changed");
+  const identity = manifest.identity;
+  if (
+    identity.projectId !== run.projectId ||
+    identity.runId !== run.id ||
+    identity.goalRevision !== run.goalRevision ||
+    identity.taskId !== ref.ownerTaskId ||
+    identity.agentId !== ref.ownerAgentId ||
+    manifest.executionIdentity !== ref.executionIdentity ||
+    kernelHash(manifest) !== ref.manifestDigest ||
+    identity.inputSnapshotDigest !== ref.inputSnapshotDigest ||
+    kernelHash(identity.method) !== ref.methodDigest
+  )
+    agentFail("source_changed");
+  if (
+    expectedPlan &&
+    (identity.taskId !== expectedPlan.plan.binding.taskId ||
+      identity.agentId !== expectedPlan.plan.binding.agentId ||
+      !piAnalysisJobOwnerMatches(run, job, expectedPlan.plan.binding))
+  )
+    agentFail("source_changed");
+  const method = parseAnalysisMethod(identity.method),
+    input = inputRefOf(identity);
+  if (kernelHash(input) !== kernelHash(ref.input)) agentFail("source_changed");
+  verifyInputAndReads(runs, run, job, identity, input);
+  if (expectedPlan) {
+    if (
+      expectedPlan.plan.planId !== ref.planId ||
+      expectedPlan.digest !== ref.planDigest ||
+      expectedPlan.approvalMessageId !== ref.approvalMessageId ||
+      expectedPlan.request.artifactId !== input.artifactId ||
+      expectedPlan.request.revisionId !== input.revisionId ||
+      kernelHash(expectedPlan.request.method) !== kernelHash(method) ||
+      kernelHash(expectedPlan.request.dataDictionary) !==
+        kernelHash(identity.dataDictionary)
+    )
+      agentFail("source_changed");
+  } else {
+    const workflow = run.scope.workflow ?? agentFail("result_unproven");
+    if (
+      workflow.kind !== "analysis" ||
+      workflow.config.backend === "export_only" ||
+      kernelHash(parseAnalysisMethod(workflow.config.method)) !==
+        kernelHash(method)
+    )
+      agentFail("result_unproven");
+    const code =
+      workflow.config.backend === "isolated_python"
+        ? approvedAnalysisCode(
+            method,
+            workflow.config.execution as
+              | { kind: "python" | "notebook"; source: string; digest: string }
+              | undefined,
+          )
+        : createAnalysisPythonScript(method);
+    if (
+      kernelBytesHash(code) !== identity.codeDigest ||
+      kernelHash(workflow.config.dataDictionary) !==
+        kernelHash(identity.dataDictionary)
+    )
+      agentFail("result_unproven");
+  }
+  if (
+    ref.sourceKind === "pi-analysis-job" &&
+    ref.output.candidateId !== `analysis-file:${ref.planId}:${ref.output.name}`
+  )
+    agentFail("source_changed");
+  const out = outputTextAndCandidate(
+    runs,
+    run,
+    job,
+    manifest,
+    outcome,
+    ref.output.name,
+    ref.output.candidateId,
+  );
+  if (ref.output.digest !== out.digest || ref.output.bytes !== out.bytes)
+    agentFail("source_changed");
+  const stats = parseResultsStatisticsFromText(out.text);
+  const fixedStatistics = identity.backend === "sestina-fixed-statistics/1.0.0";
+  const completed =
+    outcome.status === "completed" &&
+    manifest.status === "completed" &&
+    (fixedStatistics ? manifest.exitCode === null : manifest.exitCode === 0) &&
+    stats.unprocessedRows === 0;
+  const partial =
+    outcome.status === "failed" &&
+    manifest.status === "failed" &&
+    stats.processedRows > 0 &&
+    stats.unprocessedRows > 0;
+  if (!completed && !partial) agentFail("result_unproven");
+  if (
+    outcome.statistics !== null &&
+    outcome.statistics !== undefined &&
+    kernelHash(outcome.statistics) !== kernelHash(stats)
+  )
+    agentFail("source_changed");
+  if (
+    outcome.outputText !== null &&
+    outcome.outputText !== undefined &&
+    ref.output.name === "statistics.json" &&
+    outcome.outputText !== out.text
+  )
+    agentFail("source_changed");
+  const dictionaryRaw = identity.dataDictionary;
+  const dictionary = kernelRecord(
+    dictionaryRaw,
+    dictionaryRaw &&
+      typeof dictionaryRaw === "object" &&
+      !Array.isArray(dictionaryRaw)
+      ? Object.keys(dictionaryRaw)
+      : [],
+  );
+  for (const [key, value] of Object.entries(dictionary)) {
+    kernelText(key, 128);
+    kernelText(value, 2048);
+  }
+  const unfinishedTaskStates = runs.repository
+    .records(run.id, "task")
+    .filter((task) => task.payload.state !== "completed")
+    .map((task) => {
+      const state = task.payload.state;
+      return `${task.id}:${typeof state === "string" ? state : "unknown"}`;
+    });
+  const parentRunNotes =
+    run.status === "completed"
+      ? []
+      : [
+          `父运行尚未完成；仅本项输出已独立核验。Parent Run is not complete: status=${run.status}; lastError=${run.lastError ?? "unknown"}. 本输出覆盖 / This independently verified output covers ${stats.processedRows}/${stats.inputRows} input rows; ${stats.unprocessedRows} rows remain unprocessed in this output.`,
+          `父运行其余工作尚未证明完成。Other parent Run work is not proven complete. 已记录的未完成任务状态 / Recorded non-completed task states: ${unfinishedTaskStates.length ? unfinishedTaskStates.join(", ") : "未记录；其余范围未知 / none recorded; remaining scope unknown"}.`,
+        ];
+  const notes = partial
+    ? [
+        ...manifest.unfinishedSteps,
+        ...(typeof outcome.reason === "string" ? [outcome.reason] : []),
+        ...parentRunNotes,
+      ]
+    : [
+        "本项执行已完成；描述统计不证明科学解释或总体代表性。Execution completed; descriptive statistics do not establish scientific validity or representativeness.",
+        ...parentRunNotes,
+      ];
+  return parseResultsSourceProjection({
+    sourceId: resultsSourceId(ref),
+    ref,
+    status: completed ? "completed" : "partial",
+    method,
+    dataDictionary: dictionary,
+    statistics: stats,
+    coverage: {
+      inputRows: stats.inputRows,
+      processedRows: stats.processedRows,
+      unprocessedRows: stats.unprocessedRows,
+    },
+    notes,
+  });
+}
+function parseResultsStatisticsFromText(text: string) {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return agentFail("result_unproven");
+  }
+  // Import kept at the module boundary to ensure only this fixed schema is accepted.
+  return parseResultsStatistics(value);
+}
+import { parseResultsStatistics } from "@sestina/research";
+
+function projectionForOutput(
+  runs: KernelRuns,
+  run: AgentRun,
+  job: AgentRecord,
+  sourceKind: ResultsSourceRef["sourceKind"],
+  name: "statistics.json" | "result.json",
+  candidateId: string,
+  plan?: ReturnType<typeof planFor>,
+) {
+  const checked = checkedJob(runs, run, job.id, plan),
+    identity = checked.manifest.identity;
+  const input = inputRefOf(identity);
+  const reference: ResultsSourceRef = parseResultsSourceRef({
+    schemaVersion: "1.0.0",
+    sourceKind,
+    projectId: run.projectId,
+    runId: run.id,
+    jobAttemptId: job.id,
+    ownerTaskId: identity.taskId,
+    ownerAgentId: identity.agentId,
+    goalRevision: job.goalRevision,
+    grantRevision: job.grantRevision,
+    executionIdentity: checked.manifest.executionIdentity,
+    manifestDigest: kernelHash(checked.manifest),
+    inputSnapshotDigest: identity.inputSnapshotDigest,
+    methodDigest: kernelHash(identity.method),
+    input,
+    output: { candidateId, name, digest: "0".repeat(64), bytes: 0 },
+    ...(plan
+      ? {
+          planId: plan.plan.planId,
+          planDigest: plan.digest,
+          approvalMessageId: plan.approvalMessageId,
+        }
+      : {}),
+  });
+  const out = outputTextAndCandidate(
+    runs,
+    run,
+    job,
+    checked.manifest,
+    checked.outcome,
+    name,
+    candidateId,
+  );
+  const ref = parseResultsSourceRef({
+    ...reference,
+    output: { candidateId, name, digest: out.digest, bytes: out.bytes },
+  });
+  return verifySource(runs, ref);
+}
+function sourceProjections(runs: KernelRuns): ResultsSourceProjection[] {
+  const result: ResultsSourceProjection[] = [];
+  for (const run of runs.list()) {
+    if (
+      run.forgotten ||
+      !(usableResultRunStatuses as readonly string[]).includes(run.status)
+    )
+      continue;
+    const jobs = runs.repository
+      .records(run.id, "attempt")
+      .filter(
+        (a) =>
+          a.kind === "attempt" &&
+          a.payload.type === "tool" &&
+          a.payload.state === "settled" &&
+          (a.payload.input as { name?: string } | null)?.name ===
+            "analysis_job",
+      );
+    if (run.scope.workflow?.kind === "analysis") {
+      for (const job of jobs)
+        for (const c of runs.repository.records(run.id, "candidate")) {
+          if (
+            !(outputNames as readonly string[]).includes(String(c.payload.name))
+          )
+            continue;
+          try {
+            result.push(
+              projectionForOutput(
+                runs,
+                run,
+                job,
+                "analysis-job",
+                c.payload.name as "statistics.json" | "result.json",
+                c.id,
+              ),
+            );
+          } catch {
+            /* unavailable outputs stay out of the selectable list */
+          }
+        }
+    }
+    if (run.scope.host?.product === "pi-cli" || run.scope.managedPi) {
+      for (const item of runs.analysisPlans(run.id)) {
+        if (!item.approved || !item.approval) continue;
+        const plan = planFor(runs, run.id, item.plan.planId),
+          job = jobs.find((a) => a.id === item.execution.attemptId);
+        if (!job) continue;
+        for (const c of runs.repository.records(run.id, "candidate")) {
+          if (
+            !(outputNames as readonly string[]).includes(String(c.payload.name))
+          )
+            continue;
+          try {
+            result.push(
+              projectionForOutput(
+                runs,
+                run,
+                job,
+                "pi-analysis-job",
+                c.payload.name as "statistics.json" | "result.json",
+                c.id,
+                plan,
+              ),
+            );
+          } catch {
+            /* failed, stale, or unsupported artifacts are not results */
+          }
+        }
+      }
+    }
+  }
+  const unique = new Map(result.map((s) => [s.sourceId, s]));
+  return [...unique.values()];
+}
+export function resolveResultsSource(runs: KernelRuns, ref: unknown) {
+  return verifySource(runs, ref);
+}
+export function verifyResultsScope(runs: KernelRuns, workflow: unknown) {
+  const w = kernelRecord(workflow, [
+    "schemaVersion",
+    "kind",
+    "revision",
+    "config",
+  ]);
+  if (w.kind !== "results_draft") return;
+  const config = parseResultsDraftConfig(w.config);
+  const actual = verifySource(
+    runs,
+    (config.selectedSources[0] ?? agentFail("result_unproven")).ref,
+  );
+  const selected = config.selectedSources[0] ?? agentFail("result_unproven");
+  if (
+    kernelHash(actual) !== selected.projectionDigest ||
+    kernelHash(actual) !== kernelHash(selected.projection)
+  )
+    agentFail("source_changed");
+}
+export function readResultSource(
+  runs: KernelRuns,
+  fence: AgentFence,
+  sourceId: string,
+  offset: number,
+  limit: number,
+) {
+  const run = runs.assertFence(fence),
+    scope = runs.scopeFor(fence),
+    workflow = run.scope.workflow;
+  if (
+    workflow?.kind !== "results_draft" ||
+    !scope.tools.includes("read_result")
+  )
+    agentFail("permission_denied");
+  kernelSha(sourceId);
+  agentInt(offset);
+  agentInt(limit, pageLimit);
+  if (limit < 1) agentFail("invalid_record");
+  const config = parseResultsDraftConfig(workflow.config),
+    selected =
+      config.selectedSources.find((s) => s.sourceId === sourceId) ??
+      agentFail("permission_denied");
+  const projection = verifySource(runs, selected.ref);
+  if (
+    kernelHash(projection) !== selected.projectionDigest ||
+    kernelHash(projection) !== kernelHash(selected.projection)
+  )
+    agentFail("source_changed");
+  const text = JSON.stringify(projection);
+  if (offset > text.length) agentFail("invalid_record");
+  const end = Math.min(text.length, offset + limit);
+  return {
+    sourceId,
+    offset,
+    text: text.slice(offset, end),
+    nextOffset: end < text.length ? end : null,
+    identity: selected.ref,
+  };
+}
+function sourceReadRanges(
+  runs: KernelRuns,
+  fence: AgentFence,
+  projections: ResultsSourceProjection[],
+) {
+  const configSources = new Map(
+      projections.map((source) => [source.sourceId, JSON.stringify(source)]),
+    ),
+    ranges = new Map<string, { start: number; end: number }[]>();
+  for (const attempt of runs.repository.records(fence.runId, "attempt")) {
+    if (
+      attempt.actorKind !== "runtime" ||
+      attempt.projectId !== runs.projectId ||
+      attempt.runId !== fence.runId ||
+      attempt.runEpoch !== fence.runEpoch ||
+      attempt.goalRevision !== fence.goalRevision ||
+      attempt.grantRevision !== fence.grantRevision ||
+      attempt.taskId !== fence.taskId ||
+      attempt.agentId !== fence.agentId ||
+      attempt.payload.type !== "tool" ||
+      !["settled", "response_received"].includes(String(attempt.payload.state))
+    )
+      continue;
+    try {
+      const input = kernelRecord(attempt.payload.input, ["name", "arguments"]);
+      if (input.name !== "read_result") continue;
+      const args = kernelRecord(input.arguments, [
+          "sourceId",
+          "offset",
+          "limit",
+        ]),
+        id = String(args.sourceId),
+        expected = configSources.get(id);
+      if (!expected) continue;
+      const reserved = attempt.payload.sources;
+      if (
+        !Array.isArray(reserved) ||
+        reserved.length !== 1 ||
+        kernelHash(reserved[0]) !==
+          kernelHash(
+            (
+              projections.find((s) => s.sourceId === id) ??
+              agentFail("result_unproven")
+            ).ref,
+          )
+      )
+        continue;
+      const observation = kernelRecord(attempt.payload.result, [
+          "text",
+          "sources",
+          "sourceKey",
+          "progressKey",
+        ]),
+        page = kernelRecord(JSON.parse(String(observation.text)), [
+          "sourceId",
+          "offset",
+          "text",
+          "nextOffset",
+          "identity",
+        ]),
+        projection =
+          projections.find((s) => s.sourceId === id) ??
+          agentFail("result_unproven");
+      const offset = Number(args.offset),
+        limit = Number(args.limit),
+        pageText = String(page.text),
+        end = Math.min(expected.length, offset + limit);
+      if (
+        Number.isSafeInteger(offset) &&
+        offset >= 0 &&
+        Number.isSafeInteger(limit) &&
+        limit > 0 &&
+        limit <= pageLimit &&
+        page.sourceId === id &&
+        observation.sourceKey === id &&
+        page.offset === offset &&
+        pageText === expected.slice(offset, end) &&
+        page.nextOffset === (end < expected.length ? end : null) &&
+        kernelHash(page.identity) === kernelHash(projection.ref) &&
+        Array.isArray(observation.sources) &&
+        observation.sources.length === 1 &&
+        kernelHash(observation.sources[0]) === kernelHash(projection.ref)
+      )
+        ranges.set(id, [...(ranges.get(id) ?? []), { start: offset, end }]);
+    } catch {
+      /* invalid reads are not evidence of reading */
+    }
+  }
+  return { configSources, ranges };
+}
+export function normalizeResultsDraftResult(
+  runs: KernelRuns,
+  fence: AgentFence,
+  text: string,
+  _sources: unknown[],
+) {
+  void _sources;
+  const run = runs.assertFence(fence),
+    workflow = run.scope.workflow;
+  if (workflow?.kind !== "results_draft") agentFail("permission_denied");
+  const config = parseResultsDraftConfig(workflow.config),
+    projections = config.selectedSources.map((s) => verifySource(runs, s.ref));
+  projections.forEach((projection, i) => {
+    const selected = config.selectedSources[i] ?? agentFail("result_unproven");
+    if (
+      kernelHash(projection) !== selected.projectionDigest ||
+      kernelHash(projection) !== kernelHash(selected.projection)
+    )
+      agentFail("source_changed");
+  });
+  const read = sourceReadRanges(runs, fence, projections);
+  for (const source of projections) {
+    const total = (
+        read.configSources.get(source.sourceId) ?? agentFail("result_unproven")
+      ).length,
+      cover = merged(read.ranges.get(source.sourceId) ?? []);
+    if (
+      cover.length !== 1 ||
+      (cover[0] ?? agentFail("result_unproven")).start !== 0 ||
+      (cover[0] ?? agentFail("result_unproven")).end !== total
+    )
+      agentFail("source_not_fully_read");
+  }
+  const parsed = parseResultsDraftOutput(
+    JSON.parse(text),
+    workflow.revision,
+    projections.map((s) => s.sourceId),
+    config.bindingCatalog.map((b) => b.id),
+  );
+  const source = projections[0] ?? agentFail("result_unproven"),
+    bindings = config.bindingCatalog,
+    tableBindings = bindings;
+  const tableText = resultsTableMarkdown(tableBindings, config.groups),
+    tableBlock: ResultsTextBlock = {
+      id: "results-table",
+      kind: "table",
+      text: tableText,
+      modelText: tableText,
+      selected: true,
+      bindingIds: tableBindings.map((b) => b.id),
+      sourceIds: [source.sourceId],
+      bindingStatus: "verified",
+      updateStatus: "current",
+    };
+  const blocks: ResultsTextBlock[] = [
+    tableBlock,
+    ...parsed.blocks.map((b) => {
+      const textValue = renderResultsText(b.text, bindings),
+        bindingStatus = b.unverifiedNumericClaims
+          ? ("unverified" as const)
+          : b.bindingIds.length
+            ? ("verified" as const)
+            : ("unverified" as const);
+      return {
+        id: b.id,
+        kind: b.kind,
+        text: textValue,
+        modelText: b.text,
+        selected: true,
+        bindingIds: b.bindingIds,
+        sourceIds: b.sourceIds,
+        bindingStatus,
+        updateStatus: "current" as const,
+      };
+    }),
+  ];
+  const identity = {
+    projectId: run.projectId,
+    runId: run.id,
+    goalRevision: run.goalRevision,
+    grantRevision: run.grantRevision,
+    workflowRevision: workflow.revision,
+    sourceIds: projections.map((s) => s.sourceId),
+    configDigest: kernelHash(config),
+  };
+  const document: ResultsDocument = {
+    format: "sestina-results-draft",
+    schemaVersion: "1.0.0",
+    projectId: run.projectId,
+    runId: run.id,
+    candidateId: "",
+    resultDigest: kernelHash({ identity, blocks, sources: projections }),
+    writingGoal: config.writingGoal,
+    metrics: config.metrics,
+    groups: config.groups,
+    sources: projections,
+    bindings,
+    conditions: projections.map((s) => ({
+      inputDigest: s.ref.input.digest,
+      inputSnapshotDigest: s.ref.inputSnapshotDigest,
+      methodDigest: s.ref.methodDigest,
+      method: s.method,
+      dataDictionary: s.dataDictionary,
+      coverage: s.coverage,
+    })),
+    blocks,
+    version: 1,
+    previousDraftId: null,
+  };
+  return JSON.stringify({
+    format: "sestina-workflow-result",
+    schemaVersion: "1.0.0",
+    identity,
+    executionStatus: "completed",
+    adoptionStatus: "not_adopted",
+    result: document,
+    resultDigest: kernelHash({ identity, document }),
+  });
+}
+
+function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
+  const v = kernelRecord(input, [
+    "format",
+    "schemaVersion",
+    "projectId",
+    "runId",
+    "candidateId",
+    "resultDigest",
+    "writingGoal",
+    "metrics",
+    "groups",
+    "sources",
+    "bindings",
+    "conditions",
+    "blocks",
+    "version",
+    "previousDraftId",
+    "comparison",
+    "comparisonBaseDraftId",
+    "updateBlockIds",
+    "saveInputHash",
+  ]);
+  if (
+    v.format !== "sestina-results-draft" ||
+    v.schemaVersion !== "1.0.0" ||
+    v.projectId !== runs.projectId ||
+    !Array.isArray(v.sources) ||
+    v.sources.length < 1 ||
+    v.sources.length > 16 ||
+    !Array.isArray(v.metrics) ||
+    !Array.isArray(v.groups) ||
+    !Array.isArray(v.blocks)
+  )
+    agentFail("result_unproven");
+  agentId(v.runId);
+  kernelText(v.candidateId, 160);
+  kernelText(v.writingGoal, 8192);
+  agentInt(v.version, 10000);
+  if (v.version < 1) agentFail("invalid_record");
+  const sources = v.sources.map((raw) =>
+    verifySource(runs, parseResultsSourceProjection(raw).ref),
+  );
+  if (kernelHash(sources) !== kernelHash(v.sources))
+    agentFail("source_changed");
+  const metrics = v.metrics.map((m) => {
+    if (
+      ![
+        "inputRows",
+        "uniqueRows",
+        "duplicateRows",
+        "missingValueRows",
+        "nonmissingRows",
+        "sum",
+        "mean",
+      ].includes(String(m))
+    )
+      agentFail("invalid_record");
+    return m as ResultMetricId;
+  });
+  const groups = v.groups.map((g) => {
+    kernelText(g, 512);
+    return g;
+  });
+  const bindings = sources.flatMap((source) =>
+    buildResultsBindings(source, metrics, groups),
+  );
+  if (kernelHash(bindings) !== kernelHash(v.bindings))
+    agentFail("result_unproven");
+  const conditions = sources.map((s) => ({
+    inputDigest: s.ref.input.digest,
+    inputSnapshotDigest: s.ref.inputSnapshotDigest,
+    methodDigest: s.ref.methodDigest,
+    method: s.method,
+    dataDictionary: s.dataDictionary,
+    coverage: s.coverage,
+  }));
+  if (kernelHash(conditions) !== kernelHash(v.conditions))
+    agentFail("result_unproven");
+  const bindingIds = new Set(bindings.map((b) => b.id)),
+    sourceIds = new Set(sources.map((s) => s.sourceId));
+  const blocks = v.blocks.map((raw) => {
+    const b = kernelRecord(raw, [
+      "id",
+      "kind",
+      "text",
+      "modelText",
+      "selected",
+      "bindingIds",
+      "sourceIds",
+      "bindingStatus",
+      "updateStatus",
+    ]);
+    agentId(b.id);
+    if (
+      !["table", "observation", "interpretation", "limitations"].includes(
+        String(b.kind),
+      ) ||
+      typeof b.selected !== "boolean" ||
+      !["verified", "needs_calibration", "unverified"].includes(
+        String(b.bindingStatus),
+      ) ||
+      ![
+        "current",
+        "replaceable",
+        "review_required",
+        "mapping_uncertain",
+        "needs_new_result",
+      ].includes(String(b.updateStatus))
+    )
+      agentFail("invalid_record");
+    kernelText(b.text, 32768);
+    kernelText(b.modelText, 32768);
+    if (
+      !Array.isArray(b.bindingIds) ||
+      b.bindingIds.some((id) => !bindingIds.has(String(id))) ||
+      !Array.isArray(b.sourceIds) ||
+      !b.sourceIds.length ||
+      b.sourceIds.some((id) => !sourceIds.has(String(id)))
+    )
+      agentFail("relation_mismatch");
+    const blockBindings = bindings.filter((binding) =>
+      (b.bindingIds as unknown[]).includes(binding.id),
+    );
+    if (
+      blockBindings.some(
+        (binding) => !(b.sourceIds as unknown[]).includes(binding.sourceId),
+      )
+    )
+      agentFail("relation_mismatch");
+    if (b.bindingStatus === "verified") {
+      if (b.kind === "table") {
+        if ((b.sourceIds as unknown[]).length !== 1)
+          agentFail("results_binding_changed");
+        const tableSource =
+          sources.find(
+            (source) => source.sourceId === (b.sourceIds as unknown[])[0],
+          ) ?? agentFail("relation_mismatch");
+        const expected = resultsTableMarkdown(blockBindings, groups);
+        if (
+          !blockBindings.length ||
+          blockBindings.some(
+            (binding) => binding.sourceId !== tableSource.sourceId,
+          ) ||
+          b.text !== expected ||
+          b.modelText !== expected
+        )
+          agentFail("results_binding_changed");
+      } else if (b.modelText.includes("{{result:")) {
+        if (renderResultsText(b.modelText, blockBindings) !== b.text)
+          agentFail("results_binding_changed");
+      } else if (blockBindings.length) agentFail("results_binding_changed");
+    }
+    return b as unknown as ResultsTextBlock;
+  });
+  if (
+    !blocks.some((b) => b.id === "results-table" && b.kind === "table") ||
+    new Set(blocks.map((b) => b.id)).size !== blocks.length
+  )
+    agentFail("result_unproven");
+  const updateBlockIds =
+    v.updateBlockIds === undefined ? undefined : v.updateBlockIds;
+  if (
+    updateBlockIds !== undefined &&
+    (!Array.isArray(updateBlockIds) ||
+      updateBlockIds.length > 64 ||
+      new Set(updateBlockIds).size !== updateBlockIds.length ||
+      updateBlockIds.some((id) => !blocks.some((b) => b.id === id)))
+  )
+    agentFail("invalid_record");
+  if (v.saveInputHash !== undefined) kernelSha(v.saveInputHash);
+  if (v.comparisonBaseDraftId !== undefined && v.comparisonBaseDraftId !== null)
+    kernelText(v.comparisonBaseDraftId, 160);
+  if (
+    (v.comparison === undefined) !== (v.comparisonBaseDraftId === undefined) ||
+    (v.comparison === undefined) !== (updateBlockIds === undefined)
+  )
+    agentFail("result_unproven");
+  const doc = {
+    format: "sestina-results-draft" as const,
+    schemaVersion: "1.0.0" as const,
+    projectId: runs.projectId,
+    runId: v.runId,
+    candidateId: v.candidateId,
+    resultDigest: String(v.resultDigest),
+    writingGoal: v.writingGoal,
+    metrics,
+    groups,
+    sources,
+    bindings,
+    conditions,
+    blocks,
+    version: v.version,
+    previousDraftId: v.previousDraftId as string | null,
+    ...(v.comparison !== undefined
+      ? { comparison: v.comparison as ResultsComparison }
+      : {}),
+    ...(v.comparisonBaseDraftId !== undefined
+      ? { comparisonBaseDraftId: v.comparisonBaseDraftId }
+      : {}),
+    ...(updateBlockIds !== undefined
+      ? { updateBlockIds: updateBlockIds as string[] }
+      : {}),
+    ...(v.saveInputHash !== undefined
+      ? { saveInputHash: v.saveInputHash }
+      : {}),
+  };
+  if (doc.previousDraftId !== null) kernelText(doc.previousDraftId, 160);
+  return doc;
+}
+function renderMarkdown(doc: ResultsDocument) {
+  const headings = {
+    table: "## 结果表 / Results table",
+    observation: "## 观察结果 / Observations",
+    interpretation: "## 解释候选 / Proposed interpretation",
+    limitations: "## 局限 / Limitations",
+  };
+  const bindingLabels = {
+    verified: "受管数值与绑定输出一致 / Managed values match the bound output",
+    needs_calibration:
+      "用户文字保留，数值与语境待校准 / Author text retained; numerical context requires calibration",
+    unverified:
+      "自由量化主张或解释未核验 / Free quantitative claims or interpretations are unverified",
+  };
+  const updateLabels = {
+    current: "所列绑定版本 / Listed bound version",
+    replaceable: "可替换但尚未更新 / Replacement available; not updated",
+    review_required:
+      "需要作者复核；未选择内容保留原文 / Author review required; unselected text retained",
+    mapping_uncertain: "对应关系待校准 / Mapping requires calibration",
+    needs_new_result: "尚缺新分析结果 / New analysis result required",
+  };
+  const blocks = doc.blocks
+    .filter((block) => block.selected)
+    .map((block) => {
+      const sources = block.sourceIds.map(
+        (id) =>
+          doc.sources.find((source) => source.sourceId === id) ??
+          agentFail("result_unproven"),
+      );
+      const basis = sources
+        .map(
+          (source) =>
+            `Run ${source.ref.runId}; ${source.ref.output.name}; ${source.ref.output.digest}`,
+        )
+        .join(" | ");
+      const state = `${bindingLabels[block.bindingStatus]}; ${updateLabels[block.updateStatus]}`;
+      return `${headings[block.kind]}\n\n> ${state}\n> 依据 / Basis: ${basis}\n\n${block.text}`;
+    })
+    .join("\n\n");
+  const refs = doc.sources
+    .map((source) => {
+      const ref = source.ref;
+      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest}); execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)}; 字典 / Dictionary: ${JSON.stringify(source.dataDictionary)}; 单位 / Unit: 未提供 / unknown.\n  ${source.notes.join("; ")}`;
+    })
+    .join("\n");
+  return `# Results / 结果\n\n${blocks}\n\n## 来源与运行依据 / Sources and execution provenance\n\n${refs}\n\n显示规则：计数保留整数；总和与均值最多显示两位小数，原始精度保存在受管绑定。缺失为未知，不替换为零。 Display: integer counts; sums and means rounded to two decimal places, with original precision retained in managed bindings. Missing values remain unknown.\n\n数值及引用关系核验不证明科学解释、因果、显著性或总体代表性成立。 Numerical and reference checks do not establish scientific interpretation, causality, significance or population representativeness.\n`;
+}
+function projection(
+  doc: ResultsDocument,
+  draftId: string | null,
+  runs: KernelRuns,
+) {
+  const materials = new KernelMaterialsForRuns(runs),
+    adopted = materials.adopted(doc),
+    comparisonState = materials.comparisonState(doc);
+  const markdown = renderMarkdown(doc),
+    previewHash = kernelHash({ doc, draftId, markdown });
+  return {
+    format: "sestina-results-draft" as const,
+    schemaVersion: "1.0.0" as const,
+    runId: doc.runId,
+    candidateId: doc.candidateId,
+    draftId,
+    version: doc.version,
+    previewHash,
+    sources: doc.sources,
+    sourceStates: materials.sourceStates(doc),
+    conditions: doc.conditions,
+    ...(doc.comparison && comparisonState
+      ? {
+          comparison: doc.comparison,
+          updateBlockIds: doc.updateBlockIds ?? [],
+          comparisonTarget: comparisonState.target,
+          baselineMarkdown: comparisonState.baselineMarkdown,
+        }
+      : {}),
+    bindings: doc.bindings,
+    blocks: doc.blocks,
+    markdown,
+    adopted,
+  };
+}
+class KernelMaterialsForRuns {
+  private readonly materials: KernelMaterials;
+  constructor(private readonly runs: KernelRuns) {
+    this.materials = new KernelMaterials(
+      (runs as unknown as { db: StorageDatabase }).db,
+      runs.projectId,
+    );
+  }
+  adopted(doc: ResultsDocument) {
+    const list = this.materials.list();
+    return list.artifacts.flatMap((artifact) =>
+      artifact.revisions
+        .filter(
+          (revision) =>
+            revision.managedMaterial?.results?.runId === doc.runId &&
+            revision.managedMaterial.results.candidateId === doc.candidateId,
+        )
+        .map((revision) => ({
+          artifactId: artifact.id,
+          revisionId: revision.id,
+          current: artifact.activeRevisionId === revision.id,
+        })),
+    );
+  }
+  comparisonState(doc: ResultsDocument) {
+    if (!doc.comparison) return null;
+    const record =
+        this.runs.repository.record(
+          doc.runId,
+          "message",
+          `results-comparison:${doc.comparison.comparisonId}`,
+        ) ?? agentFail("stale_revision"),
+      body = kernelRecord(json(record.payload.body), [
+        "comparison",
+        "newSourceRef",
+        "target",
+        "baseDraftId",
+      ]),
+      target = kernelRecord(body.target, ["artifactId", "revisionId"]) as {
+        artifactId: string;
+        revisionId: string;
+      };
+    agentId(target.artifactId);
+    agentId(target.revisionId);
+    if (
+      record.actorKind !== "user" ||
+      kernelHash(body.comparison) !== kernelHash(doc.comparison) ||
+      body.baseDraftId !== doc.comparisonBaseDraftId
+    )
+      agentFail("stale_revision");
+    const adopted = this.materials.read(target).material,
+      provenance = adopted.results;
+    if (
+      adopted.mode !== "text" ||
+      provenance?.runId !== doc.runId ||
+      provenance.candidateId !== doc.candidateId ||
+      provenance.draftCandidateId !== body.baseDraftId
+    )
+      agentFail("stale_revision");
+    const parsed = this.materials.candidate(provenance.draftCandidateId)
+        .material.parsed,
+      baselineDoc = parseDocument(
+        json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+        this.runs,
+      ),
+      baselineMarkdown = this.materials
+        .blob(adopted.original.digest, adopted.original.bytes)
+        .toString("utf8");
+    if (
+      baselineDoc.runId !== doc.runId ||
+      baselineDoc.candidateId !== doc.candidateId ||
+      adopted.original.digest !==
+        kernelBytesHash(renderMarkdown(baselineDoc)) ||
+      baselineMarkdown !== renderMarkdown(baselineDoc) ||
+      kernelHash(provenance.sourceRefs) !==
+        kernelHash(baselineDoc.sources.map((source) => source.ref))
+    )
+      agentFail("results_binding_changed");
+    return { target, baselineMarkdown };
+  }
+  sourceStates(doc: ResultsDocument): ResultsSourceState[] {
+    const artifacts = this.materials.list().artifacts,
+      actual = sourceProjections(this.runs);
+    return doc.sources.map((source) => {
+      const artifact = artifacts.find(
+          (item) => item.id === source.ref.input.artifactId,
+        ),
+        currentRevisionId = artifact?.activeRevisionId ?? null;
+      const activeMaterial = artifact?.revisions.find(
+        (revision) => revision.id === currentRevisionId,
+      )?.managedMaterial;
+      const inputContentMatches =
+        activeMaterial?.parser === source.ref.input.parser &&
+        activeMaterial.original.digest === source.ref.input.originalDigest &&
+        activeMaterial.parsed.digest === source.ref.input.digest;
+      const available =
+        currentRevisionId === null
+          ? []
+          : actual.filter(
+              (candidate) =>
+                candidate.ref.input.artifactId ===
+                  source.ref.input.artifactId &&
+                candidate.ref.input.revisionId === currentRevisionId &&
+                candidate.sourceId !== source.sourceId,
+            );
+      const pendingPlans =
+        currentRevisionId === null
+          ? []
+          : this.runs.list().flatMap((run) => {
+              if (run.forgotten) return [];
+              return this.runs
+                .analysisPlans(run.id)
+                .filter(
+                  (item) =>
+                    item.current &&
+                    item.plan.request.artifactId ===
+                      source.ref.input.artifactId &&
+                    item.plan.request.revisionId === currentRevisionId &&
+                    kernelHash(item.plan.request.method) !==
+                      source.ref.methodDigest &&
+                    !actual.some(
+                      (candidate) =>
+                        candidate.ref.runId === run.id &&
+                        candidate.ref.planId === item.plan.planId,
+                    ),
+                )
+                .map((item) => ({
+                  runId: run.id,
+                  planId: item.plan.planId,
+                  methodDigest: kernelHash(item.plan.request.method),
+                  approved: item.approved,
+                  executionState: item.execution.state,
+                }));
+            });
+      const revisionChanged = currentRevisionId !== source.ref.input.revisionId;
+      const inputChanged = !inputContentMatches;
+      const status: ResultsSourceState["status"] = available.length
+        ? "new_result_available"
+        : inputChanged || pendingPlans.length
+          ? "needs_new_result"
+          : "current";
+      const reason =
+        status === "new_result_available"
+          ? "已有该输入版本的真实执行结果；请明确选择并比较，不会自动替换。 / A validated execution exists for the current input revision; select and compare it explicitly."
+          : status === "needs_new_result"
+            ? inputChanged
+              ? "输入材料当前版本已变化，尚无对应的已验证执行结果。 / The input material has a newer active revision without a validated execution result."
+              : "已有不同方法的分析计划，但尚无对应的已验证执行结果。 / A different analysis method is planned, but no validated execution result exists yet."
+            : revisionChanged
+              ? "材料版本号已变化，但当前原始内容、解析内容及解析器与所绑定输入完全一致。 / The revision changed, but its original bytes, parsed content and parser exactly match the bound input."
+              : "当前输入版本仍与所绑定结果一致。 / The bound result still matches the active input revision.";
+      return {
+        sourceId: source.sourceId,
+        status,
+        inputArtifactId: source.ref.input.artifactId,
+        boundRevisionId: source.ref.input.revisionId,
+        currentRevisionId,
+        availableSourceIds: available.map((candidate) => candidate.sourceId),
+        pendingPlans,
+        reason,
+      };
+    });
+  }
+}
+function getDoc(runs: KernelRuns, runId: string, candidateId: string) {
+  const run = runs.read(runId);
+  if (run.forgotten || run.scope.workflow?.kind !== "results_draft")
+    agentFail("source_missing");
+  const candidate =
+    runs.repository.record(runId, "candidate", candidateId) ??
+    agentFail("source_missing");
+  if (
+    candidate.payload.status !== "indexed" ||
+    candidate.actorKind !== "runtime" ||
+    !String(candidate.payload.name).toLowerCase().endsWith(".json")
+  )
+    agentFail("source_missing");
+  const raw = kernelRecord(json(runs.candidateText(runId, candidateId)), [
+    "format",
+    "schemaVersion",
+    "identity",
+    "executionStatus",
+    "adoptionStatus",
+    "result",
+    "resultDigest",
+  ]);
+  if (
+    raw.format !== "sestina-workflow-result" ||
+    raw.schemaVersion !== "1.0.0" ||
+    raw.executionStatus !== "completed"
+  )
+    agentFail("result_unproven");
+  const identity =
+    raw.identity &&
+    typeof raw.identity === "object" &&
+    !Array.isArray(raw.identity)
+      ? (raw.identity as Record<string, unknown>)
+      : agentFail("result_unproven");
+  if (identity.runId !== runId || identity.projectId !== runs.projectId)
+    agentFail("source_changed");
+  const result =
+    raw.result && typeof raw.result === "object" && !Array.isArray(raw.result)
+      ? { ...(raw.result as Record<string, unknown>), candidateId }
+      : agentFail("result_unproven");
+  const doc = parseDocument(result, runs);
+  if (doc.runId !== runId || doc.candidateId !== candidateId)
+    agentFail("source_changed");
+  return doc;
+}
+export class KernelResults {
+  readonly runs: KernelRuns;
+  readonly materials: KernelMaterials;
+  constructor(
+    db: StorageDatabase,
+    readonly projectId: string,
+    runs?: KernelRuns,
+  ) {
+    this.runs = runs ?? new KernelRuns(db, projectId);
+    this.materials = new KernelMaterials(db, projectId);
+  }
+  sources(input: unknown = {}) {
+    kernelRecord(input, []);
+    return { sources: sourceProjections(this.runs) };
+  }
+  input(input: unknown) {
+    const v = kernelRecord(input, [
+      "selectedSources",
+      "metrics",
+      "groups",
+      "writingGoal",
+      "confirmed",
+    ]);
+    if (!Array.isArray(v.selectedSources) || v.selectedSources.length !== 1)
+      agentFail("invalid_record");
+    const projection = verifySource(this.runs, v.selectedSources[0]);
+    if (v.confirmed !== true) agentFail("outbound_permission_denied");
+    const interim = {
+        selectedSources: [
+          {
+            sourceId: projection.sourceId,
+            ref: projection.ref,
+            projection,
+            projectionDigest: kernelHash(projection),
+          },
+        ],
+        metrics: v.metrics,
+        groups: v.groups,
+        bindingCatalog: buildResultsBindings(
+          projection,
+          v.metrics as ResultMetricId[],
+          v.groups as string[],
+        ),
+        writingGoal: v.writingGoal,
+        confirmed: true,
+      },
+      config = parseResultsDraftConfig(interim),
+      workflow = {
+        schemaVersion: "1.0.0",
+        kind: "results_draft",
+        revision: 1,
+        config,
+      };
+    return {
+      workflow,
+      materials: [],
+      sources: [projection],
+      outboundContext: {
+        purpose: "results_draft",
+        sourceIds: [projection.sourceId],
+        statistics: projection.statistics,
+        method: projection.method,
+        dataDictionary: projection.dataDictionary,
+        coverage: projection.coverage,
+        provenance: projection.ref,
+        rawInput: "not_included",
+        code: "not_included",
+        reproduction: "not_included",
+      },
+    };
+  }
+  read(input: unknown) {
+    const v = kernelRecord(input, ["runId", "candidateId"]);
+    agentId(v.runId);
+    agentId(v.candidateId);
+    const doc = getDoc(this.runs, v.runId, v.candidateId),
+      saved = this.runs.textRevisionDraft(
+        doc.runId,
+        doc.candidateId,
+        "results",
+      );
+    if (!saved) return projection(doc, null, this.runs);
+    const draftId = (json(saved.payload.body) as { draftId: string }).draftId,
+      parsed = this.materials.candidate(draftId).material.parsed;
+    const content = json(
+        this.materials.blob(parsed.digest, parsed.bytes).toString("utf8"),
+      ),
+      draft = parseDocument(content, this.runs);
+    if (draft.runId !== doc.runId || draft.candidateId !== doc.candidateId)
+      agentFail("source_changed");
+    return projection(
+      draft,
+      (json(saved.payload.body) as { draftId: string }).draftId,
+      this.runs,
+    );
+  }
+  private async draft(input: unknown) {
+    const v = kernelRecord(input, [
+      "runId",
+      "candidateId",
+      "requestId",
+      "expectedDraftId",
+      "edits",
+      "comparisonId",
+      "updateBlockIds",
+    ]);
+    for (const k of ["runId", "candidateId", "requestId"]) agentId(v[k]);
+    if (v.expectedDraftId !== null) kernelText(v.expectedDraftId, 160);
+    if (!Array.isArray(v.edits) || v.edits.length > 64)
+      agentFail("invalid_record");
+    const edits = v.edits.map((raw) => {
+      const e = kernelRecord(raw, ["blockId", "text"]);
+      agentId(e.blockId);
+      kernelText(e.text, 32768);
+      return { blockId: e.blockId, text: e.text };
+    });
+    const rawSelection = v.updateBlockIds === undefined ? [] : v.updateBlockIds;
+    if (
+      !Array.isArray(rawSelection) ||
+      rawSelection.length > 64 ||
+      new Set(rawSelection).size !== rawSelection.length
+    )
+      agentFail("invalid_record");
+    const selectedIds = rawSelection.map((id) => {
+      agentId(id);
+      return id;
+    });
+    const saveInputHash = kernelHash({
+      expectedDraftId: v.expectedDraftId,
+      edits,
+      comparisonId: v.comparisonId ?? null,
+      updateBlockIds: selectedIds,
+    });
+    const base = getDoc(this.runs, String(v.runId), String(v.candidateId)),
+      prior = this.runs.textRevisionDraft(
+        base.runId,
+        base.candidateId,
+        "results",
+      ),
+      priorId = prior
+        ? (json(prior.payload.body) as { draftId: string }).draftId
+        : null;
+    const requestMessageId = `results:${kernelHash(String(v.candidateId))}:${kernelHash(String(v.requestId))}`;
+    const priorRequest = this.runs.repository.record(
+      base.runId,
+      "message",
+      requestMessageId,
+    );
+    if (priorRequest) {
+      const saved = json(priorRequest.payload.body) as { draftId: string },
+        parsed = this.materials.candidate(saved.draftId).material.parsed;
+      const savedDoc = parseDocument(
+        json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+        this.runs,
+      );
+      if (
+        savedDoc.saveInputHash !== saveInputHash ||
+        savedDoc.previousDraftId !== v.expectedDraftId
+      )
+        agentFail("idempotency_conflict");
+      return projection(savedDoc, saved.draftId, this.runs);
+    }
+    if (priorId !== v.expectedDraftId) agentFail("stale_revision");
+    let current = base;
+    if (priorId) {
+      const parsed = this.materials.candidate(priorId).material.parsed;
+      current = parseDocument(
+        json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+        this.runs,
+      );
+    }
+    if (
+      new Set(edits.map((e) => e.blockId)).size !== current.blocks.length ||
+      current.blocks.some((b) => !edits.some((e) => e.blockId === b.id))
+    )
+      agentFail("invalid_record");
+    if (
+      selectedIds.some((id) => !current.blocks.some((block) => block.id === id))
+    )
+      agentFail("invalid_record");
+    let comparisonRecord: Record<string, unknown> | undefined,
+      comparison: ResultsComparison | undefined,
+      newSource: ResultsSourceProjection | undefined;
+    let comparisonAlreadyApplied = false;
+    if (v.comparisonId !== undefined) {
+      kernelText(v.comparisonId, 64);
+      comparisonRecord = this.runs.repository.record(
+        base.runId,
+        "message",
+        `results-comparison:${v.comparisonId}`,
+      )?.payload;
+      if (!comparisonRecord) agentFail("stale_revision");
+      const body = kernelRecord(json(comparisonRecord.body), [
+        "comparison",
+        "newSourceRef",
+        "target",
+        "baseDraftId",
+      ]);
+      comparison = body.comparison as ResultsComparison;
+      newSource = verifySource(this.runs, body.newSourceRef);
+      if (kernelHash(newSource) !== kernelHash(comparison.newSource))
+        agentFail("source_changed");
+      if (current.comparison?.comparisonId === v.comparisonId) {
+        const savedIds = [...(current.updateBlockIds ?? [])].sort(),
+          requestedIds = [...selectedIds].sort();
+        if (
+          body.baseDraftId !== current.comparisonBaseDraftId ||
+          kernelHash(current.comparison) !== kernelHash(comparison) ||
+          !current.sources.some(
+            (source) =>
+              source.sourceId ===
+              (newSource ?? agentFail("result_unproven")).sourceId,
+          ) ||
+          kernelHash(savedIds) !== kernelHash(requestedIds)
+        )
+          agentFail("stale_revision");
+        comparisonAlreadyApplied = true;
+      } else if (body.baseDraftId !== priorId) agentFail("stale_revision");
+    } else if (selectedIds.length) agentFail("invalid_record");
+    let blocks = current.blocks.map((block) => {
+      const text = (
+        edits.find((e) => e.blockId === block.id) ??
+        agentFail("result_unproven")
+      ).text;
+      return {
+        ...block,
+        text,
+        ...(text !== block.text
+          ? {
+              bindingStatus: block.bindingIds.length
+                ? ("needs_calibration" as const)
+                : block.bindingStatus,
+              ...(comparison
+                ? { updateStatus: "review_required" as const }
+                : {}),
+            }
+          : {}),
+      };
+    });
+    if (comparison && newSource && !comparisonAlreadyApplied) {
+      const selected = new Set(selectedIds.map(String)),
+        coherent = new Set(comparison.coherentBlockIds),
+        intersection = [...selected].filter((id) => coherent.has(id));
+      if (intersection.length && intersection.length !== coherent.size)
+        agentFail("incoherent_result_selection");
+      const sourceBinding = buildResultsBindings(
+          newSource,
+          current.metrics,
+          current.groups,
+        ),
+        oldBindings = new Map(current.bindings.map((b) => [b.id, b])),
+        newByMetric = new Map(
+          sourceBinding.map((b) => [`${b.metric}\0${b.group ?? ""}`, b]),
+        );
+      const byId = new Map<string, ResultsNumericBinding>();
+      const oldSourceId = comparison.oldSource.sourceId;
+      for (const old of current.bindings) {
+        if (old.sourceId !== oldSourceId) continue;
+        const replacement = newByMetric.get(
+          `${old.metric}\0${old.group ?? ""}`,
+        );
+        if (replacement) byId.set(old.id, replacement);
+      }
+      blocks = blocks.map((block) => {
+        if (selected.has(block.id)) {
+          const impact = comparison.impacts.find((i) => i.blockId === block.id);
+          if (
+            !impact ||
+            ["mapping_uncertain", "needs_new_result"].includes(impact.status)
+          )
+            agentFail("mapping_uncertain");
+          if (block.kind === "table") {
+            const unchanged =
+              (
+                edits.find((e) => e.blockId === block.id) ??
+                agentFail("result_unproven")
+              ).text ===
+              (
+                current.blocks.find((b) => b.id === block.id) ??
+                agentFail("result_unproven")
+              ).text;
+            if (!unchanged || block.bindingStatus !== "verified")
+              return {
+                ...block,
+                bindingStatus: "needs_calibration" as const,
+                updateStatus: "review_required" as const,
+              };
+            const text = resultsTableMarkdown(sourceBinding, current.groups);
+            return {
+              ...block,
+              text,
+              modelText: text,
+              bindingIds: sourceBinding.map((b) => b.id),
+              sourceIds: [newSource.sourceId],
+              bindingStatus: "verified" as const,
+              updateStatus:
+                impact.status === "replaceable"
+                  ? ("current" as const)
+                  : ("review_required" as const),
+            };
+          }
+          if (
+            block.bindingIds.length &&
+            impact.status !== "mapping_uncertain" &&
+            impact.status !== "needs_new_result"
+          ) {
+            const unchanged =
+              (
+                edits.find((e) => e.blockId === block.id) ??
+                agentFail("result_unproven")
+              ).text ===
+              (
+                current.blocks.find((b) => b.id === block.id) ??
+                agentFail("result_unproven")
+              ).text;
+            if (!unchanged || block.bindingStatus !== "verified")
+              return {
+                ...block,
+                bindingStatus: "needs_calibration" as const,
+                updateStatus: "review_required" as const,
+              };
+            let modelText = block.modelText;
+            for (const oldId of block.bindingIds) {
+              if (oldBindings.get(oldId)?.sourceId !== oldSourceId)
+                return {
+                  ...block,
+                  bindingStatus: "needs_calibration" as const,
+                  updateStatus: "review_required" as const,
+                };
+              const replacement =
+                byId.get(oldId) ?? agentFail("mapping_uncertain");
+              modelText = modelText.replaceAll(
+                `{{result:${oldId}}}`,
+                `{{result:${replacement.id}}}`,
+              );
+            }
+            return {
+              ...block,
+              modelText,
+              text: renderResultsText(modelText, sourceBinding),
+              bindingIds: block.bindingIds.map((id) => byId.get(id)?.id ?? id),
+              sourceIds: [newSource.sourceId],
+              bindingStatus: "verified" as const,
+              updateStatus:
+                impact.status === "replaceable"
+                  ? ("current" as const)
+                  : ("review_required" as const),
+            };
+          }
+          return {
+            ...block,
+            bindingStatus: block.bindingIds.length
+              ? ("needs_calibration" as const)
+              : ("unverified" as const),
+            updateStatus: "review_required" as const,
+          };
+        }
+        const impact = comparison.impacts.find((i) => i.blockId === block.id);
+        return impact && impact.status !== "current"
+          ? { ...block, updateStatus: impact.status }
+          : block;
+      });
+      const sources = current.sources.some(
+        (source) => source.sourceId === newSource.sourceId,
+      )
+        ? current.sources
+        : [...current.sources, newSource];
+      if (sources.length > 16) agentFail("result_unproven");
+      const unionBindings = [
+        ...current.bindings.filter(
+          (b) => !sourceBinding.some((n) => n.id === b.id),
+        ),
+        ...sourceBinding,
+      ];
+      const conditions = sources.map((s) => ({
+        inputDigest: s.ref.input.digest,
+        inputSnapshotDigest: s.ref.inputSnapshotDigest,
+        methodDigest: s.ref.methodDigest,
+        method: s.method,
+        dataDictionary: s.dataDictionary,
+        coverage: s.coverage,
+      }));
+      current = {
+        ...current,
+        sources,
+        bindings: unionBindings,
+        conditions,
+        blocks,
+        comparison,
+        comparisonBaseDraftId: priorId,
+        updateBlockIds: selectedIds,
+      };
+    } else current = { ...current, blocks };
+    const next: ResultsDocument = {
+      ...current,
+      version: current.version + 1,
+      previousDraftId: priorId,
+      saveInputHash,
+      ...(comparison && !comparisonAlreadyApplied
+        ? { comparisonBaseDraftId: priorId, updateBlockIds: selectedIds }
+        : {}),
+    };
+    const requestId = String(v.requestId),
+      payload = JSON.stringify(next),
+      sourceCandidates = new Set<string>();
+    for (const source of next.sources)
+      sourceCandidates.add(
+        this.materials.read({
+          artifactId: source.ref.input.artifactId,
+          revisionId: source.ref.input.revisionId,
+        }).material.candidateId,
+      );
+    if (priorId) sourceCandidates.add(priorId);
+    const candidate = await this.materials.intake({
+      requestId: `results:${kernelHash({ runId: base.runId, candidateId: base.candidateId, requestId })}`,
+      name: "Results 编辑版本.json",
+      mode: "text",
+      text: payload,
+      derivedFromCandidateIds: [...sourceCandidates],
+    });
+    this.runs.saveTextRevisionDraft(
+      base.runId,
+      base.candidateId,
+      candidate.id,
+      priorId,
+      requestId,
+      "research-owner",
+      [],
+      "results",
+    );
+    return projection(next, candidate.id, this.runs);
+  }
+  save(input: unknown) {
+    return this.draft(input);
+  }
+  compare(input: unknown) {
+    const v = kernelRecord(input, ["artifactId", "revisionId", "newSourceRef"]);
+    agentId(v.artifactId);
+    agentId(v.revisionId);
+    const adopted = this.adopted({
+      artifactId: v.artifactId,
+      revisionId: v.revisionId,
+    });
+    const doc = adopted.doc,
+      newSource = verifySource(this.runs, v.newSourceRef);
+    const savedDraft = this.runs.textRevisionDraft(
+      doc.runId,
+      doc.candidateId,
+      "results",
+    );
+    const baseDraftId = savedDraft
+      ? (json(savedDraft.payload.body) as { draftId: string }).draftId
+      : null;
+    if (baseDraftId !== adopted.source.material.results?.draftCandidateId)
+      agentFail("stale_revision");
+    const tableSourceId = doc.blocks.find((block) => block.kind === "table")
+      ?.sourceIds[0];
+    const old =
+      doc.sources.find((source) => source.sourceId === tableSourceId) ??
+      agentFail("result_unproven");
+    if (old.sourceId === newSource.sourceId) agentFail("relation_mismatch");
+    const conditionDiffs: ResultsComparison["conditionDiffs"] = [];
+    const add = (field: string, before: unknown, after: unknown) => {
+      conditionDiffs.push({
+        field,
+        before,
+        after,
+        status:
+          before === null || after === null
+            ? "unknown"
+            : kernelHash(before) === kernelHash(after)
+              ? "same"
+              : "changed",
+      });
+    };
+    add(
+      "inputArtifact",
+      old.ref.input.artifactId,
+      newSource.ref.input.artifactId,
+    );
+    add(
+      "inputRevision",
+      old.ref.input.revisionId,
+      newSource.ref.input.revisionId,
+    );
+    add("inputDigest", old.ref.input.digest, newSource.ref.input.digest);
+    add(
+      "inputSnapshotDigest",
+      old.ref.inputSnapshotDigest,
+      newSource.ref.inputSnapshotDigest,
+    );
+    add("methodId", old.method.id, newSource.method.id);
+    add("methodVersion", old.method.version, newSource.method.version);
+    add("methodDigest", old.ref.methodDigest, newSource.ref.methodDigest);
+    const executionOf = (source: ResultsSourceProjection) =>
+      checkedJob(
+        this.runs,
+        this.runs.read(source.ref.runId),
+        source.ref.jobAttemptId,
+        source.ref.sourceKind === "pi-analysis-job"
+          ? planFor(this.runs, source.ref.runId, String(source.ref.planId))
+          : undefined,
+      ).manifest.identity;
+    const oldExecution = executionOf(old),
+      newExecution = executionOf(newSource);
+    const environmentOf = (identity: typeof oldExecution) =>
+      Object.fromEntries(
+        Object.entries(identity.environment).filter(
+          ([key]) => key !== "planId",
+        ),
+      );
+    add("codeDigest", oldExecution.codeDigest, newExecution.codeDigest);
+    add("executionBackend", oldExecution.backend, newExecution.backend);
+    add(
+      "executionEnvironment",
+      environmentOf(oldExecution),
+      environmentOf(newExecution),
+    );
+    add("variables", old.method.variables, newSource.method.variables);
+    add("duplicateRule", old.method.duplicates, newSource.method.duplicates);
+    add("missingRule", old.method.missing, newSource.method.missing);
+    add("seed", old.method.seed, newSource.method.seed);
+    add("dataDictionary", old.dataDictionary, newSource.dataDictionary);
+    add(
+      "groups",
+      old.statistics.groups.map((g) => g.group),
+      newSource.statistics.groups.map((g) => g.group),
+    );
+    add("unit", null, null);
+    const mappingCertain =
+      old.ref.input.artifactId === newSource.ref.input.artifactId &&
+      kernelHash(old.method.variables) ===
+        kernelHash(newSource.method.variables) &&
+      kernelHash(old.dataDictionary) === kernelHash(newSource.dataDictionary) &&
+      kernelHash(old.statistics.groups.map((g) => g.group)) ===
+        kernelHash(newSource.statistics.groups.map((g) => g.group));
+    const conditionsChanged = conditionDiffs.some(
+      (difference) => difference.status === "changed",
+    );
+    const applicableGroups = doc.groups.filter((group) =>
+      newSource.statistics.groups.some((g) => g.group === group),
+    );
+    const newBindings = buildResultsBindings(
+      newSource,
+      doc.metrics,
+      applicableGroups,
+    );
+    const metricDiffs: ResultsComparison["metricDiffs"] = doc.bindings
+      .filter((binding) => binding.sourceId === old.sourceId)
+      .map((binding) => {
+        const next = newBindings.find(
+          (candidate) =>
+            candidate.metric === binding.metric &&
+            candidate.group === binding.group,
+        );
+        return !mappingCertain || !next
+          ? {
+              metric: binding.metric,
+              group: binding.group,
+              before: binding.rawValue,
+              after: next?.rawValue ?? null,
+              status: "mapping_uncertain",
+            }
+          : {
+              metric: binding.metric,
+              group: binding.group,
+              before: binding.rawValue,
+              after: next.rawValue,
+              status: Object.is(binding.rawValue, next.rawValue)
+                ? "same"
+                : "changed",
+            };
+      });
+    const comparisonId = kernelHash({
+      runId: doc.runId,
+      candidateId: doc.candidateId,
+      baseDraftId,
+      baseDigest: kernelHash(doc),
+      old: old.sourceId,
+      next: newSource.sourceId,
+      artifactId: v.artifactId,
+      revisionId: v.revisionId,
+    });
+    const impacts: ResultsComparison["impacts"] = doc.blocks.map((block) => {
+      if (!mappingCertain)
+        return {
+          blockId: block.id,
+          status: "mapping_uncertain",
+          reason:
+            "输入对象、方法合同、变量含义或分组无法证明对应；保留原文并校准。 / Input identity, method contract, variable meaning or groups cannot be mapped with certainty.",
+          defaultSelected: false,
+        };
+      if (block.kind === "table")
+        return {
+          blockId: block.id,
+          status: "review_required",
+          reason:
+            "完整表格可由同一新运行确定填值；单位未提供，处理条件和适用范围须作者复核。 / The complete table can be populated from one new run. Units are unknown; author review of conditions and scope is required.",
+          defaultSelected: false,
+        };
+      if (
+        block.kind === "observation" &&
+        !conditionsChanged &&
+        block.bindingIds.length &&
+        block.bindingStatus === "verified" &&
+        block.modelText.includes("{{result:")
+      )
+        return {
+          blockId: block.id,
+          status: "replaceable",
+          reason:
+            "字段与分组精确对应，可确定填充数值；单位未知与科学解释仍待作者复核。 / Exact fields and groups map. Values can be populated; unknown units and scientific interpretation still require review.",
+          defaultSelected: false,
+        };
+      return {
+        blockId: block.id,
+        status: "review_required",
+        reason:
+          "研究条件或结果已改变；保留作者文字，需复核数值语境及解释。 / Conditions or results changed; preserve the author's wording and review its numerical context and interpretation.",
+        defaultSelected: false,
+      };
+    });
+    const coherentBlockIds = doc.blocks
+      .filter((block) => block.kind === "table")
+      .map((block) => block.id);
+    const comparison: ResultsComparison = {
+      comparisonId,
+      oldSource: old,
+      newSource,
+      conditionDiffs,
+      metricDiffs,
+      tableStatus: mappingCertain ? "review_required" : "mapping_uncertain",
+      impacts,
+      updateChoices: ["table", "observation", "interpretation", "limitations"],
+      coherentBlockIds,
+    };
+    this.runs.repository.transaction(() => {
+      const id = `results-comparison:${comparisonId}`;
+      const prior = this.runs.repository.record(doc.runId, "message", id);
+      const body = JSON.stringify({
+        comparison,
+        newSourceRef: newSource.ref,
+        target: { artifactId: v.artifactId, revisionId: v.revisionId },
+        baseDraftId,
+      });
+      const inputHash = kernelHash(body);
+      if (prior) {
+        if (prior.payload.inputHash !== inputHash)
+          agentFail("idempotency_conflict");
+        return;
+      }
+      const run = this.runs.read(doc.runId);
+      this.runs.repository.add({
+        schemaVersion: "1.0.0",
+        id,
+        projectId: this.projectId,
+        runId: doc.runId,
+        runEpoch: run.runEpoch,
+        goalRevision: run.goalRevision,
+        grantRevision: run.grantRevision,
+        createdAt: new Date().toISOString(),
+        actorKind: "user",
+        kind: "message",
+        payload: {
+          messageId: id,
+          senderId: "research-owner",
+          recipientId: "research-owner",
+          kind: "result",
+          body,
+          sourceRefs: [],
+          status: "persisted",
+          executed: true,
+          inputHash,
+        },
+      });
+    });
+    return { base: projection(doc, baseDraftId, this.runs), comparison };
+  }
+  private adopted(ref: { artifactId: string; revisionId: string }) {
+    const source = this.materials.read(ref),
+      p = source.material.results;
+    if (!p) agentFail("results_not_adopted");
+    this.validateMaterial(source.material);
+    const parsed = this.materials.candidate(p.draftCandidateId).material.parsed;
+    const draft = parseDocument(
+      json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+      this.runs,
+    );
+    return { source, doc: draft };
+  }
+  selection(input: unknown) {
+    const v = kernelRecord(input, [
+      "runId",
+      "candidateId",
+      "requestId",
+      "expectedDraftId",
+      "target",
+      "reason",
+      "comparisonId",
+      "updateBlockIds",
+    ]);
+    for (const key of ["runId", "candidateId", "requestId"]) agentId(v[key]);
+    kernelText(v.reason, 4096);
+    const view = this.read({ runId: v.runId, candidateId: v.candidateId });
+    if (view.draftId !== v.expectedDraftId) agentFail("stale_revision");
+    const doc = this.currentDoc(
+        String(v.runId),
+        String(v.candidateId),
+        view.draftId,
+      ),
+      preview = projection(doc, view.draftId, this.runs);
+    const target =
+      v.target === null || v.target === undefined
+        ? null
+        : (kernelRecord(v.target, ["artifactId", "revisionId"]) as unknown as {
+            artifactId: string;
+            revisionId: string;
+          });
+    if (target) {
+      agentId(target.artifactId);
+      agentId(target.revisionId);
+      const material = this.materials.read(target).material,
+        artifact = this.materials
+          .list()
+          .artifacts.find((a) => a.id === target.artifactId);
+      if (!material.results) agentFail("relation_mismatch");
+      if (artifact?.activeRevisionId !== target.revisionId)
+        agentFail("revision_baseline_changed");
+    }
+    const updateBlockIds =
+      v.updateBlockIds === undefined ? [] : v.updateBlockIds;
+    if (
+      !Array.isArray(updateBlockIds) ||
+      updateBlockIds.length > 64 ||
+      new Set(updateBlockIds).size !== updateBlockIds.length ||
+      updateBlockIds.some((id) => !doc.blocks.some((block) => block.id === id))
+    )
+      agentFail("invalid_record");
+    if (v.comparisonId !== undefined) {
+      kernelText(v.comparisonId, 64);
+      const record =
+          this.runs.repository.record(
+            doc.runId,
+            "message",
+            `results-comparison:${v.comparisonId}`,
+          ) ?? agentFail("stale_revision"),
+        body = kernelRecord(json(record.payload.body), [
+          "comparison",
+          "newSourceRef",
+          "target",
+          "baseDraftId",
+        ]);
+      const comparison = body.comparison as ResultsComparison,
+        newSource = verifySource(this.runs, body.newSourceRef);
+      if (
+        !target ||
+        doc.comparison?.comparisonId !== v.comparisonId ||
+        kernelHash(doc.comparison) !== kernelHash(comparison) ||
+        comparison.comparisonId !== v.comparisonId ||
+        body.baseDraftId !== doc.comparisonBaseDraftId ||
+        kernelHash(body.target) !== kernelHash(target) ||
+        newSource.sourceId !== comparison.newSource.sourceId ||
+        doc.comparison.newSource.sourceId !== newSource.sourceId ||
+        !doc.sources.some((source) => source.sourceId === newSource.sourceId)
+      )
+        agentFail("stale_revision");
+      const savedIds = [...(doc.updateBlockIds ?? [])].sort(),
+        requestedIds = (updateBlockIds as unknown[]).map(String).sort();
+      if (kernelHash(savedIds) !== kernelHash(requestedIds))
+        agentFail("stale_revision");
+    } else if (
+      doc.comparison ||
+      doc.updateBlockIds?.length ||
+      updateBlockIds.length
+    ) {
+      agentFail("stale_revision");
+    }
+    return {
+      doc,
+      preview,
+      target,
+      reason: v.reason,
+      key: `results-review:${kernelHash(v)}`,
+    };
+  }
+  private currentDoc(
+    runId: string,
+    candidateId: string,
+    draftId: string | null,
+  ) {
+    if (!draftId) return getDoc(this.runs, runId, candidateId);
+    const parsed = this.materials.candidate(draftId).material.parsed;
+    const body = json(
+      this.materials.blob(parsed.digest, parsed.bytes).toString("utf8"),
+    );
+    return parseDocument(body, this.runs);
+  }
+  async prepareCandidate(selection: ReturnType<KernelResults["selection"]>) {
+    const { doc, preview, target, key } = selection;
+    const current = this.read({
+      runId: doc.runId,
+      candidateId: doc.candidateId,
+    });
+    if (
+      current.draftId !== preview.draftId ||
+      current.previewHash !== preview.previewHash
+    )
+      agentFail("stale_revision");
+    const draftId = preview.draftId ?? agentFail("invalid_record"),
+      draft = this.materials.candidate(draftId);
+    const derived = new Set<string>([
+      draftId,
+      ...(draft.material.derivedFromCandidateIds ?? []),
+    ]);
+    for (const source of doc.sources)
+      derived.add(
+        this.materials.read({
+          artifactId: source.ref.input.artifactId,
+          revisionId: source.ref.input.revisionId,
+        }).material.candidateId,
+      );
+    const sourceRefs = doc.sources.map((s) => s.ref),
+      resultProvenance: NonNullable<ManagedMaterial["results"]> = {
+        kind: "results_draft",
+        draftCandidateId: draftId,
+        runId: doc.runId,
+        candidateId: doc.candidateId,
+        sourceRefs,
+        ...(doc.comparison
+          ? {
+              comparisonId: doc.comparison.comparisonId,
+              updateBlockIds: doc.updateBlockIds ?? [],
+            }
+          : {}),
+        ...(target ? { target } : {}),
+      };
+    const text = renderMarkdown(doc),
+      candidate = await this.materials.intake(
+        {
+          requestId: key,
+          name: "Results.md",
+          mode: "text",
+          text,
+          derivedFromCandidateIds: [...derived],
+        },
+        undefined,
+        undefined,
+        undefined,
+        resultProvenance,
+      );
+    if (
+      this.read({ runId: doc.runId, candidateId: doc.candidateId })
+        .previewHash !== preview.previewHash
+    )
+      agentFail("stale_revision");
+    if (
+      target &&
+      this.materials.list().artifacts.find((a) => a.id === target.artifactId)
+        ?.activeRevisionId !== target.revisionId
+    )
+      agentFail("revision_baseline_changed");
+    return candidate;
+  }
+  validateMaterial(material: ManagedMaterial) {
+    const p = material.results;
+    if (!p) return;
+    const parsed = this.materials.candidate(p.draftCandidateId).material.parsed;
+    const doc = parseDocument(
+      json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+      this.runs,
+    );
+    const expected = renderMarkdown(doc);
+    if (material.original.digest !== kernelBytesHash(expected))
+      agentFail("results_binding_changed");
+    for (const ref of p.sourceRefs) verifySource(this.runs, ref);
+    if (kernelHash(p.sourceRefs) !== kernelHash(doc.sources.map((s) => s.ref)))
+      agentFail("results_binding_changed");
+  }
+  validatePreparedMaterial(material: ManagedMaterial) {
+    const p = material.results;
+    if (!p) return;
+    this.validateMaterial(material);
+    const saved = this.runs.textRevisionDraft(
+      p.runId,
+      p.candidateId,
+      "results",
+    );
+    if (!saved) agentFail("stale_revision");
+    const current = kernelRecord(json(saved.payload.body), [
+      "candidateId",
+      "draftId",
+    ]);
+    if (
+      current.candidateId !== p.candidateId ||
+      current.draftId !== p.draftCandidateId
+    )
+      agentFail("stale_revision");
+    const parsed = this.materials.candidate(p.draftCandidateId).material.parsed;
+    const doc = parseDocument(
+      json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")),
+      this.runs,
+    );
+    if (
+      doc.runId !== p.runId ||
+      doc.candidateId !== p.candidateId ||
+      kernelHash(doc.sources.map((source) => source.ref)) !==
+        kernelHash(p.sourceRefs) ||
+      (doc.comparison?.comparisonId ?? undefined) !== p.comparisonId ||
+      kernelHash(doc.comparison ? (doc.updateBlockIds ?? []) : []) !==
+        kernelHash(p.updateBlockIds ?? [])
+    )
+      agentFail("stale_revision");
+  }
+}

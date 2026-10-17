@@ -18,6 +18,7 @@ import {
   kernelBytesHash,
   kernelCanonicalJson,
   createAnalysisExecutionManifest,
+  resultsSourceId,
   parseAnalysisArtifactRef,
   parseAnalysisArtifactReference,
   TEAM_ANALYSIS_ARTIFACT_NAMES,
@@ -35,6 +36,7 @@ import {
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
+import { readResultSource as readVerifiedResultSource, verifyResultsScope } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import {
   assertWorkflowScope,
@@ -316,6 +318,8 @@ export class KernelRuns {
       literature.validateMaterial(source.material);
     }
     literature.verifyScope(scope);
+    if (scope.workflow?.kind === "results_draft")
+      verifyResultsScope(this, scope.workflow);
   }
   create(input: unknown) {
     const v = kernelRecord(input, [
@@ -2083,6 +2087,11 @@ export class KernelRuns {
     this.assertFence(f);
     return this.sourceInScope(this.scopeFor(f), artifactId, revisionId, fragmentId, offset, limit);
   }
+  /** Reads only the selected result's Kernel-verified statistics projection. */
+  readResultSource(f: AgentFence, sourceId: string, offset = 0, limit = 6000) {
+    this.assertFence(f);
+    return readVerifiedResultSource(this, f, sourceId, offset, limit);
+  }
   assertOutboundProvenance(f: AgentFence, refs: readonly unknown[]) {
     const scope = this.scopeFor(f);
     // Workflow claims or screening rules enter the first request before a read
@@ -2095,6 +2104,17 @@ export class KernelRuns {
     )
       agentFail("outbound_permission_denied");
     for (const ref of refs) {
+      if (
+        scope.workflow?.kind === "results_draft" &&
+        ref && typeof ref === "object" &&
+        ["analysis-job", "pi-analysis-job"].includes(String((ref as { sourceKind?: unknown }).sourceKind))
+      ) {
+        const sourceId = resultsSourceId(ref),
+          selected = this.readResultSource(f, sourceId, 0, 1);
+        if (kernelHash(selected.identity) !== kernelHash(ref))
+          agentFail("source_changed");
+        continue;
+      }
       const r = ref as {
         artifactId: string;
         revisionId: string;
@@ -2177,8 +2197,12 @@ export class KernelRuns {
       agentFail("permission_denied");
     if (v.rootHandle !== run.scope.candidateRootHandle)
       agentFail("permission_denied");
-    if (!sources.length && run.scope.workflow?.kind !== "screening")
+    if (run.scope.workflow?.kind === "results_draft" && sources.length !== 0)
+      agentFail("permission_denied");
+    if (!sources.length && !["screening", "results_draft"].includes(run.scope.workflow?.kind ?? ""))
       agentFail("source_missing");
+    if (run.scope.workflow?.kind === "results_draft" && !v.name.endsWith(".json"))
+      agentFail("permission_denied");
     for (const ref of sources) {
       const s = kernelRecord(ref, [
         "schemaVersion",

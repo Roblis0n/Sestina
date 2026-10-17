@@ -1,4 +1,33 @@
-# 2026-10-16 文献证据矩阵与可编辑综述：当前唯一接续入口
+# 2026-10-17 分析结果到 Results 稿件及选择更新：当前唯一接续入口
+
+**W03→W05 的两个局部产品增量已连续完成，真实 built Research Room 闭环验收通过；交付源码、可运行桌面构建与本地提交。** 起点为实际 HEAD `0fea5e8`、最高格式41；承接已有改动，定向读取执行包 W03、W05、P01 及直接依赖。本次用户明确授权这两个连续增量、必要格式演进、局部验证、桌面构建和本地提交；最高格式现为42。不恢复历史停止的公共门、安装或多平台验收，不标记 ST-028、ST-030、ST-031、ST-032 或规划包整项关闭。
+
+## 已实现的实际入口
+
+- **A：研究任务 →「分析结果 → 结果表与 Results 稿件」；任务内分析结果也可点「为此分析选择 Results 输出」。** Kernel 从真实已结算作业、输入/方法、执行清单、批准、产物字节及摘要重建来源，固定描述统计与 Pi 分析保留不同身份，不伪造 planId。已暂停/待用户的父任务中，真实成功的独立作业可以使用，同时说明该输出覆盖与父任务其余未完成/未知范围；没有真实作业、unknown 或仅导出计划不能成为结果。
+- 用户明确选择一份实际产物、指标/分组和写作目标，核对外发后创建独立 `results_draft`。指定历史结果及用途进入新 Run/Grant；专用只读 `read_result` 重新核验来源并记录完整分页读取，原有 `read_analysis` 同 Run/fence 限制不变。外发为获批统计投影、方法与字典，不自动发送原始数据、全部代码或 reproduction 包。
+- 结果表及正文占位符由应用确定性填值，保存原始精度、显示规则、字段/分组、分母、样本口径、变量含义和方法条件；未提供单位保持未知，null 不转0。观察、解释候选与局限分别编辑。手改数字或绑定语境后，文字保留、绑定待校准；额外自由量化主张和科研解释不因数值一致而被核验。
+- 保存完整 Markdown 和差异，经既有 Review、可信确认、`register_material` 或 `append_revision`/`expectedCurrentRevision` 与 receipt 采纳；机器可读绑定保存在既有受管候选/材料来源链中。逐项数字可查看原结果、精度及运行依据，Markdown 导出附人可读来源与块状态；重开不重新计算或发送。
+- **B：Results 编辑区 →「新分析结果 → 稿件影响与选择更新」。** 明确选择已采纳基线与另一份实际结果，比较输入、方法/代码/执行条件、去重与缺失规则、变量/字典、分组、未知单位及原始数值。没有新执行时只提示需要新分析并接回原分析批准入口；不自动重跑、不自动选择最新 Run。只映射能证明对应的字段和分组。完整结果表是口径一致的更新块；未选择的观察、作者解释和局限保留原文及待复核状态，各块明确标出旧/新来源。冻结基线、来源和选择后预览与采纳，过期准备、变更后的草稿或不一致指标级选择拒绝套用。
+- 追加无 DDL 格式42，026–041冻结不改；读取、升级、旧 writer ceiling 与恢复同步接线。契约见 [SCHEMA-042-RESULTS-MANUSCRIPT-BINDINGS](../migrations/SCHEMA-042-RESULTS-MANUSCRIPT-BINDINGS.md)。不新增执行器、旁路数据库、通用统计解析器或科研决定权限。
+
+## 有效定向验证与桌面闭环
+
+- 已有关键失败→通过证据：格式42、无来源绑定 DTO、只读比较门、父任务后续失败但真实独立作业成功。Results 域/数值/DTO、实际工具读取与权限、采纳/幂等/修订/过期拒绝、输入变更后的待分析/新结果可用、手改99保留待校准、指标级伪更新块拒绝，以及相关工作流/上下文隐私定向测试通过。结果来自实际小型统计执行，未注入最终结果。
+- 实窗发现并修复共享读取入口将 Results 文档 `blocks` 当作旧式 `rows` 的问题；新增失败→通过回归覆盖真实工具保存后的 `workflowRead`、Renderer DTO 解码、文档计数及 `finish=completed`。单 Agent schema1 根作业不带团队成员字段，来源校验按其实际清单绑定根身份；schema2 和团队身份继续精确匹配，包内 owner 回归通过。尚未保存的比较依赖也接入既有遗忘扫描；遗忘比较输入及随后再次遗忘另一输入的红→绿回归通过，不留下比较正文或阻断后续遗忘。
+- 40/41→42副本升级、旧账本精确保持、备份恢复、旧41 writer 预检拒写均通过，日志 `.tmp/results-format-complete.log`。Core、Application、Research Room服务端/客户端及 Agent-cycle 类型检查通过；本轮修改/新增 TS/TSX 定向 lint 零错误零警告。有效记录包括 `.tmp/results-cycle-final.log`、`.tmp/results-delivery-*-types.log`、`.tmp/results-delivery-lint.log` 与后续局部修正的工具输出/日志；未变化的检查复用，不扩大到历史全仓 lint。
+- 最终桌面构建退出0，`.tmp/results-desktop-delivery-build.log`；产物 `apps/desktop/dist`，启动 `pnpm --filter @sestina/desktop start`。复用固定 Pi0.99.1/Node 与既有 `.tmp/windows-execution/python`，不制作安装器。既有 CJS import.meta 和前端 chunk 体积警告保留。
+- 实窗执行前发现最终 Python 运行时与旧 appearance-probe 目录共享硬链接，Windows 执行器按 `nlink===1` 拒绝，保存为 `not_executed/windows_runtime_identity_rejected`，实际计算未启动。修复构建 snapshot 的复制行为：只解除当前生成路径的链接并写独立文件，不改旧对端、不放宽执行器；同时拒绝源/目的目录重叠。新增红→绿测试证明独立副本及旧对端内容保护，`.tmp/results-python-snapshot-red.log`、`-green.log`；标准 JS lint 通过。最终实际666个文件均独立且摘要符合清单，`.tmp/results-python-delivery-identity.log`。该未执行作业及后续不确定请求继续保留，不重放。
+- **同一合成项目完整闭环通过：** `.tmp/agent-cycle/windows-pi-results-SDso7q/合成分析与Results`。真实固定 Windows Pi＋本地合成协议服务累计20个协议请求，写作实际完整读取5页获批 `read_result`；真实外部模型调用0，真实 Python 成功计算恰好2次，每个成功计划仅执行一次。输入6条，包含重复、缺失和A/B两组：首次 keep-first 为保留5条、有效4、总和36、均值9，A/B均值3/15；经原分析批准入口改为 keep-all 后为保留6条、有效5、总和46、均值9.2，B均值原始精度13.333333333333334，显示13.33。
+- A 完成实际结果选择、指标/分组/外发范围确认、Pi写作、数字回溯、手改数字立即待校准、作者改写与原生 Review 采纳。B 明确选择另一份结果，展示同输入摘要、不同方法/代码/去重规则和未知单位，只选完整表格块；观察、长作者解释及局限保持原文，继续显示待作者复核。两次 Review 分别注册与追加同一 artifact `rart_6WJV0XXG7CVQM2HZWGP53WPHC9`；修订为 `rrev_7DVF86HKS8N6NH3Q8TWM61884W` → `rrev_586VKQ3240DBJNGRYTTV34RGS5`。导出 `Results-v1.md`、`Results-v2.md` 含实际表、正文、逐块旧/新来源与状态；最终重开请求、结果读取和计算均无增加。
+- 同一项目 A/B 分别完成中英文×浅/深/高对比，共12组实窗状态；1440/1100宽、200%文字、长内容、键盘焦点和无文档横向溢出通过。`results-a-table-visible.png`、`results-b-updated-table-visible.png`、`results-b-condition-comparison-and-selection.png` 及代表外观 capturePage 已目视复核。最终 `report.json` 为 `passed=true, stage=complete`，完整路径在上述目录。
+- 早期未执行方案、隔离身份拒绝和 provider 不确定记录原样保留且不可选择，没有为恢复而重放。共享读取缺陷发生时，writer 已完成5页读取及候选保存，父 Run 随窗口退出暂停；修复后从该确切规范化候选直接恢复编辑与采纳，未重读、重发或重跑写作。窗口驱动的旧 DTO、定位、Review状态与恢复断言失配已修正，不把未执行 attempt 误计为 Python 成功。退出清除会话凭证后仍不借用旧 Grant。
+- 本轮没有已知阻断 A/B 交付的未完成项。支持范围限于现有描述统计合同，未知单位和科研解释继续待作者判断；未验证真实模型或科学语义质量。历史公共门、安装态与多平台状态保持，不以本轮局部通过宣称这些历史验收通过。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA256 仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，不修改、不暂存。用户已有参考源码、资料、临时合成项目、日志及构建产物不进入提交。未运行 `pnpm verify`、`verify:public`、`verify:platform`，未推送或发布。
+
+---
+
+# 2026-10-16 文献证据矩阵与可编辑综述：历史记录
 
 **本轮 W02/W05 局部产品增量已连续完成；源码、可运行桌面构建及本地提交交付，局部验收通过。** 起点为实际 HEAD `60611a0`、格式40，保留全部用户已有改动。本轮授权覆盖材料→证据矩阵→选定条目综述→既有论断核查，不恢复旧公共门、全仓验证、安装或多平台验收；不把 ST-022、ST-024、ST-028、ST-030、ST-063 整项标为完成。
 

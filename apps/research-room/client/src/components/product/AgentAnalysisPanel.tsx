@@ -487,6 +487,7 @@ export function AgentAnalysisPanel({
             </details>}
           </details>}
           <p>{row.plan.input.outbound ? say("结果继承父任务的外发许可。", "Results inherit the parent task's outbound permission.") : say("输入与结果仅留本地；后续模型请求未获此内容外发许可。", "Input and results remain local; subsequent model requests cannot send this content.")}</p>
+          {row.approved && <Button onClick={() => { window.dispatchEvent(new CustomEvent("sestina-results-select", { detail: { runId: run.id, planId: row.plan.planId } })); }}>{say("为此分析选择 Results 输出", "Select a Results output for this analysis")}</Button>}
           <pre className="kernel-json" aria-label={say("待批准分析代码", "Analysis code for approval")}>{row.plan.code}</pre>
           {row.plan.request.notebook && <details><summary>{say("选定的可见 Notebook 原件", "Selected visible notebook source")}</summary><pre className="kernel-json">{row.plan.request.notebook}</pre></details>}
           {row.current && !row.approved && teamMode && <p>{say("未确认的方案不会执行。您可以使用任务控件暂停、取消或调整方向。", "An unapproved plan will not run. Use the task controls to pause, cancel or adjust direction.")}</p>}

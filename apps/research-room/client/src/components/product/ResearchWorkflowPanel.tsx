@@ -397,7 +397,7 @@ export function ResearchWorkflowPanel({
     Boolean(mapping.claim.trim()) &&
     passageFor(mapping).slice(mapping.start, mapping.end) === mapping.claim;
   return (
-    <details className="kernel-workflow-panel" ref={panelRef}>
+    <details id="research-workflow-inputs" className="kernel-workflow-panel" ref={panelRef}>
       <summary>
         {say(
           "科研工作流：引用核查、资料筛选与数据分析",

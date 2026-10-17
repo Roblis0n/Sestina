@@ -5,6 +5,7 @@ import { KernelRuns } from "./kernel-runs.js";
 import { KernelBranches } from "./kernel-branches.js";
 import { KernelImpact } from "./kernel-impact.js";
 import { KernelClaimRevisions } from "./kernel-claim-revisions.js";
+import { KernelResults } from "./kernel-results.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
@@ -323,6 +324,25 @@ export class ResearchDeliberationKernel {
   literatureRead(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).read(input);}
   literatureInput(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).input(input);}
   literatureClaims(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).claims(input);}
+  resultsSources(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).sources(input);}
+  resultsInput(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).input(input);}
+  resultsRead(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).read(input);}
+  compareResults(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelResults(this.database,this.projectId).compare(input);}
+  async saveResults(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelResults(this.database,this.projectId).save(input);}
+  async prepareResults(input:unknown,capability:unknown){
+    this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");
+    const service=new KernelResults(this.database,this.projectId),s=service.selection(input),{doc}=s;
+    const prior=this.hostDraftStatus(`agent:${doc.runId}`,s.key);
+    if(prior){const review=this.readReview(prior.reviewId,capability).review;if(review.effectDraft||review.terminalOutcome)return review;}
+    const candidate=await service.prepareCandidate(s);this.user(capability);
+    const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({kind:"results_draft",runId:doc.runId,candidateId:doc.candidateId,draftCandidateId:s.preview.draftId,preparedMaterialId:candidate.id,previewHash:s.preview.previewHash,sourceRefs:doc.sources.map(source=>source.ref),comparisonId:doc.comparison?.comparisonId??null,reason:s.reason,scientificValidity:"not_established"}),source:{kind:"host",hostId:"sestina-results",invocationId:s.key},createdAt:service.materials.candidate(s.preview.draftId??agentFail("invalid_record")).createdAt};
+    let review=this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${doc.runId}`);
+    service.runs.linkWorkflowReview(doc.runId,doc.candidateId,kernelHash(s.key),review.id);
+    if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
+    const target=s.target;
+    if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,target?{kind:"append_revision",candidateId:candidate.id,artifactId:target.artifactId,expectedCurrentRevision:target.revisionId,reason:s.reason}:{kind:"register_material",candidateId:candidate.id,reason:s.reason},capability);
+    return review;
+  }
   async saveLiterature(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelLiterature(this.database,this.projectId).save(input,actor.actorId);}
   async prepareLiterature(input:unknown,capability:unknown){
     this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");
@@ -337,7 +357,7 @@ export class ResearchDeliberationKernel {
     if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,s.target?{kind:"append_revision",candidateId:candidate.id,artifactId:s.target.artifactId,expectedCurrentRevision:s.target.revisionId,reason:s.reason}:{kind:"register_material",candidateId:candidate.id,reason:s.reason},capability);
     return review;
   }
-  private adoptableMaterial(candidateId:string){const material=this.materialStore().candidate(candidateId,true).material;new KernelLiterature(this.database,this.projectId).validateMaterial(material);return material;}
+  private adoptableMaterial(candidateId:string){const material=this.materialStore().candidate(candidateId,true).material;new KernelLiterature(this.database,this.projectId).validateMaterial(material);new KernelResults(this.database,this.projectId).validatePreparedMaterial(material);return material;}
   claimRevision(input:unknown,capability:unknown){this.user(capability);return new KernelClaimRevisions(this.database,this.projectId).read(input);}
   async saveClaimRevision(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelClaimRevisions(this.database,this.projectId).save(input,actor.actorId);}
   async prepareClaimRevision(input:unknown,capability:unknown){

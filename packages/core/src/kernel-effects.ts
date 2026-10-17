@@ -522,6 +522,7 @@ export function buildCanonicalEffect(input: {
     if (material.candidateId !== p.candidateId) throw new KernelFault("relation_mismatch");
     if (material.textRevision && (p.kind !== "append_revision" || p.artifactId !== material.textRevision.artifactId || p.expectedCurrentRevision !== material.textRevision.baseRevisionId)) throw new KernelFault("relation_mismatch");
     if (material.literature && (material.literature.target ? p.kind !== "append_revision" || p.artifactId !== material.literature.target.artifactId || p.expectedCurrentRevision !== material.literature.target.revisionId : p.kind !== "register_material")) throw new KernelFault("relation_mismatch");
+    if (material.results && (material.results.target ? p.kind !== "append_revision" || p.artifactId !== material.results.target.artifactId || p.expectedCurrentRevision !== material.results.target.revisionId : p.kind !== "register_material")) throw new KernelFault("relation_mismatch");
     const before = p.kind === "append_revision" ? unwrapKernelDomain(parseResearchArtifact(bind("artifact", p.artifactId).data)) : null;
     if (p.kind === "append_revision" && (before?.activeRevisionId !== p.expectedCurrentRevision || before.tombstone)) throw new KernelFault("stale_object");
     const revision = unwrapKernelDomain(parseArtifactRevision({
