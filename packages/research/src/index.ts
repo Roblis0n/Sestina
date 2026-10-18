@@ -543,6 +543,7 @@ export * from "./kernel/workflows.js";
 export * from "./kernel/literature.js";
 export * from "./kernel/analysis-workflow.js";
 export * from "./kernel/results.js";
+export * from "./kernel/opinions.js";
 export * from "./kernel/pi-analysis.js";
 export * from "./kernel/bibliography.js";
 export * from "./artifact/managed-material.js";

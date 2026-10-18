@@ -168,3 +168,5 @@ export type { BibliographyEntry, BibliographyFormat } from "@sestina/research";
 export type { WorkflowInput, WorkflowResult, WorkflowRow, WorkflowCitation, ClaimMapping, ScreeningRules } from "@sestina/research";
 export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, TEAM_TOOLS, TEAM_ANALYSIS_TOOLS, COLLABORATION_MODES, AGENT_HOST_AUTHENTICATION_VARIABLES, AgentFault, agentFail, agentId, agentInt, parseAgentCandidateInput, parseAgentScope, parseAgentHost, parseAgentHostExecution, parseAgentProvider, isAgentScopeSubset } from "@sestina/research";
 export type { AgentRun, AgentScope, AgentHostSelection, AgentHostExecution, AgentHostNetworkGrant, AgentHostAuthentication, AgentFence, AgentBudget, AgentProviderIdentity, AgentMaterialScope, AgentRecord, TaskGrant, AgentToolName } from "@sestina/research";
+export { getOpinionInvalidations, getOpinionDraftInvalidations } from "./opinion-version-impact.js";
+export type { OpinionVersionReader, OpinionVersionInvalidation } from "./opinion-version-impact.js";

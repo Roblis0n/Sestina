@@ -118,3 +118,84 @@
   text-underline-offset: 0.18em;
   font-weight: 600;
 }
+.opinion-workflow,
+.opinion-workflow fieldset,
+.opinion-item,
+.opinion-revision {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.opinion-workflow label {
+  display: block;
+  margin-block: 0.55rem;
+}
+.opinion-workflow input:not([type="checkbox"]),
+.opinion-workflow select,
+.opinion-workflow textarea {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+}
+.opinion-workflow blockquote {
+  margin-inline: 0;
+  padding-inline-start: 0.8rem;
+  border-inline-start: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.opinion-item,
+.opinion-revision,
+.opinion-location-history,
+.opinion-invalidations,
+.opinion-preview,
+.opinion-source-refresh {
+  margin-block: 0.9rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border-subtle, currentColor);
+  border-radius: 0.35rem;
+}
+.opinion-original,
+.opinion-location,
+.opinion-links,
+.opinion-prefill-actions,
+.opinion-split-controls {
+  min-inline-size: 0;
+  margin-block: 0.7rem;
+}
+.opinion-prefill-actions,
+.opinion-split-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.65rem;
+  align-items: end;
+}
+.opinion-diff,
+.opinion-preview pre {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.opinion-diff-panes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0.75rem;
+  min-inline-size: 0;
+}
+.opinion-diff-panes > section {
+  min-inline-size: 0;
+}
+.opinion-source-refresh blockquote {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.opinion-source-refresh select,
+.opinion-source-refresh input,
+.opinion-source-refresh textarea {
+  max-inline-size: 100%;
+  box-sizing: border-box;
+}
+.opinion-diff-panes h6 {
+  margin-block: 0.4rem;
+}

@@ -42,6 +42,9 @@
     ]
   },
   "include": [
+    "./opinion*.test.ts",
+    "./synthetic-opinions.ts",
+    "./recovery/opinions-format.test.ts",
     "./results-ui.test.ts",
     "./results-bindings.test.ts",
     "./results-runtime.test.ts",

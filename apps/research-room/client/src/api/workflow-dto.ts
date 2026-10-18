@@ -42,6 +42,7 @@ export type WorkflowInputDto = {
       config: { rules: ScreeningRulesDto; previousRunId: string | null };
     }
   | { kind: "evidence_matrix" | "literature_draft" | "results_draft"; config: Record<string, unknown> }
+  | { kind: "opinion_decompose" | "opinion_reply"; config: Record<string, unknown> }
   | {
       kind: "analysis";
       config: {
@@ -103,7 +104,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     v.schemaVersion !== "1.0.0" ||
     !Number.isSafeInteger(v.revision) ||
     Number(v.revision) < 1 ||
-    !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft"].includes(String(v.kind))
+    !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(String(v.kind))
   )
     throw Error("invalid_workflow_projection");
   const config = record(v.config);
@@ -134,7 +135,7 @@ export function decodeWorkflowResults(input: unknown): WorkflowResultsDto {
     if (
       typeof row.candidateId !== "string" ||
       typeof row.name !== "string" ||
-      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft"].includes(String(row.kind)) ||
+      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(String(row.kind)) ||
       !Array.isArray(row.rows) ||
       !Number.isSafeInteger(row.total) ||
       Number(row.total) < row.rows.length ||

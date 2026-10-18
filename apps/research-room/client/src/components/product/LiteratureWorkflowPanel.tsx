@@ -131,13 +131,21 @@ export function LiteratureWorkflowPanel({
           };
       }
     };
+    const opinionPrefill = (event: Event) => {
+      const detail = (event as CustomEvent<{ question?: string; evidence?: { artifactId: string; revisionId: string }[] }>).detail;
+      const revisions = (detail.evidence ?? []).filter((ref) => choices.some((choice) => choice.artifactId === ref.artifactId && choice.revisionId === ref.revisionId)).map((ref) => ref.revisionId);
+      setKind("evidence_matrix"); setQuestion(detail.question ?? ""); setPurpose(say("根据作者确认的意见补充文献证据；开始前核对范围。", "Add literature evidence for the author-confirmed opinion; verify scope before starting.")); setSelected(revisions); setScreening(""); setMatrix(""); setEntries([]); setPreview(undefined); setConfirmed(false); setOutbound(false);
+      if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+    };
     window.addEventListener("sestina-literature-select", choose);
+    window.addEventListener("sestina-opinion-literature-prefill", opinionPrefill);
     window.addEventListener("sestina-before-navigate", leave);
     return () => {
       window.removeEventListener("sestina-literature-select", choose);
+      window.removeEventListener("sestina-opinion-literature-prefill", opinionPrefill);
       window.removeEventListener("sestina-before-navigate", leave);
     };
-  }, []);
+  }, [choices, say]);
   const reset = () => {
     setPreview(undefined);
     setConfirmed(false);

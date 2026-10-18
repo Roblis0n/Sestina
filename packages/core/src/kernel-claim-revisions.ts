@@ -13,6 +13,8 @@ import {
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
+import { applyExactUtf8Patches, exactUtf8Material, isExactUtf16Boundary } from "./kernel-material-revisions.js";
+export { exactUtf8Material as exactUtf8 } from "./kernel-material-revisions.js";
 
 export interface ClaimTextEdit {
   rowId: string;
@@ -40,49 +42,6 @@ export interface ClaimTextDraft {
   parsedDigest: string;
   edits: ClaimTextEdit[];
 }
-function boundary(text: string, at: number) {
-  return (
-    Number.isSafeInteger(at) &&
-    at >= 0 &&
-    at <= text.length &&
-    !(
-      at > 0 &&
-      at < text.length &&
-      /[\uD800-\uDBFF]/u.test(text[at - 1] ?? "") &&
-      /[\uDC00-\uDFFF]/u.test(text[at] ?? "")
-    )
-  );
-}
-/** Never treats parsed offsets as byte offsets. Only a reversible UTF-8 decode qualifies. */
-export function exactUtf8(
-  materials: KernelMaterials,
-  artifactId: string,
-  revisionId: string,
-) {
-  const source = materials.read({ artifactId, revisionId });
-  if (
-    !/\.(txt|md|markdown)$/iu.test(source.material.name) ||
-    source.material.encoding !== "utf-8" ||
-    source.material.availability !== "parsed" ||
-    source.material.parser !== "sestina-text/1"
-  )
-    agentFail("revision_read_only_format");
-  const bytes = materials.export({
-    artifactId,
-    revisionId,
-    part: "original",
-  }).bytes;
-  const text = new TextDecoder("utf-8", {
-    fatal: true,
-    ignoreBOM: true,
-  }).decode(bytes);
-  if (!Buffer.from(text, "utf8").equals(bytes))
-    agentFail("revision_encoding_mismatch");
-  const bom = text.startsWith("\ufeff") ? 1 : 0;
-  if (text.slice(bom) !== source.text)
-    agentFail("revision_parsed_original_mismatch");
-  return { ...source, originalText: text, bom, bytes };
-}
 export class KernelClaimRevisions {
   readonly runs: KernelRuns;
   readonly materials: KernelMaterials;
@@ -109,7 +68,7 @@ export class KernelClaimRevisions {
     const [artifactId = "", revisionId = ""] = String(w.config.document).split(
       ":",
     );
-    const source = exactUtf8(this.materials, artifactId, revisionId);
+    const source = exactUtf8Material(this.materials, artifactId, revisionId);
     const edits = value.result.rows
       .filter((r) => r.textRevision !== undefined)
       .map((row) => {
@@ -127,8 +86,8 @@ export class KernelClaimRevisions {
         if (
           m.start < 0 ||
           m.end > fragment.locator.end - fragment.locator.start ||
-          !boundary(source.originalText, start) ||
-          !boundary(source.originalText, end)
+          !isExactUtf16Boundary(source.originalText, start) ||
+          !isExactUtf16Boundary(source.originalText, end)
         )
           agentFail("revision_out_of_bounds");
         if (source.originalText.slice(start, end) !== m.claim)
@@ -163,7 +122,7 @@ export class KernelClaimRevisions {
     };
   }
   preview(draft: ClaimTextDraft, draftId: string | null) {
-    const source = exactUtf8(
+    const source = exactUtf8Material(
       this.materials,
       draft.artifactId,
       draft.revisionId,
@@ -176,40 +135,10 @@ export class KernelClaimRevisions {
     const selected = draft.edits
       .filter((e) => e.selected)
       .sort((a, b) => a.start - b.start);
-    let end = 0;
-    const pieces: Buffer[] = [];
-    for (const e of selected) {
-      if (e.start < end) agentFail("revision_overlap");
-      if (
-        !boundary(source.originalText, e.start) ||
-        !boundary(source.originalText, e.end) ||
-        e.end <= e.start
-      )
-        agentFail("revision_out_of_bounds");
-      if (
-        source.originalText.slice(e.start, e.end) !== e.original ||
-        e.byteStart !==
-          Buffer.byteLength(source.originalText.slice(0, e.start)) ||
-        e.byteEnd !== Buffer.byteLength(source.originalText.slice(0, e.end))
-      )
-        agentFail("revision_original_mismatch");
-      if (!e.replacement.isWellFormed())
-        agentFail("revision_encoding_mismatch");
-      pieces.push(
-        source.bytes.subarray(
-          Buffer.byteLength(source.originalText.slice(0, end)),
-          e.byteStart,
-        ),
-        Buffer.from(e.replacement),
-      );
-      end = e.end;
-    }
-    pieces.push(
-      source.bytes.subarray(
-        Buffer.byteLength(source.originalText.slice(0, end)),
-      ),
-    );
-    const after = Buffer.concat(pieces).toString("utf8"),
+    const { after } = applyExactUtf8Patches(source.originalText, source.bytes, selected.map((e) => ({
+      start: e.start, end: e.end, byteStart: e.byteStart, byteEnd: e.byteEnd,
+      original: e.original, replacement: e.replacement,
+    }))),
       previewHash = kernelHash({
         draftDigest: kernelBytesHash(JSON.stringify(draft)),
         outputDigest: kernelBytesHash(after),

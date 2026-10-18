@@ -530,7 +530,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     const managedWorkflowAllowed = workflow === undefined || (
-      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft"].includes(workflow.kind) &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(workflow.kind) &&
       (!collaboration || collaboration.mode === "single")
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
@@ -540,13 +540,16 @@ export function parseAgentScope(input: unknown): AgentScope {
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
-  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
+  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft" || workflow?.kind === "opinion_decompose" || workflow?.kind === "opinion_reply") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   const resultReaders = tools.filter((tool) => (RESULTS_TOOLS as readonly string[]).includes(tool));
-  if ((workflow?.kind === "results_draft") !== (resultReaders.length === 1))
+  if (workflow?.kind === "results_draft" && resultReaders.length !== 1)
     agentFail("permission_denied");
   if (workflow?.kind === "results_draft" && tools.some((tool) => !["read_result", "save_candidate"].includes(tool)))
     agentFail("permission_denied");
+  if (workflow?.kind === "opinion_decompose" && (resultReaders.length || tools.length !== 2 || tools.some((tool) => !["read_source", "save_candidate"].includes(tool)))) agentFail("permission_denied");
+  if (workflow?.kind === "opinion_reply" && (tools.some((tool) => !["read_source", "read_result", "save_candidate"].includes(tool)) || !tools.includes("save_candidate") || resultReaders.length !== ((workflow.config.selectedResults as unknown[]).length ? 1 : 0))) agentFail("permission_denied");
+  if (workflow && !["results_draft", "opinion_reply"].includes(workflow.kind) && resultReaders.length) agentFail("permission_denied");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   const analysisTools = tools.filter((tool) =>
@@ -590,6 +593,17 @@ function workflowWithinMaterialScope(
   collaboration: AgentCollaboration | undefined,
 ): boolean {
   if (workflow?.kind === "analysis") return collaboration === undefined;
+  if (workflow?.kind === "opinion_decompose") {
+    const config = workflow.config as { manuscript: { artifactId: string; revisionId: string }; comments: { sourceKey: string }[] };
+    return materials.some((material) => material.artifactId === config.manuscript.artifactId && material.revisionId === config.manuscript.revisionId) && config.comments.every((comment) => {
+      const [artifactId, revisionId, fragmentId] = comment.sourceKey.split(":");
+      return materials.some((material) => material.artifactId === artifactId && material.revisionId === revisionId && fragmentId !== undefined && material.fragmentIds.includes(fragmentId));
+    });
+  }
+  if (workflow?.kind === "opinion_reply") {
+    const config = workflow.config as { evidenceRefs: { artifactId: string; revisionId: string; fragmentId: string }[]; materialRefs?: { artifactId: string; revisionId: string; fragmentId: string }[] };
+    return [...config.evidenceRefs, ...(config.materialRefs ?? [])].every((ref) => materials.some((material) => material.artifactId === ref.artifactId && material.revisionId === ref.revisionId && material.fragmentIds.includes(ref.fragmentId)));
+  }
   if (workflow?.kind !== "claim_check") return true;
   // Claims are embedded in the initial prompt, so retaining the workflow also
   // requires retaining every body fragment and its material permission record.

@@ -377,7 +377,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     !isRecord(value) ||
     !sameKeys(
       value,
-      [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(Number(value.databaseSchemaVersion)) ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
+      [26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(Number(value.databaseSchemaVersion)) ? [...MANIFEST_KEYS, "kernelIdentity", "materialFiles"] : value.databaseSchemaVersion === 25
         ? [...MANIFEST_KEYS, "kernelIdentity"]
         : MANIFEST_KEYS,
     )
@@ -417,10 +417,10 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
     Number(value.databaseSchemaVersion) <
       SESTINA_RELEASE_CONTRACT.supportedSchemaMinimum ||
     (Number(value.databaseSchemaVersion) > SCHEMA_VERSION &&
-      ![25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(Number(value.databaseSchemaVersion)))
+      ![25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(Number(value.databaseSchemaVersion)))
   )
     fail("state_conflict", "backup_manifest_unverifiable");
-  if ([25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(Number(value.databaseSchemaVersion))) {
+  if ([25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(Number(value.databaseSchemaVersion))) {
     const identity = value.kernelIdentity;
     if (
       !isRecord(identity) ||
@@ -449,7 +449,7 @@ function parseManifest(value: unknown, expectedId: string): BundleManifest {
   if (!isHash(brief.sha256) || !isSafeSize(brief.sizeBytes, MAX_BRIEF_BYTES))
     fail("state_conflict", "backup_manifest_unverifiable");
   if (!isHash(value.bindingHash)) fail("state_conflict", "backup_manifest_unverifiable");
-  if ([26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(Number(value.databaseSchemaVersion))) {
+  if ([26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(Number(value.databaseSchemaVersion))) {
     if (!Array.isArray(value.materialFiles) || value.materialFiles.length > 4096 || value.materialFiles.some(b => !isRecord(b) || !sameKeys(b,["digest","bytes"]) || !isHash(b.digest) || !isSafeSize(b.bytes,33554432)) || new Set(value.materialFiles.map((b:unknown)=>isRecord(b)?b.digest:undefined)).size !== value.materialFiles.length) fail("state_conflict", "backup_manifest_unverifiable");
   }
   const manifest = value as unknown as BundleManifest;
@@ -557,7 +557,7 @@ async function validateDatabaseBriefBinding(
   briefText: string,
   manifest: BundleManifest,
 ): Promise<void> {
-  if ([25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(manifest.databaseSchemaVersion)) {
+  if ([25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(manifest.databaseSchemaVersion)) {
     const binding = await kernelBackupBinding(databasePath, briefText).catch(() => fail("state_conflict", "backup_database_unverifiable"));
     if (binding.projectId !== manifest.projectId) fail("state_conflict", "project_identity_mismatch");
     if (
@@ -827,7 +827,7 @@ async function buildBundle(
     const bindingDatabase = join(bindingRoot, DATABASE_FILE);
     await copyFile(databasePath, bindingDatabase);
     const kernelBinding =
-      [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(backup.version)
+      [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(backup.version)
         ? await kernelBackupBinding(
             bindingDatabase,
             briefBuffer.toString("utf8"),
@@ -874,7 +874,7 @@ async function buildBundle(
       await rm(bindingRoot, { recursive: true, force: true });
     }
     let materialFiles: MaterialBlob[] | undefined;
-    if ([26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(backup.version)) {
+    if ([26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(backup.version)) {
       const materialDb = await openDatabase({path: databasePath, readOnly:true, immutable:true, migrate:false});
       try { materialFiles = materialCopyRefs(materialDb); } finally { materialDb.close(); }
       copyMaterialClosure(paths.dataRoot, temporaryDirectory, materialFiles);
@@ -1133,7 +1133,7 @@ async function inspectCurrent(
     schemaDatabase?.close();
     if (
       kernelRecovery &&
-      [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(schemaVersion ?? 0) &&
+      [25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(schemaVersion ?? 0) &&
       snapshot.briefText !== undefined
     ) {
       const binding = await kernelBackupBinding(
@@ -1443,7 +1443,7 @@ async function assertKernelRecoveryTarget(
 ): Promise<void> {
   if (
     !bundle.manifest.kernelIdentity ||
-    ![25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42].includes(bundle.manifest.databaseSchemaVersion)
+    ![25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43].includes(bundle.manifest.databaseSchemaVersion)
   )
     fail("state_conflict");
   const snapshot = await snapshotCurrentToTemporary(paths);

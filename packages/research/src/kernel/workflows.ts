@@ -14,6 +14,8 @@ import {
 import { importBibliography } from "./bibliography.js";
 import { parseLiteratureConfig } from "./literature.js";
 import { parseResultsDraftConfig } from "./results.js";
+import { parseResultsSourceProjection, parseResultsSourceRef, resultsSourceId, type ResultsSelectedSource } from "./results.js";
+import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -76,9 +78,29 @@ export interface ScreeningRules {
 }
 export interface WorkflowInput {
   schemaVersion: typeof WORKFLOW_SCHEMA;
-  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft";
+  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft" | "opinion_decompose" | "opinion_reply";
   revision: number;
   config: Record<string, unknown>;
+}
+export interface OpinionDecomposeConfig {
+  roundCandidateId: string;
+  draftCandidateId: string;
+  commentIds: string[];
+  manuscript: { artifactId: string; revisionId: string; digest: string };
+  comments: { id: string; text: string; sourceKey: string; start: number; end: number }[];
+  confirmed: true;
+}
+export interface OpinionReplyConfig {
+  roundCandidateId: string;
+  draftCandidateId: string;
+  matrix: { artifactId: string; revisionId: string; receiptId: string };
+  scope: string[];
+  authorReasons: { itemId: string; disposition: string; reason: string }[];
+  evidenceRefs: ReturnType<typeof parseMaterialSourceRef>[];
+  materialRefs?: ReturnType<typeof parseMaterialSourceRef>[];
+  items?: Record<string, unknown>[];
+  selectedResults: ResultsSelectedSource[];
+  confirmed: true;
 }
 export interface WorkflowCitation {
   sourceKey: string;
@@ -203,6 +225,49 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     parseLiteratureConfig(v.kind, v.config);
   } else if (v.kind === "results_draft") {
     v.config = parseResultsDraftConfig(v.config);
+  } else if (v.kind === "opinion_decompose") {
+    const c = kernelRecord(v.config, ["roundCandidateId", "draftCandidateId", "commentIds", "manuscript", "comments", "confirmed"]);
+    agentId(c.roundCandidateId);
+    agentId(c.draftCandidateId);
+    const commentIds = strings(c.commentIds, 128);
+    if (!commentIds.length || new Set(commentIds).size !== commentIds.length) agentFail("invalid_record");
+    const manuscript = kernelRecord(c.manuscript, ["artifactId", "revisionId", "digest"]);
+    agentId(manuscript.artifactId); agentId(manuscript.revisionId); kernelSha(manuscript.digest);
+    if (c.confirmed !== true || !Array.isArray(c.comments) || !c.comments.length || c.comments.length > 128) agentFail("authority_required");
+    const comments = c.comments.map((raw) => {
+      const row = kernelRecord(raw, ["id", "text", "sourceKey", "start", "end"]);
+      agentId(row.id); kernelText(row.text, 16384); workflowKey(row.sourceKey); agentInt(row.start); agentInt(row.end);
+      if (row.end <= row.start || row.end - row.start !== row.text.length || !commentIds.includes(row.id)) agentFail("invalid_record");
+      return row;
+    });
+    if (new Set(comments.map((row) => row.id)).size !== comments.length || commentIds.some((id) => !comments.some((row) => row.id === id))) agentFail("invalid_record");
+    c.commentIds = commentIds; c.comments = comments;
+  } else if (v.kind === "opinion_reply") {
+    const c = kernelRecord(v.config, ["roundCandidateId", "draftCandidateId", "matrix", "scope", "authorReasons", "evidenceRefs", "materialRefs", "items", "selectedResults", "confirmed"]);
+    agentId(c.roundCandidateId); agentId(c.draftCandidateId);
+    const matrix = kernelRecord(c.matrix, ["artifactId", "revisionId", "receiptId"]);
+    agentId(matrix.artifactId); agentId(matrix.revisionId); agentId(matrix.receiptId);
+    const scope = strings(c.scope, 128); if (!scope.length || new Set(scope).size !== scope.length) agentFail("invalid_record");
+    if (!Array.isArray(c.authorReasons) || c.authorReasons.length > 128) agentFail("invalid_record");
+    const authorReasons = c.authorReasons.map((raw) => {
+      const row = kernelRecord(raw, ["itemId", "disposition", "reason"]);
+      agentId(row.itemId); kernelText(row.disposition, 32); kernelText(row.reason, 4096, true);
+      if (!scope.includes(row.itemId)) agentFail("relation_mismatch");
+      return row;
+    });
+    const evidenceRefs = Array.isArray(c.evidenceRefs) && c.evidenceRefs.length <= 64 ? c.evidenceRefs.map(parseMaterialSourceRef) : agentFail("invalid_record");
+    const materialRefs = c.materialRefs === undefined ? undefined : Array.isArray(c.materialRefs) && c.materialRefs.length <= 128 ? c.materialRefs.map(parseMaterialSourceRef) : agentFail("invalid_record");
+    if (c.items !== undefined && (!Array.isArray(c.items) || c.items.length > 128)) agentFail("invalid_record");
+    if (!Array.isArray(c.selectedResults) || c.selectedResults.length > 16) agentFail("invalid_record");
+    const selectedResults = c.selectedResults.map((raw) => {
+      const selected = kernelRecord(raw, ["sourceId", "ref", "projection", "projectionDigest"]), ref = parseResultsSourceRef(selected.ref), projection = parseResultsSourceProjection(selected.projection);
+      kernelSha(selected.projectionDigest);
+      if (selected.sourceId !== resultsSourceId(ref) || projection.sourceId !== selected.sourceId || kernelHash(projection.ref) !== kernelHash(ref) || kernelHash(projection) !== selected.projectionDigest) agentFail("result_unproven");
+      return { sourceId: selected.sourceId, ref, projection, projectionDigest: selected.projectionDigest };
+    });
+    if (new Set(selectedResults.map((source) => source.sourceId)).size !== selectedResults.length || c.confirmed !== true) agentFail("authority_required");
+    c.scope = scope; c.authorReasons = authorReasons; c.evidenceRefs = evidenceRefs; c.selectedResults = selectedResults;
+    if (materialRefs) c.materialRefs = materialRefs;
   } else if (v.kind === "analysis") {
     const c = kernelRecord(v.config, [
       "sourceKey",

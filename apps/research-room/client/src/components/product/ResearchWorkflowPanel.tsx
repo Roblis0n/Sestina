@@ -126,8 +126,11 @@ export function ResearchWorkflowPanel({
       setKind("claim_check");setGoal(p.question??"");setDocument(p.workflow.config.document.split(":")[1]??"");setSelected(p.materials.slice(1).map(m=>m.revisionId));setLoaded(sources);setMappings(p.workflow.config.mappings);setIncluded(p.workflow.config.mappings.map(m=>m.id));setOutbound(false);setConfirmed(false);setMappingPage(0);
       if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}
     })().catch((e:unknown)=>{ setError(`${say("预填核查未完成，请检查来源依赖。","Claim prefill failed; check source dependencies.")} (${e instanceof Error?e.message:"operation_failed"})`); });};
-    window.addEventListener("sestina-workflow-prefill",prefill);return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);};
-  },[projectId]);
+    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setConfirmed(false);setExecutionSource("");setDictionary({subject:"",group:"",value:""});if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
+    window.addEventListener("sestina-workflow-prefill",prefill);
+    window.addEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);
+    return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);window.removeEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);};
+  },[projectId,materials]);
   useEffect(() => {
     alive.current = true;
     const leave = (event: Event) => {

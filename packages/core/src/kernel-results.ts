@@ -30,6 +30,7 @@ import {
   type ResultsSourceProjection,
   type ResultsSourceState,
   type ResultsSourceRef,
+  type ResultsSelectedSource,
   type ResultsTextBlock,
   type PiAnalysisPlan,
 } from "@sestina/research";
@@ -809,18 +810,38 @@ export function verifyResultsScope(runs: KernelRuns, workflow: unknown) {
     "revision",
     "config",
   ]);
-  if (w.kind !== "results_draft") return;
-  const config = parseResultsDraftConfig(w.config);
-  const actual = verifySource(
-    runs,
-    (config.selectedSources[0] ?? agentFail("result_unproven")).ref,
-  );
-  const selected = config.selectedSources[0] ?? agentFail("result_unproven");
-  if (
-    kernelHash(actual) !== selected.projectionDigest ||
-    kernelHash(actual) !== kernelHash(selected.projection)
-  )
-    agentFail("source_changed");
+  if (w.kind === "results_draft") {
+    const config = parseResultsDraftConfig(w.config);
+    const actual = verifySource(
+      runs,
+      (config.selectedSources[0] ?? agentFail("result_unproven")).ref,
+    );
+    const selected = config.selectedSources[0] ?? agentFail("result_unproven");
+    if (
+      kernelHash(actual) !== selected.projectionDigest ||
+      kernelHash(actual) !== kernelHash(selected.projection)
+    )
+      agentFail("source_changed");
+  } else if (w.kind === "opinion_reply") {
+    // `opinion_reply` is a complete workflow config here. `kernelRecord`
+    // rejects unknown properties, so accepting only `selectedResults` would
+    // reject every real reply workflow before its selected results can be
+    // verified. parseWorkflowInput has already validated the full shape.
+    const config = kernelRecord(w.config, [
+      "roundCandidateId",
+      "draftCandidateId",
+      "matrix",
+      "scope",
+      "authorReasons",
+      "evidenceRefs",
+      "materialRefs",
+      "items",
+      "selectedResults",
+      "confirmed",
+    ]);
+    if (Array.isArray(config.selectedResults) && config.selectedResults.length)
+      verifySelectedResultSources(runs, config.selectedResults);
+  }
 }
 export function readResultSource(
   runs: KernelRuns,
@@ -833,7 +854,7 @@ export function readResultSource(
     scope = runs.scopeFor(fence),
     workflow = run.scope.workflow;
   if (
-    workflow?.kind !== "results_draft" ||
+    !workflow || !["results_draft", "opinion_reply"].includes(workflow.kind) ||
     !scope.tools.includes("read_result")
   )
     agentFail("permission_denied");
@@ -841,9 +862,11 @@ export function readResultSource(
   agentInt(offset);
   agentInt(limit, pageLimit);
   if (limit < 1) agentFail("invalid_record");
-  const config = parseResultsDraftConfig(workflow.config),
+  const selectedSources = workflow.kind === "results_draft"
+      ? parseResultsDraftConfig(workflow.config).selectedSources
+      : workflow.config.selectedResults as ResultsSelectedSource[],
     selected =
-      config.selectedSources.find((s) => s.sourceId === sourceId) ??
+      selectedSources.find((s) => s.sourceId === sourceId) ??
       agentFail("permission_denied");
   const projection = verifySource(runs, selected.ref);
   if (
@@ -952,6 +975,84 @@ function sourceReadRanges(
   }
   return { configSources, ranges };
 }
+
+/**
+ * Rebuild selected result projections from their exact execution references.
+ * Callers must never treat a client supplied projection as evidence by itself.
+ */
+export function verifySelectedResultSources(
+  runs: KernelRuns,
+  input: unknown,
+) {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 16)
+    agentFail("invalid_record");
+  const selectedSources = input.map((raw) => {
+    const selected = kernelRecord(raw, [
+      "sourceId",
+      "ref",
+      "projection",
+      "projectionDigest",
+    ]);
+    const ref = parseResultsSourceRef(selected.ref),
+      projection = parseResultsSourceProjection(selected.projection);
+    kernelSha(selected.projectionDigest);
+    if (
+      selected.sourceId !== resultsSourceId(ref) ||
+      projection.sourceId !== selected.sourceId ||
+      kernelHash(projection.ref) !== kernelHash(ref)
+    )
+      agentFail("result_unproven");
+    const actual = verifySource(runs, ref);
+    if (
+      kernelHash(actual) !== selected.projectionDigest ||
+      kernelHash(actual) !== kernelHash(projection)
+    )
+      agentFail("source_changed");
+    return {
+      sourceId: selected.sourceId,
+      ref,
+      projection: actual,
+      projectionDigest: kernelHash(actual),
+    };
+  });
+  if (new Set(selectedSources.map((source) => source.sourceId)).size !== selectedSources.length)
+    agentFail("invalid_record");
+  return selectedSources;
+}
+
+/**
+ * Opinion replies can cite actual analysis outputs only after their complete
+ * selected projections have been read through this Run's read_result records.
+ */
+export function verifyOpinionReplyResultReads(
+  runs: KernelRuns,
+  fence: AgentFence,
+  selectedInput: unknown,
+) {
+  const run = runs.assertFence(fence),
+    workflow = run.scope.workflow;
+  if (
+    workflow?.kind !== "opinion_reply" ||
+    !runs.scopeFor(fence).tools.includes("read_result")
+  )
+    agentFail("permission_denied");
+  const selectedSources = verifySelectedResultSources(runs, selectedInput),
+    projections = selectedSources.map((source) => source.projection),
+    read = sourceReadRanges(runs, fence, projections);
+  for (const projection of projections) {
+    const total = read.configSources.get(projection.sourceId)?.length ??
+        agentFail("result_unproven"),
+      cover = merged(read.ranges.get(projection.sourceId) ?? []);
+    if (
+      cover.length !== 1 ||
+      (cover[0] ?? agentFail("result_unproven")).start !== 0 ||
+      (cover[0] ?? agentFail("result_unproven")).end !== total
+    )
+      agentFail("source_not_fully_read");
+  }
+  return selectedSources;
+}
+
 export function normalizeResultsDraftResult(
   runs: KernelRuns,
   fence: AgentFence,

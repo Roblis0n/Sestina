@@ -13,12 +13,17 @@ import {
   type AgentRecord,
   type AgentRun,
   type WorkflowRow,
+  type WorkflowInput,
   type MaterialSourceRef,
+  parseMaterialSourceRef,
+  parseOpinionDecompositionOutput,
+  parseOpinionReplyOutput,
 } from "@sestina/research";
 import type { KernelRuns } from "./kernel-runs.js";
 import { recordClaimDependencies } from "./kernel-claim-impact.js";
 import { normalizeLiteratureResult } from "./kernel-literature.js";
-import { normalizeResultsDraftResult } from "./kernel-results.js";
+import { normalizeResultsDraftResult, verifyOpinionReplyResultReads } from "./kernel-results.js";
+import { normalizeOpinionWorkflowResult } from "./kernel-opinions.js";
 import { parseClaimIncremental } from "@sestina/research";
 import {
   createAnalysisExecutionManifest,
@@ -88,6 +93,60 @@ export function workflowReads(runs: KernelRuns, f: AgentFence) {
   }
   return ranges;
 }
+/** Opinion proposals count only material that the approved Run actually read in full. */
+export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence) {
+  const run = runs.assertFence(f), workflow = run.scope.workflow;
+  if (!workflow || !["opinion_decompose", "opinion_reply"].includes(workflow.kind)) agentFail("permission_denied");
+  const scope = runs.scopeFor(f), required: MaterialSourceRef[] = workflow.kind === "opinion_reply"
+    ? (Array.isArray(workflow.config.materialRefs) ? workflow.config.materialRefs as MaterialSourceRef[] : agentFail("source_missing"))
+    : scope.materials.flatMap((material) => {
+      const revisionId = typeof material.revisionId === "string" ? material.revisionId : agentFail("invalid_record");
+      return material.fragmentIds.map((fragmentId) => {
+        const source = runs.source(f, material.artifactId, revisionId, fragmentId, 0, 1);
+        return parseMaterialSourceRef(source.sourceRef);
+      });
+    });
+  if (!required.length) agentFail("source_missing");
+  const unique = new Map(required.map((ref) => [sourceKey(ref), ref]));
+  if (unique.size !== required.length) agentFail("invalid_record");
+  const ranges = new Map<string, { start: number; end: number }[]>();
+  for (const ref of unique.values()) {
+    const grant = scope.materials.find((material) => material.artifactId === ref.artifactId && material.revisionId === ref.revisionId);
+    if (!grant?.outbound || !grant.fragmentIds.includes(ref.fragmentId)) agentFail("outbound_permission_denied");
+    const actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, 0, 1);
+    if (kernelHash(parseMaterialSourceRef(actual.sourceRef)) !== kernelHash(ref)) agentFail("source_changed");
+  }
+  for (const attempt of runs.repository.records(run.id, "attempt")) {
+    if (attempt.actorKind !== "runtime" || attempt.projectId !== runs.projectId || attempt.runId !== f.runId ||
+      attempt.runEpoch !== f.runEpoch || attempt.goalRevision !== f.goalRevision || attempt.grantRevision !== f.grantRevision ||
+      attempt.taskId !== f.taskId || attempt.agentId !== f.agentId || attempt.payload.type !== "tool" ||
+      !["settled", "response_received"].includes(String(attempt.payload.state))) continue;
+    try {
+      const input = kernelRecord(attempt.payload.input, ["name", "arguments"]);
+      if (input.name !== "read_source") continue;
+      const args = kernelRecord(input.arguments, ["artifactId", "revisionId", "fragmentId", "offset", "limit"]),
+        ref = unique.get(`${String(args.artifactId)}:${String(args.revisionId)}:${String(args.fragmentId)}`);
+      if (!ref) continue;
+      const offset = Number(args.offset), limit = Number(args.limit);
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 6000) continue;
+      const recordedSources = attempt.payload.sources;
+      if (!Array.isArray(recordedSources) || recordedSources.length !== 1 || kernelHash(recordedSources[0]) !== kernelHash(ref)) continue;
+      const result = kernelRecord(attempt.payload.result, ["text", "sources", "sourceKey", "progressKey"]),
+        page = kernelRecord(JSON.parse(String(result.text)), ["text", "sourceRef", "offset", "nextOffset", "totalCharacters", "outbound", "sourceKey"]),
+        actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, offset, limit),
+        key = sourceKey(ref), start = Number(page.offset), end = start + String(page.text).length;
+      if (page.sourceKey !== key || page.sourceRef === undefined || kernelHash(page.sourceRef) !== kernelHash(ref) ||
+        result.sourceKey !== key || page.outbound !== true || start !== offset || page.totalCharacters !== actual.totalCharacters ||
+        String(page.text) !== actual.text || page.nextOffset !== actual.nextOffset ||
+        !Array.isArray(result.sources) || result.sources.length !== 1 || kernelHash(result.sources[0]) !== kernelHash(ref)) continue;
+      ranges.set(key, [...(ranges.get(key) ?? []), { start, end }]);
+    } catch { /* malformed, stale or unrelated reads cannot establish source use */ }
+  }
+  for (const ref of unique.values()) {
+    const source = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, 0, 1);
+    if (!covers(ranges.get(sourceKey(ref)) ?? [], 0, source.totalCharacters)) agentFail("source_not_read");
+  }
+}
 function covers(
   ranges: { start: number; end: number }[],
   start: number,
@@ -113,6 +172,12 @@ export function normalizeWorkflowResult(
     return normalizeLiteratureResult(runs, f, text, sources as MaterialSourceRef[]);
   if (workflow.kind === "results_draft")
     return normalizeResultsDraftResult(runs, f, text, sources);
+  if (workflow.kind === "opinion_decompose" || workflow.kind === "opinion_reply") {
+    verifyOpinionWorkflowSourceReads(runs, f);
+    const selectedResults = workflow.kind === "opinion_reply" ? workflow.config.selectedResults as unknown[] : [];
+    const resultReadProof = selectedResults.length ? verifyOpinionReplyResultReads(runs, f, selectedResults) : [];
+    return normalizeOpinionWorkflowResult(runs, f, workflow.kind, text, sources as MaterialSourceRef[], resultReadProof);
+  }
   if (workflow.kind === "analysis")
     return normalizeAnalysisResult(
       runs,
@@ -554,6 +619,8 @@ export function workflowRead(
   const run = runs.read(runId);
   if (run.forgotten) agentFail("source_missing");
   const input = run.scope.workflow ?? agentFail("invalid_record");
+  if (input.kind === "opinion_decompose" || input.kind === "opinion_reply")
+    return opinionWorkflowRead(runs, runId, run, input, offset, limit);
   const all = runs.repository
     .records(runId, "candidate")
     .filter((c) => c.goalRevision === run.goalRevision)
@@ -698,6 +765,7 @@ export function workflowRead(
       duplicates: duplicateRelations.length,
       byStatus,
     },
+    claimCoverage: undefined,
     offset,
     ...(incremental?{claimCoverage:incremental.coverage.map(c=>{
       const selected=incremental.selected.find(s=>s.rowId===c.rowId),reuse=reused.find(r=>r.rowId===c.rowId);
@@ -706,6 +774,88 @@ export function workflowRead(
     revision: decisions.length,
   };
 }
+
+function opinionWorkflowRead(
+  runs: KernelRuns,
+  runId: string,
+  run: AgentRun,
+  input: WorkflowInput,
+  offset: number,
+  limit: number,
+) {
+  if (input.kind !== "opinion_decompose" && input.kind !== "opinion_reply")
+    agentFail("invalid_record");
+  const expectedName = input.kind === "opinion_decompose" ? "opinion-decomposition.json" : "opinion-reply.json";
+  const outputs = runs.repository.records(runId, "candidate")
+    .filter((candidate) => candidate.goalRevision === run.goalRevision && candidate.payload.status === "indexed" && candidate.payload.name === expectedName)
+    .flatMap((candidate) => {
+      try {
+        const value = JSON.parse(runs.candidateText(runId, candidate.id)) as Record<string, unknown>;
+        if (input.kind === "opinion_decompose") {
+          if (value.revision !== 1 || !Array.isArray(value.items) || !Array.isArray(value.unprocessed)) return [];
+          const items = value.items.map((raw) => {
+            const item = kernelRecord(raw, ["id", "commentId", "start", "end", "quote", "summary", "category", "target", "suggestedDisposition", "rationale"]),
+              target = kernelRecord(item.target, ["status", "sourceKey", "quote", "start", "end"]);
+            if (target.status !== "needs_confirmation") agentFail("invalid_record");
+            const proposalTarget = { sourceKey: target.sourceKey, quote: target.quote,
+              ...(target.start === undefined ? {} : { start: target.start }), ...(target.end === undefined ? {} : { end: target.end }) };
+            return { ...item, target: proposalTarget };
+          });
+          const parsed = parseOpinionDecompositionOutput({ revision: value.revision, items, unprocessed: value.unprocessed });
+          return [{ candidate, itemCount: parsed.items.length, unresolvedCount: parsed.unprocessed.length }];
+        }
+        if (value.revision !== 1 || !Array.isArray(value.responses)) return [];
+        const responses = value.responses.map((raw) => {
+          const response = kernelRecord(raw, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims", "status"]);
+          if (response.status !== "needs_calibration") agentFail("invalid_record");
+          const proposalResponse = Object.fromEntries(Object.entries(response).filter(([key]) => key !== "status"));
+          return proposalResponse;
+        });
+        const parsed = parseOpinionReplyOutput({ revision: value.revision, responses });
+        return [{ candidate, itemCount: parsed.responses.length, unresolvedCount: parsed.responses.filter((response) => response.unverifiedClaims.length > 0).length }];
+      } catch {
+        // Malformed, stale or non-normalized candidate text is not complete workflow output.
+        return [];
+      }
+    });
+  const shown = outputs.slice(offset, offset + limit);
+  const processed = outputs.length > 0 ? 1 : 0;
+  const attempts = runs.repository.records(runId, "attempt").filter((attempt) => attempt.goalRevision === run.goalRevision);
+  const failedAttempts = attempts.filter((attempt) => attempt.payload.errorCode !== null).length;
+  return {
+    input,
+    results: shown.map(({ candidate, itemCount, unresolvedCount }) => ({
+      candidateId: candidate.id,
+      name: String(candidate.payload.name),
+      kind: input.kind,
+      rows: [] as WorkflowRow[],
+      total: itemCount,
+      shown: itemCount,
+      identity: null,
+      executionStatus: "proposal_saved",
+      digest: String(candidate.payload.digest),
+      unresolvedCount,
+    })),
+    decisions: [],
+    duplicateRelations: [],
+    counts: {
+      total: 1,
+      processed,
+      unprocessed: 1 - processed,
+      unread: processed ? 0 : 1,
+      failed: failedAttempts && !processed ? null : 0,
+      failedAttempts,
+      needsHuman: 0,
+      duplicates: 0,
+      byStatus: processed ? { proposal_saved: 1 } : {},
+    },
+    claimCoverage: undefined,
+    offset,
+    limit,
+    revision: 0,
+  };
+}
+
 export function screeningDuplicates(runs: KernelRuns, runId: string) {
   const run = runs.read(runId);
   if (run.forgotten) agentFail("source_missing");
@@ -839,7 +989,11 @@ export function parseWorkflowDecision(input: unknown) {
 export function assertWorkflowScope(runs: KernelRuns, run: AgentRun) {
   const input = run.scope.workflow;
   if (!input) return;
-  if (
+  // Opinion replies may need the exact pre-edit and adopted post-edit
+  // revisions of one manuscript. Their workflow materialRefs pin each
+  // artifact/revision/fragment explicitly, so those multiple revisions are
+  // unambiguous within this narrowly scoped read grant.
+  if (input.kind !== "opinion_reply" &&
     new Set(run.scope.materials.map((m) => m.artifactId)).size !==
     run.scope.materials.length
   )

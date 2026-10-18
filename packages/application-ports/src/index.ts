@@ -21,6 +21,7 @@ export const KERNEL_COMMANDS = [
   "workflow_text_revision", "workflow_text_revision_save", "workflow_text_revision_prepare",
   "workflow_literature_read", "workflow_literature_input", "workflow_literature_save", "workflow_literature_prepare", "workflow_literature_claims",
   "workflow_results_sources", "workflow_results_input", "workflow_results_read", "workflow_results_save", "workflow_results_compare", "workflow_results_prepare",
+  "workflow_opinions_list", "workflow_opinions_open", "workflow_opinions_read", "workflow_opinions_save", "workflow_opinions_preview", "workflow_opinions_adoptions", "workflow_opinions_link_adoption", "workflow_opinions_apply_reply_candidate", "workflow_opinions_prepare_matrix", "workflow_opinions_prepare_replies", "workflow_opinions_decompose_input", "workflow_opinions_reply_input", "workflow_opinions_revision", "workflow_opinions_revision_save", "workflow_opinions_revision_prepare", "workflow_opinions_revision_recover", "workflow_opinions_source_preview", "workflow_opinions_source_refresh", "workflow_opinions_target_reanchor",
   "workflow_read", "workflow_decision_preview", "workflow_decide", "workflow_review", "workflow_bibliography_import", "workflow_bibliography_export", "workflow_metadata_preview", "workflow_metadata_query",
   "agent_hosts", "agent_host_connect", "agent_host_disconnect", "agent_task_control",
   "agent_handoff_context", "agent_handoff_import",
@@ -71,6 +72,19 @@ export const KERNEL_COMMANDS = [
   "append_correction",
 ] as const;
 export type KernelCommandName = (typeof KERNEL_COMMANDS)[number];
+/** Read-only desktop commands are shared by the API and native bridge boundary. */
+export const KERNEL_READ_ONLY_COMMANDS = [
+  "workspace", "materials", "workflow_read", "workflow_text_revision",
+  "workflow_literature_read", "workflow_literature_input", "workflow_literature_claims",
+  "workflow_results_sources", "workflow_results_input", "workflow_results_read",
+  "workflow_opinions_list", "workflow_opinions_read", "workflow_opinions_preview", "workflow_opinions_adoptions", "workflow_opinions_source_preview",
+  "workflow_opinions_decompose_input", "workflow_opinions_reply_input", "workflow_opinions_revision",
+  "branch_list", "branch_compare", "impact_preview", "workflow_metadata_preview",
+  "agent_list", "agent_read", "agent_candidate", "agent_options", "material_source",
+  "preview_forget_material", "read", "brief", "relationships", "artifact_context", "coverage",
+  "brief_conflict", "correction_history", "list", "lookup", "legacy_history", "legacy_detail",
+  "memory", "privacy_status", "memory_source",
+] as const satisfies readonly KernelCommandName[];
 export type KernelCommandRequest = {
   readonly projectId: string;
   readonly sessionGeneration: number;

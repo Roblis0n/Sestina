@@ -36,7 +36,7 @@ import {
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
-import { readResultSource as readVerifiedResultSource, verifyResultsScope } from "./kernel-results.js";
+import { readResultSource as readVerifiedResultSource, verifyResultsScope, verifySelectedResultSources } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import {
   assertWorkflowScope,
@@ -318,7 +318,7 @@ export class KernelRuns {
       literature.validateMaterial(source.material);
     }
     literature.verifyScope(scope);
-    if (scope.workflow?.kind === "results_draft")
+    if (["results_draft", "opinion_reply"].includes(scope.workflow?.kind ?? ""))
       verifyResultsScope(this, scope.workflow);
   }
   create(input: unknown) {
@@ -2099,7 +2099,7 @@ export class KernelRuns {
     // must already grant outbound use. An empty scope cannot authorize sending
     // screening rules or claims. Read source refs are still checked below.
     if (
-      ["claim_check", "screening", "evidence_matrix", "literature_draft"].includes(scope.workflow?.kind ?? "") &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft", "opinion_decompose", "opinion_reply"].includes(scope.workflow?.kind ?? "") &&
       (!scope.materials.length || scope.materials.some((material) => !material.outbound))
     )
       agentFail("outbound_permission_denied");
@@ -2113,6 +2113,16 @@ export class KernelRuns {
           selected = this.readResultSource(f, sourceId, 0, 1);
         if (kernelHash(selected.identity) !== kernelHash(ref))
           agentFail("source_changed");
+        continue;
+      }
+      if (
+        scope.workflow?.kind === "opinion_reply" &&
+        ref && typeof ref === "object" &&
+        ["analysis-job", "pi-analysis-job"].includes(String((ref as { sourceKind?: unknown }).sourceKind))
+      ) {
+        const config = scope.workflow.config as { selectedResults: unknown[] };
+        const selected = verifySelectedResultSources(this, config.selectedResults).find((source) => kernelHash(source.ref) === kernelHash(ref));
+        if (!selected || kernelHash(this.readResultSource(f, selected.sourceId, 0, 1).identity) !== kernelHash(ref)) agentFail("outbound_permission_denied");
         continue;
       }
       const r = ref as {
@@ -2199,10 +2209,12 @@ export class KernelRuns {
       agentFail("permission_denied");
     if (run.scope.workflow?.kind === "results_draft" && sources.length !== 0)
       agentFail("permission_denied");
-    if (!sources.length && !["screening", "results_draft"].includes(run.scope.workflow?.kind ?? ""))
+    if (!sources.length && !["screening", "results_draft", "opinion_reply"].includes(run.scope.workflow?.kind ?? ""))
       agentFail("source_missing");
     if (run.scope.workflow?.kind === "results_draft" && !v.name.endsWith(".json"))
       agentFail("permission_denied");
+    if (run.scope.workflow?.kind === "opinion_decompose" && v.name !== "opinion-decomposition.json") agentFail("permission_denied");
+    if (run.scope.workflow?.kind === "opinion_reply" && v.name !== "opinion-reply.json") agentFail("permission_denied");
     for (const ref of sources) {
       const s = kernelRecord(ref, [
         "schemaVersion",
@@ -2231,7 +2243,9 @@ export class KernelRuns {
     }) : undefined;
     if (run.scope.workflow && v.name.endsWith(".json")) {
       const raw = JSON.parse(v.text) as Record<string, unknown>|null;
-      if (raw?.kind === run.scope.workflow.kind)
+      if (["opinion_decompose", "opinion_reply"].includes(run.scope.workflow.kind))
+        v.text = normalizeWorkflowResult(this, f, v.text, sources);
+      else if (raw?.kind === run.scope.workflow.kind)
         v.text = normalizeWorkflowResult(this, f, v.text, sources);
       else if (raw?.format === "sestina-workflow-result")
         agentFail("authority_required");

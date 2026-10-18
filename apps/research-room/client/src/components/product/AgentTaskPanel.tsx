@@ -26,6 +26,7 @@ import {
   type AgentBudgetDto,
   type AgentScopeDto,
 } from "../../api/agent-dto.js";
+import { renewedAgentScope } from "../../api/agent-scope-renewal.js";
 import { Button } from "../primitives/Button.js";
 import { AgentTaskRoom } from "./AgentTaskRoom.js";
 import { AgentHostPanel } from "./AgentHostPanel.js";
@@ -33,6 +34,7 @@ import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
 import { LiteratureWorkflowPanel } from "./LiteratureWorkflowPanel.js";
 import { ResultsWorkflowPanel } from "./ResultsWorkflowPanel.js";
 import { WorkflowResults } from "./WorkflowResults.js";
+import { OpinionWorkflowPanel } from "./OpinionWorkflowPanel.js";
 import { AgentAnalysisPanel } from "./AgentAnalysisPanel.js";
 import {
   AgentContextSelection,
@@ -615,10 +617,25 @@ export function AgentTaskPanel({
       </details>
       <LiteratureWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} executionHost={executionHost}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
-        runs={runs} onCreated={run=>{selectReadTarget(run.id);setCandidate("");void perform();}} />
+        runs={runs} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));selectReadTarget(run.id);setCandidate("");void perform();}} />
       <ResultsWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} executionHost={executionHost}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
-        runs={runs} onCreated={run=>{selectReadTarget(run.id);setCandidate("");void perform();}} />
+        runs={runs} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));selectReadTarget(run.id);setCandidate("");void perform();}} />
+      <OpinionWorkflowPanel
+        key={`opinions:${projectId}`}
+        projectId={projectId}
+        en={en}
+        readOnly={readOnly || busy}
+        materials={materials}
+        executionHost={executionHost}
+        managedPi={executionHost === "pi-cli" && piMode === "delegated_task"
+          ? { schemaVersion: "1.0.0", maxTokens: piTokens, maxDurationMs: piSeconds * 1000 }
+          : undefined}
+        runs={runs}
+        activeTask={detail}
+        onCreated={(run) => { selectReadTarget(run.id); setCandidate(""); void perform(); }}
+        onReview={onReview}
+      />
       <ResearchWorkflowPanel
         key={projectId}
         projectId={projectId}
@@ -632,6 +649,7 @@ export function AgentTaskPanel({
           : undefined}
         runs={runs}
         onCreated={(run) => {
+          window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));
           selectReadTarget(run.id);
           setCandidate("");
           void perform();
@@ -915,7 +933,7 @@ export function AgentTaskPanel({
               void perform();
             }}
           />
-          {detail.run.scope.workflow && (
+          {detail.run.scope.workflow && !["opinion_decompose", "opinion_reply"].includes(detail.run.scope.workflow.kind) && (
             <WorkflowResults
               materials={materials}
               key={detail.run.id}
@@ -1100,12 +1118,15 @@ export function AgentTaskPanel({
                           ? { materials: await scopeMaterials() }
                           : {}),
                         ...(renewLimits
-                          ? {
+                          ? renewedAgentScope(
+                              detail.run.scope,
                               budget,
-                              validUntil: new Date(
+                              new Date(
                                 Date.now() + hours * 3600000,
                               ).toISOString(),
-                            }
+                              piTokens,
+                              piSeconds,
+                            )
                           : {}),
                       };
                       if (adjustContext) {

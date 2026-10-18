@@ -30,6 +30,29 @@ export interface MaterialFragment {
   readonly id: string;
   readonly locator: MaterialLocator;
 }
+export interface ManagedOpinionRevisionBinding {
+  readonly id: string;
+  readonly itemIds: readonly string[];
+  readonly artifactId: string;
+  readonly baseRevisionId: string;
+  readonly newRevisionId: string;
+  readonly receiptId: string;
+  readonly editIds: readonly string[];
+  readonly afterRefs: readonly MaterialSourceRef[];
+}
+export interface ManagedOpinionProvenance {
+  readonly kind: "matrix" | "replies" | "revision";
+  readonly roundCandidateId: string;
+  readonly draftCandidateId: string;
+  readonly roundId: string;
+  readonly itemIds: readonly string[];
+  readonly sourceRefs: readonly MaterialSourceRef[];
+  readonly resultRefs: readonly ResultsSourceRef[];
+  readonly contentDigest: string;
+  readonly target?: { readonly artifactId: string; readonly revisionId: string };
+  readonly matrix?: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
+  readonly revisionBindings?: readonly ManagedOpinionRevisionBinding[];
+}
 export interface ManagedMaterial {
   readonly schemaVersion: "1.0.0";
   readonly candidateId: string;
@@ -63,6 +86,8 @@ export interface ManagedMaterial {
     readonly updateBlockIds?: readonly string[];
     readonly target?: { readonly artifactId: string; readonly revisionId: string };
   };
+  /** Opinion matrix/reply/revision lineage kept with the adopted material. */
+  readonly opinions?: ManagedOpinionProvenance;
   readonly original: MaterialBlob;
   readonly parsed: MaterialBlob;
   readonly index: MaterialBlob;
@@ -128,6 +153,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "textRevision",
     "literature",
     "results",
+    "opinions",
     "original",
     "parsed",
     "index",
@@ -209,6 +235,41 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (p.target !== undefined) { const t=kernelRecord(p.target,["artifactId","revisionId"]);kernelId(t.artifactId,"rart_");kernelId(t.revisionId,"rrev_"); }
     normalizedResults = { ...p, sourceRefs } as unknown as ManagedMaterial["results"];
   }
+  let normalizedOpinions: ManagedMaterial["opinions"];
+  if (v.opinions !== undefined) {
+    const p = kernelRecord(v.opinions, ["kind", "roundCandidateId", "draftCandidateId", "roundId", "itemIds", "sourceRefs", "resultRefs", "contentDigest", "target", "matrix", "revisionBindings"]);
+    if (!["matrix", "replies", "revision"].includes(String(p.kind))) throw new KernelFault("invalid_record");
+    for (const key of ["roundCandidateId", "draftCandidateId"]) {
+      kernelText(p[key], 80);
+      if (!/^mat_[a-f0-9]{32}$/.test(p[key]) || !(v.derivedFromCandidateIds as string[] | undefined)?.includes(p[key])) throw new KernelFault("invalid_record");
+    }
+    kernelText(p.roundId, 160);
+    kernelSha(p.contentDigest);
+    const itemIds = p.itemIds;
+    if (!Array.isArray(itemIds) || itemIds.length > 128 || new Set(itemIds).size !== itemIds.length) throw new KernelFault("invalid_record");
+    itemIds.forEach((id) => { kernelText(id, 128); });
+    if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length > 128 || !Array.isArray(p.resultRefs) || p.resultRefs.length > 16) throw new KernelFault("invalid_record");
+    const sourceRefs = p.sourceRefs.map(parseMaterialSourceRef), resultRefs = p.resultRefs.map(parseResultsSourceRef);
+    if (p.target !== undefined) { const target = kernelRecord(p.target, ["artifactId", "revisionId"]); kernelId(target.artifactId, "rart_"); kernelId(target.revisionId, "rrev_"); }
+    let matrix: ManagedOpinionProvenance["matrix"];
+    if (p.matrix !== undefined) { const ref = kernelRecord(p.matrix, ["artifactId", "revisionId", "receiptId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); kernelId(ref.receiptId, "rrcp_"); matrix = ref as unknown as ManagedOpinionProvenance["matrix"]; }
+    let revisionBindings: ManagedOpinionRevisionBinding[] | undefined;
+    if (p.revisionBindings !== undefined) {
+      if (!Array.isArray(p.revisionBindings) || p.revisionBindings.length > 128) throw new KernelFault("invalid_record");
+      revisionBindings = p.revisionBindings.map((raw) => {
+        const binding = kernelRecord(raw, ["id", "itemIds", "artifactId", "baseRevisionId", "newRevisionId", "receiptId", "editIds", "afterRefs"]);
+        kernelText(binding.id, 128); kernelId(binding.artifactId, "rart_"); kernelId(binding.baseRevisionId, "rrev_"); kernelId(binding.newRevisionId, "rrev_"); kernelId(binding.receiptId, "rrcp_");
+        if (!Array.isArray(binding.itemIds) || !binding.itemIds.length || binding.itemIds.length > 128 || new Set(binding.itemIds).size !== binding.itemIds.length || !Array.isArray(binding.editIds) || binding.editIds.length > 128 || new Set(binding.editIds).size !== binding.editIds.length) throw new KernelFault("invalid_record");
+        binding.itemIds.forEach((id) => { kernelText(id, 128); }); binding.editIds.forEach((id) => { kernelText(id, 128); });
+        const afterRefs = binding.afterRefs === undefined ? [] : Array.isArray(binding.afterRefs) ? binding.afterRefs.map(parseMaterialSourceRef) : (() => { throw new KernelFault("invalid_record"); })();
+        if (afterRefs.length > 128) throw new KernelFault("invalid_record");
+        if (afterRefs.some((ref) => ref.artifactId !== binding.artifactId || ref.revisionId !== binding.newRevisionId)) throw new KernelFault("invalid_record");
+        return { ...binding, afterRefs } as unknown as ManagedOpinionRevisionBinding;
+      });
+    }
+    if ((p.kind === "replies") !== (matrix !== undefined) || (p.kind === "revision") !== (p.target !== undefined) || (p.kind === "replies" && revisionBindings === undefined)) throw new KernelFault("invalid_record");
+    normalizedOpinions = { ...p, itemIds: itemIds as string[], sourceRefs, resultRefs, ...(matrix ? { matrix } : {}), ...(revisionBindings ? { revisionBindings } : {}) } as unknown as ManagedMaterial["opinions"];
+  }
   for (const key of ["original", "parsed", "index"]) {
     const b = kernelRecord(v[key], ["digest", "bytes"]);
     kernelSha(b.digest);
@@ -222,7 +283,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   });
   if (v.mode === "url" && (v.availability !== "metadata_only" || !v.sourceUrl))
     throw new KernelFault("invalid_record");
-  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}) } as unknown as ManagedMaterial);
+  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}), ...(normalizedOpinions ? { opinions: normalizedOpinions } : {}) } as unknown as ManagedMaterial);
 }
 export function parseMaterialSourceRef(input: unknown): MaterialSourceRef {
   const v = kernelRecord(input, [

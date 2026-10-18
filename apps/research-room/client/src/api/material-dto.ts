@@ -7,6 +7,7 @@ export interface MaterialDto {
   sourceUrl?: string;
   literature?: {kind:"evidence_matrix"|"literature_draft";draftCandidateId:string;runId:string;candidateId:string};
   results?: {draftCandidateId:string;runId:string;candidateId:string};
+  opinions?: {kind:"matrix"|"replies"|"revision";draftCandidateId:string;roundCandidateId:string;roundId:string;itemIds:string[]};
   original: { digest: string; bytes: number };
   parsed: { digest: string; bytes: number };
   index: { digest: string; bytes: number };
@@ -44,8 +45,20 @@ export interface MaterialSourceDto {
   material: MaterialDto;
   text: string;
   fragments: { id: string; locator: Record<string, string | number> }[];
-  sourceRef?: Record<string, unknown>;
+  sourceRef?: MaterialSourceRefDto;
   newerRevisionId: string | null;
+}
+export interface MaterialSourceRefDto {
+  schemaVersion: "1.0.0";
+  projectId: string;
+  artifactId: string;
+  revisionId: string;
+  digest: string;
+  originalDigest: string;
+  fragmentId: string;
+  locator: Record<string, string | number>;
+  availability: "parsed" | "partial";
+  permissionVersion: number;
 }
 function record(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== "object" || Array.isArray(input))
@@ -61,6 +74,10 @@ function material(input: unknown) {
     m.gaps.some((g) => typeof g !== "string")
   )
     throw Error("invalid_material_projection");
+  if (m.opinions !== undefined) {
+    const opinions = record(m.opinions);
+    if (!["matrix", "replies", "revision"].includes(String(opinions.kind)) || typeof opinions.draftCandidateId !== "string" || typeof opinions.roundCandidateId !== "string" || typeof opinions.roundId !== "string" || !Array.isArray(opinions.itemIds) || opinions.itemIds.some((id) => typeof id !== "string")) throw Error("invalid_material_projection");
+  }
   for (const key of ["original", "parsed", "index"]) {
     const blob = record(m[key]);
     if (typeof blob.digest !== "string" || typeof blob.bytes !== "number")

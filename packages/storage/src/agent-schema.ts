@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 42;
+export const AGENT_SCHEMA_VERSION = 43;
 export const AGENT_TABLE_SQL = {
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -120,4 +120,11 @@ export const migration041: Migration = {
 export const migration042: Migration = {
   version: 42, name: "042-results-manuscript-bindings",
   up() { /* No DDL, historical record rewrite, or new authority path. */ },
+};
+
+/** Opinion rounds, author dispositions and evidence-bound replies remain in
+ * the existing managed material / Run / Review stores. */
+export const migration043: Migration = {
+  version: 43, name: "043-opinion-revision-replies",
+  up() { /* Format gate only; no DDL or historical record rewrite. */ },
 };
