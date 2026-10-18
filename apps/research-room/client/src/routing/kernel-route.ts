@@ -8,6 +8,7 @@ export interface KernelRoute {
     | "materials"
     | "tasks"
     | "design"
+    | "reproduction"
     | "history"
     | "search"
     | "settings"
@@ -56,6 +57,7 @@ export function parseKernelRoute(path: string, search = ""): KernelRoute {
     return { page: "tasks", ...(run ? { id: run } : {}) };
   }
   if (path === "/project/design") return { page: "design" };
+  if (path === "/project/reproduction") return { page: "reproduction" };
   if (path === "/project/reviews/new") return { page: "new" };
   if (
     parts[1] === "reviews" &&

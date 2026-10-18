@@ -1,4 +1,36 @@
-# 2026-10-18 W01 研究设计候选、Brief 采纳与实际任务关联：当前唯一接续入口
+# 2026-10-18 W04／ST-029 论文结果复现：当前唯一接续入口
+
+**本轮 A→B 局部闭环连续完成，真实 built Research Room 验收通过；交付源码、可运行桌面构建及本地提交。** 从实际 HEAD `841c02b`、最高格式44接续，按本轮授权定向使用执行包 W04、ST-029、W03 和 A11。最高格式现为45。本记录只关闭此次目标登记、既有分析执行、确定性比较、兼容补丁与复现说明的局部范围，不关闭整个 W04／ST-029 或规划包，不恢复历史公共门、多平台或发布验收。
+
+## 实际入口与完成行为
+
+- 项目导航新增 **「论文结果复现」**。每个目标绑定已采纳论文的确切版本、片段、UTF-16位置和原文，保留人工页／表／行列定位、指标定义、分组样本口径、原报告文本、可计算值、单位、精度、数据／代码需求和缺失项。未知保持未知，定性／证明目标可登记但不纳入数值成功分母。原数据、重建数据和合成演示分开声明，不把用户声明当作系统查证。
+- 用户明确填写有依据的绝对、相对、组合或区间规则；无默认容差，近零阈值、组合 AND／OR、端点和单位换算均显式保存。目标、映射、容差和代码变更追加不可变合同。事前绑定与事后对照分别标记，旧报告继续使用其冻结标准。未保存目标不会改写旧对照，未保存说明不能被误作已采纳版本。
+- 目标合同只准备已有分析入口，数据版本、方法／字典、代码或选中的 Notebook 可见单元进入原 Run、Grant、可信批准、执行清单和预算。默认重复动作返回原 Run，明确再次运行才新建代次；新启动前拒绝过期合同与变化输入。缺资料目标可等待，未知执行保留 uncertain，不重放。没有新增模型调用、隔离后端、通用依赖安装或统计框架。
+- 实际数值通过既有 ResultsSourceRef 核验运行、作业、批准、输入、方法、Manifest、产物及摘要。显示原值／换算值、绝对差／相对差、单位口径、规则依据和判断；null、映射不明、单位不明、部分产物、缺资料及失败／未知均不计为符合。科学解释始终未确立。来源新版仅提示依赖它的目标复核，保留旧引用和执行事实。
+- 兼容补丁保留完整原代码、候选代码、摘要、完整替换差异、修改原因和作者的含义说明；重新走原批准与真实执行。没有已核验产物时不称为已执行代码，不用数值一致证明语义等价。
+- 复现说明分开保存确定性比较和作者解释、局限、未完成项及再运行条件。经既有 Review、可信确认、`register_material` 和 receipt 采纳确切 Markdown；准备中断重试继续原 Review。默认导出 Markdown 和机器可读目标／比较清单，包含所选引文、冻结合同和明确提供的代码／补丁；勾选后才附带该实际运行原有 `reproduction.json`，保持原字节，不加入完整论文、聊天或凭证。
+- 追加无 DDL 格式45，冻结026–044，升级、读取、备份／恢复及旧 writer ceiling 同步；见 [SCHEMA-045-PAPER-RESULT-REPRODUCTION](../migrations/SCHEMA-045-PAPER-RESULT-REPRODUCTION.md)。沿用受管材料与 Run 记录，普通导入不能伪造 `reproduction:` 服务快照，公共 MCP 保持只读。
+
+## 有效定向验证
+
+- 本次新增局部测试共10项：规则4、Core3、API／空项目2、格式45迁移恢复1；直接关联的 Results runtime／bindings 与 workflow UI 共11项通过，未变化的有效检查复用。覆盖近零、负值／非有限容差、区间边界、null、部分产物、显式换算、旧合同不变、请求身份、伪来源拒绝、源版本变化、未知执行不重放、报告采纳／导出、作者版本隔离及准备中断恢复。
+- 实际失败先定位再修复：复现API分支不可达；普通工作流投影携带 `undefined` 可选字段导致桌面结果页解码失败；报告准备中断后的原 Review 未继续；200%文字表格过度折行。新行为和上述关联修复分别有定向回归或实窗证据，没有削弱断言。Core／Application及其依赖、Research Room客户端和 agent-cycle 类型检查、受影响 TS／TSX strict lint、窗口脚本标准 JS lint／语法检查通过。
+- 同一真实桌面项目贯穿：`.tmp/agent-cycle/windows-reproduction-1JurCJ/合成论文结果复现`。原生选择合成论文与含6条记录的数据，经 Review采纳材料；登记均值9、总和35及缺第二年资料三目标。可信批准后在既有 Windows LPAC 中真实执行 Python，实际均值9／总和36，比较结果为符合1、超差1、未比较1；去重1、缺失值1，执行覆盖6/6。另一独立目标组保持等待，无运行。
+- 基线 Run `run_4c44f582-9c8a-4fe0-b54c-c6952d18f7b8`；保留含合成旧依赖的原代码、移除其未使用导入后的补丁 Run `run_aa039998-a949-459f-bafa-811ee1b85674`。两次均实际批准／执行、保存比较说明并正式采纳。累计真实隔离 Python作业2，外部模型请求0；原代码是保留的合成兼容场景，不声称执行过原失败代码。未向数据库注入最终结果。
+- 实窗覆盖目标、对照、报告三状态×中英文×浅／深／高对比×1100／1440宽度，共36个视口检查；含长内容、键盘和200%文字。表格改为局部横向滚动，数字不拆行，方向键可查看全部列；代表截图已目视核对。最终构建另验证未保存目标／说明隔离、三份导出摘要及退出重开，任务数保持2，旧报告和已采纳版本可重新核验。最终 `report.json` 为 `passed=true, stage=complete, reopened=true, frozenComparisonChecked=true`，renderer errors为空。
+- 有效日志：`.tmp/reproduction-final-tests.log`（早期8项，后续增补以以下文件为准）、`reproduction-empty-project.log`、`reproduction-review-recovery-green.log`、`reproduction-related-tests.log`、`reproduction-types-delivery.log`、`reproduction-all-changed-lint.log`、`reproduction-window-driver-lint-final.log`、`reproduction-window-display-final.log`、`reproduction-window-delivery.log`。初期驱动等待／语言切换问题保留为历史失败，不算产品通过证据；已成功的真实作业没有重跑。
+
+## 交付位置与边界
+
+- 最终构建 `apps/desktop/dist`，日志 `.tmp/reproduction-desktop-delivery-build.log`；仓库内运行 `pnpm --filter @sestina/desktop start`。复用已准备的固定 Pi／Node 与 `.tmp/windows-execution/python`，未制作安装器。已有 CJS import.meta 和前端 chunk体积警告保留，最终构建已在真实窗口运行。
+- 合成项目上级目录保留实际导出的 `论文结果复现说明.md`、`目标与比较清单.json` 和 `reproduction.json`。本地合成库、日志、截图与构建不提交源码；只提交本轮代码、定向测试、本状态和格式契约。
+- 本次局部闭环无已知阻断项。统计语义仍限既有 `descriptive-statistics/1.0.0`；没有证明真实论文可复现、科研解释成立、任意依赖／方法可运行或整个 W04完成。未运行 `pnpm verify`、`verify:public`、`verify:platform`，未推送、发布或进行多平台验收。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA256保持 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，不修改、不暂存；其他既有修改和未跟踪资料保留。
+
+---
+
+# 2026-10-18 W01 研究设计候选、Brief 采纳与实际任务关联：历史记录
 
 **本轮 A→B 局部闭环已连续实现，真实 built Research Room 验收通过，交付源码、桌面构建及本地提交。** 从实际 HEAD `4fe8cea`、最高格式43接续；定向读取根目录执行包中的 W01、ST-023 及直接依赖，按本轮用户授权完成两个阶段，不恢复历史公共门、全仓或多平台验收。最高项目格式现为44。本记录只说明当前局部行为，不关闭整个 W01、ST-023 或规划包。
 

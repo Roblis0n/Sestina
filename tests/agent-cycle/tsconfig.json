@@ -42,6 +42,8 @@
     ]
   },
   "include": [
+    "./reproduction*.test.ts",
+    "./recovery/reproduction-format.test.ts",
     "./opinion*.test.ts",
     "./synthetic-opinions.ts",
     "./recovery/opinions-format.test.ts",

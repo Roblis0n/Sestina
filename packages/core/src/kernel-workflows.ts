@@ -776,7 +776,6 @@ export function workflowRead(
       duplicates: duplicateRelations.length,
       byStatus,
     },
-    claimCoverage: undefined,
     offset,
     ...(incremental?{claimCoverage:incremental.coverage.map(c=>{
       const selected=incremental.selected.find(s=>s.rowId===c.rowId),reuse=reused.find(r=>r.rowId===c.rowId);

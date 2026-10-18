@@ -8,6 +8,7 @@ import { KernelClaimRevisions } from "./kernel-claim-revisions.js";
 import { KernelResults } from "./kernel-results.js";
 import { KernelOpinions } from "./kernel-opinions.js";
 import { KernelDesigns } from "./kernel-designs.js";
+import { KernelReproduction } from "./kernel-reproduction.js";
 import { performance } from "node:perf_hooks";
 import { clearKernelReadCache } from "@sestina/research-store";
 import {
@@ -329,6 +330,31 @@ export class ResearchDeliberationKernel {
   literatureRead(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).read(input);}
   literatureInput(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).input(input);}
   literatureClaims(input:unknown,capability:unknown){this.user(capability);return new KernelLiterature(this.database,this.projectId).claims(input);}
+  async paperReproduction(action:string,input:unknown,capability:unknown){
+    this.user(capability);
+    const service=new KernelReproduction(this.database,this.projectId);
+    if(action==="list")return service.list();
+    if(action==="read")return service.read(input);
+    if(action==="prefill")return service.prefill(input);
+    if(action==="sources")return service.sources(input);
+    if(action==="compare")return service.compare(input);
+    if(action==="report")return service.reportView(input);
+    if(action==="export")return service.export(input);
+    if(this.options.readOnly)throw new KernelFault("authority_required");
+    await this.agentRuns(capability);
+    if(action==="save")return service.save(input);
+    if(action==="save_report")return service.saveReport(input);
+    if(action!=="prepare")throw new KernelFault("invalid_record");
+    const v=kernelRecord(input,["reportId","reason"]);agentId(v.reportId);kernelText(v.reason,4096);
+    const candidate=await service.prepare({reportId:v.reportId}),invocationId=`reproduction:${v.reportId}`;
+    const prior=this.hostDraftStatus("reproduction",invocationId);
+    const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({kind:"paper_reproduction",reportId:v.reportId,preparedMaterialId:candidate.id,reason:v.reason,scientificValidity:"not_established"}),source:{kind:"host",hostId:"sestina-reproduction",invocationId},createdAt:candidate.createdAt};
+    let review=prior?this.readReview(prior.reviewId,capability).review:this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},"reproduction");
+    if(review.terminalOutcome)return review;
+    if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
+    if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,{kind:"register_material",candidateId:candidate.id,reason:v.reason},capability);
+    return review;
+  }
   resultsSources(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).sources(input);}
   resultsInput(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).input(input);}
   resultsRead(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).read(input);}
@@ -547,7 +573,7 @@ export class ResearchDeliberationKernel {
     const intake = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(intake.requestId, 160);
     const reservedRequestId = intake.requestId.toLowerCase();
-    if (reservedRequestId.startsWith("opinions:") || reservedRequestId.startsWith("designs:")) throw new AgentFault("invalid_record");
+    if (reservedRequestId.startsWith("opinions:") || reservedRequestId.startsWith("designs:") || reservedRequestId.startsWith("reproduction:")) throw new AgentFault("invalid_record");
     const result = await this.materialStore().intake(input, trustedBytes);
     this.user(capability);
     return result;

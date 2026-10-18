@@ -1,3 +1,4 @@
+import { verifyReproductionOrigin } from "./kernel-reproduction.js";
 import { randomUUID } from "node:crypto";
 import { RunRepository } from "@sestina/research-store";
 import {
@@ -336,8 +337,12 @@ export class KernelRuns {
     const scope = parseAgentScope(v.scope),
       inputHash = kernelHash(v);
     const existing=this.list().find((run)=>run.requestId===v.requestId);
-    if(existing){if(existing.inputHash!==inputHash)agentFail("idempotency_conflict");return existing;}
+    if(existing){
+      const retryHash = scope.reproductionOrigin ? kernelHash({ ...v, projectSessionId: existing.projectSessionId }) : inputHash;
+      if(existing.inputHash!==retryHash)agentFail("idempotency_conflict");return existing;
+    }
     verifyDesignOrigin(this.db, this.projectId, v.requestId, v.goal, scope);
+    verifyReproductionOrigin(this.db, this.projectId, v.requestId, v.goal, scope);
     this.verifyScope(scope);
     return this.repository.transaction(() => {
       const old = this.list().find((r) => r.requestId === v.requestId);
@@ -397,6 +402,7 @@ export class KernelRuns {
         run.forgotten
       )
         agentFail("illegal_transition");
+      verifyReproductionOrigin(this.db, this.projectId, run.requestId, run.goal, run.scope, run.runEpoch > 0);
       this.verifyScope(run.scope);
       if (run.scope.host?.execution?.boundary === "windows_lpac_brokered_v1" && !run.scope.managedPi && !outboundRequestHash)
         agentFail("host_outbound_preview_required");
@@ -560,6 +566,7 @@ export class KernelRuns {
     return this.repository.transaction(() => {
       let run = this.read(runId);
       if (this.runtimeCleanupFailureCode(runId)) agentFail("operation_unknown");
+      verifyReproductionOrigin(this.db, this.projectId, run.requestId, run.goal, run.scope, run.runEpoch > 0);
       this.valid(run);
       if (run.status === "running" && run.leaseUntil > this.now())
         agentFail("project_busy");

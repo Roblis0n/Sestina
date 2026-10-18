@@ -14,6 +14,8 @@ import {
   type WorkflowInput,
 } from "./workflows.js";
 
+import { parseReproductionOrigin, type ReproductionOrigin } from "./reproduction.js";
+
 export const AGENT_SCHEMA = "1.0.0" as const;
 export const AGENT_TOOLS = [
   "read_source",
@@ -245,6 +247,7 @@ export interface AgentScope {
   host?: AgentHostSelection;
   context?: AgentContextScope;
   designOrigin?: AgentDesignOrigin;
+  reproductionOrigin?: ReproductionOrigin;
   workflow?: WorkflowInput;
   collaboration?: AgentCollaboration;
   toolLimits: typeof AGENT_TOOL_LIMITS | typeof WORKFLOW_TOOL_LIMITS;
@@ -469,6 +472,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "workflow",
     "context",
     "designOrigin",
+    "reproductionOrigin",
     "host",
     "managedPi",
   ]);
@@ -558,6 +562,8 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  const reproductionOrigin = v.reproductionOrigin === undefined ? undefined : parseReproductionOrigin(v.reproductionOrigin);
+  if (reproductionOrigin && workflow?.kind !== "analysis") agentFail("permission_denied");
   const designOrigin = v.designOrigin === undefined ? undefined : parseAgentDesignOrigin(v.designOrigin);
   if (designOrigin && (workflow === undefined || workflow.kind === "design_draft")) agentFail("permission_denied");
   let managedPi: AgentScope["managedPi"];
@@ -615,6 +621,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     ...(managedPi ? { managedPi } : {}),
     ...(v.context === undefined ? {} : { context: parseAgentContext(v.context) }),
     ...(designOrigin ? { designOrigin } : {}),
+    ...(reproductionOrigin ? { reproductionOrigin } : {}),
     ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
     materials,
@@ -688,6 +695,7 @@ export function isAgentScopeSubset(
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&
+    kernelHash(child.reproductionOrigin ?? null) === kernelHash(parent.reproductionOrigin ?? null) &&
     kernelHash(child.designOrigin ?? null) === kernelHash(parent.designOrigin ?? null) &&
     Date.parse(child.validUntil) <= Date.parse(parent.validUntil) &&
     child.tools.every((t) => parent.tools.includes(t)) &&

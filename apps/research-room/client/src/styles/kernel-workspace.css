@@ -431,3 +431,15 @@
 .research-design-panel .button {
   white-space: normal;
 }
+.reproduction-panel :is(section, fieldset, label, details) { min-width: 0; }
+.reproduction-panel :is(p, h1, h2, label, legend, a, .button) { overflow-wrap: anywhere; }
+.reproduction-panel :is(input, select, textarea, .button) { box-sizing: border-box; max-width: 100%; }
+.reproduction-panel .button { white-space: normal; }
+.reproduction-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
+.reproduction-panel fieldset { margin-block: 1rem; }
+.reproduction-table { max-width: 100%; overflow-x: auto; }
+.reproduction-table table { width: 90rem; min-width: 100%; table-layout: auto; border-collapse: collapse; }
+.reproduction-table :is(th, td) { min-width: 7rem; padding: .65rem; text-align: start; vertical-align: top; border-bottom: 1px solid var(--border); overflow-wrap: normal; }
+.reproduction-table td:nth-child(-n+6) { white-space: nowrap; }
+.reproduction-table :is(th, td):nth-child(7), .reproduction-table :is(th, td):nth-child(8) { min-width: 18rem; white-space: pre-wrap; }
+.reproduction-table:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

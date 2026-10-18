@@ -151,6 +151,7 @@ export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
 export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns, type TeamAnalysisReadArtifact, type TeamAnalysisReadGrant, type TeamAnalysisPlanProjection } from "./kernel-runs.js";
 export { KernelDesigns, verifyDesignOrigin, type ResearchDesignView, type ResearchDesignStepView } from "./kernel-designs.js";
+export { KernelReproduction, verifyReproductionOrigin, type ReproductionAuthor } from "./kernel-reproduction.js";
 export { migrateAgentProject, type AgentMigrationOptions, type AgentMigrationFaultPoint } from "./agent-migration.js";
 export { inspectRecoveryDiagnostics, rescueProjectMetadata, type RecoveryDiagnosticIssue, type RecoveryDiagnostics, type ProjectMetadataRescue } from "./recovery.js";
 export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseClaimMapping, parseScreeningRules, screeningRuleImpact, validateManagedOutput, CLAIM_VERDICTS, SCREENING_VERDICTS } from "@sestina/research";

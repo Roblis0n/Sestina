@@ -24,6 +24,7 @@ import { kernelLabel } from "../components/product/kernel-copy.js";
 import { desktop } from "../api/desktop.js";
 import { DesktopAbout } from "../components/product/DesktopAbout.js";
 import { ResearchDesignPanel } from "../components/product/ResearchDesignPanel.js";
+import { ReproductionPanel } from "../components/product/ReproductionPanel.js";
 import {
   decodeResearchDesignView,
   type ResearchDesignDraftInputDto,
@@ -483,6 +484,7 @@ export function KernelProjectWorkspace({
             </nav>
             <Button variant="quiet" onClick={()=>{navigate("/project/tasks");}} aria-pressed={route.page==="tasks"}>{en?"Research tasks":"研究任务"}</Button>
             <Button variant="quiet" onClick={()=>{navigate("/project/design");}} aria-pressed={route.page==="design"}>{en?"Topic & research design":"选题与研究设计"}</Button>
+            <Button variant="quiet" onClick={()=>{navigate("/project/reproduction");}} aria-pressed={route.page==="reproduction"}>{en?"Paper result reproduction":"论文结果复现"}</Button>
             <Button
               variant="quiet"
               onClick={() => {
@@ -556,7 +558,7 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {route.page === "design" ? <ResearchDesignPanel
+            {route.page === "reproduction" ? <ReproductionPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview} onNavigate={navigate} /> : route.page === "design" ? <ResearchDesignPanel
               key={projectId}
               projectId={projectId}
               en={en}

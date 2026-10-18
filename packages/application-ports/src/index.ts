@@ -14,6 +14,7 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "reproduction_list", "reproduction_read", "reproduction_save", "reproduction_prefill", "reproduction_sources", "reproduction_compare", "reproduction_report", "reproduction_save_report", "reproduction_prepare", "reproduction_export",
   "backup_project",
   "agent_memory_proposal",
   "branch_list", "branch_create", "branch_compare", "branch_adopt", "branch_abandon",
@@ -75,6 +76,7 @@ export const KERNEL_COMMANDS = [
 export type KernelCommandName = (typeof KERNEL_COMMANDS)[number];
 /** Read-only desktop commands are shared by the API and native bridge boundary. */
 export const KERNEL_READ_ONLY_COMMANDS = [
+  "reproduction_list", "reproduction_read", "reproduction_prefill", "reproduction_sources", "reproduction_compare", "reproduction_report", "reproduction_export",
   "workspace", "materials", "workflow_read", "workflow_text_revision",
   "workflow_literature_read", "workflow_literature_input", "workflow_literature_claims",
   "workflow_results_sources", "workflow_results_input", "workflow_results_read",
