@@ -18,6 +18,7 @@ import {
   parseMaterialSourceRef,
   parseOpinionDecompositionOutput,
   parseOpinionReplyOutput,
+  parseDesignDraftPayload,
 } from "@sestina/research";
 import type { KernelRuns } from "./kernel-runs.js";
 import { recordClaimDependencies } from "./kernel-claim-impact.js";
@@ -621,6 +622,16 @@ export function workflowRead(
   const input = run.scope.workflow ?? agentFail("invalid_record");
   if (input.kind === "opinion_decompose" || input.kind === "opinion_reply")
     return opinionWorkflowRead(runs, runId, run, input, offset, limit);
+  if (input.kind === "design_draft") {
+    const candidates = runs.repository.records(runId, "candidate")
+      .filter((candidate) => candidate.goalRevision === run.goalRevision && candidate.payload.status === "indexed" && candidate.payload.name === "research-design.json")
+      .map((candidate) => {
+        const payload = parseDesignDraftPayload(JSON.parse(runs.candidateText(runId, candidate.id)));
+        if (payload.workflowRevision !== input.revision) agentFail("direction_stale");
+        return { candidateId: candidate.id, name: String(candidate.payload.name), kind: "design_draft", payload, digest: candidate.payload.digest, createdAt: candidate.createdAt, rows: [] as WorkflowRow[], total: 0, shown: 0, identity: null, executionStatus: "completed" };
+      });
+    return { input, results: candidates.slice(offset, offset + limit), counts: { total: 1, processed: candidates.length ? 1 : 0, unprocessed: candidates.length ? 0 : 1, unread: 0, failed: 0, failedAttempts: 0, needsHuman: 0, duplicates: 0, byStatus: candidates.length ? { proposal_saved: 1 } : {} }, duplicateRelations: [] as { rowId: string; relation: string }[], claimCoverage: undefined, offset, limit, revision: candidates.length };
+  }
   const all = runs.repository
     .records(runId, "candidate")
     .filter((c) => c.goalRevision === run.goalRevision)

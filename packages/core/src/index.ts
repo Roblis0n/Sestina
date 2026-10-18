@@ -150,9 +150,12 @@ export { projectKernelWorkspace, projectWorkspaceReview } from "./kernel-workspa
 export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
 export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns, type TeamAnalysisReadArtifact, type TeamAnalysisReadGrant, type TeamAnalysisPlanProjection } from "./kernel-runs.js";
+export { KernelDesigns, verifyDesignOrigin, type ResearchDesignView, type ResearchDesignStepView } from "./kernel-designs.js";
 export { migrateAgentProject, type AgentMigrationOptions, type AgentMigrationFaultPoint } from "./agent-migration.js";
 export { inspectRecoveryDiagnostics, rescueProjectMetadata, type RecoveryDiagnosticIssue, type RecoveryDiagnostics, type ProjectMetadataRescue } from "./recovery.js";
 export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseClaimMapping, parseScreeningRules, screeningRuleImpact, validateManagedOutput, CLAIM_VERDICTS, SCREENING_VERDICTS } from "@sestina/research";
+export { DESIGN_DRAFT_KINDS, DESIGN_BRIEF_FIELD_KEYS, parseDesignDraftPayload, parseResearchDesignCandidate, parseDesignDraftConfig, researchDesignSourceKey, assertDesignDraftSources, assertDesignDraftCitationPages, designDraftPayloadDigest, parseAgentDesignOrigin } from "@sestina/research";
+export type { DesignWorkflowKind, DesignBriefFieldKey, ResearchDesignCitation, ResearchDesignBasisKind, ResearchDesignBasis, ResearchDesignMethod, ResearchDesignMaterials, ResearchDesignStep, ResearchDesignContent, ResearchDesignCandidate, DesignDraftPayload, DesignDraftConfig, DesignDraftReadPage, AgentDesignOrigin } from "@sestina/research";
 export { normalizeBibliographyDoi } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";
 export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";

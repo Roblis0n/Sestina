@@ -23,6 +23,12 @@ import { Modal } from "../components/primitives/Modal.js";
 import { kernelLabel } from "../components/product/kernel-copy.js";
 import { desktop } from "../api/desktop.js";
 import { DesktopAbout } from "../components/product/DesktopAbout.js";
+import { ResearchDesignPanel } from "../components/product/ResearchDesignPanel.js";
+import {
+  decodeResearchDesignView,
+  type ResearchDesignDraftInputDto,
+  type ResearchDesignStepPrefillDto,
+} from "../api/research-design-dto.js";
 import "../styles/kernel-workspace.css";
 
 interface LeaveRequest {
@@ -70,6 +76,10 @@ export function KernelProjectWorkspace({
     [maxRevision, setMaxRevision] = useState("");
   const [briefDraft, setBriefDraft] = useState<KernelReviewDto>(),
     [leave, setLeave] = useState<LeaveRequest>();
+  const [designDraftInput, setDesignDraftInput] = useState<ResearchDesignDraftInputDto>(),
+    [designBase, setDesignBase] = useState<{ candidateId: string; draftId: string }>(),
+    [designStepPrefill, setDesignStepPrefill] = useState<ResearchDesignStepPrefillDto>(),
+    [pendingDesignAdoption, setPendingDesignAdoption] = useState<{ candidateId: string; draftId: string; reviewId: string }>();
   const [cursor, setCursor] = useState<string>(),
     [refresh, setRefresh] = useState(0);
   const sequence = useRef(0),
@@ -162,6 +172,18 @@ export function KernelProjectWorkspace({
   );
   function openReview(r: KernelReviewDto) {
     changeLocation(`/project/reviews/${encodeURIComponent(r.id)}`);
+    setRefresh((x) => x + 1);
+  }
+  async function recordDesignAdoption(value: { reviewId: string; receiptId: string }) {
+    const pending = pendingDesignAdoption;
+    if (pending?.reviewId !== value.reviewId || !projectId) return;
+    await researchRoomApi.kernel(
+      projectId,
+      "workflow_research_design_record_adoption",
+      { input: { ...pending, receiptId: value.receiptId } },
+      decodeResearchDesignView,
+    );
+    setPendingDesignAdoption(undefined);
     setRefresh((x) => x + 1);
   }
   async function run(fn: () => Promise<void>) {
@@ -460,6 +482,7 @@ export function KernelProjectWorkspace({
               ))}
             </nav>
             <Button variant="quiet" onClick={()=>{navigate("/project/tasks");}} aria-pressed={route.page==="tasks"}>{en?"Research tasks":"研究任务"}</Button>
+            <Button variant="quiet" onClick={()=>{navigate("/project/design");}} aria-pressed={route.page==="design"}>{en?"Topic & research design":"选题与研究设计"}</Button>
             <Button
               variant="quiet"
               onClick={() => {
@@ -533,7 +556,48 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {route.page === "tasks" ? <AgentTaskPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview}/> : route.page === "materials" ? (
+            {route.page === "design" ? <ResearchDesignPanel
+              key={projectId}
+              projectId={projectId}
+              en={en}
+              readOnly={readOnly}
+              onReview={openReview}
+              onPendingAdoption={(candidateId, draftId, reviewId) => {
+                setPendingDesignAdoption({ candidateId, draftId, reviewId });
+              }}
+              onLaunchGeneration={(input, base) => {
+                setDesignDraftInput(input);
+                setDesignBase(base);
+                setDesignStepPrefill(undefined);
+                navigate("/project/tasks");
+              }}
+              onLaunchStep={(input) => {
+                setDesignDraftInput(undefined);
+                setDesignBase(undefined);
+                setDesignStepPrefill(input);
+                navigate("/project/tasks");
+              }}
+              onNavigate={navigate}
+            /> : route.page === "tasks" ? <AgentTaskPanel
+              key={projectId}
+              projectId={projectId}
+              en={en}
+              readOnly={readOnly}
+              onReview={openReview}
+              initialRunId={route.id}
+              designDraftInput={designDraftInput}
+              designBase={designBase}
+              designStepPrefill={designStepPrefill}
+              onDesignCandidateSaved={() => {
+                setDesignDraftInput(undefined);
+                setDesignBase(undefined);
+                navigate("/project/design");
+              }}
+              onDesignStepRun={(run) => {
+                setDesignStepPrefill(undefined);
+                changeLocation(`/project/tasks?run=${encodeURIComponent(run.id)}`, true);
+              }}
+            /> : route.page === "materials" ? (
               <KernelMaterialsPanel
                 key={projectId}
                 projectId={projectId}
@@ -582,6 +646,14 @@ export function KernelProjectWorkspace({
                   onEditBrief={(review) => {
                     setBriefDraft(review);
                     changeLocation("/project/state/brief/edit");
+                  }}
+                  onCommittedReceipt={(value) => {
+                    void recordDesignAdoption(value).catch(() => {
+                      setError(en
+                        ? "The committed Brief receipt could not be linked to its design. Reopen the design to recover the verified link."
+                        : "已提交的 Brief 回执暂未关联到设计。重新打开设计后可恢复核验关联。",
+                      );
+                    });
                   }}
                 />
               </fieldset>

@@ -1,7 +1,13 @@
 import {
   agentFail,
   kernelHash,
+  kernelRecord,
   parseMaterialSourceRef,
+  parseKernelReceipt,
+  parseKernelReview,
+  parseResearchBrief,
+  parseResearchBriefVersion,
+  parseAgentDesignOrigin,
   type AgentFence,
   type AgentRun,
   type AgentMemoryOrigin,
@@ -10,6 +16,57 @@ import { readKernelSnapshot, RunRepository } from "@sestina/research-store";
 import type { StorageDatabase } from "@sestina/storage";
 import { projectMemory, projectMemorySource } from "./kernel-memory.js";
 import { KernelMaterials } from "./kernel-materials.js";
+
+function adoptedDesignBrief(db:StorageDatabase,projectId:string,run:AgentRun){
+  if(!run.scope.designOrigin)return null;
+  try{
+    const origin=parseAgentDesignOrigin(run.scope.designOrigin),materials=new KernelMaterials(db,projectId),stored=materials.byRequest(`designs:adoption:${origin.adoptionReceiptId}`);
+    if(stored){
+      const value=kernelRecord(JSON.parse(materials.blob(stored.material.parsed.digest,stored.material.parsed.bytes).toString("utf8")),["format","schemaVersion","projectId","candidateId","draftId","designDigest","reviewId","receiptId","action","briefId","briefObjectVersion","briefObject","briefVersionId","briefDigest","briefVersion","createdAt"]);
+      const exact=designBrief(value,projectId,origin);
+      if(exact)return exact;
+    }
+
+    // A Review commit is canonical even if the renderer closed before it could
+    // write the convenience adoption snapshot. Recover only from the immutable
+    // proposal plus the exact committed Review and receipt; never from the live
+    // Brief, which may already have advanced.
+    const receiptRow=db.get<{data:string}>("SELECT data FROM research_transition_receipts WHERE project_id=? AND receipt_id=?",projectId,origin.adoptionReceiptId);
+    if(!receiptRow)return null;
+    const receipt=parseKernelReceipt(JSON.parse(receiptRow.data));
+    if(receipt.projectId!==projectId||receipt.id!==origin.adoptionReceiptId||!receipt.reviewId||!receipt.previewHash||!(["patch_brief","formal_direction_change"] as readonly string[]).includes(receipt.effectKind))return null;
+    const rows=db.all<{candidate_id:string}>("SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND status='pending' AND request_id LIKE 'designs:adoption-proposal:%' ORDER BY rowid",projectId);
+    for(const row of rows){
+      try{
+        const candidate=materials.candidate(row.candidate_id),proposal=kernelRecord(JSON.parse(materials.blob(candidate.material.parsed.digest,candidate.material.parsed.bytes).toString("utf8")),["format","schemaVersion","projectId","candidateId","draftId","designDigest","reviewId","action","payloadHash","effectPreviewHash","preparedBriefId","preparedBriefVersionId","preparedBriefObjectVersion","preparedBriefObject","preparedBriefVersion","requestId"]);
+        if(proposal.format!=="sestina-research-design-adoption"||proposal.schemaVersion!=="1.0.0"||proposal.projectId!==projectId||proposal.candidateId!==origin.candidateId||proposal.draftId!==origin.draftId||proposal.designDigest!==origin.candidateDigest||proposal.reviewId!==receipt.reviewId||proposal.effectPreviewHash!==receipt.previewHash)continue;
+        const reviewRow=db.get<{data:string}>("SELECT data FROM research_reviews WHERE project_id=? AND review_id=?",projectId,proposal.reviewId);
+        if(!reviewRow)continue;
+        const review=parseKernelReview(JSON.parse(reviewRow.data));
+        if(review.projectId!==projectId||review.id!==proposal.reviewId||review.status!=="committed"||review.terminalOutcome?.receiptId!==receipt.id||review.effectDraft?.previewHash!==proposal.effectPreviewHash||review.effectDraft.effectKind!==receipt.effectKind||!review.effectDraft.payload||kernelHash(review.effectDraft.payload)!==proposal.payloadHash)continue;
+        const suggestion=kernelRecord(JSON.parse(review.suggestion),["kind","candidateId","draftId","designDigest","payloadHash","action"]);
+        if(suggestion.kind!=="research_design_adoption"||suggestion.candidateId!==proposal.candidateId||suggestion.draftId!==proposal.draftId||suggestion.designDigest!==proposal.designDigest||suggestion.payloadHash!==proposal.payloadHash||suggestion.action!==proposal.action)continue;
+        const preview=review.effectDraft.preview as {objects?:unknown[]}|undefined;
+        if(!preview||!Array.isArray(preview.objects))continue;
+        const briefRef=receipt.resultingObjects.find((object)=>object.kind==="brief"&&object.id===proposal.preparedBriefId&&object.version===proposal.preparedBriefObjectVersion);
+        if(!briefRef)continue;
+        const previewBrief=preview.objects.map((item)=>kernelRecord(item,["kind","id","version","before","after"])).find((object)=>object.kind==="brief");
+        if(previewBrief?.id!==briefRef.id||previewBrief.version!==briefRef.version)continue;
+        const parsed=parseResearchBrief(proposal.preparedBriefObject),version=parseResearchBriefVersion(proposal.preparedBriefVersion);
+        if(!parsed.ok||!version.ok||parsed.value.id!==proposal.preparedBriefId||parsed.value.version!==proposal.preparedBriefObjectVersion||parsed.value.currentVersionId!==proposal.preparedBriefVersionId||version.value.id!==proposal.preparedBriefVersionId||kernelHash(parsed.value)!==kernelHash(previewBrief.after)||kernelHash(parsed.value.versions.find((item)=>item.id===version.value.id))!==kernelHash(version.value)||kernelHash(version.value)!==origin.briefDigest||version.value.id!==origin.briefVersionId)return null;
+        return {id:parsed.value.id,version:parsed.value.version,contentHash:kernelHash(parsed.value),content:parsed.value};
+      }catch{/* Corrupt or unrelated proposals cannot establish a context binding. */}
+    }
+    return null;
+  }catch{return null;}
+}
+
+function designBrief(value:Record<string,unknown>,projectId:string,origin:ReturnType<typeof parseAgentDesignOrigin>){
+  if(value.format!=="sestina-research-design-adoption"||value.schemaVersion!=="1.0.0"||value.projectId!==projectId||value.candidateId!==origin.candidateId||value.draftId!==origin.draftId||value.designDigest!==origin.candidateDigest||value.receiptId!==origin.adoptionReceiptId||value.briefVersionId!==origin.briefVersionId||value.briefDigest!==origin.briefDigest)return null;
+  const parsed=parseResearchBrief(value.briefObject),version=parseResearchBriefVersion(value.briefVersion);
+  if(!parsed.ok||!version.ok||parsed.value.id!==value.briefId||parsed.value.version!==value.briefObjectVersion||parsed.value.currentVersionId!==origin.briefVersionId||version.value.id!==origin.briefVersionId||kernelHash(version.value)!==origin.briefDigest||kernelHash(parsed.value.versions.find((item)=>item.id===version.value.id))!==kernelHash(version.value))return null;
+  return {id:parsed.value.id,version:parsed.value.version,contentHash:kernelHash(parsed.value),content:parsed.value};
+}
 
 /** A projection, never a research decision or an implicit authority grant. */
 export function researchContext(
@@ -42,6 +99,7 @@ export function researchContext(
       Number(repo.record(run.id, "task", fence.taskId)?.payload.round ?? 1) ===
         1);
   const selected = scope.context;
+  const designBrief=adoptedDesignBrief(db,projectId,run);
   for (const p of projectMemory(snapshot, at)) {
     const item = p.item,
       ref = selected?.memories.find((r) => r.id === item.id);
@@ -115,6 +173,16 @@ export function researchContext(
         reason: "source_unavailable",
       });
   for (const ref of selected?.constraints ?? []) {
+    if(ref.kind==="brief"&&run.scope.designOrigin){
+      const exact=designBrief?.id===ref.id&&designBrief.version===ref.version&&designBrief.contentHash===ref.contentHash?designBrief:null;
+      if(exact){
+        if(!ref.outbound)excluded.push({kind:"constraint",id:ref.id,reason:"outbound_not_authorized"});
+        else included.push({kind:"constraint",id:exact.id,version:exact.version,content:exact.content,authority:"canonical",sources:[]});
+        continue;
+      }
+      excluded.push({kind:"constraint",id:ref.id,reason:"constraint_changed"});
+      continue;
+    }
     const object = snapshot.state.objects.find(
       (o) => o.kind === ref.kind && o.id === ref.id,
     );

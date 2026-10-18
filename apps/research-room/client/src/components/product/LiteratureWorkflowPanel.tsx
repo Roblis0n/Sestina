@@ -23,6 +23,7 @@ import type {
   LiteratureEntryDto,
   LiteratureInputDto,
 } from "../../api/literature-dto.js";
+import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
 import { Button } from "../primitives/Button.js";
 
 export function LiteratureWorkflowPanel({
@@ -33,6 +34,7 @@ export function LiteratureWorkflowPanel({
   executionHost,
   managedPi,
   runs,
+  designStepPrefill,
   onCreated,
 }: {
   projectId: string;
@@ -42,6 +44,7 @@ export function LiteratureWorkflowPanel({
   executionHost: string;
   managedPi: AgentScopeDto["managedPi"] | undefined;
   runs: AgentRunDto[];
+  designStepPrefill?: ResearchDesignStepPrefillDto;
   onCreated: (r: AgentRunDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
@@ -59,6 +62,7 @@ export function LiteratureWorkflowPanel({
     [entryIds, setEntryIds] = useState<string[]>([]),
     [confirmed, setConfirmed] = useState(false),
     [outbound, setOutbound] = useState(false),
+    [briefContextOutbound, setBriefContextOutbound] = useState(false),
     [preview, setPreview] = useState<LiteratureInputDto>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -105,6 +109,33 @@ export function LiteratureWorkflowPanel({
       active = false;
     };
   }, [projectId]);
+  useEffect(() => {
+    if (!designStepPrefill || !["evidence_matrix", "literature_draft"].includes(designStepPrefill.prefill.workflow.kind)) return;
+    const workflow = designStepPrefill.prefill.workflow;
+    const config = workflow.config as Record<string, unknown>;
+    setKind(workflow.kind as "evidence_matrix" | "literature_draft");
+    setQuestion(typeof config.question === "string" ? config.question : "");
+    setPurpose(typeof config.extractionGoal === "string" ? config.extractionGoal : designStepPrefill.prefill.goal);
+    setSelected([...new Set(designStepPrefill.prefill.materials.map((material) => material.revisionId))]);
+    setOutbound(false);
+    setBriefContextOutbound(false);
+    setConfirmed(false);
+    setPreview(undefined);
+    if (workflow.kind === "evidence_matrix") {
+      const config = workflow.config;
+      setScreening(typeof config.screeningRunId === "string" ? config.screeningRunId : "");
+      const supplied = Array.isArray(config.materials) ? config.materials : [];
+      const nextScopes: Record<string, string> = {};
+      for (const raw of supplied) {
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const item = raw as Record<string, unknown>;
+        if (typeof item.revisionId !== "string") continue;
+        nextScopes[item.revisionId] = typeof item.providedScope === "string" ? item.providedScope : "unknown";
+      }
+      setScopes(nextScopes);
+    }
+    if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+  }, [designStepPrefill]);
   useEffect(() => {
     const choose = (event: Event) => {
       const ref = (
@@ -200,6 +231,14 @@ export function LiteratureWorkflowPanel({
   };
   const inspect = () =>
     act(async () => {
+      if (designStepPrefill) {
+        if (designStepPrefill.prefill.workflow.kind !== kind) throw Error("design_workflow_changed");
+        setPreview({
+          workflow: designStepPrefill.prefill.workflow,
+          materials: designStepPrefill.prefill.materials.map((material) => ({ ...material, outbound })),
+        });
+        return;
+      }
       if (kind === "literature_draft") {
         const choice = choices.find((c) => c.revisionId === matrix);
         if (!choice) throw Error("matrix_missing");
@@ -274,10 +313,19 @@ export function LiteratureWorkflowPanel({
       {error && <p role="alert">{error}</p>}
       <fieldset disabled={busy || readOnly}>
         <legend>{say("文献工作流输入", "Literature workflow inputs")}</legend>
+        {designStepPrefill && (
+          <p role="status">
+            {say(
+              "此步骤的问题、目标、材料版本与矩阵范围已绑定到采纳的设计。要修改它们，请返回“选题与研究设计”编辑候选；此处仍可单独确认外发和任务授权范围。",
+              "This step's question, goal, material revisions and matrix scope are bound to the adopted design. Return to Topic and research design to edit the candidate; you can still confirm outbound use and task authorization here.",
+            )}
+          </p>
+        )}
         <label>
           {say("文献阶段", "Literature stage")}
           <select
             aria-label={say("文献阶段", "Literature stage")}
+            disabled={Boolean(designStepPrefill)}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as typeof kind);
@@ -299,6 +347,7 @@ export function LiteratureWorkflowPanel({
           {say("本次研究问题", "Research question for this task")}
           <textarea
             rows={2}
+            disabled={Boolean(designStepPrefill)}
             value={question}
             onChange={(e) => {
               setQuestion(e.target.value);
@@ -312,6 +361,7 @@ export function LiteratureWorkflowPanel({
             : say("写作小节目标", "Writing section goal")}
           <textarea
             rows={2}
+            disabled={Boolean(designStepPrefill)}
             value={purpose}
             onChange={(e) => {
               setPurpose(e.target.value);
@@ -320,7 +370,8 @@ export function LiteratureWorkflowPanel({
           />
         </label>
         {kind === "evidence_matrix" ? (
-          <>
+          <fieldset disabled={Boolean(designStepPrefill)}>
+            <legend>{say("设计步骤材料与筛选范围", "Design-step materials and screening scope")}</legend>
             <label>
               {say(
                 "接续筛选结果（可选）",
@@ -451,9 +502,10 @@ export function LiteratureWorkflowPanel({
                   </div>
                 ))}
             </fieldset>
-          </>
+          </fieldset>
         ) : (
-          <>
+          <fieldset disabled={Boolean(designStepPrefill)}>
+            <legend>{say("设计步骤矩阵与条目范围", "Design-step matrix and entry scope")}</legend>
             <label>
               {say("已确认矩阵版本", "Adopted matrix revision")}
               <select
@@ -540,7 +592,7 @@ export function LiteratureWorkflowPanel({
                 ))}
               </fieldset>
             ))}
-          </>
+          </fieldset>
         )}
         <label>
           <input
@@ -570,6 +622,22 @@ export function LiteratureWorkflowPanel({
             "Allow selected sources, matrix content and user notes in this task's outbound context",
           )}
         </label>
+        {designStepPrefill?.prefill.context.constraints.some((constraint) => constraint.kind === "brief") && (
+          <label>
+            <input
+              type="checkbox"
+              checked={briefContextOutbound}
+              onChange={(event) => {
+                setBriefContextOutbound(event.target.checked);
+                setPreview(undefined);
+              }}
+            />
+            {say(
+              "允许将已采纳的 Brief 版本发送给本次执行器",
+              "Allow sending the adopted Brief revision to this executor",
+            )}
+          </label>
+        )}
         <label>
           {say("本次请求上限", "Task request limit")}
           <input
@@ -627,7 +695,16 @@ export function LiteratureWorkflowPanel({
                 void act(async () => {
                   const input = {
                     ...preview,
-                    goal: `${question}\n${purpose}`,
+                    goal: designStepPrefill?.prefill.goal ?? `${question}\n${purpose}`,
+                    ...(designStepPrefill ? {
+                      context: {
+                        ...designStepPrefill.prefill.context,
+                        constraints: designStepPrefill.prefill.context.constraints.map((constraint) => ({
+                          ...constraint,
+                          outbound: constraint.kind === "brief" ? briefContextOutbound : constraint.outbound,
+                        })),
+                      },
+                    } : {}),
                     budget: {
                       requests,
                       tools: 80,
@@ -637,22 +714,27 @@ export function LiteratureWorkflowPanel({
                     },
                     hostProduct: executionHost,
                     managedPi,
+                    ...(designStepPrefill ? { designOrigin: designStepPrefill.origin } : {}),
                   };
                   const key = JSON.stringify(input);
-                  if (pending.current?.key !== key)
+                  if (!designStepPrefill && pending.current?.key !== key)
                     pending.current = {
                       key,
                       requestId: crypto.randomUUID(),
                       validUntil: new Date(Date.now() + 7200000).toISOString(),
                     };
+                  const request = designStepPrefill
+                    ? { requestId: designStepPrefill.requestId, validUntil: new Date(Date.now() + 7200000).toISOString() }
+                    : pending.current;
+                  if (!request) throw Error("task_request_missing");
                   const r = await researchRoomApi.kernel(
                     projectId,
                     "agent_create",
                     {
                       input: {
                         ...input,
-                        requestId: pending.current.requestId,
-                        validUntil: pending.current.validUntil,
+                        requestId: request.requestId,
+                        validUntil: request.validUntil,
                       },
                     },
                     decodeAgentRun,

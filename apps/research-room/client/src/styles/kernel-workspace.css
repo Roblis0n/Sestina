@@ -415,3 +415,19 @@
 .kernel-open > .button {
   display: inline-flex;
 }
+.research-design-panel :is(section, article, aside, fieldset, .research-design-editor) {
+  min-width: 0;
+}
+.research-design-panel .task-list li {
+  flex-wrap: wrap;
+}
+.research-design-panel :is(h2, h3, small, strong, .button) {
+  overflow-wrap: anywhere;
+}
+.research-design-panel :is(input, select, textarea, .button) {
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.research-design-panel .button {
+  white-space: normal;
+}

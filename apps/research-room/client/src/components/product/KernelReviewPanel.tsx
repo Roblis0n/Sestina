@@ -50,6 +50,7 @@ export function KernelReviewPanel({
   onChanged,
   onReview,
   onEditBrief,
+  onCommittedReceipt,
 }: {
   projectId: string;
   reviewId: string;
@@ -57,6 +58,7 @@ export function KernelReviewPanel({
   onChanged: () => void;
   onReview: (review: KernelReviewDto) => void;
   onEditBrief: (review: KernelReviewDto) => void;
+  onCommittedReceipt?: (value: { reviewId: string; receiptId: string }) => void;
 }) {
   const en = language === "en";
   const [view, setView] = useState<KernelReviewViewDto>();
@@ -65,6 +67,7 @@ export function KernelReviewPanel({
   const buffer = useRef(new DraftBuffer());
   const generation = useRef(0);
   const requestSequence = useRef(0);
+  const lastNotifiedReceipt = useRef("");
   const running = useRef(false);
   const effectEdits = useRef(0);
   const saveCurrent = useRef<() => Promise<void>>(() =>
@@ -101,6 +104,11 @@ export function KernelReviewPanel({
     if (epoch !== generation.current || sequence !== requestSequence.current)
       return v;
     setView(v);
+    const committedReceipt = v.review.terminalOutcome?.receiptId;
+    if (committedReceipt && lastNotifiedReceipt.current !== committedReceipt) {
+      lastNotifiedReceipt.current = committedReceipt;
+      onCommittedReceipt?.({ reviewId: v.review.id, receiptId: committedReceipt });
+    }
     buffer.current.receive(
       v.review.suggestion,
       v.review.version,

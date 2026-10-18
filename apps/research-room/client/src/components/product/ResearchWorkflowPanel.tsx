@@ -21,6 +21,9 @@ import {
 import { Button } from "../primitives/Button.js";
 import { BibliographyPanel } from "./BibliographyPanel.js";
 import type { LiteratureInputDto } from "../../api/literature-dto.js";
+import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+
+type ResearchWorkflowKind = Extract<WorkflowInputDto["kind"], "claim_check" | "screening" | "analysis">;
 
 interface LoadedMaterial {
   artifactId: string;
@@ -38,6 +41,7 @@ export function ResearchWorkflowPanel({
   executionHost = "",
   managedPi,
   runs = [],
+  designStepPrefill,
   onCreated,
 }: {
   projectId: string;
@@ -48,11 +52,12 @@ export function ResearchWorkflowPanel({
   executionHost?: string;
   managedPi?: AgentScopeDto["managedPi"];
   runs?: AgentRunDto[];
+  designStepPrefill?: ResearchDesignStepPrefillDto;
   onCreated: (run: AgentRunDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const panelRef = useRef<HTMLDetailsElement>(null);
-  const [kind, setKind] = useState<WorkflowInputDto["kind"]>("claim_check");
+  const [kind, setKind] = useState<ResearchWorkflowKind>("claim_check");
   const [selected, setSelected] = useState<string[]>([]),
     [document, setDocument] = useState("");
   const [loaded, setLoaded] = useState<LoadedMaterial[]>([]),
@@ -61,6 +66,7 @@ export function ResearchWorkflowPanel({
     [mappingPage, setMappingPage] = useState(0);
   const [goal, setGoal] = useState(""),
     [outbound, setOutbound] = useState(false),
+    [briefContextOutbound, setBriefContextOutbound] = useState(false),
     [independent, setIndependent] = useState(false);
   const [confirmed, setConfirmed] = useState(false),
     [previousRunId, setPreviousRunId] = useState("");
@@ -118,6 +124,41 @@ export function ResearchWorkflowPanel({
     Object.values(rules).some((v) => typeof v === "string" && v),
   );
   useEffect(()=>{
+    if (designStepPrefill) {
+      const workflow = designStepPrefill.prefill.workflow;
+      if (["claim_check", "screening", "analysis"].includes(workflow.kind)) {
+        const stepKind = workflow.kind as ResearchWorkflowKind;
+        setKind(stepKind);
+        setGoal(designStepPrefill.prefill.goal);
+        setSelected([...new Set(designStepPrefill.prefill.materials.map((material) => material.revisionId))]);
+        setOutbound(false);
+        setBriefContextOutbound(false);
+        setConfirmed(false);
+        if (stepKind === "screening") {
+          const config = workflow.config as Extract<WorkflowInputDto, {kind:"screening"}>["config"];
+          const { revision, object, time, region, materialTypes, include, exclude } = config.rules;
+          setRules({ revision, object, time, region, materialTypes, include, exclude });
+          setPreviousRunId(config.previousRunId ?? "");
+        } else if (stepKind === "claim_check") {
+          const config = workflow.config as Extract<WorkflowInputDto, {kind:"claim_check"}>["config"];
+          setDocument(config.document.split(":")[1] ?? "");
+          setMappings(config.mappings);
+          setIncluded(config.mappings.map((mapping) => mapping.id));
+        } else {
+          const config = workflow.config as Extract<WorkflowInputDto, {kind:"analysis"}>["config"];
+          setDocument(config.sourceKey.split(":")[1] ?? "");
+          setFormat(config.format);
+          setMethod(config.method);
+          setBackend(config.backend);
+          setDictionary({
+            subject: config.dataDictionary[config.method.variables.subject] ?? "",
+            group: config.dataDictionary[config.method.variables.group] ?? "",
+            value: config.dataDictionary[config.method.variables.value] ?? "",
+          });
+        }
+        if (panelRef.current) { panelRef.current.open = true; panelRef.current.scrollIntoView({block:"start"}); }
+      }
+    }
     const prefill=(event:Event)=>{void (async()=>{
       const p=(event as CustomEvent<LiteratureInputDto>).detail;
       if(p.workflow.kind!=="claim_check")throw Error("invalid_workflow_projection");
@@ -130,7 +171,7 @@ export function ResearchWorkflowPanel({
     window.addEventListener("sestina-workflow-prefill",prefill);
     window.addEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);
     return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);window.removeEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);};
-  },[projectId,materials]);
+  },[projectId,materials,designStepPrefill]);
   useEffect(() => {
     alive.current = true;
     const leave = (event: Event) => {
@@ -221,7 +262,14 @@ export function ResearchWorkflowPanel({
         ? `${primary.artifactId}:${primary.revisionId}:${primary.source.fragments[0].id}`
         : "";
       let workflow: WorkflowInputDto;
-      if (kind === "claim_check") {
+      if (designStepPrefill) {
+        const prepared = designStepPrefill.prefill.workflow;
+        if (prepared.kind !== kind) throw Error("design_workflow_changed");
+        if (prepared.kind === "screening") {
+          const config = prepared.config;
+          workflow = { ...prepared, config: { ...config, rules: { ...rules, confirmed: true } } };
+        } else workflow = prepared;
+      } else if (kind === "claim_check") {
         if (!key || !included.length) throw Error("mapping_required");
         workflow = {
           schemaVersion: "1.0.0",
@@ -265,7 +313,7 @@ export function ResearchWorkflowPanel({
         };
       }
       const input = {
-        goal:
+        goal: designStepPrefill?.prefill.goal ?? (
           goal.trim() ||
           say(
             kind === "claim_check"
@@ -278,8 +326,11 @@ export function ResearchWorkflowPanel({
               : kind === "screening"
                 ? "Material screening"
                 : "Reproducible data analysis",
-          ),
-        materials: sources.map((s) => ({
+          )),
+        materials: designStepPrefill ? designStepPrefill.prefill.materials.map((material) => ({
+          ...material,
+          outbound: kind === "analysis" ? false : outbound,
+        })) : sources.map((s) => ({
           artifactId: s.artifactId,
           revisionId: s.revisionId,
           fragmentIds: s.source.fragments.map((f) => f.id),
@@ -287,6 +338,15 @@ export function ResearchWorkflowPanel({
           permissionVersion: s.source.material.privacyVersion,
           outbound: kind === "analysis" ? false : outbound,
         })),
+        ...(designStepPrefill ? {
+          context: {
+            ...designStepPrefill.prefill.context,
+            constraints: designStepPrefill.prefill.context.constraints.map((constraint) => ({
+              ...constraint,
+              outbound: constraint.kind === "brief" ? briefContextOutbound : constraint.outbound,
+            })),
+          },
+        } : {}),
         workflow,
         budget: {
           ...budget,
@@ -314,20 +374,25 @@ export function ResearchWorkflowPanel({
         independent,
       );
       const creationKey = JSON.stringify({ input: scopedInput, hours });
-      if (pendingCreation.current?.key !== creationKey)
+      if (!designStepPrefill && pendingCreation.current?.key !== creationKey)
         pendingCreation.current = {
           key: creationKey,
           requestId: crypto.randomUUID(),
           validUntil: new Date(Date.now() + hours * 3600000).toISOString(),
         };
+      const request = designStepPrefill
+        ? { requestId: designStepPrefill.requestId, validUntil: new Date(Date.now() + hours * 3600000).toISOString() }
+        : pendingCreation.current;
+      if (!request) throw Error("task_request_missing");
       const created = await researchRoomApi.kernel(
         projectId,
         "agent_create",
         {
           input: {
             ...scopedInput,
-            requestId: pendingCreation.current.requestId,
-            validUntil: pendingCreation.current.validUntil,
+                        ...(designStepPrefill ? { designOrigin: designStepPrefill.origin } : {}),
+                        requestId: request.requestId,
+                        validUntil: request.validUntil,
           },
         },
         decodeAgentRun,
@@ -432,10 +497,19 @@ export function ResearchWorkflowPanel({
       )}
       <fieldset disabled={busy || readOnly}>
         <legend>{say("工作流输入", "Workflow inputs")}</legend>
+        {designStepPrefill && (
+          <p role="status">
+            {say(
+              "此步骤的目标、方法、材料版本和规则已绑定到采纳的设计。要修改它们，请返回“选题与研究设计”编辑候选；此处仍可单独确认外发和任务授权范围。",
+              "This step's goal, method, material revisions and rules are bound to the adopted design. Return to Topic and research design to edit the candidate; you can still confirm outbound use and task authorization here.",
+            )}
+          </p>
+        )}
         <label>
           {say("工作流", "Workflow")}
           <select
             aria-label={say("工作流", "Workflow")}
+            disabled={Boolean(designStepPrefill)}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as typeof kind);
@@ -459,6 +533,7 @@ export function ResearchWorkflowPanel({
           {say("研究目的（可选）", "Research purpose (optional)")}
           <textarea
             aria-label={say("研究目的（可选）", "Research purpose (optional)")}
+            disabled={Boolean(designStepPrefill)}
             value={goal}
             onChange={(e) => {
               setGoal(e.target.value);
@@ -479,6 +554,7 @@ export function ResearchWorkflowPanel({
                   ? "Input data revision"
                   : "Document revision",
               )}
+              disabled={Boolean(designStepPrefill)}
               value={document}
               onChange={(e) => {
                 setDocument(e.target.value);
@@ -518,6 +594,7 @@ export function ResearchWorkflowPanel({
                 <label key={c.id}>
                   <input
                     type="checkbox"
+                    disabled={Boolean(designStepPrefill)}
                     checked={selected.includes(c.id)}
                     onChange={(e) => {
                       setSelected((old) =>
@@ -546,7 +623,8 @@ export function ResearchWorkflowPanel({
           </fieldset>
         )}
         {kind === "claim_check" && (
-          <>
+          <fieldset disabled={Boolean(designStepPrefill)}>
+            <legend>{say("论断核查配置", "Claim check configuration")}</legend>
             {included.length > 256 && (
               <p role="alert">
                 {say(
@@ -746,7 +824,7 @@ export function ResearchWorkflowPanel({
                 "Use two independent first-round checks, then discuss",
               )}
             </label>
-          </>
+          </fieldset>
         )}
         {kind === "screening" && (
           <>
@@ -771,6 +849,7 @@ export function ResearchWorkflowPanel({
                   {say(zh, english)}
                   <textarea
                     aria-label={say(zh, english)}
+                    disabled={Boolean(designStepPrefill)}
                     value={rules[key]}
                     onChange={(e) => {
                       setRules((old) => ({ ...old, [key]: e.target.value }));
@@ -786,6 +865,7 @@ export function ResearchWorkflowPanel({
               <input
                 type="number"
                 min={1}
+                disabled={Boolean(designStepPrefill)}
                 value={rules.revision}
                 onChange={(e) => {
                   setRules((old) => ({
@@ -806,6 +886,7 @@ export function ResearchWorkflowPanel({
                   "此前筛选任务（可选，用于检查受影响项）",
                   "Previous screening task (optional, to check affected items)",
                 )}
+                disabled={Boolean(designStepPrefill)}
                 value={previousRunId}
                 onChange={(e) => {
                   setPreviousRunId(e.target.value);
@@ -876,6 +957,7 @@ export function ResearchWorkflowPanel({
               {say("数据格式", "Data format")}
               <select
                 aria-label={say("数据格式", "Data format")}
+                disabled={Boolean(designStepPrefill)}
                 value={format}
                 onChange={(e) => {
                   setFormat(e.target.value as typeof format);
@@ -897,6 +979,7 @@ export function ResearchWorkflowPanel({
                 <label key={key}>
                   {say(zh, english)}
                   <input
+                    disabled={Boolean(designStepPrefill)}
                     value={method.variables[key]}
                     onChange={(e) => {
                       setMethod((old) => ({
@@ -912,6 +995,7 @@ export function ResearchWorkflowPanel({
                       `${zh}含义和单位`,
                       `${english} meaning and unit`,
                     )}
+                    disabled={Boolean(designStepPrefill)}
                     value={dictionary[key]}
                     onChange={(e) => {
                       setDictionary((old) => ({
@@ -928,6 +1012,7 @@ export function ResearchWorkflowPanel({
               {say("重复记录处理", "Duplicate handling")}
               <select
                 aria-label={say("重复记录处理", "Duplicate handling")}
+                disabled={Boolean(designStepPrefill)}
                 value={method.duplicates}
                 onChange={(e) => {
                   setMethod((old) => ({
@@ -959,6 +1044,7 @@ export function ResearchWorkflowPanel({
               {say("执行方式", "Execution mode")}
               <select
                 aria-label={say("执行方式", "Execution mode")}
+                disabled={Boolean(designStepPrefill)}
                 value={backend}
                 onChange={(e) => {
                   setBackend(e.target.value as typeof backend);
@@ -982,9 +1068,9 @@ export function ResearchWorkflowPanel({
             </label>
             {backend === "isolated_python" && <section aria-label={say("已选执行代码", "Selected execution code")}>
               <p>{say("执行前实测 Windows / Linux x64 单进程隔离；禁止网络、子进程和临时文件，仅提供 Python 标准库。输出限于 /output 下 statistics.json、result.json、result.csv、result.txt 四个槽。Windows 使用 open、io.open 或 pathlib 写入内存输出槽，不支持直接文件系统写入。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Windows / Linux x64 isolation is verified before execution. No network, subprocesses or temporary files; Python standard library only. Output slots under /output: statistics.json, result.json, result.csv, result.txt. On Windows, use open, io.open or pathlib for memory output slots; direct filesystem writes are unavailable. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
-              <label>{say("必需输出文件", "Required output file")}<select value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
-              <label>{say("代码类型", "Code type")}<select value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
-              <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea aria-label={say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")} value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>
+              <label>{say("必需输出文件", "Required output file")}<select disabled={Boolean(designStepPrefill)} value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+              <label>{say("代码类型", "Code type")}<select disabled={Boolean(designStepPrefill)} value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
+              <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea disabled={Boolean(designStepPrefill)} aria-label={say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")} value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>
               <p>{say("Notebook 旧输出不作为执行证据；隐藏代码单元会被拒绝。执行成功不代表科研方法正确。", "Prior Notebook output is not execution evidence; hidden code cells are rejected. Successful execution does not establish scientific validity.")}</p>
             </section>}
             <label>
@@ -1041,6 +1127,21 @@ export function ResearchWorkflowPanel({
                       )}
             </p>
           </>
+        )}
+        {designStepPrefill?.prefill.context.constraints.some((constraint) => constraint.kind === "brief") && (
+          <label>
+            <input
+              type="checkbox"
+              checked={briefContextOutbound}
+              onChange={(event) => {
+                setBriefContextOutbound(event.target.checked);
+              }}
+            />
+            {say(
+              "允许将已采纳的 Brief 版本发送给本次执行器",
+              "Allow sending the adopted Brief revision to this executor",
+            )}
+          </label>
         )}
         <details>
           <summary>

@@ -133,6 +133,7 @@ export type CanonicalEffectPayload =
       baseVersionId: string;
       newQuestion: string;
       impactSummary: string;
+      changes?: BriefChangeSet;
       reason: string;
     };
 export function unwrapKernelDomain<T>(result: ResearchResult<T>): T {
@@ -179,6 +180,7 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
       "baseVersionId",
       "newQuestion",
       "impactSummary",
+      "changes",
     ],
   };
   if (typeof kind !== "string" || !Object.hasOwn(fields, kind))
@@ -316,8 +318,8 @@ export function parseCanonicalEffect(input: unknown): CanonicalEffectPayload {
     const fields = kernelRecord(v.fields, ["projectQuestion", "currentStage", "currentTask", "targetArtifacts", "fixedDecisions", "allowedChanges", "forbiddenChanges", "expectedDeltas", "evidenceBoundaries", "explicitNonGoals", "progressive"]);
     if (!fields.progressive) throw new KernelFault("invalid_record");
   }
-  if (kind === "patch_brief" && v.mode !== "initialize") {
-    if (v.mode !== undefined && v.mode !== "patch") throw new KernelFault("invalid_record");
+  if ((kind === "patch_brief" && v.mode !== "initialize") || (kind === "formal_direction_change" && v.changes !== undefined)) {
+    if (kind === "patch_brief" && v.mode !== undefined && v.mode !== "patch") throw new KernelFault("invalid_record");
     const changes = kernelRecord(v.changes, [
       "currentStage",
       "currentTask",
@@ -808,11 +810,18 @@ export function buildCanonicalEffect(input: {
     if (before.currentVersionId !== p.baseVersionId)
       throw new KernelFault("stale_object");
     const active = requireKernelValue(before.versions.at(-1));
-    const changes: BriefChangeSet =
-      p.kind === "patch_brief"
-        ? { ...p.changes }
-        : { projectQuestion: p.newQuestion, ...(active.progressive ? { progressive: { ...active.progressive, sections: { ...active.progressive.sections, projectQuestion: { status: "provided" as const } } } } : {}) };
-    if (p.kind === "patch_brief") {
+    const baseProgressive = active.progressive ?? p.changes?.progressive;
+    const changes: BriefChangeSet = p.kind === "patch_brief" ? { ...p.changes } : {
+      ...(p.changes ?? {}),
+      projectQuestion: p.newQuestion,
+      ...(baseProgressive ? { progressive: {
+        ...baseProgressive,
+        ...(p.changes?.progressive ?? {}),
+        schemaVersion: "2.0.0" as const,
+        sections: { ...baseProgressive.sections, ...(p.changes?.progressive?.sections ?? {}), projectQuestion: { status: "provided" as const } },
+      } } : {}),
+    };
+    {
       let nextId = 2;
       for (const field of [
         "fixedDecisions",

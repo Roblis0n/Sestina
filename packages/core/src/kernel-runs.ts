@@ -28,6 +28,7 @@ import {
   type AgentRecord,
   type TaskGrant,
   parsePiAnalysisPlan,
+  parseDesignDraftPayload,
   type PiAnalysisPlan,
   type AnalysisArtifactRef,
   type TeamAnalysisArtifactName,
@@ -38,6 +39,7 @@ import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
 import { readResultSource as readVerifiedResultSource, verifyResultsScope, verifySelectedResultSources } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
+import { verifyDesignOrigin } from "./kernel-designs.js";
 import {
   assertWorkflowScope,
   normalizeWorkflowResult,
@@ -333,6 +335,9 @@ export class KernelRuns {
     kernelText(v.goal, 8192);
     const scope = parseAgentScope(v.scope),
       inputHash = kernelHash(v);
+    const existing=this.list().find((run)=>run.requestId===v.requestId);
+    if(existing){if(existing.inputHash!==inputHash)agentFail("idempotency_conflict");return existing;}
+    verifyDesignOrigin(this.db, this.projectId, v.requestId, v.goal, scope);
     this.verifyScope(scope);
     return this.repository.transaction(() => {
       const old = this.list().find((r) => r.requestId === v.requestId);
@@ -2209,12 +2214,13 @@ export class KernelRuns {
       agentFail("permission_denied");
     if (run.scope.workflow?.kind === "results_draft" && sources.length !== 0)
       agentFail("permission_denied");
-    if (!sources.length && !["screening", "results_draft", "opinion_reply"].includes(run.scope.workflow?.kind ?? ""))
+    if (!sources.length && !["screening", "results_draft", "opinion_reply", "design_draft"].includes(run.scope.workflow?.kind ?? ""))
       agentFail("source_missing");
     if (run.scope.workflow?.kind === "results_draft" && !v.name.endsWith(".json"))
       agentFail("permission_denied");
     if (run.scope.workflow?.kind === "opinion_decompose" && v.name !== "opinion-decomposition.json") agentFail("permission_denied");
     if (run.scope.workflow?.kind === "opinion_reply" && v.name !== "opinion-reply.json") agentFail("permission_denied");
+    if (run.scope.workflow?.kind === "design_draft" && v.name !== "research-design.json") agentFail("permission_denied");
     for (const ref of sources) {
       const s = kernelRecord(ref, [
         "schemaVersion",
@@ -2241,7 +2247,11 @@ export class KernelRuns {
       if (v.opinion === null || !v.name.endsWith(".md")) agentFail("permission_denied");
       return this.analysisArtifactReference(f, reference, sources);
     }) : undefined;
-    if (run.scope.workflow && v.name.endsWith(".json")) {
+    if (run.scope.workflow?.kind === "design_draft") {
+      const payload = parseDesignDraftPayload(JSON.parse(v.text));
+      if (payload.workflowRevision !== run.scope.workflow.revision) agentFail("direction_stale");
+      v.text = JSON.stringify(payload);
+    } else if (run.scope.workflow && v.name.endsWith(".json")) {
       const raw = JSON.parse(v.text) as Record<string, unknown>|null;
       if (["opinion_decompose", "opinion_reply"].includes(run.scope.workflow.kind))
         v.text = normalizeWorkflowResult(this, f, v.text, sources);

@@ -5,6 +5,7 @@ import {
   kernelHash,
   kernelTime,
   kernelSha,
+  kernelId,
 } from "./records.js";
 import {
   parseWorkflowInput,
@@ -243,6 +244,7 @@ export interface AgentScope {
   managedPi?: { schemaVersion: "1.0.0"; maxTokens: number; maxDurationMs: number };
   host?: AgentHostSelection;
   context?: AgentContextScope;
+  designOrigin?: AgentDesignOrigin;
   workflow?: WorkflowInput;
   collaboration?: AgentCollaboration;
   toolLimits: typeof AGENT_TOOL_LIMITS | typeof WORKFLOW_TOOL_LIMITS;
@@ -252,6 +254,37 @@ export interface AgentScope {
   candidateRootHandle: string;
   budget: AgentBudget;
   validUntil: string;
+}
+/** Immutable link from an execution Run to the exact adopted design and step. */
+export interface AgentDesignOrigin {
+  schemaVersion: "1.0.0";
+  candidateId: string;
+  draftId: string;
+  candidateDigest: string;
+  adoptionReceiptId: string;
+  briefVersionId: string | null;
+  briefDigest: string | null;
+  stepId: string;
+  stepDigest: string;
+  requestId: string;
+}
+export function parseAgentDesignOrigin(input: unknown): AgentDesignOrigin {
+  const d = kernelRecord(input, ["schemaVersion", "candidateId", "draftId", "candidateDigest", "adoptionReceiptId", "briefVersionId", "briefDigest", "stepId", "stepDigest", "requestId"]);
+  if (d.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  if (typeof d.candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(d.candidateId)) agentFail("invalid_record");
+  if (typeof d.draftId !== "string" || !/^mat_[a-f0-9]{32}$/.test(d.draftId)) agentFail("invalid_record");
+  kernelSha(d.candidateDigest);
+  kernelId(d.adoptionReceiptId, "rrcp_");
+  if (d.briefVersionId === null) {
+    if (d.briefDigest !== null) agentFail("invalid_record");
+  } else {
+    kernelId(d.briefVersionId, "rbrf_");
+    kernelSha(d.briefDigest);
+  }
+  agentId(d.stepId);
+  kernelSha(d.stepDigest);
+  agentId(d.requestId);
+  return d as unknown as AgentDesignOrigin;
 }
 /** Optional, versioned permissions. Absent on old grants means no access. */
 export interface AgentContextScope {
@@ -435,6 +468,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     "collaboration",
     "workflow",
     "context",
+    "designOrigin",
     "host",
     "managedPi",
   ]);
@@ -463,7 +497,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (
       typeof m.outbound !== "boolean" ||
       (!(m.fragmentIds as string[]).length &&
-        !["screening", "evidence_matrix", "literature_draft", "results_draft"].includes(String((v.workflow as { kind?: unknown } | undefined)?.kind)))
+        !["screening", "evidence_matrix", "literature_draft", "results_draft", "design_draft"].includes(String((v.workflow as { kind?: unknown } | undefined)?.kind)))
     )
       agentFail("invalid_record");
     return m as unknown as AgentMaterialScope;
@@ -524,13 +558,15 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  const designOrigin = v.designOrigin === undefined ? undefined : parseAgentDesignOrigin(v.designOrigin);
+  if (designOrigin && (workflow === undefined || workflow.kind === "design_draft")) agentFail("permission_denied");
   let managedPi: AgentScope["managedPi"];
   if (v.managedPi !== undefined) {
     const m = kernelRecord(v.managedPi, ["schemaVersion", "maxTokens", "maxDurationMs"]);
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     const managedWorkflowAllowed = workflow === undefined || (
-      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(workflow.kind) &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(workflow.kind) &&
       (!collaboration || collaboration.mode === "single")
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
@@ -540,16 +576,18 @@ export function parseAgentScope(input: unknown): AgentScope {
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
-  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft" || workflow?.kind === "opinion_decompose" || workflow?.kind === "opinion_reply") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
+  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft" || workflow?.kind === "opinion_decompose" || workflow?.kind === "opinion_reply" || workflow?.kind === "design_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
+  if (workflow?.kind === "design_draft" && !managedPi) agentFail("permission_denied");
   const resultReaders = tools.filter((tool) => (RESULTS_TOOLS as readonly string[]).includes(tool));
   if (workflow?.kind === "results_draft" && resultReaders.length !== 1)
     agentFail("permission_denied");
   if (workflow?.kind === "results_draft" && tools.some((tool) => !["read_result", "save_candidate"].includes(tool)))
     agentFail("permission_denied");
   if (workflow?.kind === "opinion_decompose" && (resultReaders.length || tools.length !== 2 || tools.some((tool) => !["read_source", "save_candidate"].includes(tool)))) agentFail("permission_denied");
+  if (workflow?.kind === "design_draft" && (resultReaders.length || tools.length !== 2 || tools.some((tool) => !["read_source", "save_candidate"].includes(tool)) || collaboration !== undefined)) agentFail("permission_denied");
   if (workflow?.kind === "opinion_reply" && (tools.some((tool) => !["read_source", "read_result", "save_candidate"].includes(tool)) || !tools.includes("save_candidate") || resultReaders.length !== ((workflow.config.selectedResults as unknown[]).length ? 1 : 0))) agentFail("permission_denied");
-  if (workflow && !["results_draft", "opinion_reply"].includes(workflow.kind) && resultReaders.length) agentFail("permission_denied");
+  if (resultReaders.length && (!workflow || !["results_draft", "opinion_reply"].includes(workflow.kind))) agentFail("permission_denied");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   const analysisTools = tools.filter((tool) =>
@@ -576,6 +614,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     ...(v.host === undefined ? {} : { host: parseAgentHost(v.host) }),
     ...(managedPi ? { managedPi } : {}),
     ...(v.context === undefined ? {} : { context: parseAgentContext(v.context) }),
+    ...(designOrigin ? { designOrigin } : {}),
     ...(workflow === undefined ? {} : { workflow }),
     ...(collaboration ? { collaboration } : {}),
     materials,
@@ -593,6 +632,12 @@ function workflowWithinMaterialScope(
   collaboration: AgentCollaboration | undefined,
 ): boolean {
   if (workflow?.kind === "analysis") return collaboration === undefined;
+  if (workflow?.kind === "design_draft") {
+    const config = workflow.config as { selectedSources: { artifactId: string; revisionId: string; fragmentId: string }[] };
+    return config.selectedSources.every((ref) => materials.some((material) =>
+      material.artifactId === ref.artifactId && material.revisionId === ref.revisionId && material.fragmentIds.includes(ref.fragmentId),
+    ));
+  }
   if (workflow?.kind === "opinion_decompose") {
     const config = workflow.config as { manuscript: { artifactId: string; revisionId: string }; comments: { sourceKey: string }[] };
     return materials.some((material) => material.artifactId === config.manuscript.artifactId && material.revisionId === config.manuscript.revisionId) && config.comments.every((comment) => {
@@ -643,6 +688,7 @@ export function isAgentScopeSubset(
     kernelHash(child.provider) === kernelHash(parent.provider) &&
     kernelHash(child.toolLimits) === kernelHash(parent.toolLimits) &&
     child.candidateRootHandle === parent.candidateRootHandle &&
+    kernelHash(child.designOrigin ?? null) === kernelHash(parent.designOrigin ?? null) &&
     Date.parse(child.validUntil) <= Date.parse(parent.validUntil) &&
     child.tools.every((t) => parent.tools.includes(t)) &&
     (Object.keys(parent.budget) as (keyof AgentBudget)[]).every(

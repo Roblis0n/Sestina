@@ -15,6 +15,7 @@ import {
   type AgentToolName,
   parsePiAnalysisRequest,
 } from "@sestina/core";
+import { validateDesignDraftCandidate } from "../research-workflows/screening-reuse.js";
 
 const sourceProperties = {
   artifactId: Type.String(),
@@ -163,6 +164,8 @@ export class ToolBroker {
       if (v.limit < 1) agentFail("invalid_record");
       return v;
     }
+    const workflowKind = this.scope().workflow?.kind;
+    if (workflowKind === "design_draft" && !["read_source", "save_candidate"].includes(name)) agentFail("permission_denied");
     if (name === "execute_analysis" || name === "read_analysis") {
       const v = kernelRecord(input, name === "execute_analysis" ? ["planId"] : ["planId", "artifactName", "offset", "limit"]);
       agentId(v.planId);
@@ -241,6 +244,7 @@ export class ToolBroker {
         agentFail("permission_denied");
       if (this.scope().workflow?.kind === "opinion_decompose" && (name !== "save_candidate" || v.name !== "opinion-decomposition.json")) agentFail("permission_denied");
       if (this.scope().workflow?.kind === "opinion_reply" && (name !== "save_candidate" || v.name !== "opinion-reply.json")) agentFail("permission_denied");
+      if (this.scope().workflow?.kind === "design_draft" && (name !== "save_candidate" || v.name !== "research-design.json")) agentFail("permission_denied");
       parseAgentCandidateInput({
         name: v.name,
         text: v.text,
@@ -253,13 +257,16 @@ export class ToolBroker {
       });
       if (
         !Array.isArray(v.sources) ||
-        (!v.sources.length && !["screening", "results_draft", "opinion_reply"].includes(this.scope().workflow?.kind ?? "")) ||
+        (!v.sources.length && !["screening", "results_draft", "opinion_reply", "design_draft"].includes(this.scope().workflow?.kind ?? "")) ||
         v.sources.length > 128 ||
         v.sources.some((s) => typeof s !== "string" || !this.sourceRefs.has(s))
       )
         agentFail("source_missing");
       if (this.scope().workflow?.kind === "results_draft" && v.sources.length !== 0)
         agentFail("permission_denied");
+      if (workflowKind === "design_draft") {
+        validateDesignDraftCandidate(this.runs, this.fence, String(v.text), v.sources as string[]);
+      }
     }
     return v;
   }

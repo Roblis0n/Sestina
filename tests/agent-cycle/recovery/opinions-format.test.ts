@@ -13,8 +13,8 @@ import {
 import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades a schema42 copy for opinion rounds without rewriting its ledger, restores it and fences the previous writer", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(43);
+it("upgrades a schema42 copy through opinion and later formats without rewriting its ledger, restores it and fences the previous writer", async () => {
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(43);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -30,10 +30,10 @@ it("upgrades a schema42 copy for opinion rounds without rewriting its ledger, re
         if (point === "validated") expect(await readFile(path)).toEqual(original);
       },
     });
-    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 42, targetSchema: 43 });
+    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 42, targetSchema: AGENT_SCHEMA_VERSION });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(before);
-    expect(k.schemaVersion).toBe(43);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     k.close();
     const writer = vi.fn(), unchanged = await readFile(path);
     const previousWriter = () => {
@@ -49,7 +49,7 @@ it("upgrades a schema42 copy for opinion rounds without rewriting its ledger, re
     expect(await readFile(path)).toEqual(unchanged);
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(43);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true };
     const preview = await previewProjectStateRestore(restore);
     if (!preview.ok) throw Error(JSON.stringify(preview.error));
@@ -57,6 +57,6 @@ it("upgrades a schema42 copy for opinion rounds without rewriting its ledger, re
       expectedStateHash: preview.value.currentStateHash,
       expectedManifestHash: preview.value.manifestHash,
     })).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(43);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(AGENT_SCHEMA_VERSION);
   } finally { await f.close(); }
 });

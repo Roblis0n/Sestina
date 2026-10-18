@@ -1,5 +1,6 @@
 import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceDto } from "./material-dto.js";
+import type { MaterialSourceRefDto } from "./material-dto.js";
 
 export interface ClaimMappingDto {
   id: string;
@@ -18,7 +19,7 @@ export interface ScreeningRulesDto {
   materialTypes: string;
   include: string;
   exclude: string;
-  confirmed: true;
+  confirmed: boolean;
 }
 export interface AnalysisMethodDto {
   schemaVersion: "1.0.0";
@@ -52,6 +53,17 @@ export type WorkflowInputDto = {
         backend: "trusted_statistics" | "export_only" | "isolated_python";
         execution?: {kind:"python"|"notebook";source:string;digest:string;expectedArtifacts:string[]};
         dataDictionary: Record<string, string>;
+      }
+    }
+  | {
+      kind: "design_draft";
+      config: {
+        question: string;
+        goal: string;
+        briefVersionId: string | null;
+        briefContext: Record<string, unknown> | null;
+        selectedSources: MaterialSourceRefDto[];
+        userContext: string;
       };
     }
 );
@@ -104,7 +116,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     v.schemaVersion !== "1.0.0" ||
     !Number.isSafeInteger(v.revision) ||
     Number(v.revision) < 1 ||
-    !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(String(v.kind))
+    !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(String(v.kind))
   )
     throw Error("invalid_workflow_projection");
   const config = record(v.config);
@@ -113,7 +125,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     (typeof config.document !== "string" || !Array.isArray(config.mappings))
   )
     throw Error("invalid_workflow_projection");
-  if (v.kind === "screening" && record(config.rules).confirmed !== true)
+  if (v.kind === "screening" && typeof record(config.rules).confirmed !== "boolean")
     throw Error("invalid_workflow_projection");
   if (
     v.kind === "analysis" &&
@@ -122,6 +134,11 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
       !["trusted_statistics", "export_only", "isolated_python"].includes(String(config.backend)))
   )
     throw Error("invalid_workflow_projection");
+  if (v.kind === "design_draft") {
+    if (typeof config.question !== "string" || typeof config.goal !== "string" || !(config.briefVersionId === null || typeof config.briefVersionId === "string") ||
+      !(config.briefContext === null || (config.briefContext && typeof config.briefContext === "object" && !Array.isArray(config.briefContext))) ||
+      !Array.isArray(config.selectedSources) || typeof config.userContext !== "string") throw Error("invalid_workflow_projection");
+  }
   return v as unknown as WorkflowInputDto;
 }
 export function decodeWorkflowResults(input: unknown): WorkflowResultsDto {
@@ -135,7 +152,7 @@ export function decodeWorkflowResults(input: unknown): WorkflowResultsDto {
     if (
       typeof row.candidateId !== "string" ||
       typeof row.name !== "string" ||
-      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply"].includes(String(row.kind)) ||
+      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(String(row.kind)) ||
       !Array.isArray(row.rows) ||
       !Number.isSafeInteger(row.total) ||
       Number(row.total) < row.rows.length ||

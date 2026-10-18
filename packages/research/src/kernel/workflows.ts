@@ -16,6 +16,7 @@ import { parseLiteratureConfig } from "./literature.js";
 import { parseResultsDraftConfig } from "./results.js";
 import { parseResultsSourceProjection, parseResultsSourceRef, resultsSourceId, type ResultsSelectedSource } from "./results.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
+import { parseDesignDraftConfig, type DesignDraftConfig } from "./design.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -78,7 +79,7 @@ export interface ScreeningRules {
 }
 export interface WorkflowInput {
   schemaVersion: typeof WORKFLOW_SCHEMA;
-  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft" | "opinion_decompose" | "opinion_reply";
+  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft" | "opinion_decompose" | "opinion_reply" | "design_draft";
   revision: number;
   config: Record<string, unknown>;
 }
@@ -102,6 +103,7 @@ export interface OpinionReplyConfig {
   selectedResults: ResultsSelectedSource[];
   confirmed: true;
 }
+export type DesignDraftWorkflowConfig = DesignDraftConfig;
 export interface WorkflowCitation {
   sourceKey: string;
   start: number;
@@ -268,6 +270,8 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     if (new Set(selectedResults.map((source) => source.sourceId)).size !== selectedResults.length || c.confirmed !== true) agentFail("authority_required");
     c.scope = scope; c.authorReasons = authorReasons; c.evidenceRefs = evidenceRefs; c.selectedResults = selectedResults;
     if (materialRefs) c.materialRefs = materialRefs;
+  } else if (v.kind === "design_draft") {
+    v.config = parseDesignDraftConfig(v.config);
   } else if (v.kind === "analysis") {
     const c = kernelRecord(v.config, [
       "sourceKey",
