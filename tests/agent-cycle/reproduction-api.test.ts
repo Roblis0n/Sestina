@@ -55,6 +55,9 @@ it("routes reproduction independently of workflow-prefixed actions and keeps wri
     expect(parseKernelRoute("/project/reproduction")).toEqual({
       page: "reproduction",
     });
+    expect(parseKernelRoute("/project/manuscript")).toEqual({
+      page: "manuscript",
+    });
     expect(KERNEL_COMMANDS).toContain("reproduction_save_report");
     expect(KERNEL_READ_ONLY_COMMANDS).not.toContain("reproduction_save_report");
     expect(KERNEL_READ_ONLY_COMMANDS).not.toContain("reproduction_prepare");

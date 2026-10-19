@@ -1,0 +1,425 @@
+import { decodeLocalJson, decodeReview } from "./kernel-dto.js";
+import type { KernelReviewDto } from "./kernel-dto.js";
+import type { MaterialSourceRefDto } from "./material-dto.js";
+import type { ResultsSourceRefDto } from "./results-dto.js";
+import { decodeWorkflowInput, type WorkflowInputDto } from "./workflow-dto.js";
+import type { AgentScopeDto } from "./agent-dto.js";
+
+export type ManuscriptSourceKind =
+  | "brief"
+  | "design"
+  | "literature"
+  | "results"
+  | "reproduction"
+  | "revision_evidence"
+  | "source";
+
+export type ManuscriptUpdateSourceKind = Exclude<ManuscriptSourceKind, "revision_evidence">;
+export type ManuscriptSelectedSourceKind = Exclude<ManuscriptSourceKind, "revision_evidence" | "source">;
+
+export interface ManuscriptSourceChoiceDto {
+  id: string;
+  kind: ManuscriptSourceKind;
+  title: string;
+  artifactId: string | null;
+  revisionId: string | null;
+  candidateId: string | null;
+  draftId: string | null;
+  sourceRef: MaterialSourceRefDto | null;
+  current: boolean;
+  adopted: boolean;
+  available: boolean;
+  receiptId: string | null;
+  runId: string | null;
+}
+
+export interface ManuscriptSourceSelectionDto {
+  briefVersionId: string | null;
+  design: { candidateId: string; draftId: string } | null;
+  literature: { artifactId: string; revisionId: string } | null;
+  results: { artifactId: string; revisionId: string } | null;
+  reproductionReportId: string | null;
+  revisionEvidence: { artifactId: string; revisionId: string }[];
+}
+
+export interface ManuscriptCitationDto {
+  sourceKey: string;
+  start: number;
+  end: number;
+  quote: string;
+  locator: Record<string, unknown>;
+  sourceRef: MaterialSourceRefDto;
+  manuscriptLocation: { sectionId: string; blockId: string; offset: number };
+}
+
+export interface ManuscriptBlockDto {
+  id: string;
+  kind: string;
+  text: string;
+  basis: string;
+  sourceRefs: MaterialSourceRefDto[];
+  citations: ManuscriptCitationDto[];
+  resultRefs: ResultsSourceRefDto[];
+  resultSources: Record<string, unknown>[];
+  bindings: Record<string, unknown>[];
+  bindingStatus: string;
+  updateStatus: string;
+  planRef?: { kind: "brief"; versionId: string } | { kind: "design"; candidateId: string; draftId: string };
+  reproductionReportId?: string;
+  editKind?: "expression" | "restructure" | "interpretation" | "analysis_suggestion";
+  editOrigin?: { kind: "author" | "model_candidate"; runId: string | null; candidateId: string | null; baseDraftId: string; baseBlockDigest: string };
+}
+
+export interface ManuscriptSectionDto {
+  id: string;
+  kind: string;
+  title: string;
+  blocks: ManuscriptBlockDto[];
+}
+
+export interface ManuscriptDocumentDto {
+  format: "sestina-manuscript-draft";
+  schemaVersion: "1.0.0";
+  projectId: string;
+  manuscriptId: string;
+  draftId: string;
+  parentDraftId: string | null;
+  title: string;
+  language: string;
+  selection: ManuscriptSourceSelectionDto;
+  sections: ManuscriptSectionDto[];
+  references: ManuscriptReferenceDto[];
+  terminology: { term: string; preferred: string; notes: string }[];
+  version: number;
+  previousDraftId: string | null;
+}
+
+export interface ManuscriptReferenceDto {
+  id: string;
+  sourceRef: MaterialSourceRefDto;
+  sourceName: string;
+  title: string | null;
+  authors: string[];
+  year: number | null;
+  doi: string | null;
+  missingFields: ("author" | "year" | "doi" | "title")[];
+  reviewMaterialRef?: { artifactId: string; revisionId: string };
+  accessScope?: {
+    providedScope: string | null;
+    readState: "unread" | "partial" | "complete" | "unknown";
+    readCharacters: number | null;
+    suppliedCharacters: number | null;
+    gaps: string[];
+  };
+}
+
+export interface ManuscriptAdoptionDto {
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+  reviewId: string;
+  revisionDigest: string;
+  artifactKind: "manuscript";
+}
+
+export interface ManuscriptSummaryDto {
+  manuscriptId: string;
+  title: string;
+  language: string;
+  draftId: string;
+  version: number;
+  draftIds: string[];
+  adoption: ManuscriptAdoptionDto | null;
+  pendingReview: { reviewId: string; draftId: string } | null;
+  updatedAt: string;
+}
+
+export interface ManuscriptReadDto {
+  manuscript: ManuscriptDocumentDto;
+  markdown: string;
+  previewHash: string;
+  adoption: ManuscriptAdoptionDto | null;
+  pendingReview: { reviewId: string; draftId: string } | null;
+  sourceStates: ManuscriptSourceStateDto[];
+}
+
+export interface ManuscriptUpdatePreviewDto {
+  manuscriptId: string;
+  draftId: string;
+  previewHash: string;
+  sourceChanges: {
+    sourceKey: string;
+    kind: ManuscriptSourceKind;
+    blockIds: string[];
+    oldRevisionId: string;
+    newRevisionId: string;
+    state: string;
+    reason: string;
+    blocks: { blockId: string; oldBlock: ManuscriptBlockDto; newBlock: ManuscriptBlockDto; changedFields: string[] }[];
+  }[];
+  affectedBlockIds: string[];
+  summaryAffected: boolean;
+  proposedDocument: ManuscriptDocumentDto;
+}
+
+export interface ManuscriptSourceStateDto {
+  key: string;
+  kind: ManuscriptSourceKind;
+  blockIds: string[];
+  selectedRevisionId: string;
+  currentRevisionId: string | null;
+  state: "current" | "newer_available" | "changed" | "unavailable";
+  reason: string;
+}
+
+export interface ManuscriptsDto {
+  manuscripts: ManuscriptSummaryDto[];
+  sources: ManuscriptSourceChoiceDto[];
+}
+
+export interface ManuscriptDraftInputDto {
+  requestId: string;
+  goal: string;
+  workflow: WorkflowInputDto;
+  blocks: ManuscriptFrozenBlockDto[];
+  materials: AgentScopeDto["materials"];
+  sources: MaterialSourceRefDto[];
+  selectedResults: { sourceId: string; ref: ResultsSourceRefDto; projection: Record<string, unknown>; projectionDigest: string }[];
+  contextBlocks: ManuscriptFrozenBlockDto[];
+  outboundContext?: unknown;
+}
+
+export interface ManuscriptFrozenBlockDto {
+  id: string;
+  sectionId: string;
+  heading: string;
+  kind: string;
+  basis: string;
+  text: string;
+  blockDigest: string;
+  sourceRefs: MaterialSourceRefDto[];
+  resultRefs: ResultsSourceRefDto[];
+}
+
+export interface ManuscriptHandoffPreviewDto {
+  manuscriptId: string;
+  draftId: string;
+  artifactId: string;
+  revisionId: string;
+  previewHash: string;
+  files: { name: string; text: string; digest: string; bytes: number }[];
+  choices: { key: string; selection: { kind: "run_candidate"; runId: string; candidateId: string } | { kind: "material"; artifactId: string; revisionId: string }; name: string; bytes: number; digest: string; relation: string }[];
+  issues: string[];
+  excluded: string[];
+  canRerun: false;
+}
+
+export type ManuscriptHandoffAttachmentDto =
+  | { kind: "run_candidate"; runId: string; candidateId: string }
+  | { kind: "material"; artifactId: string; revisionId: string };
+
+type Obj = Record<string, unknown>;
+const object = (value: unknown): Obj => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid_manuscript_projection");
+  return value as Obj;
+};
+const str = (v: unknown) => typeof v === "string";
+function decodeMaterialRef(value: unknown): MaterialSourceRefDto {
+  const ref = object(value);
+  if (ref.schemaVersion !== "1.0.0" || !str(ref.projectId) || !str(ref.artifactId) || !str(ref.revisionId) || !str(ref.digest) || !str(ref.originalDigest) || !str(ref.fragmentId) || !Number.isSafeInteger(ref.permissionVersion) || !["parsed", "partial"].includes(String(ref.availability))) throw Error("invalid_manuscript_projection");
+  object(ref.locator);
+  return ref as unknown as MaterialSourceRefDto;
+}
+function decodeCitation(value: unknown): ManuscriptCitationDto {
+  const v = object(value), sourceRef = object(v.sourceRef), manuscriptLocation = object(v.manuscriptLocation);
+  if (!str(v.sourceKey) || !Number.isSafeInteger(v.start) || !Number.isSafeInteger(v.end) || !str(v.quote)) throw Error("invalid_manuscript_projection");
+  decodeMaterialRef(sourceRef);
+  if (!str(manuscriptLocation.sectionId) || !str(manuscriptLocation.blockId) || !Number.isSafeInteger(manuscriptLocation.offset) || Number(manuscriptLocation.offset) < 0) throw Error("invalid_manuscript_projection");
+  object(v.locator);
+  return v as unknown as ManuscriptCitationDto;
+}
+function decodeBlock(value: unknown): ManuscriptBlockDto {
+  const v = object(value);
+  if (!str(v.id) || !str(v.kind) || !str(v.text) || !str(v.basis) || !Array.isArray(v.sourceRefs) || !Array.isArray(v.citations) || !Array.isArray(v.resultRefs) || !Array.isArray(v.resultSources) || !Array.isArray(v.bindings) || !str(v.bindingStatus) || !str(v.updateStatus)) throw Error("invalid_manuscript_projection");
+  if (v.editKind !== undefined && (typeof v.editKind !== "string" || !["expression", "restructure", "interpretation", "analysis_suggestion"].includes(v.editKind))) throw Error("invalid_manuscript_projection");
+  if (v.planRef !== undefined) {
+    const plan = object(v.planRef);
+    if (plan.kind === "brief") {
+      if (!str(plan.versionId) || plan.candidateId !== undefined || plan.draftId !== undefined) throw Error("invalid_manuscript_projection");
+    } else if (plan.kind === "design") {
+      if (!str(plan.candidateId) || !str(plan.draftId) || plan.versionId !== undefined) throw Error("invalid_manuscript_projection");
+    } else throw Error("invalid_manuscript_projection");
+  }
+  if (v.reproductionReportId !== undefined && !str(v.reproductionReportId)) throw Error("invalid_manuscript_projection");
+  if (v.editOrigin !== undefined) {
+    const origin = object(v.editOrigin);
+    if (!(origin.kind === "author" || origin.kind === "model_candidate") || !(origin.runId === null || str(origin.runId)) || !(origin.candidateId === null || str(origin.candidateId)) || !str(origin.baseDraftId) || !str(origin.baseBlockDigest)) throw Error("invalid_manuscript_projection");
+  }
+  for (const ref of v.sourceRefs) decodeMaterialRef(ref);
+  for (const citation of v.citations) decodeCitation(citation);
+  for (const ref of v.resultRefs) object(ref);
+  for (const source of v.resultSources) object(source);
+  for (const binding of v.bindings) object(binding);
+  return v as unknown as ManuscriptBlockDto;
+}
+export function decodeManuscriptDocument(value: unknown): ManuscriptDocumentDto {
+  decodeLocalJson(value);
+  const v = object(value), selection = object(v.selection);
+  if (v.format !== "sestina-manuscript-draft" || v.schemaVersion !== "1.0.0" || !str(v.projectId) || !str(v.manuscriptId) || !str(v.draftId) || !str(v.title) || !str(v.language) || !Array.isArray(v.sections) || !Array.isArray(v.references) || !Array.isArray(v.terminology) || !Number.isSafeInteger(v.version) || !(v.parentDraftId === null || str(v.parentDraftId)) || !(v.previousDraftId === null || str(v.previousDraftId))) throw Error("invalid_manuscript_projection");
+  if (!(selection.briefVersionId === null || str(selection.briefVersionId)) || !(selection.reproductionReportId === null || str(selection.reproductionReportId))) throw Error("invalid_manuscript_projection");
+  if (!(selection.design === null || (selection.design && typeof selection.design === "object")) || !(selection.literature === null || (selection.literature && typeof selection.literature === "object")) || !(selection.results === null || (selection.results && typeof selection.results === "object"))) throw Error("invalid_manuscript_projection");
+  if (!Array.isArray(selection.revisionEvidence)) throw Error("invalid_manuscript_projection");
+  for (const item of selection.revisionEvidence) {
+    const evidence = object(item);
+    if (!str(evidence.artifactId) || !str(evidence.revisionId)) throw Error("invalid_manuscript_projection");
+  }
+  if (selection.design !== null) {
+    const design = object(selection.design);
+    if (!str(design.candidateId) || !str(design.draftId)) throw Error("invalid_manuscript_projection");
+  }
+  for (const key of ["literature", "results"] as const) {
+    if (selection[key] !== null) {
+      const ref = object(selection[key]);
+      if (!str(ref.artifactId) || !str(ref.revisionId)) throw Error("invalid_manuscript_projection");
+    }
+  }
+  const sectionIds = new Set<string>(), blockIds = new Set<string>();
+  for (const raw of v.sections) {
+    const section = object(raw);
+    if (!str(section.id) || !str(section.kind) || !str(section.title) || !Array.isArray(section.blocks) || sectionIds.has(section.id)) throw Error("invalid_manuscript_projection");
+    sectionIds.add(section.id);
+    for (const rawBlock of section.blocks) {
+      const block = decodeBlock(rawBlock);
+      if (blockIds.has(block.id)) throw Error("invalid_manuscript_projection");
+      blockIds.add(block.id);
+    }
+  }
+  for (const raw of v.references) {
+    const reference = object(raw);
+    if (!str(reference.id) || !str(reference.sourceName) || !(reference.title === null || str(reference.title)) || !Array.isArray(reference.authors) || reference.authors.some((author) => !str(author)) || !(reference.year === null || Number.isSafeInteger(reference.year)) || !(reference.doi === null || str(reference.doi)) || !Array.isArray(reference.missingFields) || reference.missingFields.some((field) => !["author", "year", "doi", "title"].includes(String(field)))) throw Error("invalid_manuscript_projection");
+    decodeMaterialRef(reference.sourceRef);
+    if (reference.reviewMaterialRef !== undefined) {
+      const reviewRef = object(reference.reviewMaterialRef);
+      if (!str(reviewRef.artifactId) || !str(reviewRef.revisionId)) throw Error("invalid_manuscript_projection");
+    }
+    if (reference.accessScope !== undefined) {
+      const access = object(reference.accessScope);
+      if (!(access.providedScope === null || str(access.providedScope)) || !["unread", "partial", "complete", "unknown"].includes(String(access.readState)) || !(access.readCharacters === null || Number.isSafeInteger(access.readCharacters) && Number(access.readCharacters) >= 0) || !(access.suppliedCharacters === null || Number.isSafeInteger(access.suppliedCharacters) && Number(access.suppliedCharacters) >= 0) || !Array.isArray(access.gaps) || access.gaps.some((gap) => !str(gap))) throw Error("invalid_manuscript_projection");
+    }
+  }
+  for (const raw of v.terminology) {
+    const term = object(raw);
+    if (!str(term.term) || !str(term.preferred) || !str(term.notes)) throw Error("invalid_manuscript_projection");
+  }
+  return v as unknown as ManuscriptDocumentDto;
+}
+function decodeAdoption(value: unknown): ManuscriptAdoptionDto | null {
+  if (value === null) return null;
+  const v = object(value);
+  if (!str(v.artifactId) || !str(v.revisionId) || !str(v.receiptId) || !str(v.reviewId) || !str(v.revisionDigest) || v.artifactKind !== "manuscript") throw Error("invalid_manuscript_projection");
+  return v as unknown as ManuscriptAdoptionDto;
+}
+function decodeSourceChoice(value: unknown): ManuscriptSourceChoiceDto {
+  const v = object(value);
+  if (!(["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"] as unknown[]).includes(v.kind) || !str(v.id) || !str(v.title) || !(v.artifactId === null || str(v.artifactId)) || !(v.revisionId === null || str(v.revisionId)) || !(v.candidateId === null || str(v.candidateId)) || !(v.draftId === null || str(v.draftId)) || !(v.sourceRef === null || typeof v.sourceRef === "object") || typeof v.current !== "boolean" || typeof v.adopted !== "boolean" || typeof v.available !== "boolean" || !(v.receiptId === null || str(v.receiptId)) || !(v.runId === null || str(v.runId))) throw Error("invalid_manuscript_projection");
+  if (v.sourceRef !== null) decodeMaterialRef(v.sourceRef);
+  return v as unknown as ManuscriptSourceChoiceDto;
+}
+export function decodeManuscripts(value: unknown): ManuscriptsDto {
+  decodeLocalJson(value);
+  const v = object(value);
+  if (!Array.isArray(v.manuscripts) || !Array.isArray(v.sources)) throw Error("invalid_manuscript_projection");
+  for (const item of v.manuscripts) {
+    const summary = object(item);
+    if (!str(summary.manuscriptId) || !str(summary.title) || !str(summary.language) || !str(summary.draftId) || !Number.isSafeInteger(summary.version) || !Array.isArray(summary.draftIds) || !str(summary.updatedAt) || !(summary.adoption === null || typeof summary.adoption === "object")) throw Error("invalid_manuscript_projection");
+    if (summary.adoption !== null) decodeAdoption(summary.adoption);
+    if (summary.pendingReview !== null) {
+      const pending = object(summary.pendingReview);
+      if (!str(pending.reviewId) || !str(pending.draftId)) throw Error("invalid_manuscript_projection");
+    }
+  }
+  for (const source of v.sources) decodeSourceChoice(source);
+  return v as unknown as ManuscriptsDto;
+}
+export function decodeManuscriptRead(value: unknown): ManuscriptReadDto {
+  decodeLocalJson(value);
+  const v = object(value);
+  decodeManuscriptDocument(v.manuscript);
+  if (!str(v.markdown) || !str(v.previewHash) || !Array.isArray(v.sourceStates)) throw Error("invalid_manuscript_projection");
+  for (const raw of v.sourceStates) {
+    const state = object(raw);
+    if (!str(state.key) || !["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"].includes(String(state.kind)) || !Array.isArray(state.blockIds) || state.blockIds.some((id) => !str(id)) || !str(state.selectedRevisionId) || !(state.currentRevisionId === null || str(state.currentRevisionId)) || !["current", "newer_available", "changed", "unavailable"].includes(String(state.state)) || !str(state.reason)) throw Error("invalid_manuscript_projection");
+  }
+  if (!(v.pendingReview === null || (v.pendingReview && typeof v.pendingReview === "object"))) throw Error("invalid_manuscript_projection");
+  decodeAdoption(v.adoption);
+  if (v.pendingReview !== null) {
+    const pending = object(v.pendingReview);
+    if (!str(pending.reviewId) || !str(pending.draftId)) throw Error("invalid_manuscript_projection");
+  }
+  return v as unknown as ManuscriptReadDto;
+}
+export function decodeManuscriptUpdatePreview(value: unknown): ManuscriptUpdatePreviewDto {
+  decodeLocalJson(value);
+  const v = object(value);
+  if (!str(v.manuscriptId) || !str(v.draftId) || !str(v.previewHash) || !Array.isArray(v.sourceChanges) || !Array.isArray(v.affectedBlockIds) || typeof v.summaryAffected !== "boolean") throw Error("invalid_manuscript_update_preview");
+  for (const id of v.affectedBlockIds) if (!str(id)) throw Error("invalid_manuscript_update_preview");
+  for (const raw of v.sourceChanges) {
+    const change = object(raw);
+    if (!str(change.sourceKey) || !("kind" in change) || !["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"].includes(String(change.kind)) || !Array.isArray(change.blockIds) || !str(change.oldRevisionId) || !str(change.newRevisionId) || !str(change.state) || !str(change.reason) || !Array.isArray(change.blocks)) throw Error("invalid_manuscript_update_preview");
+    for (const id of change.blockIds) if (!str(id)) throw Error("invalid_manuscript_update_preview");
+    for (const rawBlock of change.blocks) {
+      const row = object(rawBlock);
+      if (!str(row.blockId) || !Array.isArray(row.changedFields) || row.changedFields.some((field) => !str(field))) throw Error("invalid_manuscript_update_preview");
+      decodeBlock(row.oldBlock); decodeBlock(row.newBlock);
+    }
+  }
+  const proposedDocument = decodeManuscriptDocument(v.proposedDocument);
+  return { ...v, proposedDocument } as unknown as ManuscriptUpdatePreviewDto;
+}
+export function decodeManuscriptDraftInput(value: unknown): ManuscriptDraftInputDto {
+  decodeLocalJson(value);
+  const v = object(value);
+  if (!str(v.requestId) || !str(v.goal) || !v.workflow || !Array.isArray(v.blocks) || !Array.isArray(v.materials) || !Array.isArray(v.sources) || !Array.isArray(v.selectedResults) || !Array.isArray(v.contextBlocks)) throw Error("invalid_manuscript_draft_input");
+  decodeWorkflowInput(v.workflow);
+  const blocks = v.blocks as unknown[];
+  const contextBlocks = v.contextBlocks as unknown[];
+  for (const raw of blocks.concat(contextBlocks)) {
+    const block = object(raw);
+    if (!str(block.id) || !str(block.sectionId) || !str(block.heading) || !str(block.kind) || !str(block.basis) || !str(block.text) || !str(block.blockDigest) || !Array.isArray(block.sourceRefs) || !Array.isArray(block.resultRefs)) throw Error("invalid_manuscript_draft_input");
+    for (const ref of block.sourceRefs) object(ref);
+    for (const ref of block.resultRefs) object(ref);
+  }
+  for (const material of v.materials) object(material);
+  for (const source of v.sources) object(source);
+  for (const source of v.selectedResults) object(source);
+  for (const raw of v.contextBlocks) object(raw);
+  return v as unknown as ManuscriptDraftInputDto;
+}
+export function decodeManuscriptHandoffPreview(value: unknown): ManuscriptHandoffPreviewDto {
+  decodeLocalJson(value);
+  const v = object(value);
+  if (!str(v.manuscriptId) || !str(v.draftId) || !str(v.artifactId) || !str(v.revisionId) || !str(v.previewHash) || !Array.isArray(v.files) || !Array.isArray(v.choices) || !Array.isArray(v.issues) || !Array.isArray(v.excluded) || v.canRerun !== false) throw Error("invalid_manuscript_handoff_preview");
+  for (const raw of v.files) {
+    const file = object(raw);
+    if (!str(file.name) || !str(file.text) || !str(file.digest) || !Number.isSafeInteger(file.bytes)) throw Error("invalid_manuscript_handoff_preview");
+  }
+  for (const raw of v.choices) {
+    const item = object(raw);
+    if (!str(item.key) || !str(item.name) || !Number.isSafeInteger(item.bytes) || !str(item.digest) || !str(item.relation)) throw Error("invalid_manuscript_handoff_preview");
+    const selection = object(item.selection);
+    if (selection.kind === "run_candidate") {
+      if (!str(selection.runId) || !str(selection.candidateId)) throw Error("invalid_manuscript_handoff_preview");
+    } else if (selection.kind === "material") {
+      if (!str(selection.artifactId) || !str(selection.revisionId)) throw Error("invalid_manuscript_handoff_preview");
+    } else throw Error("invalid_manuscript_handoff_preview");
+  }
+  return v as unknown as ManuscriptHandoffPreviewDto;
+}
+export function decodeManuscriptReview(value: unknown): { review: KernelReviewDto } {
+  const v = object(value);
+  return { review: decodeReview(v.review) };
+}
+export function decodeManuscriptPrepareAdoption(value: unknown): ManuscriptReadDto & { review: KernelReviewDto } {
+  const projection = decodeManuscriptRead(value), v = object(value);
+  return { ...projection, review: decodeReview(v.review) };
+}

@@ -1,0 +1,491 @@
+import {
+  KernelFault,
+  freezeKernel,
+  kernelHash,
+  kernelId,
+  kernelInteger,
+  kernelRecord,
+  kernelSha,
+  kernelText,
+} from "./records.js";
+import { agentFail, agentId, agentInt } from "./agent.js";
+import {
+  parseMaterialLocator,
+  parseMaterialSourceRef,
+  type MaterialLocator,
+  type MaterialSourceRef,
+} from "../artifact/managed-material.js";
+import {
+  parseResultsSourceProjection,
+  parseResultsSourceRef,
+  resultsSourceId,
+  type ResultsNumericBinding,
+  type ResultsSourceProjection,
+  type ResultsSourceRef,
+} from "./results.js";
+import type { LiteratureCitation } from "./literature.js";
+import { ANALYSIS_LIMITS } from "./analysis-workflow.js";
+
+export const MANUSCRIPT_SCHEMA = "1.0.0" as const;
+export const MANUSCRIPT_FORMAT = "sestina-manuscript-draft" as const;
+export const MANUSCRIPT_SECTION_KINDS = [
+  "title", "abstract", "introduction", "related_work", "methods", "results",
+  "discussion", "limitations", "references", "reproduction", "custom",
+] as const;
+export type ManuscriptSectionKind = (typeof MANUSCRIPT_SECTION_KINDS)[number];
+export const MANUSCRIPT_BLOCK_KINDS = [
+  "prose", "literature", "design", "methods", "results", "reproduction",
+  "references", "table", "custom",
+] as const;
+export type ManuscriptBlockKind = (typeof MANUSCRIPT_BLOCK_KINDS)[number];
+export type ManuscriptBasis =
+  | "adopted_plan"
+  | "executed_fact"
+  | "source_fact"
+  | "author_claim"
+  | "model_candidate"
+  | "hypothesis"
+  | "reproduction_report"
+  | "missing";
+export type ManuscriptEditKind =
+  | "expression"
+  | "restructure"
+  | "interpretation"
+  | "analysis_suggestion";
+export type ManuscriptUpdateStatus =
+  | "current"
+  | "review_required"
+  | "needs_calibration"
+  | "missing";
+export type ManuscriptBindingStatus = "verified" | "needs_calibration" | "unverified";
+
+export interface ManuscriptCitation extends LiteratureCitation {
+  readonly sourceRef: MaterialSourceRef;
+  readonly locator: MaterialLocator;
+  readonly manuscriptLocation: { readonly sectionId: string; readonly blockId: string; readonly offset: number };
+}
+export type ManuscriptCitationSource = Pick<ManuscriptCitation, "sourceKey" | "start" | "end" | "quote" | "sourceRef" | "locator">;
+export interface ManuscriptCitationRemap {
+  /** Citation recorded by the exact LiteratureDocument row before relocating an unchanged quotation. */
+  readonly from: ManuscriptCitationSource;
+  /** Same quotation at its uniquely verified location in the selected source revision. */
+  readonly to: ManuscriptCitationSource;
+}
+export interface ManuscriptReference {
+  readonly id: string;
+  readonly sourceRef: MaterialSourceRef;
+  readonly sourceName: string;
+  readonly title: string | null;
+  readonly authors: readonly string[];
+  readonly year: number | null;
+  readonly doi: string | null;
+  readonly missingFields: readonly ("author" | "year" | "doi" | "title")[];
+  /** Exact adopted literature revision supplying the access-scope statement, if available. */
+  readonly reviewMaterialRef?: { readonly artifactId: string; readonly revisionId: string };
+  readonly accessScope?: {
+    readonly providedScope: string | null;
+    readonly readState: "unread" | "partial" | "complete" | "unknown";
+    readonly readCharacters: number | null;
+    readonly suppliedCharacters: number | null;
+    readonly gaps: readonly string[];
+  };
+}
+export interface ManuscriptTerminology {
+  readonly term: string;
+  readonly preferred: string;
+  readonly notes: string;
+}
+export interface ManuscriptEditOrigin {
+  readonly kind: "author" | "model_candidate";
+  readonly runId: string | null;
+  readonly candidateId: string | null;
+  readonly baseDraftId: string;
+  readonly baseBlockDigest: string;
+}
+export interface ManuscriptBlockDependency {
+  readonly draftId: string;
+  readonly blockId: string;
+  readonly blockDigest: string;
+}
+export type ManuscriptPlanRef =
+  | { readonly kind: "brief"; readonly versionId: string }
+  | { readonly kind: "design"; readonly candidateId: string; readonly draftId: string };
+export interface ManuscriptBlock {
+  readonly id: string;
+  readonly kind: ManuscriptBlockKind;
+  readonly text: string;
+  readonly basis: ManuscriptBasis;
+  readonly sourceRefs: readonly MaterialSourceRef[];
+  readonly citations: readonly ManuscriptCitation[];
+  readonly resultRefs: readonly ResultsSourceRef[];
+  /** Exact completed/partial execution projections referenced by bindings. */
+  readonly resultSources: readonly ResultsSourceProjection[];
+  readonly bindings: readonly ResultsNumericBinding[];
+  readonly bindingStatus: ManuscriptBindingStatus;
+  readonly updateStatus: ManuscriptUpdateStatus;
+  readonly editKind?: ManuscriptEditKind;
+  readonly editOrigin?: ManuscriptEditOrigin;
+  readonly sourceBlockId?: string;
+  /** Exact literature-draft revision from which this row was assembled. */
+  readonly literatureMaterialRef?: { readonly artifactId: string; readonly revisionId: string };
+  /** Kernel-verified exact citation relocations; absent on blocks without a relocation. */
+  readonly citationRemaps?: readonly ManuscriptCitationRemap[];
+  /** Frozen manuscript blocks explicitly selected as context for this candidate. */
+  readonly derivedFromBlocks?: readonly ManuscriptBlockDependency[];
+  /** Exact adopted Brief/design identity; these are plans, never execution facts. */
+  readonly planRef?: ManuscriptPlanRef;
+  /** Exact adopted Results material revision used to project this block. */
+  readonly resultMaterialRef?: { readonly artifactId: string; readonly revisionId: string };
+  /** Stable identity of an adopted reproduction report; its body remains author/report text. */
+  readonly reproductionReportId?: string;
+  readonly modelText?: string;
+}
+export interface ManuscriptSection {
+  readonly id: string;
+  readonly kind: ManuscriptSectionKind;
+  readonly title: string;
+  readonly blocks: readonly ManuscriptBlock[];
+}
+export interface ManuscriptSelection {
+  readonly briefVersionId: string | null;
+  readonly design: { readonly candidateId: string; readonly draftId: string } | null;
+  readonly literature: { readonly artifactId: string; readonly revisionId: string } | null;
+  readonly results: { readonly artifactId: string; readonly revisionId: string } | null;
+  readonly reproductionReportId: string | null;
+  /** Optional W06 evidence; never inserted into the manuscript body automatically. */
+  readonly revisionEvidence: readonly { readonly artifactId: string; readonly revisionId: string }[];
+}
+export interface ManuscriptDocument {
+  readonly format: typeof MANUSCRIPT_FORMAT;
+  readonly schemaVersion: typeof MANUSCRIPT_SCHEMA;
+  readonly projectId: string;
+  readonly manuscriptId: string;
+  readonly draftId: string;
+  readonly parentDraftId: string | null;
+  readonly previousDraftId: string | null;
+  readonly version: number;
+  readonly title: string;
+  readonly language: string;
+  readonly selection: ManuscriptSelection;
+  readonly sections: readonly ManuscriptSection[];
+  readonly references: readonly ManuscriptReference[];
+  readonly terminology: readonly ManuscriptTerminology[];
+}
+
+export interface ManuscriptDraftBlockInput {
+  readonly id: string;
+  readonly sectionId: string;
+  readonly heading: string;
+  readonly kind: ManuscriptBlockKind;
+  readonly basis: ManuscriptBasis;
+  readonly text: string;
+  readonly blockDigest: string;
+  readonly sourceRefs: readonly MaterialSourceRef[];
+  readonly resultRefs: readonly ResultsSourceRef[];
+  /** Binding identities are frozen for provenance, while numeric values stay out of the agent projection. */
+  readonly bindingRefs: readonly { readonly id: string; readonly sourceId: string }[];
+}
+export interface ManuscriptDraftConfig {
+  readonly manuscriptId: string;
+  readonly draftId: string;
+  readonly draftVersion: number;
+  readonly draftDigest: string;
+  readonly blockIds: readonly string[];
+  readonly contextBlockIds: readonly string[];
+  readonly editKind: ManuscriptEditKind;
+  readonly instruction: string;
+  readonly selectedSources: readonly MaterialSourceRef[];
+  readonly selectedResults: readonly {
+    readonly sourceId: string;
+    readonly ref: ResultsSourceRef;
+    readonly projection: ResultsSourceProjection;
+    readonly projectionDigest: string;
+  }[];
+  /** Exact binding catalog derived by Kernel from selected blocks and selected Results refs. */
+  readonly selectedBindings: readonly ResultsNumericBinding[];
+  readonly blocks: readonly ManuscriptDraftBlockInput[];
+  readonly contextBlocks: readonly ManuscriptDraftBlockInput[];
+  readonly designConstraints: ManuscriptDesignConstraints | null;
+  readonly confirmed: true;
+}
+export interface ManuscriptDesignConstraints {
+  readonly researchQuestion: string;
+  readonly researchObject: string;
+  readonly analysisUnit: string;
+  readonly proposedClaim: string;
+  readonly method: { readonly name: string; readonly rationale: string; readonly conditions: readonly string[] };
+  readonly nonGoals: readonly string[];
+}
+export interface ManuscriptDraftPayload {
+  readonly schemaVersion: typeof MANUSCRIPT_SCHEMA;
+  readonly kind: "manuscript_draft";
+  readonly workflowRevision: number;
+  readonly manuscriptId: string;
+  readonly draftId: string;
+  readonly draftDigest: string;
+  readonly blocks: readonly {
+    readonly id: string;
+    readonly text: string;
+    readonly editKind: ManuscriptEditKind;
+  }[];
+}
+
+function parseEditKind(value: unknown): ManuscriptEditKind {
+  if (["expression", "restructure", "interpretation", "analysis_suggestion"].includes(String(value)))
+    return value as ManuscriptEditKind;
+  return agentFail("invalid_record");
+}
+function parseBasis(value: unknown): ManuscriptBasis {
+  if (["adopted_plan", "executed_fact", "source_fact", "author_claim", "model_candidate", "hypothesis", "reproduction_report", "missing"].includes(String(value)))
+    return value as ManuscriptBasis;
+  return agentFail("invalid_record");
+}
+function parseCitationSource(input: unknown): ManuscriptCitationSource {
+  const c = kernelRecord(input, ["sourceKey", "start", "end", "quote", "sourceRef", "locator"]);
+  kernelText(c.sourceKey, 512); agentInt(c.start); agentInt(c.end); kernelText(c.quote, 16384);
+  const sourceRef = parseMaterialSourceRef(c.sourceRef), locator = parseMaterialLocator(c.locator);
+  const expected = { ...sourceRef.locator, start: sourceRef.locator.start + c.start, end: sourceRef.locator.start + c.end };
+  if (c.end <= c.start || c.end - c.start !== c.quote.length || !c.quote.isWellFormed() || c.end > sourceRef.locator.end - sourceRef.locator.start ||
+      kernelHash(locator) !== kernelHash(expected)) agentFail("quote_mismatch");
+  return { sourceKey: c.sourceKey, start: c.start, end: c.end, quote: c.quote, sourceRef, locator };
+}
+function parseCitation(input: unknown): ManuscriptCitation {
+  const c = kernelRecord(input, ["sourceKey", "start", "end", "quote", "sourceRef", "locator", "manuscriptLocation"]), source = parseCitationSource({ sourceKey: c.sourceKey, start: c.start, end: c.end, quote: c.quote, sourceRef: c.sourceRef, locator: c.locator });
+  const ml = kernelRecord(c.manuscriptLocation, ["sectionId", "blockId", "offset"]); agentId(ml.sectionId); agentId(ml.blockId); agentInt(ml.offset);
+  return { ...source, manuscriptLocation: { sectionId: ml.sectionId, blockId: ml.blockId, offset: ml.offset } };
+}
+function parseReference(input: unknown): ManuscriptReference {
+  const r = kernelRecord(input, ["id", "sourceRef", "sourceName", "title", "authors", "year", "doi", "missingFields", "reviewMaterialRef", "accessScope"]);
+  agentId(r.id); const sourceRef = parseMaterialSourceRef(r.sourceRef); kernelText(r.sourceName, 512);
+  if (r.title !== null) kernelText(r.title, 2048);
+  if (!Array.isArray(r.authors) || r.authors.length > 128 || !Array.isArray(r.missingFields) || r.missingFields.length > 4) agentFail("invalid_record");
+  r.authors.forEach((author) => { kernelText(author, 512); });
+  if (r.year !== null && (!Number.isSafeInteger(r.year) || Number(r.year) < 1000 || Number(r.year) > 9999)) agentFail("invalid_record");
+  if (r.doi !== null) kernelText(r.doi, 512);
+  if (r.missingFields.some((field) => !["author", "year", "doi", "title"].includes(String(field))) || new Set(r.missingFields).size !== r.missingFields.length) agentFail("invalid_record");
+  const missing = [r.authors.length ? null : "author", r.year === null ? "year" : null, r.doi === null ? "doi" : null, r.title === null ? "title" : null].filter(Boolean);
+  if (kernelHash(missing) !== kernelHash(r.missingFields)) agentFail("invalid_record");
+  let accessScope: ManuscriptReference["accessScope"];
+  let reviewMaterialRef: ManuscriptReference["reviewMaterialRef"];
+  if (r.reviewMaterialRef !== undefined) { const ref = kernelRecord(r.reviewMaterialRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); reviewMaterialRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+  if (r.accessScope !== undefined) {
+    const scope = kernelRecord(r.accessScope, ["providedScope", "readState", "readCharacters", "suppliedCharacters", "gaps"]);
+    if (!(scope.providedScope === null || typeof scope.providedScope === "string") || !["unread", "partial", "complete", "unknown"].includes(String(scope.readState)) || !Array.isArray(scope.gaps) || scope.gaps.length > 128) agentFail("invalid_record");
+    if (scope.providedScope !== null) kernelText(scope.providedScope, 1024, true);
+    for (const key of ["readCharacters", "suppliedCharacters"]) if (scope[key] !== null && (!Number.isSafeInteger(scope[key]) || Number(scope[key]) < 0)) agentFail("invalid_record");
+    scope.gaps.forEach((gap) => { kernelText(gap, 2048, true); });
+    accessScope = { providedScope: scope.providedScope, readState: scope.readState as NonNullable<ManuscriptReference["accessScope"]>["readState"], readCharacters: scope.readCharacters as number | null, suppliedCharacters: scope.suppliedCharacters as number | null, gaps: scope.gaps as string[] };
+  }
+  return { id: r.id, sourceRef, sourceName: r.sourceName, title: r.title, authors: r.authors as string[], year: r.year as number | null, doi: r.doi, missingFields: r.missingFields as ManuscriptReference["missingFields"], ...(reviewMaterialRef ? { reviewMaterialRef } : {}), ...(accessScope ? { accessScope } : {}) };
+}
+function parseTerminology(input: unknown): ManuscriptTerminology {
+  const t = kernelRecord(input, ["term", "preferred", "notes"]); kernelText(t.term, 256); kernelText(t.preferred, 256); kernelText(t.notes, 1024, true); return t as unknown as ManuscriptTerminology;
+}
+export function manuscriptReferenceId(refInput: MaterialSourceRef) {
+  const ref = parseMaterialSourceRef(refInput);
+  return `mref_${kernelHash({ artifactId: ref.artifactId, revisionId: ref.revisionId }).slice(0, 24)}`;
+}
+function parseBinding(input: unknown): ResultsNumericBinding {
+  const b = kernelRecord(input, ["id", "sourceId", "fieldPath", "metric", "group", "rawValue", "displayValue", "displayRule", "denominator", "sampleDefinition", "variable", "meaning", "unit", "methodConditions"]);
+  agentId(b.id); agentId(b.sourceId); kernelText(b.fieldPath, 512);
+  if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean"].includes(String(b.metric)) ||
+      (b.group !== null && typeof b.group !== "string") ||
+      (b.rawValue !== null && (typeof b.rawValue !== "number" || !Number.isFinite(b.rawValue))) ||
+      (b.displayValue !== null && typeof b.displayValue !== "string") ||
+      !["integer", "decimal-2", "unknown"].includes(String(b.displayRule)) || b.unit !== null)
+    agentFail("invalid_record");
+  if (b.group !== null) kernelText(b.group, 1024);
+  if (b.displayValue !== null) kernelText(b.displayValue, 128, true);
+  if (b.variable !== null) kernelText(b.variable, 512);
+  if (b.meaning !== null) kernelText(b.meaning, 2048);
+  kernelText(b.sampleDefinition, 4096);
+  if (b.denominator !== null) {
+    const d = kernelRecord(b.denominator, ["metric", "value"]);
+    if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean"].includes(String(d.metric))) agentFail("invalid_record");
+    agentInt(d.value, ANALYSIS_LIMITS.maxRows);
+  }
+  const conditions = kernelRecord(b.methodConditions, ["methodId", "methodVersion", "missing", "duplicates"]);
+  kernelText(conditions.methodId, 256); kernelText(conditions.methodVersion, 32);
+  if (conditions.missing !== "exclude_value_keep_record" || !["subject_group_value_keep_first", "keep_all"].includes(String(conditions.duplicates))) agentFail("invalid_record");
+  return b as unknown as ResultsNumericBinding;
+}
+function parseEditOrigin(input: unknown): ManuscriptEditOrigin {
+  const e = kernelRecord(input, ["kind", "runId", "candidateId", "baseDraftId", "baseBlockDigest"]);
+  if (e.kind !== "author" && e.kind !== "model_candidate") agentFail("invalid_record");
+  if (e.runId !== null) agentId(e.runId); if (e.candidateId !== null) agentId(e.candidateId);
+  if ((e.kind === "author" && (e.runId !== null || e.candidateId !== null)) || (e.kind === "model_candidate" && (e.runId === null || e.candidateId === null))) agentFail("invalid_record");
+  agentId(e.baseDraftId); kernelSha(e.baseBlockDigest);
+  return e as unknown as ManuscriptEditOrigin;
+}
+function parsePlanRef(input: unknown): ManuscriptPlanRef {
+  const r = kernelRecord(input, ["kind", "versionId", "candidateId", "draftId"]);
+  if (r.kind === "brief") { agentId(r.versionId); if (r.candidateId !== undefined || r.draftId !== undefined) agentFail("invalid_record"); return { kind: "brief", versionId: r.versionId }; }
+  if (r.kind === "design") { agentId(r.candidateId); agentId(r.draftId); if (r.versionId !== undefined) agentFail("invalid_record"); return { kind: "design", candidateId: r.candidateId, draftId: r.draftId }; }
+  return agentFail("invalid_record");
+}
+function parseBlock(input: unknown): ManuscriptBlock {
+  const b = kernelRecord(input, ["id", "kind", "text", "basis", "sourceRefs", "citations", "resultRefs", "resultSources", "bindings", "bindingStatus", "updateStatus", "editKind", "editOrigin", "sourceBlockId", "planRef", "literatureMaterialRef", "citationRemaps", "derivedFromBlocks", "resultMaterialRef", "reproductionReportId", "modelText"]);
+  agentId(b.id); kernelText(b.kind, 64);
+  if (!(MANUSCRIPT_BLOCK_KINDS as readonly string[]).includes(b.kind)) agentFail("invalid_record");
+  kernelText(b.text, 2_097_152, true); const basis = parseBasis(b.basis);
+  if (!Array.isArray(b.sourceRefs) || b.sourceRefs.length > 128 || !Array.isArray(b.citations) || b.citations.length > 512 || !Array.isArray(b.resultRefs) || b.resultRefs.length > 128 || !Array.isArray(b.resultSources) || b.resultSources.length > 128 || !Array.isArray(b.bindings) || b.bindings.length > 2048) agentFail("invalid_record");
+  const sourceRefs = b.sourceRefs.map(parseMaterialSourceRef), citations = b.citations.map(parseCitation), resultRefs = b.resultRefs.map(parseResultsSourceRef), resultSources = b.resultSources.map(parseResultsSourceProjection), bindings = b.bindings.map(parseBinding);
+  if (basis === "source_fact" && !sourceRefs.length && !citations.length && !resultRefs.length && !resultSources.length) agentFail("source_missing");
+  if (!["verified", "needs_calibration", "unverified"].includes(String(b.bindingStatus)) || !["current", "review_required", "needs_calibration", "missing"].includes(String(b.updateStatus))) agentFail("invalid_record");
+  if (resultSources.some((source) => !resultRefs.some((ref) => kernelHash(ref) === kernelHash(source.ref))) ||
+      bindings.some((binding) => !resultSources.some((source) => source.sourceId === binding.sourceId))) agentFail("relation_mismatch");
+  if (b.editKind !== undefined) parseEditKind(b.editKind);
+  if (b.editOrigin !== undefined) parseEditOrigin(b.editOrigin);
+  if (b.sourceBlockId !== undefined) agentId(b.sourceBlockId);
+  const planRef = b.planRef !== undefined ? parsePlanRef(b.planRef) : undefined;
+  let literatureMaterialRef: ManuscriptBlock["literatureMaterialRef"];
+  if (b.literatureMaterialRef !== undefined) { const ref = kernelRecord(b.literatureMaterialRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); literatureMaterialRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+  let citationRemaps: ManuscriptBlock["citationRemaps"];
+  if (b.citationRemaps !== undefined) {
+    if (!Array.isArray(b.citationRemaps) || b.citationRemaps.length === 0 || b.citationRemaps.length > 512) agentFail("invalid_record");
+    citationRemaps = b.citationRemaps.map((raw) => { const remap = kernelRecord(raw, ["from", "to"]); return { from: parseCitationSource(remap.from), to: parseCitationSource(remap.to) }; });
+    if (new Set(citationRemaps.map((remap) => kernelHash(remap.from))).size !== citationRemaps.length) agentFail("invalid_record");
+  }
+  let derivedFromBlocks: ManuscriptBlock["derivedFromBlocks"];
+  if (b.derivedFromBlocks !== undefined) {
+    if (!Array.isArray(b.derivedFromBlocks) || b.derivedFromBlocks.length > 256) agentFail("invalid_record");
+    derivedFromBlocks = b.derivedFromBlocks.map((raw) => { const dependency = kernelRecord(raw, ["draftId", "blockId", "blockDigest"]); agentId(dependency.draftId); agentId(dependency.blockId); kernelSha(dependency.blockDigest); return { draftId: dependency.draftId, blockId: dependency.blockId, blockDigest: dependency.blockDigest }; });
+    if (new Set(derivedFromBlocks.map((dependency) => `${dependency.draftId}:${dependency.blockId}`)).size !== derivedFromBlocks.length) agentFail("invalid_record");
+  }
+  let resultMaterialRef: ManuscriptBlock["resultMaterialRef"];
+  if (b.resultMaterialRef !== undefined) { const ref = kernelRecord(b.resultMaterialRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); resultMaterialRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+  if (b.reproductionReportId !== undefined) agentId(b.reproductionReportId);
+  if (b.modelText !== undefined) kernelText(b.modelText, 2_097_152, true);
+  if (b.kind === "results" && (!resultRefs.length || !resultSources.length || !bindings.length)) agentFail("result_unproven");
+  if (basis === "reproduction_report" && (b.kind !== "reproduction" || b.reproductionReportId === undefined)) agentFail("relation_mismatch");
+  if (b.basis === "missing" && (sourceRefs.length || citations.length || resultRefs.length || resultSources.length || bindings.length)) agentFail("invalid_record");
+  return { id: b.id, kind: b.kind as ManuscriptBlockKind, text: b.text, basis, sourceRefs, citations, resultRefs, resultSources, bindings, bindingStatus: b.bindingStatus as ManuscriptBindingStatus, updateStatus: b.updateStatus as ManuscriptUpdateStatus,
+    ...(b.editKind !== undefined ? { editKind: b.editKind as ManuscriptEditKind } : {}), ...(b.editOrigin !== undefined ? { editOrigin: parseEditOrigin(b.editOrigin) } : {}), ...(b.sourceBlockId !== undefined ? { sourceBlockId: b.sourceBlockId } : {}), ...(planRef ? { planRef } : {}), ...(literatureMaterialRef ? { literatureMaterialRef } : {}), ...(citationRemaps ? { citationRemaps } : {}), ...(derivedFromBlocks ? { derivedFromBlocks } : {}), ...(resultMaterialRef ? { resultMaterialRef } : {}), ...(b.reproductionReportId !== undefined ? { reproductionReportId: b.reproductionReportId } : {}), ...(b.modelText !== undefined ? { modelText: b.modelText } : {}) };
+}
+function parseSection(input: unknown): ManuscriptSection {
+  const s = kernelRecord(input, ["id", "kind", "title", "blocks"]);
+  agentId(s.id); kernelText(s.kind, 64);
+  if (!(MANUSCRIPT_SECTION_KINDS as readonly string[]).includes(s.kind)) agentFail("invalid_record");
+  kernelText(s.title, 512); if (!Array.isArray(s.blocks) || s.blocks.length > 512) agentFail("invalid_record");
+  const blocks = s.blocks.map(parseBlock); if (new Set(blocks.map((block) => block.id)).size !== blocks.length) agentFail("invalid_record");
+  return { id: s.id, kind: s.kind as ManuscriptSectionKind, title: s.title, blocks };
+}
+export function parseManuscriptSelection(input: unknown): ManuscriptSelection {
+  const s = kernelRecord(input, ["briefVersionId", "design", "literature", "results", "reproductionReportId", "revisionEvidence"]);
+  if (s.briefVersionId !== null) agentId(s.briefVersionId);
+  const design = s.design === null ? null : (() => { const d = kernelRecord(s.design, ["candidateId", "draftId"]); agentId(d.candidateId); agentId(d.draftId); return { candidateId: d.candidateId, draftId: d.draftId }; })();
+  const literature = s.literature === null ? null : (() => { const l = kernelRecord(s.literature, ["artifactId", "revisionId"]); kernelId(l.artifactId, "rart_"); kernelId(l.revisionId, "rrev_"); return { artifactId: l.artifactId, revisionId: l.revisionId }; })();
+  const results = s.results === null ? null : (() => { const r = kernelRecord(s.results, ["artifactId", "revisionId"]); kernelId(r.artifactId, "rart_"); kernelId(r.revisionId, "rrev_"); return { artifactId: r.artifactId, revisionId: r.revisionId }; })();
+  if (s.reproductionReportId !== null) agentId(s.reproductionReportId);
+  const revisionEvidence = s.revisionEvidence === undefined ? [] : s.revisionEvidence;
+  if (!Array.isArray(revisionEvidence) || revisionEvidence.length > 128) agentFail("invalid_record");
+  const parsedRevisionEvidence = revisionEvidence.map((raw) => { const ref = kernelRecord(raw, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); return { artifactId: ref.artifactId, revisionId: ref.revisionId }; });
+  if (new Set(parsedRevisionEvidence.map((ref) => `${ref.artifactId}:${ref.revisionId}`)).size !== parsedRevisionEvidence.length) agentFail("invalid_record");
+  return { briefVersionId: s.briefVersionId, design, literature, results, reproductionReportId: s.reproductionReportId, revisionEvidence: parsedRevisionEvidence };
+}
+export function parseManuscriptDocument(input: unknown, projectId?: string): ManuscriptDocument {
+  const d = kernelRecord(input, ["format", "schemaVersion", "projectId", "manuscriptId", "draftId", "parentDraftId", "previousDraftId", "version", "title", "language", "selection", "sections", "references", "terminology"]);
+  if (d.format !== MANUSCRIPT_FORMAT || d.schemaVersion !== MANUSCRIPT_SCHEMA) throw new KernelFault("invalid_record");
+  kernelId(d.projectId, "rprj_"); if (projectId !== undefined && d.projectId !== projectId) throw new KernelFault("relation_mismatch");
+  kernelId(d.manuscriptId, "rman_"); agentId(d.draftId);
+  if (d.parentDraftId !== null) agentId(d.parentDraftId); if (d.previousDraftId !== null) agentId(d.previousDraftId);
+  kernelInteger(d.version, 0); kernelText(d.title, 1024); kernelText(d.language, 32);
+  if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(d.language)) throw new KernelFault("invalid_record");
+  if (!Array.isArray(d.sections) || d.sections.length > 128 || !Array.isArray(d.references) || d.references.length > 4096 || !Array.isArray(d.terminology) || d.terminology.length > 128) throw new KernelFault("invalid_record");
+  const selection = parseManuscriptSelection(d.selection), sections = d.sections.map(parseSection);
+  if (new Set(sections.map((section) => section.id)).size !== sections.length || new Set(sections.flatMap((section) => section.blocks.map((block) => block.id))).size !== sections.reduce((n, section) => n + section.blocks.length, 0)) throw new KernelFault("invalid_record");
+  const references = d.references.map(parseReference), terminology = d.terminology.map(parseTerminology);
+  if (new Set(references.map((reference) => reference.id)).size !== references.length || new Set(terminology.map((item) => item.term)).size !== terminology.length) throw new KernelFault("invalid_record");
+  const refById = new Map(references.map((reference) => [reference.id, reference]));
+  for (const section of sections) for (const block of section.blocks) {
+    // A document may intentionally retain blocks from an older adopted plan
+    // while another selected block has been refreshed. Each block's exact
+    // planRef is authoritative; selection is only the current source choice.
+    if (block.basis === "adopted_plan" && !block.planRef) throw new KernelFault("relation_mismatch");
+    if (block.basis === "executed_fact" && !block.resultRefs.length) agentFail("result_unproven");
+    for (const citation of block.citations) {
+      if (citation.manuscriptLocation.sectionId !== section.id || citation.manuscriptLocation.blockId !== block.id || citation.manuscriptLocation.offset > block.text.length) throw new KernelFault("relation_mismatch");
+      const reference = refById.get(manuscriptReferenceId(citation.sourceRef));
+      if (reference?.sourceRef.artifactId !== citation.sourceRef.artifactId || reference.sourceRef.revisionId !== citation.sourceRef.revisionId) throw new KernelFault("relation_mismatch");
+    }
+  }
+  return freezeKernel({ format: MANUSCRIPT_FORMAT, schemaVersion: MANUSCRIPT_SCHEMA, projectId: d.projectId, manuscriptId: d.manuscriptId, draftId: d.draftId, parentDraftId: d.parentDraftId, previousDraftId: d.previousDraftId, version: d.version, title: d.title, language: d.language, selection, sections, references, terminology });
+}
+
+function sourceProjectionRef(value: unknown): ResultsSourceRef { return parseResultsSourceRef(value); }
+function uniqBindings<T extends { readonly id: string }>(values: readonly T[]): T[] {
+  const found = new Map<string, T>();
+  for (const value of values) {
+    const prior = found.get(value.id);
+    if (prior && kernelHash(prior) !== kernelHash(value)) agentFail("result_unproven");
+    found.set(value.id, value);
+  }
+  return [...found.values()];
+}
+export function manuscriptDraftDigest(input: Omit<ManuscriptDraftConfig, "draftDigest" | "confirmed"> | ManuscriptDraftConfig) {
+  const { manuscriptId, draftId, draftVersion, blockIds, contextBlockIds, editKind, instruction, selectedSources, selectedResults, selectedBindings, blocks, contextBlocks, designConstraints } = input;
+  return kernelHash({ manuscriptId, draftId, draftVersion, blockIds, contextBlockIds, editKind, instruction, selectedSources, selectedResults, selectedBindings, blocks, contextBlocks, designConstraints });
+}
+export function manuscriptBlockDigest(input: Pick<ManuscriptDraftBlockInput, "id" | "sectionId" | "heading" | "kind" | "basis" | "text" | "sourceRefs" | "resultRefs" | "bindingRefs">) { return kernelHash(input); }
+export function parseManuscriptDraftConfig(input: unknown): ManuscriptDraftConfig {
+  const c = kernelRecord(input, ["manuscriptId", "draftId", "draftVersion", "draftDigest", "blockIds", "contextBlockIds", "editKind", "instruction", "selectedSources", "selectedResults", "selectedBindings", "blocks", "contextBlocks", "designConstraints", "confirmed"]);
+  kernelId(c.manuscriptId, "rman_"); agentId(c.draftId); agentInt(c.draftVersion); kernelSha(c.draftDigest);
+  const editKind = parseEditKind(c.editKind); kernelText(c.instruction, 8192); if (c.confirmed !== true) agentFail("authority_required");
+  if (!Array.isArray(c.blockIds) || !c.blockIds.length || c.blockIds.length > 128 || !Array.isArray(c.contextBlockIds) || c.contextBlockIds.length > 256 || !Array.isArray(c.blocks) || c.blocks.length !== c.blockIds.length || !Array.isArray(c.contextBlocks) || c.contextBlocks.length !== c.contextBlockIds.length || !Array.isArray(c.selectedSources) || c.selectedSources.length > 128 || !Array.isArray(c.selectedResults) || c.selectedResults.length > 128) agentFail("invalid_record");
+  const blockIds = c.blockIds.map((id) => { agentId(id); return id; });
+  const contextBlockIds = c.contextBlockIds.map((id) => { agentId(id); return id; });
+  const parseInputBlock = (raw: unknown) => { const b = kernelRecord(raw, ["id", "sectionId", "heading", "kind", "basis", "text", "blockDigest", "sourceRefs", "resultRefs", "bindingRefs"]); agentId(b.id); agentId(b.sectionId); kernelText(b.heading, 512); kernelText(b.text, 2_097_152, true); kernelSha(b.blockDigest); if (!(MANUSCRIPT_BLOCK_KINDS as readonly string[]).includes(String(b.kind))) agentFail("invalid_record"); const basis = parseBasis(b.basis); if (!Array.isArray(b.sourceRefs) || b.sourceRefs.length > 128 || !Array.isArray(b.resultRefs) || b.resultRefs.length > 128 || !Array.isArray(b.bindingRefs) || b.bindingRefs.length > 2048) agentFail("invalid_record"); const sourceRefs = b.sourceRefs.map(parseMaterialSourceRef), resultRefs = b.resultRefs.map(parseResultsSourceRef), bindingRefs = b.bindingRefs.map((rawBinding) => { const binding = kernelRecord(rawBinding, ["id", "sourceId"]); agentId(binding.id); agentId(binding.sourceId); return { id: binding.id, sourceId: binding.sourceId }; }), exact = { id: b.id, sectionId: b.sectionId, heading: b.heading, kind: b.kind as ManuscriptBlockKind, basis, text: b.text, sourceRefs, resultRefs, bindingRefs }; if (new Set(bindingRefs.map((binding) => binding.id)).size !== bindingRefs.length || b.blockDigest !== manuscriptBlockDigest(exact)) agentFail("manuscript_binding_changed"); return { ...exact, blockDigest: b.blockDigest }; };
+  const blocks = c.blocks.map(parseInputBlock), contextBlocks = c.contextBlocks.map(parseInputBlock);
+  if (new Set(blockIds).size !== blockIds.length || blockIds.some((id, i) => id !== blocks[i]?.id) || new Set(contextBlockIds).size !== contextBlockIds.length || contextBlockIds.some((id, i) => id !== contextBlocks[i]?.id) || contextBlockIds.some((id) => blockIds.includes(id))) agentFail("invalid_record");
+  const selectedSources = c.selectedSources.map(parseMaterialSourceRef), selectedResults = c.selectedResults.map((raw) => { const s = kernelRecord(raw, ["sourceId", "ref", "projection", "projectionDigest"]), ref = sourceProjectionRef(s.ref), projection = parseResultsSourceProjection(s.projection); kernelSha(s.projectionDigest); if (s.sourceId !== resultsSourceId(ref) || kernelHash(ref) !== kernelHash(projection.ref) || s.projectionDigest !== kernelHash(projection) || projection.sourceId !== s.sourceId) agentFail("result_unproven"); return { sourceId: s.sourceId, ref, projection, projectionDigest: s.projectionDigest }; });
+  const rawSelectedBindings: unknown = c.selectedBindings ?? [];
+  if (!Array.isArray(rawSelectedBindings) || rawSelectedBindings.length > 2048) agentFail("invalid_record");
+  const selectedBindings: ResultsNumericBinding[] = (rawSelectedBindings as unknown[]).map((raw: unknown) => parseBinding(raw));
+  if (new Set(selectedSources.map((ref) => kernelHash(ref))).size !== selectedSources.length || new Set(selectedResults.map((s) => s.sourceId)).size !== selectedResults.length) agentFail("invalid_record");
+  const permittedSources = new Set([...blocks, ...contextBlocks].flatMap((block) => block.sourceRefs.map((ref) => kernelHash(ref)))), permittedResults = new Set([...blocks, ...contextBlocks].flatMap((block) => block.resultRefs.map((ref) => kernelHash(ref))));
+  if (selectedSources.some((ref) => !permittedSources.has(kernelHash(ref))) || selectedResults.some((source) => !permittedResults.has(kernelHash(source.ref)))) agentFail("manuscript_scope_violation");
+  const bindingRefs = uniqBindings([...blocks, ...contextBlocks].flatMap((block) => block.bindingRefs)), permittedResultIds = new Set(selectedResults.map((source) => source.sourceId)), expectedBindingIds = bindingRefs.filter((binding) => permittedResultIds.has(binding.sourceId)).map((binding) => binding.id).sort(), actualBindingIds = selectedBindings.map((binding: ResultsNumericBinding) => binding.id).sort();
+  if (new Set(actualBindingIds).size !== actualBindingIds.length || kernelHash(actualBindingIds) !== kernelHash(expectedBindingIds) || selectedBindings.some((binding) => !bindingRefs.some((ref) => ref.id === binding.id && ref.sourceId === binding.sourceId))) agentFail("result_unproven");
+  const designConstraints = c.designConstraints === null ? null : (() => { const d = kernelRecord(c.designConstraints, ["researchQuestion", "researchObject", "analysisUnit", "proposedClaim", "method", "nonGoals"]), method = kernelRecord(d.method, ["name", "rationale", "conditions"]); for (const key of ["researchQuestion", "researchObject", "analysisUnit", "proposedClaim"]) kernelText(d[key], 8192, true); kernelText(method.name, 256); kernelText(method.rationale, 8192); if (!Array.isArray(method.conditions) || method.conditions.length > 64 || !Array.isArray(d.nonGoals) || d.nonGoals.length > 64) agentFail("invalid_record"); method.conditions.forEach((value) => { kernelText(value, 4096); }); d.nonGoals.forEach((value) => { kernelText(value, 4096); }); return { researchQuestion: String(d.researchQuestion), researchObject: String(d.researchObject), analysisUnit: String(d.analysisUnit), proposedClaim: String(d.proposedClaim), method: { name: method.name, rationale: method.rationale, conditions: method.conditions as string[] }, nonGoals: d.nonGoals as string[] }; })();
+  const parsed = { manuscriptId: c.manuscriptId, draftId: c.draftId, draftVersion: c.draftVersion, draftDigest: c.draftDigest, blockIds, contextBlockIds, editKind, instruction: c.instruction, selectedSources, selectedResults, selectedBindings, blocks, contextBlocks, designConstraints, confirmed: true as const };
+  if (parsed.draftDigest !== manuscriptDraftDigest(parsed)) agentFail("manuscript_binding_changed");
+  return freezeKernel(parsed);
+}
+export function parseManuscriptDraftPayload(input: unknown, configInput: unknown): ManuscriptDraftPayload {
+  const config = parseManuscriptDraftConfig(configInput), p = kernelRecord(input, ["schemaVersion", "kind", "workflowRevision", "manuscriptId", "draftId", "draftDigest", "blocks"]);
+  if (p.schemaVersion !== MANUSCRIPT_SCHEMA || p.kind !== "manuscript_draft") agentFail("invalid_record");
+  agentInt(p.workflowRevision); kernelId(p.manuscriptId, "rman_"); agentId(p.draftId); kernelSha(p.draftDigest);
+  if (!Array.isArray(p.blocks) || p.blocks.length > config.blocks.length) agentFail("invalid_record");
+  if (p.manuscriptId !== config.manuscriptId || p.draftId !== config.draftId || p.draftDigest !== config.draftDigest) agentFail("manuscript_binding_changed");
+  const blocks = p.blocks.map((raw) => { const b = kernelRecord(raw, ["id", "text", "editKind"]); agentId(b.id); kernelText(b.text, 2_097_152, true); const kind = parseEditKind(b.editKind); if (kind !== config.editKind || !config.blockIds.includes(b.id)) agentFail("manuscript_scope_violation"); return { id: b.id, text: b.text, editKind: kind }; });
+  if (new Set(blocks.map((b) => b.id)).size !== blocks.length) agentFail("invalid_record");
+  return freezeKernel({ schemaVersion: MANUSCRIPT_SCHEMA, kind: "manuscript_draft", workflowRevision: p.workflowRevision, manuscriptId: p.manuscriptId, draftId: p.draftId, draftDigest: p.draftDigest, blocks });
+}
+
+export function renderManuscriptMarkdown(documentInput: unknown): string {
+  const document = parseManuscriptDocument(documentInput);
+  const bibliographyNumber = new Map(document.references.map((reference, index) => [reference.id, index + 1]));
+  const references = document.references.map((reference, index) => {
+    const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
+    const year = reference.year ?? "年份缺失 / Year metadata missing";
+    const title = reference.title ?? "题名缺失 / Title metadata missing";
+    const doi = reference.doi ?? "DOI 缺失 / DOI metadata missing";
+    const access = reference.accessScope;
+    const scope = access ? `访问范围 / Access scope: ${access.providedScope ?? "未说明 / not specified"}; read ${access.readState} (${access.readCharacters ?? "unknown"}/${access.suppliedCharacters ?? "unknown"} UTF-16 characters)${access.gaps.length ? `; gaps: ${access.gaps.join("; ")}` : ""}.` : "访问范围 / Access scope: unknown; this reference does not establish full-text access.";
+    return `[${index + 1}] ${authors} (${year}). ${title}. ${doi}. 来源文件 / Source record: ${reference.sourceName}. 版本 / Exact version: ${reference.sourceRef.artifactId}@${reference.sourceRef.revisionId}. ${scope}`;
+  }).join("\n\n");
+  const hasReferencesSection = document.sections.some((section) => section.kind === "references");
+  const sections = document.sections.map((section) => {
+    const heading = `## ${section.title}`;
+    const body = section.blocks.map((block) => {
+      const status = block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration" ? "\n\n> [!CAUTION] 数值或来源语境待校准；作者文字已保留。" : block.updateStatus === "missing" || block.basis === "missing" ? "\n\n> [!NOTE] 待补：此处没有可用的已选来源或已执行结果。" : block.basis === "adopted_plan" ? "\n\n> 研究计划（已采纳设计；不代表已执行）。" : block.basis === "reproduction_report" ? "\n\n> 复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。" : block.basis === "hypothesis" || block.basis === "model_candidate" || block.basis === "author_claim" ? `\n\n> ${block.basis === "hypothesis" ? "待检验假设" : block.basis === "model_candidate" ? "模型候选，待作者采纳" : "作者主张"}。` : "";
+      const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(manuscriptReferenceId(citation.sourceRef)) ?? "?"}]`).join("");
+      const sourceMarks = block.resultRefs.length ? `\n\n> 结果来源：${block.resultRefs.map((ref) => `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} (${ref.output.digest.slice(0, 12)})`).join("；")}` : "";
+      return `${block.text}${citationMarks}${status}${sourceMarks}`;
+    }).filter(Boolean);
+    if (section.kind === "references" && document.references.length > 0) body.push(references);
+    return `${heading}${body.length ? `\n\n${body.join("\n\n")}` : ""}`;
+  }).join("\n\n");
+  const autoReferences = document.references.length > 0 && !hasReferencesSection ? `\n\n## Required citation records (generated from cited sources)\n\n${references}` : "";
+  return `# ${document.title}\n\n${sections}${autoReferences}\n`;
+}

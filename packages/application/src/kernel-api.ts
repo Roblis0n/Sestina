@@ -420,6 +420,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       ]);
     const fields: Record<string, readonly string[]> = {
       backup_project:[],
+      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"],
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
@@ -533,6 +534,17 @@ export class KernelApplicationApi implements KernelApplicationPort {
       return {...backup.value,pausedForBackup:true,session:this.status()};
     }
     if(action.startsWith("reproduction_"))return k.paperReproduction(action.slice("reproduction_".length),body.input??{},cap);
+    if(action === "manuscripts") { kernelRecord(body.input ?? {}, []); return k.manuscripts(cap); }
+    if(action === "manuscript_read") return k.manuscriptRead(body.input, cap);
+    if(action === "manuscript_create") return k.manuscriptCreate(body.input, cap);
+    if(action === "manuscript_save") return k.manuscriptSave(body.input, cap);
+    if(action === "manuscript_draft_input") return k.manuscriptDraftInput(body.input, cap);
+    if(action === "manuscript_save_candidate") return k.manuscriptSaveCandidate(body.input, cap);
+    if(action === "manuscript_prepare_adoption") return k.manuscriptPrepareAdoption(body.input, cap);
+    if(action === "manuscript_record_adoption") return k.manuscriptRecordAdoption(body.input, cap);
+    if(action === "manuscript_check_updates") return k.manuscriptCheckUpdates(body.input, cap);
+    if(action === "manuscript_update") return k.manuscriptUpdate(body.input, cap);
+    if(action === "manuscript_handoff_preview") return k.manuscriptHandoffPreview(body.input, cap);
     if(typeof action==="string" && action.startsWith("workflow_")) {
       if(action==="workflow_bibliography_import") {
         const v=kernelRecord(body.input,["format","text","requestId","previousMaterial"]);kernelText(v.text,2097152);agentId(v.requestId);
@@ -671,9 +683,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_list")return runs.list();
       if(action==="agent_create") {
         const v=kernelRecord(body.input,["requestId","goal","materials","budget","validUntil","collaboration","workflow","context","designOrigin","reproductionOrigin","hostProduct","managedPi","analysis","teamAnalysis"]),workflow=v.workflow===undefined?undefined:parseWorkflowInput(v.workflow),local=workflow?.kind==="analysis",teamAnalysis=v.teamAnalysis===true;
-        if (["evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(workflow?.kind ?? "") && (v.hostProduct !== "pi-cli" || !v.managedPi)) agentFail("permission_denied");
+        if (["evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(workflow?.kind ?? "") && (v.hostProduct !== "pi-cli" || !v.managedPi)) agentFail("permission_denied");
         const host = v.hostProduct === undefined ? undefined : await this.#hosts.selection(v.hostProduct as HostProduct);
-        const managedSingleAgentWorkflow = ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(workflow?.kind ?? "");
+        const managedSingleAgentWorkflow = ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(workflow?.kind ?? "");
         if (v.managedPi !== undefined && workflow && (!managedSingleAgentWorkflow || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");
         if (v.managedPi !== undefined && workflow && (host?.product !== "pi-cli" || host.version !== "0.99.1" || host.execution?.boundary !== "windows_lpac_brokered_v1")) agentFail("host_capability_missing");
         if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single" && !(v.managedPi && host.product === "pi-cli" && host.version === "0.99.1" && host.execution?.boundary === "windows_lpac_brokered_v1")))) agentFail("host_capability_missing");
@@ -685,6 +697,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
           : workflow?.kind === "results_draft" ? ["save_candidate", ...RESULTS_TOOLS]
           : workflow?.kind === "opinion_decompose" ? ["read_source", "save_candidate"]
           : workflow?.kind === "opinion_reply" ? ["read_source", "save_candidate", ...((workflow.config.selectedResults as unknown[]).length ? RESULTS_TOOLS : [])]
+          : workflow?.kind === "manuscript_draft" ? [...((workflow.config.selectedSources as unknown[]).length ? ["read_source"] : []), ...((workflow.config.selectedResults as unknown[]).length ? RESULTS_TOOLS : []), "save_candidate"]
           : undefined;
         return runs.create({requestId:v.requestId,projectSessionId:`session:${this.#epoch}`,goal:v.goal,scope:{...(host?{host}:{}),...(v.managedPi?{managedPi:v.managedPi}:{}),materials:v.materials,tools:workflowTools??(v.analysis?[...AGENT_TOOLS,...ANALYSIS_AGENT_TOOLS]:teamAnalysis?[...AGENT_TOOLS,...TEAM_TOOLS,...ANALYSIS_AGENT_TOOLS]:v.collaboration?[...AGENT_TOOLS,...TEAM_TOOLS]:AGENT_TOOLS),...(v.collaboration?{collaboration:v.collaboration}:{}),...(workflow?{workflow}:{}),...(v.context?{context:v.context}:{}),...(v.designOrigin?{designOrigin:v.designOrigin}:{}),...(v.reproductionOrigin?{reproductionOrigin:v.reproductionOrigin}:{}),toolLimits:workflow||v.analysis||teamAnalysis?WORKFLOW_TOOL_LIMITS:AGENT_TOOL_LIMITS,provider:local?LOCAL_ANALYSIS_PROVIDER:host?{...LOCAL_ANALYSIS_PROVIDER,model:`external-host:${host.product}`,locality:"external",timeoutMs:60000}:await (this.options.agentTransport??agentFail("provider_unavailable")).identity(),candidateRootHandle:"managed-candidates",budget:v.budget,validUntil:v.validUntil}});
       }

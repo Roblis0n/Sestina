@@ -19,11 +19,13 @@ import {
   parseOpinionDecompositionOutput,
   parseOpinionReplyOutput,
   parseDesignDraftPayload,
+  parseManuscriptDraftConfig,
+  parseManuscriptDraftPayload,
 } from "@sestina/research";
 import type { KernelRuns } from "./kernel-runs.js";
 import { recordClaimDependencies } from "./kernel-claim-impact.js";
 import { normalizeLiteratureResult } from "./kernel-literature.js";
-import { normalizeResultsDraftResult, verifyOpinionReplyResultReads } from "./kernel-results.js";
+import { normalizeResultsDraftResult, verifyOpinionReplyResultReads, verifyManuscriptDraftResultReads } from "./kernel-results.js";
 import { normalizeOpinionWorkflowResult } from "./kernel-opinions.js";
 import { parseClaimIncremental } from "@sestina/research";
 import {
@@ -148,6 +150,49 @@ export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence
     if (!covers(ranges.get(sourceKey(ref)) ?? [], 0, source.totalCharacters)) agentFail("source_not_read");
   }
 }
+/** Manuscript writing uses only explicitly selected source fragments, fully
+ * read through this Run. The workflow itself may legitimately select none. */
+export function verifyManuscriptDraftSourceReads(runs: KernelRuns, f: AgentFence) {
+  const run = runs.assertFence(f), workflow = run.scope.workflow;
+  if (workflow?.kind !== "manuscript_draft") agentFail("permission_denied");
+  const config = parseManuscriptDraftConfig(workflow.config),
+    scope = runs.scopeFor(f),
+    required = config.selectedSources;
+  if (!required.length) return [];
+  const unique = new Map(required.map((ref) => [sourceKey(ref), ref]));
+  if (unique.size !== required.length) agentFail("invalid_record");
+  const totals = new Map<string, number>(),
+    ranges = new Map<string, { start: number; end: number }[]>();
+  for (const [key, ref] of unique) {
+    const grant = scope.materials.find((material) => material.artifactId === ref.artifactId && material.revisionId === ref.revisionId);
+    if (!grant?.outbound || !grant.fragmentIds.includes(ref.fragmentId) || grant.contentHash !== ref.digest || grant.permissionVersion !== ref.permissionVersion) agentFail("outbound_permission_denied");
+    const actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, 0, 1);
+    if (kernelHash(actual.sourceRef) !== kernelHash(ref)) agentFail("source_changed");
+    totals.set(key, actual.totalCharacters);
+  }
+  for (const attempt of runs.repository.records(run.id, "attempt")) {
+    if (attempt.actorKind !== "runtime" || attempt.projectId !== runs.projectId || attempt.runId !== f.runId || attempt.runEpoch !== f.runEpoch || attempt.goalRevision !== f.goalRevision || attempt.grantRevision !== f.grantRevision || attempt.taskId !== f.taskId || attempt.agentId !== f.agentId || attempt.payload.type !== "tool" || !["settled", "response_received"].includes(String(attempt.payload.state))) continue;
+    try {
+      const input = kernelRecord(attempt.payload.input, ["name", "arguments"]);
+      if (input.name !== "read_source") continue;
+      const args = kernelRecord(input.arguments, ["artifactId", "revisionId", "fragmentId", "offset", "limit"]),
+        key = `${String(args.artifactId)}:${String(args.revisionId)}:${String(args.fragmentId)}`,
+        ref = unique.get(key);
+      if (!ref) continue;
+      const offset = Number(args.offset), limit = Number(args.limit),
+        reserved = attempt.payload.sources;
+      if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 6000 || !Array.isArray(reserved) || reserved.length !== 1 || kernelHash(reserved[0]) !== kernelHash(ref)) continue;
+      const result = kernelRecord(attempt.payload.result, ["text", "sources", "sourceKey", "progressKey"]),
+        page = kernelRecord(JSON.parse(String(result.text)), ["text", "sourceRef", "offset", "nextOffset", "totalCharacters", "outbound", "sourceKey"]),
+        actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, offset, limit),
+        end = offset + actual.text.length;
+      if (page.sourceKey !== key || result.sourceKey !== key || page.outbound !== true || page.offset !== offset || page.totalCharacters !== actual.totalCharacters || page.text !== actual.text || page.nextOffset !== actual.nextOffset || page.sourceRef === undefined || kernelHash(page.sourceRef) !== kernelHash(ref) || !Array.isArray(result.sources) || result.sources.length !== 1 || kernelHash(result.sources[0]) !== kernelHash(ref)) continue;
+      ranges.set(key, [...(ranges.get(key) ?? []), { start: offset, end }]);
+    } catch { /* malformed, stale or unrelated reads do not count as evidence */ }
+  }
+  for (const key of unique.keys()) if (!covers(ranges.get(key) ?? [], 0, totals.get(key) ?? 0)) agentFail("source_not_fully_read");
+  return required;
+}
 function covers(
   ranges: { start: number; end: number }[],
   start: number,
@@ -173,6 +218,35 @@ export function normalizeWorkflowResult(
     return normalizeLiteratureResult(runs, f, text, sources as MaterialSourceRef[]);
   if (workflow.kind === "results_draft")
     return normalizeResultsDraftResult(runs, f, text, sources);
+  if (workflow.kind === "manuscript_draft") {
+    const config = parseManuscriptDraftConfig(workflow.config),
+      sourceProof = verifyManuscriptDraftSourceReads(runs, f),
+      resultProof = verifyManuscriptDraftResultReads(runs, f),
+      sourceList = (sources as MaterialSourceRef[]).map(parseMaterialSourceRef);
+    if (sourceList.length !== config.selectedSources.length || new Set(sourceList.map((ref) => kernelHash(ref))).size !== sourceList.length || sourceList.some((ref) => !config.selectedSources.some((selected) => kernelHash(selected) === kernelHash(ref))) || config.selectedSources.some((selected) => !sourceList.some((ref) => kernelHash(selected) === kernelHash(ref)))) agentFail("source_missing");
+    const payload = parseManuscriptDraftPayload(JSON.parse(text), config);
+    if (payload.workflowRevision !== workflow.revision) agentFail("direction_stale");
+    const identity = {
+      projectId: run.projectId,
+      runId: run.id,
+      goalRevision: run.goalRevision,
+      grantRevision: run.grantRevision,
+      workflowRevision: workflow.revision,
+      manuscriptId: config.manuscriptId,
+      draftId: config.draftId,
+      draftVersion: config.draftVersion,
+      draftDigest: config.draftDigest,
+      configDigest: kernelHash(config),
+      blockIds: config.blockIds,
+      contextBlockIds: config.contextBlockIds,
+      editKind: config.editKind,
+      sourceRefs: sourceProof,
+      resultRefs: resultProof.map((source) => source.ref),
+      resultSourceIds: resultProof.map((source) => source.sourceId),
+    };
+    const document = payload;
+    return JSON.stringify({ format: "sestina-workflow-result", schemaVersion: "1.0.0", identity, executionStatus: "completed", adoptionStatus: "not_adopted", result: document, resultDigest: kernelHash({ identity, document }) });
+  }
   if (workflow.kind === "opinion_decompose" || workflow.kind === "opinion_reply") {
     verifyOpinionWorkflowSourceReads(runs, f);
     const selectedResults = workflow.kind === "opinion_reply" ? workflow.config.selectedResults as unknown[] : [];
@@ -649,6 +723,26 @@ export function workflowRead(
       identity: unknown;
       executionStatus: string;
     };
+    if (input.kind === "manuscript_draft") {
+      if (c.payload.name !== "manuscript-draft.json" || v.result.kind !== "manuscript_draft") agentFail("invalid_record");
+      const config = parseManuscriptDraftConfig(input.config),
+        payload = parseManuscriptDraftPayload(v.result, config);
+      if (payload.workflowRevision !== input.revision) agentFail("direction_stale");
+      return {
+        candidateId: c.id,
+        name: c.payload.name,
+        kind: "manuscript_draft",
+        payload,
+        rows: [] as WorkflowRow[],
+        total: 0,
+        shown: 0,
+        identity: v.identity,
+        executionStatus: v.executionStatus,
+        digest: c.payload.digest,
+        createdAt: c.createdAt,
+        blockCount: payload.blocks.length,
+      };
+    }
     if (input.kind === "results_draft") {
       if (
         v.result.format !== "sestina-results-draft" ||
@@ -692,9 +786,10 @@ export function workflowRead(
     results.some((result) => result.kind === "results_draft")
       ? 1
       : 0;
+  const manuscriptDraftProcessed = input.kind === "manuscript_draft" && results.some((result) => result.kind === "manuscript_draft") ? 1 : 0;
   const literatureCoverage = literature ? all.at(-1)?.value?.coverage as {materialCount:number;evidenceCount:number;unread:number;partial:number;materials:{readState:string}[]} | undefined : undefined;
   const literatureProcessed = input.kind === "evidence_matrix" ? new Set([...latest.values()].map(r=>(r as unknown as {materialId:string}).materialId)).size : latest.size ? 1 : 0;
-  const total = input.kind === "results_draft" ? 1 : literature ? input.kind === "evidence_matrix" ? run.scope.materials.length : 1 : incremental ? incremental.selected.length :
+  const total = input.kind === "results_draft" || input.kind === "manuscript_draft" ? 1 : literature ? input.kind === "evidence_matrix" ? run.scope.materials.length : 1 : incremental ? incremental.selected.length :
     input.kind === "claim_check"
       ? (input.config.mappings as unknown[]).length
       : input.kind === "screening"
@@ -751,7 +846,7 @@ export function workflowRead(
             .filter((m) => !m.sourceKeys.some((k) => readKeys.has(k))).length
         : latest.size
           ? 0
-          : 1;
+          : manuscriptDraftProcessed ? 0 : 1;
   const failedAttempts = attempts.filter(
     (a) => a.payload.errorCode !== null,
   ).length;
@@ -764,11 +859,11 @@ export function workflowRead(
     duplicateRelations,
     counts: {
       total,
-      processed: input.kind === "results_draft" ? resultsDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount,
-      unprocessed: Math.max(0, total - (input.kind === "results_draft" ? resultsDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount)),
+      processed: input.kind === "results_draft" ? resultsDraftProcessed : input.kind === "manuscript_draft" ? manuscriptDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount,
+      unprocessed: Math.max(0, total - (input.kind === "results_draft" ? resultsDraftProcessed : input.kind === "manuscript_draft" ? manuscriptDraftProcessed : literature ? literatureProcessed : latest.size + reusedCount)),
       ...(literature ? {materialCount:literatureCoverage?.materialCount??run.scope.materials.length,evidenceCount:latest.size,partiallyRead:literatureCoverage?.partial??0} : {}),
       ...(incremental?{newlyChecked:latest.size,historicalReused:reusedCount,pendingRecheck:Math.max(0,total-latest.size-reusedCount),notSelected:incremental.coverage.length-incremental.selected.length}:{}),
-      unread: input.kind === "results_draft" ? (resultsDraftProcessed ? 0 : 1) : literature ? literatureCoverage?.unread ?? run.scope.materials.length : unread,
+      unread: input.kind === "results_draft" ? (resultsDraftProcessed ? 0 : 1) : input.kind === "manuscript_draft" ? (manuscriptDraftProcessed ? 0 : 1) : literature ? literatureCoverage?.unread ?? run.scope.materials.length : unread,
       failed,
       failedAttempts,
       needsHuman:

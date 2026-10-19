@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER, ToolBroker } from "@sestina/application";
-import { AGENT_DEFAULT_BUDGET, WORKFLOW_TOOL_LIMITS, openResearchDeliberationKernel } from "@sestina/core";
+import { AGENT_DEFAULT_BUDGET, WORKFLOW_TOOL_LIMITS, openResearchDeliberationKernel, KernelManuscripts } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
 
 const baseMethod = {
@@ -176,6 +176,15 @@ it("adopts a Results draft, compares a second real execution and updates only a 
       .map((revision) => ({ artifact, revision })))[0];
     if (!managed) throw Error("results_first_adoption_missing");
     expect(managed.revision.managedMaterial?.results?.sourceRefs).toContainEqual(first.ref);
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId);
+    const readHistoricalResults = (requestId: string) => manuscripts.create({ requestId, title: "Frozen Results reader", language: "en",
+      selected: { briefVersionId: null, design: null, literature: null,
+        results: { artifactId: managed.artifact.id, revisionId: managed.revision.id }, reproductionReportId: null } });
+    const frozenFirst = await readHistoricalResults("historical-results-first");
+    expect(frozenFirst.manuscript.sections.find(section => section.kind === "results")?.blocks.map(block => block.text)).toEqual(firstDraft.blocks.map(block => block.text));
+    const manuscriptReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: frozenFirst.manuscript.manuscriptId, draftId: frozenFirst.manuscript.draftId,
+      previewHash: frozenFirst.previewHash, requestId: "historical-results-manuscript-review", target: null, reason: "Review the manuscript's exact executed Results lineage" }, f.cap);
+    expect(manuscriptReview.review.effectDraft?.payload).toMatchObject({ kind: "register_material", artifactKind: "manuscript" });
 
     const revisedInput = await f.k.intakeMaterial({
       requestId: "results-cycle-input-revision",
@@ -234,6 +243,8 @@ it("adopts a Results draft, compares a second real execution and updates only a 
       edits: latest.blocks.map((block) => ({ blockId: block.id, text: block.id === "interpret" ? editedInterpretation : block.text })),
     };
     const updated = await f.k.saveResults(updateInput, f.cap);
+    const historicalAgain = await readHistoricalResults("historical-results-after-update");
+    expect(historicalAgain.manuscript.sections.find(section => section.kind === "results")?.blocks.map(block => block.text)).toEqual(frozenFirst.manuscript.sections.find(section => section.kind === "results")?.blocks.map(block => block.text));
     expect((await f.k.saveResults(updateInput, f.cap)).draftId).toBe(updated.draftId);
     const updatedView = f.k.resultsRead({ runId: run.id, candidateId }, f.cap);
     expect(updatedView.blocks.find((block) => block.kind === "table")?.sourceIds).toEqual([second.sourceId]);
@@ -344,6 +355,31 @@ it("adopts a Results draft, compares a second real execution and updates only a 
     expect(finalText).toContain(`Run ${first.ref.runId}`);
     expect(reopened.revisions).toHaveLength(2);
     expect(f.k.materials(f.cap).artifacts.find((artifact) => artifact.id === managed.artifact.id)?.activeRevisionId).toBe(currentRevision.id);
+    const manuscriptChanges = manuscripts.checkUpdates({ manuscriptId: frozenFirst.manuscript.manuscriptId, draftId: frozenFirst.manuscript.draftId });
+    const manuscriptTable = frozenFirst.manuscript.sections.flatMap(section => section.blocks).find(block => block.kind === "table");
+    if (!manuscriptTable) throw Error("manuscript_frozen_table_missing");
+    const updatedManuscript = await manuscripts.update({ manuscriptId: frozenFirst.manuscript.manuscriptId, draftId: frozenFirst.manuscript.draftId,
+      requestId: "manuscript-only-table-update", previewHash: manuscriptChanges.previewHash, blockIds: [manuscriptTable.id],
+      sourceChoices: [{ kind: "results", artifactId: managed.artifact.id, revisionId: currentRevision.id }] });
+    const updatedManuscriptTable = updatedManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === manuscriptTable.id);
+    if (!updatedManuscriptTable) throw Error("manuscript_updated_table_missing");
+    // This adopted upstream revision still contains the deliberate manual 99.
+    // Adoption must not turn a source's unresolved numeric edit into verified prose.
+    expect(updatedManuscriptTable.bindingStatus).toBe("needs_calibration");
+    expect(() => manuscripts.prepare({ manuscriptId: updatedManuscript.manuscript.manuscriptId, draftId: updatedManuscript.manuscript.draftId })).toThrow("result_unproven");
+    expect(updatedManuscriptTable.resultRefs).toEqual([second.ref]);
+    expect(updatedManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.sourceBlockId === "observe")?.resultRefs).toEqual([first.ref]);
+    const canonicalManuscript = await readHistoricalResults("manuscript-calibration-canonical-source");
+    const canonicalTable = canonicalManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.kind === "table");
+    if (!canonicalTable) throw Error("manuscript_canonical_table_missing");
+    const manualManuscript = await manuscripts.save({ manuscriptId: canonicalManuscript.manuscript.manuscriptId, draftId: canonicalManuscript.manuscript.draftId,
+      requestId: "manuscript-manual-bound-number", edits: [{ blockId: canonicalTable.id, text: `${canonicalTable.text}\nAuthor numeric replacement: 99` }] });
+    expect(manualManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === canonicalTable.id)?.bindingStatus).toBe("needs_calibration");
+    expect(() => manuscripts.prepare({ manuscriptId: manualManuscript.manuscript.manuscriptId, draftId: manualManuscript.manuscript.draftId })).toThrow("result_unproven");
+    const calibrated = await manuscripts.save({ manuscriptId: manualManuscript.manuscript.manuscriptId, draftId: manualManuscript.manuscript.draftId,
+      requestId: "manuscript-restore-canonical-binding", edits: [{ blockId: canonicalTable.id, text: canonicalTable.text }] });
+    expect(calibrated.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === canonicalTable.id)?.bindingStatus).toBe("verified");
+    expect(() => manuscripts.prepare({ manuscriptId: calibrated.manuscript.manuscriptId, draftId: calibrated.manuscript.draftId })).not.toThrow();
   } finally {
     await service.quiesce();
     await f.close();

@@ -15,6 +15,7 @@ import {
   parseResultsDraftOutput,
   parseResultsSourceRef,
   parseResultsSourceProjection,
+  parseManuscriptDraftConfig,
   resultsSourceId,
   buildResultsBindings,
   resultsTableMarkdown,
@@ -841,6 +842,14 @@ export function verifyResultsScope(runs: KernelRuns, workflow: unknown) {
     ]);
     if (Array.isArray(config.selectedResults) && config.selectedResults.length)
       verifySelectedResultSources(runs, config.selectedResults);
+  } else if (w.kind === "manuscript_draft") {
+    const config = parseManuscriptDraftConfig(w.config);
+    for (const selected of config.selectedResults) {
+      const actual = verifySource(runs, selected.ref);
+      if (selected.sourceId !== resultsSourceId(selected.ref) ||
+          kernelHash(actual) !== selected.projectionDigest ||
+          kernelHash(actual) !== kernelHash(selected.projection)) agentFail("source_changed");
+    }
   }
 }
 export function readResultSource(
@@ -854,7 +863,7 @@ export function readResultSource(
     scope = runs.scopeFor(fence),
     workflow = run.scope.workflow;
   if (
-    !workflow || !["results_draft", "opinion_reply"].includes(workflow.kind) ||
+    !workflow || !["results_draft", "opinion_reply", "manuscript_draft"].includes(workflow.kind) ||
     !scope.tools.includes("read_result")
   )
     agentFail("permission_denied");
@@ -864,16 +873,12 @@ export function readResultSource(
   if (limit < 1) agentFail("invalid_record");
   const selectedSources = workflow.kind === "results_draft"
       ? parseResultsDraftConfig(workflow.config).selectedSources
-      : workflow.config.selectedResults as ResultsSelectedSource[],
-    selected =
-      selectedSources.find((s) => s.sourceId === sourceId) ??
-      agentFail("permission_denied");
-  const projection = verifySource(runs, selected.ref);
-  if (
-    kernelHash(projection) !== selected.projectionDigest ||
-    kernelHash(projection) !== kernelHash(selected.projection)
-  )
-    agentFail("source_changed");
+      : workflow.kind === "opinion_reply"
+        ? workflow.config.selectedResults as ResultsSelectedSource[]
+        : parseManuscriptDraftConfig(workflow.config).selectedResults,
+    selected = selectedSources.find((s) => s.sourceId === sourceId) ?? agentFail("permission_denied"),
+    projection = verifySource(runs, selected.ref);
+  if (kernelHash(projection) !== selected.projectionDigest || kernelHash(projection) !== kernelHash(selected.projection)) agentFail("source_changed");
   const text = JSON.stringify(projection);
   if (offset > text.length) agentFail("invalid_record");
   const end = Math.min(text.length, offset + limit);
@@ -1049,6 +1054,29 @@ export function verifyOpinionReplyResultReads(
       (cover[0] ?? agentFail("result_unproven")).end !== total
     )
       agentFail("source_not_fully_read");
+  }
+  return selectedSources;
+}
+
+/** A manuscript candidate may use only the exact selected, frozen result
+ * projections, and only after this Run read every selected projection. */
+export function verifyManuscriptDraftResultReads(runs: KernelRuns, fence: AgentFence) {
+  const run = runs.assertFence(fence), workflow = run.scope.workflow;
+  if (workflow?.kind !== "manuscript_draft") agentFail("permission_denied");
+  const config = parseManuscriptDraftConfig(workflow.config),
+    scope = runs.scopeFor(fence);
+  if (config.selectedResults.length > 0 && !scope.tools.includes("read_result")) agentFail("permission_denied");
+  const selectedSources = config.selectedResults.map((selected) => {
+      const projection = verifySource(runs, selected.ref);
+      if (selected.sourceId !== resultsSourceId(selected.ref) || kernelHash(projection) !== selected.projectionDigest || kernelHash(projection) !== kernelHash(selected.projection)) agentFail("source_changed");
+      return { sourceId: selected.sourceId, ref: selected.ref, projection, projectionDigest: kernelHash(projection) };
+    });
+  if (!selectedSources.length) return selectedSources;
+  const read = sourceReadRanges(runs, fence, selectedSources.map((source) => source.projection));
+  for (const source of selectedSources) {
+    const total = read.configSources.get(source.sourceId)?.length ?? agentFail("result_unproven"),
+      cover = merged(read.ranges.get(source.sourceId) ?? []);
+    if (cover.length !== 1 || (cover[0] ?? agentFail("result_unproven")).start !== 0 || (cover[0] ?? agentFail("result_unproven")).end !== total) agentFail("source_not_fully_read");
   }
   return selectedSources;
 }
@@ -1769,6 +1797,23 @@ export class KernelResults {
       (json(saved.payload.body) as { draftId: string }).draftId,
       this.runs,
     );
+  }
+  /** Read an exact saved Results draft named by an adopted artifact revision. */
+  readDraft(input: unknown) {
+    const v = kernelRecord(input, ["runId", "candidateId", "draftId"]);
+    agentId(v.runId); agentId(v.candidateId); agentId(v.draftId);
+    const base = getDoc(this.runs, v.runId, v.candidateId),
+      candidate = this.materials.candidate(v.draftId),
+      parsed = candidate.material.parsed,
+      doc = parseDocument(json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8")), this.runs);
+    const saved = this.runs.repository.records(v.runId, "message").some(record => {
+      if (record.actorKind !== "user" || !String(record.payload.messageId).startsWith(`results:${kernelHash(v.candidateId)}:`)) return false;
+      const body = kernelRecord(json(record.payload.body), ["candidateId", "draftId"]);
+      return body.candidateId === v.candidateId && body.draftId === v.draftId;
+    });
+    if (doc.runId !== v.runId || doc.candidateId !== v.candidateId || doc.previousDraftId !== null && doc.previousDraftId === v.draftId ||
+        !saved || base.projectId !== doc.projectId || base.resultDigest !== doc.resultDigest) agentFail("result_unproven");
+    return { document: doc, draftId: v.draftId, markdown: renderMarkdown(doc), previewHash: kernelHash({ doc, draftId: v.draftId, markdown: renderMarkdown(doc) }) };
   }
   private async draft(input: unknown) {
     const v = kernelRecord(input, [

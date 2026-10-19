@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { markdownFor, withManuscriptDraftHead } from "../client/src/components/product/manuscript-preview.js";
+import type { ManuscriptBlockDto, ManuscriptDocumentDto, ManuscriptReadDto, ManuscriptsDto } from "../client/src/api/manuscript-dto.js";
+
+const sourceRef = {
+  schemaVersion: "1.0.0" as const,
+  projectId: "rprj_123456789ABCDEFGHJKMNPQRS",
+  artifactId: "rart_123456789ABCDEFGHJKMNPQRS",
+  revisionId: "rrev_123456789ABCDEFGHJKMNPQRS",
+  digest: "a".repeat(64),
+  originalDigest: "b".repeat(64),
+  fragmentId: "fragment-1",
+  locator: { kind: "text", start: 0, end: 64 },
+  availability: "parsed" as const,
+  permissionVersion: 1,
+};
+
+function block(overrides: Partial<ManuscriptBlockDto> = {}): ManuscriptBlockDto {
+  return {
+    id: "block-1", kind: "prose", text: "Supported statement.", basis: "source_fact",
+    sourceRefs: [sourceRef], citations: [{ sourceKey: "source-key", start: 0, end: 3, quote: "句子", locator: { kind: "text", start: 0, end: 3 }, sourceRef, manuscriptLocation: { sectionId: "section-1", blockId: "block-1", offset: 0 } }],
+    resultRefs: [], resultSources: [], bindings: [], bindingStatus: "unverified", updateStatus: "current", ...overrides,
+  };
+}
+
+function document(sections: ManuscriptDocumentDto["sections"], references: ManuscriptDocumentDto["references"]): ManuscriptDocumentDto {
+  return {
+    format: "sestina-manuscript-draft", schemaVersion: "1.0.0", projectId: sourceRef.projectId,
+    manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS", draftId: "draft-1", parentDraftId: null, previousDraftId: null,
+    title: "可编辑研究稿", language: "zh-CN",
+    selection: { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null, revisionEvidence: [] },
+    sections, references, terminology: [], version: 1,
+  };
+}
+
+describe("manuscript local Markdown preview", () => {
+  it("keeps references at their selected section and preserves exact access scope", () => {
+    const markdown = markdownFor(document([
+      { id: "section-1", kind: "introduction", title: "引言", blocks: [block()] },
+      { id: "section-2", kind: "references", title: "参考文献", blocks: [] },
+      { id: "section-3", kind: "discussion", title: "讨论", blocks: [block({ id: "block-2", text: "Later section.", citations: [] })] },
+    ], [{
+      id: "mref-1", sourceRef, sourceName: "synthetic.txt", title: "Synthetic source", authors: ["Example author"], year: 2025,
+      doi: null, missingFields: ["doi"], accessScope: { providedScope: "selected pages", readState: "partial", readCharacters: 32, suppliedCharacters: 64, gaps: ["tables omitted"] },
+    }]));
+
+    expect(markdown.indexOf("## 引言")).toBeLessThan(markdown.indexOf("## 参考文献"));
+    expect(markdown.indexOf("## 参考文献")).toBeLessThan(markdown.indexOf("## 讨论"));
+    expect(markdown).toContain("[1]");
+    expect(markdown).toContain("selected pages; read partial (32/64 UTF-16 characters); gaps: tables omitted.");
+    expect(markdown).not.toContain("Required citation records");
+  });
+
+  it("labels planned methods and reproduction report text without claiming execution", () => {
+    const markdown = markdownFor(document([
+      { id: "section-plan", kind: "methods", title: "方法", blocks: [block({ id: "plan-block", kind: "design", text: "Planned analysis.", basis: "adopted_plan", planRef: { kind: "design", candidateId: "design-candidate", draftId: "design-draft" }, citations: [], sourceRefs: [] })] },
+      { id: "section-repro", kind: "reproduction", title: "复现说明", blocks: [block({ id: "repro-block", kind: "reproduction", text: "Comparison details.", basis: "reproduction_report", reproductionReportId: "report-1", citations: [], sourceRefs: [] })] },
+    ], []));
+
+    expect(markdown).toContain("研究计划（已采纳设计；不代表已执行）。");
+    expect(markdown).toContain("复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。");
+  });
+
+  it("moves the manuscript summary head to a newly saved draft and retains its history", () => {
+    const current = document([], []);
+    const next: ManuscriptDocumentDto = { ...current, draftId: "draft-2", previousDraftId: "draft-1", parentDraftId: "draft-1", version: 2, title: "Updated manuscript" };
+    const catalog: ManuscriptsDto = {
+      manuscripts: [{ manuscriptId: current.manuscriptId, title: current.title, language: current.language, draftId: current.draftId, version: 1, draftIds: [current.draftId], adoption: null, pendingReview: null, updatedAt: "2026-10-19T00:00:00.000Z" }],
+      sources: [],
+    };
+    const projection: ManuscriptReadDto = { manuscript: next, markdown: "# Updated manuscript\n", previewHash: "digest", adoption: null, pendingReview: null, sourceStates: [] };
+
+    const refreshed = withManuscriptDraftHead(catalog, projection);
+    expect(refreshed.manuscripts[0]?.draftId).toBe("draft-2");
+    expect(refreshed.manuscripts[0]?.draftIds).toEqual(["draft-1", "draft-2"]);
+    expect(refreshed.manuscripts[0]?.version).toBe(2);
+  });
+});

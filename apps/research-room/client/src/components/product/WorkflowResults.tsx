@@ -19,6 +19,7 @@ import "../../styles/workflows.css";
 import { ClaimRevisionPanel } from "./ClaimRevisionPanel.js";
 import { LiteratureResultPanel } from "./LiteratureResultPanel.js";
 import { ResultsDraftPanel } from "./ResultsDraftPanel.js";
+import { decodeManuscriptRead } from "../../api/manuscript-dto.js";
 
 export function WorkflowResults({
   projectId,
@@ -27,6 +28,7 @@ export function WorkflowResults({
   readOnly,
   materials,
   onReview,
+  onManuscriptCandidateSaved,
 }: {
   projectId: string;
   run: AgentRunDto;
@@ -34,6 +36,7 @@ export function WorkflowResults({
   readOnly: boolean;
   materials: MaterialListDto;
   onReview: (review: KernelReviewDto) => void;
+  onManuscriptCandidateSaved?: (manuscriptId: string) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const materialTitle = (id: string) =>
@@ -56,6 +59,7 @@ export function WorkflowResults({
       requestId: string;
       expectedRevision: number;
     } | null>(null);
+  const manuscriptSave = useRef<{ key: string; requestId: string } | null>(null);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -68,6 +72,7 @@ export function WorkflowResults({
     setSelections({});
     setOutcome(undefined);
     operation.current = null;
+    manuscriptSave.current = null;
   }, [run.id]);
   const load = async () => {
     const value = await researchRoomApi.kernel(
@@ -106,12 +111,13 @@ export function WorkflowResults({
   }, [projectId, run.id, run.revision, offset]);
   const message = (e: unknown) =>
     `${say("无法读取或提交工作流结果。请查看当前材料与任务状态；不会自动重试。", "The workflow could not be read or submitted. Check its current materials and state; it will not retry automatically.")} (${e && typeof e === "object" && "code" in e ? String(e.code) : "operation_failed"})`;
-  const perform = async (work: () => Promise<void>) => {
+  const perform = async (work: () => Promise<void>, after?: () => void) => {
     setBusy(true);
     setError("");
     try {
       await work();
       await load();
+      after?.();
     } catch (e) {
       if (alive.current) setError(message(e));
     } finally {
@@ -321,6 +327,39 @@ export function WorkflowResults({
           {data.results.map((result) => {
             if(result.kind === "results_draft") return <ResultsDraftPanel key={result.candidateId} projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} />;
             if(result.kind === "evidence_matrix" || result.kind === "literature_draft") return <LiteratureResultPanel key={result.candidateId} projectId={projectId} runId={run.id} candidateId={result.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} />;
+            if (result.kind === "manuscript_draft") {
+              const config = data.input.config as Record<string, unknown>;
+              const allowed = Array.isArray(config.blockIds) ? config.blockIds.filter((item): item is string => typeof item === "string") : [];
+              const payload = result.payload ?? {};
+              const proposed = Array.isArray(payload.blocks) ? payload.blocks.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === "object" && !Array.isArray(item))) : [];
+              const chosenBlocks = selections[result.candidateId] ?? [];
+              const manuscriptId = typeof config.manuscriptId === "string" ? config.manuscriptId : "";
+              const draftId = typeof config.draftId === "string" ? config.draftId : "";
+              const saveSelected = () => perform(async () => {
+                const blockIds = chosenBlocks.filter((id) => allowed.includes(id) && proposed.some((block) => block.id === id));
+                if (!manuscriptId || !draftId || !blockIds.length || blockIds.length !== chosenBlocks.length) throw Error("manuscript_candidate_scope_invalid");
+                const input = { runId: run.id, agentCandidateId: result.candidateId, manuscriptId, draftId, blockIds };
+                const key = JSON.stringify(input);
+                if (manuscriptSave.current?.key !== key) manuscriptSave.current = { key, requestId: crypto.randomUUID() };
+                await researchRoomApi.kernel(projectId, "manuscript_save_candidate", { input: { ...input, requestId: manuscriptSave.current.requestId } }, decodeManuscriptRead);
+                setOutcome({ kind: "manuscript_candidate_saved", manuscriptId, blockIds });
+              }, () => onManuscriptCandidateSaved?.(manuscriptId));
+              return <article key={result.candidateId} className="manuscript-candidate-result" aria-label={say("研究稿件模型候选", "Research manuscript model proposal")}>
+                <h4>{say("研究稿件写作候选", "Manuscript writing proposal")}</h4>
+                <p>{say("候选仅包含模型为你选定的写作块生成的文字；原引用、结果绑定与来源身份由 Kernel 沿袭。选块后保存为可编辑稿件草稿，不会正式采纳。", "This proposal contains text for the writing blocks you selected. The Kernel inherits the original citations, Results bindings and source identity. Choose blocks to save into an editable draft; this does not formally adopt them.")}</p>
+                <p>{say("冻结稿件草稿", "Frozen manuscript draft")}: {draftId} · {say("候选摘要", "Candidate digest")}: {result.digest}</p>
+                {proposed.map((block) => {
+                  const blockId = typeof block.id === "string" ? block.id : "";
+                  if (!blockId || !allowed.includes(blockId) || typeof block.text !== "string") return null;
+                  return <fieldset key={blockId} disabled={busy || readOnly}>
+                    <legend><label><input type="checkbox" checked={chosenBlocks.includes(blockId)} onChange={(event) => { setSelections((old) => ({ ...old, [result.candidateId]: event.target.checked ? [...new Set([...(old[result.candidateId] ?? []), blockId])] : (old[result.candidateId] ?? []).filter((item) => item !== blockId) })); }} />{say("选择此块", "Select this block")} · {blockId} · {String(block.editKind)}</label></legend>
+                    <pre>{block.text}</pre>
+                  </fieldset>;
+                })}
+                {!proposed.length && <p role="status">{say("此候选没有可保存的选定块。", "This proposal has no selected blocks to save.")}</p>}
+                <Button disabled={busy || readOnly || !chosenBlocks.length} onClick={() => void saveSelected()}>{say("保存所选块为可编辑稿件草稿", "Save selected blocks as an editable manuscript draft")}</Button>
+              </article>;
+            }
             const chosen = selections[result.candidateId] ?? [];
             return (
               <article key={result.candidateId}>

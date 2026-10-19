@@ -25,11 +25,13 @@ import { desktop } from "../api/desktop.js";
 import { DesktopAbout } from "../components/product/DesktopAbout.js";
 import { ResearchDesignPanel } from "../components/product/ResearchDesignPanel.js";
 import { ReproductionPanel } from "../components/product/ReproductionPanel.js";
+import { ManuscriptPanel } from "../components/product/ManuscriptPanel.js";
 import {
   decodeResearchDesignView,
   type ResearchDesignDraftInputDto,
   type ResearchDesignStepPrefillDto,
 } from "../api/research-design-dto.js";
+import type { ManuscriptDraftInputDto } from "../api/manuscript-dto.js";
 import "../styles/kernel-workspace.css";
 
 interface LeaveRequest {
@@ -81,6 +83,8 @@ export function KernelProjectWorkspace({
     [designBase, setDesignBase] = useState<{ candidateId: string; draftId: string }>(),
     [designStepPrefill, setDesignStepPrefill] = useState<ResearchDesignStepPrefillDto>(),
     [pendingDesignAdoption, setPendingDesignAdoption] = useState<{ candidateId: string; draftId: string; reviewId: string }>();
+  const [manuscriptDraftInput, setManuscriptDraftInput] = useState<ManuscriptDraftInputDto>(),
+    [pendingManuscriptAdoption, setPendingManuscriptAdoption] = useState<{ manuscriptId: string; draftId: string; reviewId: string }>();
   const [cursor, setCursor] = useState<string>(),
     [refresh, setRefresh] = useState(0);
   const sequence = useRef(0),
@@ -185,6 +189,18 @@ export function KernelProjectWorkspace({
       decodeResearchDesignView,
     );
     setPendingDesignAdoption(undefined);
+    setRefresh((x) => x + 1);
+  }
+  async function recordManuscriptAdoption(value: { reviewId: string; receiptId: string }) {
+    const pending = pendingManuscriptAdoption;
+    if (pending?.reviewId !== value.reviewId || !projectId) return;
+    await researchRoomApi.kernel(
+      projectId,
+      "manuscript_record_adoption",
+      { input: { manuscriptId: pending.manuscriptId, draftId: pending.draftId, receiptId: value.receiptId } },
+      decodeLocalJson,
+    );
+    setPendingManuscriptAdoption(undefined);
     setRefresh((x) => x + 1);
   }
   async function run(fn: () => Promise<void>) {
@@ -485,6 +501,7 @@ export function KernelProjectWorkspace({
             <Button variant="quiet" onClick={()=>{navigate("/project/tasks");}} aria-pressed={route.page==="tasks"}>{en?"Research tasks":"研究任务"}</Button>
             <Button variant="quiet" onClick={()=>{navigate("/project/design");}} aria-pressed={route.page==="design"}>{en?"Topic & research design":"选题与研究设计"}</Button>
             <Button variant="quiet" onClick={()=>{navigate("/project/reproduction");}} aria-pressed={route.page==="reproduction"}>{en?"Paper result reproduction":"论文结果复现"}</Button>
+            <Button variant="quiet" onClick={()=>{navigate("/project/manuscript");}} aria-pressed={route.page==="manuscript"}>{en?"Research manuscript":"研究稿件"}</Button>
             <Button
               variant="quiet"
               onClick={() => {
@@ -558,7 +575,19 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {route.page === "reproduction" ? <ReproductionPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview} onNavigate={navigate} /> : route.page === "design" ? <ResearchDesignPanel
+            {route.page === "reproduction" ? <ReproductionPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview} onNavigate={navigate} /> : route.page === "manuscript" ? <ManuscriptPanel
+              key={projectId}
+              projectId={projectId}
+              en={en}
+              readOnly={readOnly}
+              onReview={openReview}
+              onPendingAdoption={(pending) => { setPendingManuscriptAdoption(pending); }}
+              onLaunchWriting={(input) => {
+                setDesignDraftInput(undefined); setDesignBase(undefined); setDesignStepPrefill(undefined);
+                setManuscriptDraftInput(input); navigate("/project/tasks");
+              }}
+              onNavigate={navigate}
+            /> : route.page === "design" ? <ResearchDesignPanel
               key={projectId}
               projectId={projectId}
               en={en}
@@ -590,6 +619,9 @@ export function KernelProjectWorkspace({
               designDraftInput={designDraftInput}
               designBase={designBase}
               designStepPrefill={designStepPrefill}
+              manuscriptDraftInput={manuscriptDraftInput}
+              onManuscriptRunCreated={() => { setManuscriptDraftInput(undefined); }}
+              onManuscriptCandidateSaved={() => { setManuscriptDraftInput(undefined); navigate("/project/manuscript"); }}
               onDesignCandidateSaved={() => {
                 setDesignDraftInput(undefined);
                 setDesignBase(undefined);
@@ -650,10 +682,10 @@ export function KernelProjectWorkspace({
                     changeLocation("/project/state/brief/edit");
                   }}
                   onCommittedReceipt={(value) => {
-                    void recordDesignAdoption(value).catch(() => {
+                    void Promise.all([recordDesignAdoption(value), recordManuscriptAdoption(value)]).catch(() => {
                       setError(en
-                        ? "The committed Brief receipt could not be linked to its design. Reopen the design to recover the verified link."
-                        : "已提交的 Brief 回执暂未关联到设计。重新打开设计后可恢复核验关联。",
+                        ? "The committed receipt could not be linked to its selected research object. Reopen the object to recover the verified link."
+                        : "已提交的回执暂未关联到对应研究对象。重新打开对象后可恢复核验关联。",
                       );
                     });
                   }}

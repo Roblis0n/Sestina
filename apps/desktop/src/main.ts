@@ -44,6 +44,8 @@ import { withSessionSecrets } from "./session-secrets.js";
 import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js";
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
+import { saveFrozenManuscriptArchive } from "./manuscript-export.js";
+import type { ManuscriptHandoffFile } from "@sestina/core";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
 // research renderer cannot configure this installed module search location.
@@ -504,6 +506,32 @@ async function start() {
       await writeFile(target,current.bytes,{mode:0o600});
       return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
     },
+    exportManuscriptHandoff: async body => {
+      const before = api.status();
+      if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration)
+        throw Error("session_changed");
+      if (typeof body.previewHash !== "string" || !/^[a-f0-9]{64}$/.test(body.previewHash)) throw Error("invalid_payload");
+      const input = { manuscriptId: body.manuscriptId, draftId: body.draftId, artifactId: body.artifactId, revisionId: body.revisionId, attachments: body.attachments };
+      const prepare = async () => {
+        const value = await api.execute({ action: "manuscript_handoff_preview", projectId: before.projectId, sessionGeneration: before.sessionGeneration, input }) as { previewHash: string; files: ManuscriptHandoffFile[] };
+        if (value.previewHash !== body.previewHash) throw Error("source_changed");
+        return value;
+      };
+      const prepared = await prepare();
+      const selected = await dialog.showSaveDialog(window, {
+        title: language === "en" ? "Save the selected manuscript handoff" : "保存所选研究稿件交接包",
+        defaultPath: "研究稿件交接包.zip", filters: [{ name: "ZIP", extensions: ["zip"] }], properties: ["showOverwriteConfirmation"],
+      });
+      if (selected.canceled || !selected.filePath) return { cancelled: true };
+      await prepare();
+      const directory = await realpath(dirname(selected.filePath));
+      const dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
+      const relation = dataRoot ? relative(dataRoot, directory) : "";
+      if (!dataRoot || !relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
+      const target = join(directory, basename(selected.filePath));
+      const result = await saveFrozenManuscriptArchive(target, prepared.files, async () => { await prepare(); });
+      return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
+    },
     exportAgentCandidate: async body => {
       const before=api.status();
       if(!before.projectId||body.projectId!==before.projectId||body.sessionGeneration!==before.sessionGeneration)throw Error("session_changed");
@@ -883,6 +911,7 @@ async function start() {
         pickMaterial: ["projectId", "sessionGeneration", "requestId"],
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
+        exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "previewHash"],
         providerDeleteConfig: ["second"],
         providerDeleteSecret: ["second"],
       };

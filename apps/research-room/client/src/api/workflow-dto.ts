@@ -44,6 +44,7 @@ export type WorkflowInputDto = {
     }
   | { kind: "evidence_matrix" | "literature_draft" | "results_draft"; config: Record<string, unknown> }
   | { kind: "opinion_decompose" | "opinion_reply"; config: Record<string, unknown> }
+  | { kind: "manuscript_draft"; config: Record<string, unknown> }
   | {
       kind: "analysis";
       config: {
@@ -77,6 +78,9 @@ export interface WorkflowResultDto {
   identity: Record<string, unknown>;
   executionStatus: string;
   digest: string;
+  payload?: Record<string, unknown>;
+  blockCount?: number;
+  createdAt?: string;
 }
 export interface WorkflowResultsDto {
   input: WorkflowInputDto;
@@ -116,7 +120,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     v.schemaVersion !== "1.0.0" ||
     !Number.isSafeInteger(v.revision) ||
     Number(v.revision) < 1 ||
-    !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(String(v.kind))
+      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(String(v.kind))
   )
     throw Error("invalid_workflow_projection");
   const config = record(v.config);
@@ -152,7 +156,7 @@ export function decodeWorkflowResults(input: unknown): WorkflowResultsDto {
     if (
       typeof row.candidateId !== "string" ||
       typeof row.name !== "string" ||
-      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(String(row.kind)) ||
+      !["claim_check", "screening", "analysis", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(String(row.kind)) ||
       !Array.isArray(row.rows) ||
       !Number.isSafeInteger(row.total) ||
       Number(row.total) < row.rows.length ||
@@ -163,6 +167,15 @@ export function decodeWorkflowResults(input: unknown): WorkflowResultsDto {
       throw Error("invalid_workflow_projection");
     row.rows.forEach(record);
     record(row.identity);
+    if (row.kind === "manuscript_draft") {
+      const payload = record(row.payload);
+      if (row.name !== "manuscript-draft.json" || !Number.isSafeInteger(row.blockCount) || Number(row.blockCount) < 0 || typeof row.createdAt !== "string" || !Number.isSafeInteger(Date.parse(row.createdAt)) || payload.schemaVersion !== "1.0.0" || payload.kind !== "manuscript_draft" || !Number.isSafeInteger(payload.workflowRevision) || typeof payload.manuscriptId !== "string" || typeof payload.draftId !== "string" || typeof payload.draftDigest !== "string" || !Array.isArray(payload.blocks)) throw Error("invalid_workflow_projection");
+      for (const rawBlock of payload.blocks) {
+        const block = record(rawBlock);
+        if (typeof block.id !== "string" || typeof block.text !== "string" || !["expression", "restructure", "interpretation", "analysis_suggestion"].includes(String(block.editKind))) throw Error("invalid_workflow_projection");
+      }
+      if (Number(row.blockCount) !== payload.blocks.length) throw Error("invalid_workflow_projection");
+    }
   }
   v.decisions.forEach(record);
   const counts = record(v.counts);

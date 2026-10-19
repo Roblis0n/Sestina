@@ -72,6 +72,27 @@ function source(values: (number | null)[]): ResultsSourceProjection {
   };
 }
 describe("Results numerical contracts", () => {
+  it("keeps sparse multi-metric and multi-group token selections exact", () => {
+    const s = source([2, 4, 10, 20]), catalog = buildResultsBindings(s, ["mean", "sum"], ["A", "B"]),
+      selected = [
+        catalog.find((binding) => binding.metric === "mean" && binding.group === null),
+        catalog.find((binding) => binding.metric === "sum" && binding.group === "A"),
+        catalog.find((binding) => binding.metric === "mean" && binding.group === "B"),
+      ];
+    if (selected.some((binding) => !binding)) throw Error("sparse_result_binding_missing");
+    const sparse = selected as NonNullable<(typeof selected)[number]>[];
+    expect(sparse).toHaveLength(3);
+    expect(catalog).toHaveLength(6);
+    for (const binding of sparse) {
+      const exact = buildResultsBindings(s, [binding.metric], binding.group === null ? [] : [binding.group])
+        .find((candidate) => candidate.id === binding.id);
+      expect(exact).toEqual(binding);
+    }
+    expect(sparse.map(({ metric, group }) => `${metric}:${group ?? "overall"}`)).toEqual([
+      "mean:overall", "sum:A", "mean:B",
+    ]);
+  });
+
   it("keeps null unknown, preserves raw precision and binds group denominators only where the operator supplies them", () => {
     const s = source([null, null, 1.004, 1.004]);
     const bindings = buildResultsBindings(s, RESULTS_METRICS, ["A", "B"]);

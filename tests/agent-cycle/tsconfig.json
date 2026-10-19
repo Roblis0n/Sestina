@@ -42,6 +42,11 @@
     ]
   },
   "include": [
+    "./manuscript*.test.ts",
+    "./manuscripts*.test.ts",
+    "./synthetic-manuscript.ts",
+    "./windows-pi-manuscript.test.ts",
+    "./recovery/manuscript-format.test.ts",
     "./reproduction*.test.ts",
     "./recovery/reproduction-format.test.ts",
     "./opinion*.test.ts",

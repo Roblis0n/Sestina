@@ -17,6 +17,7 @@ import { parseResultsDraftConfig } from "./results.js";
 import { parseResultsSourceProjection, parseResultsSourceRef, resultsSourceId, type ResultsSelectedSource } from "./results.js";
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 import { parseDesignDraftConfig, type DesignDraftConfig } from "./design.js";
+import { parseManuscriptDraftConfig, type ManuscriptDraftConfig } from "./manuscript.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -79,7 +80,7 @@ export interface ScreeningRules {
 }
 export interface WorkflowInput {
   schemaVersion: typeof WORKFLOW_SCHEMA;
-  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft" | "opinion_decompose" | "opinion_reply" | "design_draft";
+  kind: "claim_check" | "screening" | "analysis" | "evidence_matrix" | "literature_draft" | "results_draft" | "opinion_decompose" | "opinion_reply" | "design_draft" | "manuscript_draft";
   revision: number;
   config: Record<string, unknown>;
 }
@@ -104,6 +105,7 @@ export interface OpinionReplyConfig {
   confirmed: true;
 }
 export type DesignDraftWorkflowConfig = DesignDraftConfig;
+export type ManuscriptDraftWorkflowConfig = ManuscriptDraftConfig;
 export interface WorkflowCitation {
   sourceKey: string;
   start: number;
@@ -272,6 +274,8 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     if (materialRefs) c.materialRefs = materialRefs;
   } else if (v.kind === "design_draft") {
     v.config = parseDesignDraftConfig(v.config);
+  } else if (v.kind === "manuscript_draft") {
+    v.config = parseManuscriptDraftConfig(v.config);
   } else if (v.kind === "analysis") {
     const c = kernelRecord(v.config, [
       "sourceKey",

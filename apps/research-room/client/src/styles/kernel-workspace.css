@@ -443,3 +443,51 @@
 .reproduction-table td:nth-child(-n+6) { white-space: nowrap; }
 .reproduction-table :is(th, td):nth-child(7), .reproduction-table :is(th, td):nth-child(8) { min-width: 18rem; white-space: pre-wrap; }
 .reproduction-table:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.manuscript-panel { container: manuscript / inline-size; }
+.manuscript-panel :is(section, article, aside, fieldset, label, details, .manuscript-editor, .manuscript-layout) { min-width: 0; }
+.manuscript-panel :is(p, h1, h2, h3, h4, legend, label, small, strong, .button) { overflow-wrap: anywhere; }
+.manuscript-panel :is(input, select, textarea, .button) { box-sizing: border-box; max-width: 100%; }
+.manuscript-panel .button { white-space: normal; }
+.manuscript-layout { display: grid; grid-template-columns: minmax(13rem, .32fr) minmax(0, 1fr); align-items: start; gap: 1.25rem; }
+.manuscript-list, .manuscript-editor { min-width: 0; }
+.manuscript-list ul { padding-inline-start: 1.2rem; }
+.manuscript-list li { margin-block: .5rem; }
+.manuscript-list li > small { display: block; overflow-wrap: anywhere; }
+.manuscript-source-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .75rem; }
+.manuscript-source-option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: .55rem; margin-block: .5rem; }
+.manuscript-source-option span, .manuscript-source-option small { min-width: 0; overflow-wrap: anywhere; }
+.manuscript-source-option small { display: block; }
+.manuscript-metadata, .manuscript-create, .manuscript-history { display: grid; gap: .75rem; }
+.manuscript-metadata label, .manuscript-create label, .manuscript-history label { display: grid; gap: .35rem; }
+.manuscript-terminology { display: grid; gap: .75rem; }
+.manuscript-terminology-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; gap: .5rem; padding-block: .5rem; border-block-end: 1px solid var(--border-subtle); }
+.manuscript-terminology-row label { display: grid; gap: .35rem; }
+.manuscript-outline-heading, .manuscript-editor .task-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.manuscript-section { margin-block: 1rem; padding: .8rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
+.manuscript-section > header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .75rem; }
+.manuscript-section > header > label { flex: 1 1 14rem; display: grid; gap: .35rem; }
+.manuscript-section .action-row { display: flex; flex-wrap: wrap; gap: .35rem; }
+.manuscript-block { margin-block: .8rem; padding-block: .75rem; border-block-start: 1px solid var(--border-subtle); }
+.manuscript-block > label { display: grid; gap: .35rem; }
+.manuscript-block textarea, .manuscript-panel textarea, .manuscript-panel input:not([type="checkbox"]):not([type="radio"]), .manuscript-panel select { width: 100%; min-width: 0; }
+.manuscript-block textarea { resize: vertical; }
+.manuscript-panel pre, .manuscript-markdown-source { max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 34rem; }
+.manuscript-preview-table-wrap { max-width: 100%; overflow-x: auto; }
+.manuscript-preview-table-wrap:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.manuscript-preview-table-wrap table { min-width: 100%; border-collapse: collapse; }
+.manuscript-preview-table-wrap :is(th, td) { padding: .55rem; text-align: start; vertical-align: top; border: 1px solid var(--border-subtle); }
+.manuscript-update-preview, .manuscript-source-diff, .manuscript-revision-compare { min-width: 0; margin-block: .75rem; padding: .75rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
+.manuscript-diff-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.manuscript-diff-columns > section { min-width: 0; }
+.manuscript-diff-columns pre { max-height: 25rem; }
+.manuscript-update-preview fieldset label, .manuscript-writing-section fieldset label, .manuscript-handoff-section fieldset label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; align-items: start; margin-block: .5rem; }
+.manuscript-handoff-preview ol { padding-inline-start: 1.3rem; }
+.manuscript-handoff-section :is(ol, ul, details, .manuscript-handoff-preview, .manuscript-rendered-preview) { min-width: 0; max-width: 100%; }
+.manuscript-handoff-section :is(summary, span, code, dt, dd, li) { min-width: 0; overflow-wrap: anywhere; }
+.manuscript-handoff-preview li { margin-block: .6rem; }
+.manuscript-editor .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+@container manuscript (max-width: 45em) {
+  .manuscript-layout { grid-template-columns: minmax(0, 1fr); }
+  .manuscript-diff-columns { grid-template-columns: minmax(0, 1fr); }
+}

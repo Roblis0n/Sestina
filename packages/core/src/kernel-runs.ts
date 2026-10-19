@@ -30,6 +30,7 @@ import {
   type TaskGrant,
   parsePiAnalysisPlan,
   parseDesignDraftPayload,
+  parseManuscriptDraftConfig,
   type PiAnalysisPlan,
   type AnalysisArtifactRef,
   type TeamAnalysisArtifactName,
@@ -38,6 +39,7 @@ import {
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
+import { KernelManuscripts } from "./kernel-manuscripts.js";
 import { readResultSource as readVerifiedResultSource, verifyResultsScope, verifySelectedResultSources } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import { verifyDesignOrigin } from "./kernel-designs.js";
@@ -321,8 +323,10 @@ export class KernelRuns {
       literature.validateMaterial(source.material);
     }
     literature.verifyScope(scope);
-    if (["results_draft", "opinion_reply"].includes(scope.workflow?.kind ?? ""))
+    if (["results_draft", "opinion_reply", "manuscript_draft"].includes(scope.workflow?.kind ?? ""))
       verifyResultsScope(this, scope.workflow);
+    if (scope.workflow?.kind === "manuscript_draft")
+      new KernelManuscripts(this.db, this.projectId).verifyDraftWritingScope(scope.workflow.config);
   }
   create(input: unknown) {
     const v = kernelRecord(input, [
@@ -2137,6 +2141,16 @@ export class KernelRuns {
         if (!selected || kernelHash(this.readResultSource(f, selected.sourceId, 0, 1).identity) !== kernelHash(ref)) agentFail("outbound_permission_denied");
         continue;
       }
+      if (
+        scope.workflow?.kind === "manuscript_draft" &&
+        ref && typeof ref === "object" &&
+        ["analysis-job", "pi-analysis-job"].includes(String((ref as { sourceKind?: unknown }).sourceKind))
+      ) {
+        const config = parseManuscriptDraftConfig(scope.workflow.config),
+          selected = config.selectedResults.find((source) => kernelHash(source.ref) === kernelHash(ref));
+        if (!selected || kernelHash(this.readResultSource(f, selected.sourceId, 0, 1).identity) !== kernelHash(ref)) agentFail("outbound_permission_denied");
+        continue;
+      }
       const r = ref as {
         artifactId: string;
         revisionId: string;
@@ -2221,13 +2235,14 @@ export class KernelRuns {
       agentFail("permission_denied");
     if (run.scope.workflow?.kind === "results_draft" && sources.length !== 0)
       agentFail("permission_denied");
-    if (!sources.length && !["screening", "results_draft", "opinion_reply", "design_draft"].includes(run.scope.workflow?.kind ?? ""))
+    if (!sources.length && !["screening", "results_draft", "opinion_reply", "design_draft", "manuscript_draft"].includes(run.scope.workflow?.kind ?? ""))
       agentFail("source_missing");
     if (run.scope.workflow?.kind === "results_draft" && !v.name.endsWith(".json"))
       agentFail("permission_denied");
     if (run.scope.workflow?.kind === "opinion_decompose" && v.name !== "opinion-decomposition.json") agentFail("permission_denied");
     if (run.scope.workflow?.kind === "opinion_reply" && v.name !== "opinion-reply.json") agentFail("permission_denied");
     if (run.scope.workflow?.kind === "design_draft" && v.name !== "research-design.json") agentFail("permission_denied");
+    if (run.scope.workflow?.kind === "manuscript_draft" && v.name !== "manuscript-draft.json") agentFail("permission_denied");
     for (const ref of sources) {
       const s = kernelRecord(ref, [
         "schemaVersion",

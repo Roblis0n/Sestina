@@ -152,6 +152,8 @@ export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns, type TeamAnalysisReadArtifact, type TeamAnalysisReadGrant, type TeamAnalysisPlanProjection } from "./kernel-runs.js";
 export { KernelDesigns, verifyDesignOrigin, type ResearchDesignView, type ResearchDesignStepView } from "./kernel-designs.js";
 export { KernelReproduction, verifyReproductionOrigin, type ReproductionAuthor } from "./kernel-reproduction.js";
+export { createManuscriptArchive, verifyManuscriptArchive, type ManuscriptHandoffFile } from "./manuscript-archive.js";
+export { KernelManuscriptHandoff, type ManuscriptHandoffAttachment, type ManuscriptHandoffPreview } from "./kernel-manuscript-handoff.js";
 export { migrateAgentProject, type AgentMigrationOptions, type AgentMigrationFaultPoint } from "./agent-migration.js";
 export { inspectRecoveryDiagnostics, rescueProjectMetadata, type RecoveryDiagnosticIssue, type RecoveryDiagnostics, type ProjectMetadataRescue } from "./recovery.js";
 export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseClaimMapping, parseScreeningRules, screeningRuleImpact, validateManagedOutput, CLAIM_VERDICTS, SCREENING_VERDICTS } from "@sestina/research";
@@ -174,3 +176,7 @@ export { AGENT_SCHEMA, AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, AGENT_TOOLS, TEA
 export type { AgentRun, AgentScope, AgentHostSelection, AgentHostExecution, AgentHostNetworkGrant, AgentHostAuthentication, AgentFence, AgentBudget, AgentProviderIdentity, AgentMaterialScope, AgentRecord, TaskGrant, AgentToolName } from "@sestina/research";
 export { getOpinionInvalidations, getOpinionDraftInvalidations } from "./opinion-version-impact.js";
 export type { OpinionVersionReader, OpinionVersionInvalidation } from "./opinion-version-impact.js";
+export { KernelManuscripts } from "./kernel-manuscripts.js";
+export type { ManuscriptSummary, ManuscriptReadResult, ManuscriptSourceState, ManuscriptSourceChoice, ManuscriptAdoption } from "./kernel-manuscripts.js";
+export { MANUSCRIPT_SCHEMA, MANUSCRIPT_FORMAT, MANUSCRIPT_SECTION_KINDS, MANUSCRIPT_BLOCK_KINDS, manuscriptReferenceId, manuscriptDraftDigest, manuscriptBlockDigest, parseManuscriptSelection, parseManuscriptDocument, parseManuscriptDraftConfig, parseManuscriptDraftPayload, renderManuscriptMarkdown } from "@sestina/research";
+export type { ManuscriptSectionKind, ManuscriptBlockKind, ManuscriptBasis, ManuscriptEditKind, ManuscriptUpdateStatus, ManuscriptBindingStatus, ManuscriptCitation, ManuscriptEditOrigin, ManuscriptReference, ManuscriptTerminology, ManuscriptDesignConstraints, ManuscriptBlock, ManuscriptSection, ManuscriptSelection, ManuscriptDocument, ManuscriptDraftBlockInput, ManuscriptDraftConfig, ManuscriptDraftPayload } from "@sestina/research";

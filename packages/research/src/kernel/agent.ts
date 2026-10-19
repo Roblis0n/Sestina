@@ -562,6 +562,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     agentFail("permission_denied");
   if (b.outputTokens > provider.maxOutputTokens) agentFail("invalid_record");
   const workflow = v.workflow === undefined ? undefined : parseWorkflowInput(v.workflow);
+  if (workflow?.kind === "manuscript_draft" && (v.context !== undefined || v.designOrigin !== undefined || v.reproductionOrigin !== undefined)) agentFail("permission_denied");
   const reproductionOrigin = v.reproductionOrigin === undefined ? undefined : parseReproductionOrigin(v.reproductionOrigin);
   if (reproductionOrigin && workflow?.kind !== "analysis") agentFail("permission_denied");
   const designOrigin = v.designOrigin === undefined ? undefined : parseAgentDesignOrigin(v.designOrigin);
@@ -572,7 +573,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     if (m.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
     agentInt(m.maxTokens, 10000000); agentInt(m.maxDurationMs, 300000);
     const managedWorkflowAllowed = workflow === undefined || (
-      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft"].includes(workflow.kind) &&
+      ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(workflow.kind) &&
       (!collaboration || collaboration.mode === "single")
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
@@ -582,9 +583,10 @@ export function parseAgentScope(input: unknown): AgentScope {
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
   }
-  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft" || workflow?.kind === "opinion_decompose" || workflow?.kind === "opinion_reply" || workflow?.kind === "design_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
+  if ((workflow?.kind === "evidence_matrix" || workflow?.kind === "literature_draft" || workflow?.kind === "results_draft" || workflow?.kind === "opinion_decompose" || workflow?.kind === "opinion_reply" || workflow?.kind === "design_draft" || workflow?.kind === "manuscript_draft") && (collaboration && collaboration.mode !== "single" || v.host !== undefined && !managedPi)) agentFail("permission_denied");
   if (v.host !== undefined && (workflow?.kind === "analysis" || (collaboration && collaboration.mode !== "single" && !managedPi))) agentFail("host_capability_missing");
   if (workflow?.kind === "design_draft" && !managedPi) agentFail("permission_denied");
+  if (workflow?.kind === "manuscript_draft" && (!managedPi || collaboration && collaboration.mode !== "single")) agentFail("permission_denied");
   const resultReaders = tools.filter((tool) => (RESULTS_TOOLS as readonly string[]).includes(tool));
   if (workflow?.kind === "results_draft" && resultReaders.length !== 1)
     agentFail("permission_denied");
@@ -593,7 +595,12 @@ export function parseAgentScope(input: unknown): AgentScope {
   if (workflow?.kind === "opinion_decompose" && (resultReaders.length || tools.length !== 2 || tools.some((tool) => !["read_source", "save_candidate"].includes(tool)))) agentFail("permission_denied");
   if (workflow?.kind === "design_draft" && (resultReaders.length || tools.length !== 2 || tools.some((tool) => !["read_source", "save_candidate"].includes(tool)) || collaboration !== undefined)) agentFail("permission_denied");
   if (workflow?.kind === "opinion_reply" && (tools.some((tool) => !["read_source", "read_result", "save_candidate"].includes(tool)) || !tools.includes("save_candidate") || resultReaders.length !== ((workflow.config.selectedResults as unknown[]).length ? 1 : 0))) agentFail("permission_denied");
-  if (resultReaders.length && (!workflow || !["results_draft", "opinion_reply"].includes(workflow.kind))) agentFail("permission_denied");
+  if (workflow?.kind === "manuscript_draft") {
+    const config = workflow.config as { selectedSources: unknown[]; selectedResults: unknown[] };
+    const expected = ["save_candidate", ...(config.selectedSources.length ? ["read_source"] : []), ...(config.selectedResults.length ? ["read_result"] : [])];
+    if (tools.length !== expected.length || expected.some((tool) => !tools.includes(tool)) || resultReaders.length !== (config.selectedResults.length ? 1 : 0)) agentFail("permission_denied");
+  }
+  if (resultReaders.length && (!workflow || !["results_draft", "opinion_reply", "manuscript_draft"].includes(workflow.kind))) agentFail("permission_denied");
   if (!workflowWithinMaterialScope(workflow, materials, collaboration))
     agentFail("permission_denied");
   const analysisTools = tools.filter((tool) =>
@@ -644,6 +651,26 @@ function workflowWithinMaterialScope(
     return config.selectedSources.every((ref) => materials.some((material) =>
       material.artifactId === ref.artifactId && material.revisionId === ref.revisionId && material.fragmentIds.includes(ref.fragmentId),
     ));
+  }
+  if (workflow?.kind === "manuscript_draft") {
+    const config = workflow.config as { selectedSources: { artifactId: string; revisionId: string; fragmentId: string; digest: string; permissionVersion: number }[] };
+    const selectedByRevision = new Map<string, { ref: typeof config.selectedSources[number]; fragments: Set<string> }[]>();
+    for (const ref of config.selectedSources) {
+      const key = `${ref.artifactId}:${ref.revisionId}`;
+      const group = selectedByRevision.get(key) ?? [];
+      group.push({ ref, fragments: new Set([ref.fragmentId]) });
+      selectedByRevision.set(key, group);
+    }
+    const expected = [...selectedByRevision.entries()];
+    if (materials.length !== expected.length) return false;
+    for (const [key, refs] of expected) {
+      const [artifactId, revisionId] = key.split(":");
+      const material = materials.find((entry) => entry.artifactId === artifactId && entry.revisionId === revisionId);
+      const fragmentIds = [...new Set(refs.map((entry) => entry.ref.fragmentId))].sort(), firstRef = refs[0]?.ref;
+      if (!material || !firstRef || !material.outbound || material.contentHash !== firstRef.digest || material.permissionVersion !== firstRef.permissionVersion || kernelHash([...material.fragmentIds].sort()) !== kernelHash(fragmentIds)) return false;
+      if (refs.some(({ ref }) => ref.digest !== material.contentHash || ref.permissionVersion !== material.permissionVersion)) return false;
+    }
+    return collaboration === undefined || collaboration.mode === "single";
   }
   if (workflow?.kind === "opinion_decompose") {
     const config = workflow.config as { manuscript: { artifactId: string; revisionId: string }; comments: { sourceKey: string }[] };

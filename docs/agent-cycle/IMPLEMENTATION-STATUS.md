@@ -1,4 +1,37 @@
-# 2026-10-18 W04／ST-029 论文结果复现：当前唯一接续入口
+# 2026-10-19 W05／ST-030／ST-063 研究稿件与本地交接：当前唯一接续入口
+
+**本轮 A→B 两个局部阶段已连续实现，真实 built Research Room 验收通过。** 从实际 HEAD `0ebd654`、最高格式45接续，复用研究设计、文献矩阵／综述、Results、意见处置和论文结果复现；定向采用执行包 W05、ST-030、ST-063 与 ST-034 的来源一致性约束。最高格式现为46。本记录仅关闭此次组稿与选择性本地交接范围，不关闭整个 W05／ST-030／ST-063，不恢复历史公共门、多平台或发布验收。
+
+## 实际入口与完成行为
+
+- 项目导航新增 **「研究稿件」**。用户选择确切已采纳 Brief／设计、综述、Results、可选复现报告，或建立无数值分析的理论／解释性稿件。章节与内容块有稳定身份，可编辑、增删章节、改名和排序；稿件语言与界面语言分开，本稿术语对照不会成为全局偏好。没有的材料明确待补，W06修订凭据只保存在正文之外。
+- 复用已有综述原文、精确引文、访问范围与定位；Results保留真实 ResultsSourceRef、数值字段、分组、样本口径、方法和运行关系。Methods 的已采纳计划不会变成执行事实，作者主张、模型候选、假设和复现报告身份分别保留。参考文献按稳定来源身份汇总，在作者调整的引用章节位置呈现；缺失作者、年份、题名与 DOI 均保持缺失。
+- 人工编辑、保存与采纳不要求模型连接。所选章节候选走原 Run、固定 Windows Pi、Grant、预算、受限读取与候选保存；目标块与只读正文上下文分别冻结。摘要任务必须选择本稿已有正文，空占位与未执行计划不能单独作为发现依据。模型数值 token 由已有绑定确定性填入；未绑定数值、作者修改绑定语境保留文字并待校准。表达修订仍需用户复核，不宣称自动证明语义等价。
+- 首次经 Review、原生可信确认和 receipt 注册 `manuscript`，后续对同一 artifact 使用 `append_revision`。候选载入、作者编辑与正式版本隔离；重复准备／载入不覆盖作者新稿、不重复正式 revision，准备中断可继续原 Review。普通 JSON 导入不能伪造 `manuscript:` 快照、采纳或执行身份。
+- 来源变化只列出直接依赖块及沿精确正文关系派生的摘要／讨论。用户查看差异并勾选更新；未选块、作者解释和历史来源保留。新的 canonical Results 继承真实绑定状态，上游待校准不能被组稿漂白。原文换版只有同句唯一定位时可选择重定位，`citationRemaps` 保留原综述与原引文关系；旧访问范围保留在旧引用记录，新版未被原综述读取时标为 unknown。无法安全对应的内容只提示复核，不假造更新。
+- **已采纳稿件的本地交接** 从用户选择的确切 revision 生成冻结预览。必需关系索引包括来源版本／定位、正文位置、数值绑定、真实 Run／作业／产物及必要派生祖先；发现依赖不自动复制原件。用户另选既有代码、Notebook、清单或原复现包，包内采用相对路径，记录缺失、未知、历史版本、未包含与不能独立重跑的条件。
+- 桌面保存生成 ZIP，至少含 `研究稿件.md`、`来源与运行索引.json`、`交接说明.md`。预览、保存选择后及发布文件前重验同一内容；路径穿越、设备名、重名、未选文件和活动 `.sestina` 目标拒绝。临时文件完整写入、读回解包核对后才替换目标，再读取最终文件确认摘要；取消／失败不修改正式稿件和原产物。
+- 追加无 DDL 格式46，冻结026–045，读取、迁移、备份／恢复与旧 writer ceiling 同步。见 [SCHEMA-046-MANUSCRIPT-WRITING-WORKFLOWS](../migrations/SCHEMA-046-MANUSCRIPT-WRITING-WORKFLOWS.md)。Kernel 拥有研究规则，Renderer 使用 typed API，公共 MCP 保持只读；没有新增研究真相账本、Office 引擎或外发发送。
+
+## 有效定向验证
+
+- 新关键行为先以定向失败证明缺口后修复。当前10个定向测试文件共23项通过，涵盖稿件核心、原文换版映射、候选范围、引用／绑定、正式版本、归档／实际保存、typed API、格式46迁移与直接关联文献／复现回归。Results workflow另2项通过，复用真实分析验证历史精确读取、选择更新、上游错误数字不漂白，以及作者手改数字后恢复确切 canonical 文本；未重复执行贯穿项目的成功分析。摘要范围补充红／绿验证覆盖空正文拒绝与所选理论正文可用。
+- 固定 Windows Pi 真实集成1项通过：本地合成服务经实际 `read_source`、`save_candidate` 回写，重开后作者编辑，经 Review receipt采纳，再校验交接索引的派生来源关系。明确选择原始附件时，索引的包含状态与包内实际路径一致。另有稿件预览3项及既有导航定向测试通过。Core、Application／ports、Research Room、Desktop与 agent-cycle 类型检查和受影响 TS／TSX strict lint通过；窗口脚本标准 JS lint／语法检查通过。
+- 同一实际桌面项目贯穿：`.tmp/agent-cycle/windows-manuscript-SH89vG/合成研究稿件交接`。复用此前两个成功分析；实际界面采纳合成原文，走原证据矩阵与综述链，再选择旧 Results、编辑长作者文字、重排章节。稿件写作 Run `run_8321687b-be1d-4516-9eb5-f9bee28776f9` 实际读取所选 Results 并保存候选；没有向数据库注入最终结果。该贯穿项目新增 Python 执行0、真实外部模型调用0，合成响应不证明科研语义质量。
+- 首次正式稿件 `rrev_76V25SH9MZA5H039MMK9RYB2FV`；更新后同一 artifact追加 `rrev_07W0YG9TZNNG7086CRP9J3KSNH`。引文能打开确切原文，数值能回到实际 Run／作业；作者文字和未选历史依据保留。交接明确选择前一个 revision 和一个 `analysis.ipynb` 附件，实际 ZIP 恰有四个文件；文件名、UTF-8字节数、SHA256、冻结 revision、引文和运行关系读回一致，索引无个人绝对路径。Notebook 被明确记录为附件，不因关联某运行就声称它已执行。
+- 实窗检查编辑、完整预览、交接三状态×中英文×浅／深／高对比×1100／1440宽度，共36个视口，均含200%文字。修复交接摘要长标识换行与字号增大后的局部布局；表格可局部横向滚动，方向键实际可用，文档无横向溢出。原生截图等待真实绘制后捕获，代表画面已目视核对。退出重开保持稿件摘要、作者文字、绑定与待复核事项；最终 `report.json` 为 `passed=true, stage=complete, reopened=true, tableKeyboardChecked=true`，renderer errors为空。
+- 有效日志：`.tmp/manuscript-delivery-targeted-tests.log`、`manuscript-results-selective-update-final.log`、`manuscript-selected-original-pi.log`、`manuscript-final-provenance-tests.log`、`manuscript-abstract-scope-green.log`、`manuscript-cycle-types-delivery.log`、`manuscript-all-changed-lint-final.log`、`manuscript-adoption-bridge-lint.log`、`manuscript-window-lint-final.log`、`manuscript-window-delivery.log`、`manuscript-window-final-keyboard.log`、`manuscript-window-visual-delivery.log`。初期旧状态名、定位器和截图绘制等待问题保留在诊断历史中，不算产品成功证据；已完成 Run 未被重放。
+
+## 交付位置与边界
+
+- 可运行构建：`apps/desktop/dist`，最终日志 `.tmp/manuscript-desktop-delivery-build.log`；仓库中运行 `pnpm --filter @sestina/desktop start`。复用固定 Pi／Node 与既有 `.tmp/windows-execution/python`，未制作安装器。原有 CJS import.meta 与前端 chunk 体积警告保留，最终构建在真实窗口启动并重读保存结果。
+- 实际交接包：`.tmp/agent-cycle/windows-manuscript-SH89vG/研究稿件交接包.zip`，同目录保留从包内读出的 `研究稿件.md`。合成项目、数据库、截图、日志、构建和参考资料不提交；只提交本轮源码、必要契约、定向测试及本状态。
+- 本轮局部范围没有已知阻断项。交接限 Markdown／JSON 与受支持的既有文本研究附件；包的独立重跑条件未确立，未知来源元数据与科学解释仍保持未知。不支持或承诺本轮 DOCX／PDF／PPTX。未运行 `pnpm verify`、`verify:public`、`verify:platform`，未上传、推送、公开发布或进行多平台验收。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA256保持 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，不修改、不暂存；其他既有改动和未跟踪资料保留。
+
+---
+
+# 2026-10-18 W04／ST-029 论文结果复现：历史记录
 
 **本轮 A→B 局部闭环连续完成，真实 built Research Room 验收通过；交付源码、可运行桌面构建及本地提交。** 从实际 HEAD `841c02b`、最高格式44接续，按本轮授权定向使用执行包 W04、ST-029、W03 和 A11。最高格式现为45。本记录只关闭此次目标登记、既有分析执行、确定性比较、兼容补丁与复现说明的局部范围，不关闭整个 W04／ST-029 或规划包，不恢复历史公共门、多平台或发布验收。
 

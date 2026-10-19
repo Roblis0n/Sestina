@@ -60,7 +60,7 @@ export const AGENT_TOOL_DEFINITIONS = Object.freeze([
   {
     name: "save_candidate",
     description:
-      "Save a managed candidate. For a workflow, save its structured JSON result as instructed in the workflow contract. Other allowed formats are in toolLimits. Scripts and Notebooks are NOT executed. sources lists source fragment keys returned by read_source; results_draft requires sources:[] and verifies block sourceIds against actual read_result calls.",
+      "Save a managed candidate. For a workflow, save its structured JSON result as instructed in the workflow contract. Other allowed formats are in toolLimits. Scripts and Notebooks are NOT executed. sources lists source fragment keys returned by read_source; results_draft requires sources:[] and verifies block sourceIds against actual read_result calls. manuscript_draft preserves the frozen block identities and source/result bindings; only selected block text may be proposed.",
     parameters: Type.Object(
       {
         name: Type.String(),
@@ -124,7 +124,7 @@ export class ToolBroker {
     for (const ref of refs) {
       if (ref && typeof ref === "object" &&
         ["analysis-job", "pi-analysis-job"].includes(String((ref as { sourceKind?: unknown }).sourceKind))) {
-        if (!["results_draft", "opinion_reply"].includes(this.scope().workflow?.kind ?? "")) agentFail("permission_denied");
+        if (!["results_draft", "opinion_reply", "manuscript_draft"].includes(this.scope().workflow?.kind ?? "")) agentFail("permission_denied");
         const sourceId = resultsSourceId(ref),
           actual = this.runs.readResultSource(this.fence, sourceId, 0, 1);
         if (kernelHash(actual.identity) !== kernelHash(ref)) agentFail("source_changed");
@@ -157,7 +157,7 @@ export class ToolBroker {
   private validate(name: string, input: unknown) {
     if (name === "propose_analysis") return parsePiAnalysisRequest(input) as unknown as Record<string, unknown>;
     if (name === "read_result") {
-      if (!["results_draft", "opinion_reply"].includes(this.scope().workflow?.kind ?? "")) agentFail("permission_denied");
+        if (!["results_draft", "opinion_reply", "manuscript_draft"].includes(this.scope().workflow?.kind ?? "")) agentFail("permission_denied");
       const v = kernelRecord(input, ["sourceId", "offset", "limit"]);
       if (typeof v.sourceId !== "string" || !/^[a-f0-9]{64}$/.test(v.sourceId)) agentFail("invalid_record");
       agentInt(v.offset); agentInt(v.limit, 6000);
@@ -166,6 +166,7 @@ export class ToolBroker {
     }
     const workflowKind = this.scope().workflow?.kind;
     if (workflowKind === "design_draft" && !["read_source", "save_candidate"].includes(name)) agentFail("permission_denied");
+    if (workflowKind === "manuscript_draft" && !["read_source", "read_result", "save_candidate"].includes(name)) agentFail("permission_denied");
     if (name === "execute_analysis" || name === "read_analysis") {
       const v = kernelRecord(input, name === "execute_analysis" ? ["planId"] : ["planId", "artifactName", "offset", "limit"]);
       agentId(v.planId);
@@ -239,6 +240,7 @@ export class ToolBroker {
         agentInt(v.limit, 6000);
       }
     } else {
+      if (this.scope().workflow?.kind === "manuscript_draft" && (name !== "save_candidate" || v.name !== "manuscript-draft.json")) agentFail("permission_denied");
       if (this.scope().workflow?.kind === "results_draft" &&
         (name !== "save_candidate" || v.name !== "results-draft.json"))
         agentFail("permission_denied");
@@ -257,7 +259,7 @@ export class ToolBroker {
       });
       if (
         !Array.isArray(v.sources) ||
-        (!v.sources.length && !["screening", "results_draft", "opinion_reply", "design_draft"].includes(this.scope().workflow?.kind ?? "")) ||
+        (!v.sources.length && !["screening", "results_draft", "opinion_reply", "design_draft", "manuscript_draft"].includes(this.scope().workflow?.kind ?? "")) ||
         v.sources.length > 128 ||
         v.sources.some((s) => typeof s !== "string" || !this.sourceRefs.has(s))
       )
