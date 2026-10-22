@@ -96,6 +96,33 @@ states, English and Chinese, light/dark/high-contrast modes, desktop widths,
 long content, keyboard use, and 200% text. Source review, snapshots, or generated
 screenshots alone are not visual acceptance.
 
+## Task cleanup before delivery
+
+- Cleanup is a required completion step, including after failed or cancelled
+  work. Before reporting completion, inspect processes started for the task and
+  their children, including Node.js, Python, Electron, test runners, development
+  servers, watchers, synthetic services and temporary tool-service instances.
+- Stop task-owned processes that are no longer needed. Close their sessions,
+  listeners and file handles. Check for duplicate or abandoned tool-service
+  instances; finishing a command or closing a test window does not prove that
+  its child processes have exited.
+- Verify ownership using the process ID, command line, start time and parent
+  relationship before stopping a process. Prefer graceful shutdown, then stop
+  a verified leftover process if necessary. Never kill every process with the
+  same executable name or interrupt another task, a user application, or an
+  explicitly retained long-running service.
+- Recheck after cleanup that task processes have exited, temporary ports are
+  released and stopped processes have not immediately respawned. Keep only
+  necessary current application connections and explicitly retained services;
+  do not leave obsolete duplicates running just because they are tool services.
+- Remove only task-created temporary files confirmed to be unnecessary. Preserve
+  user work, final builds, deliverables and evidence needed to reproduce or
+  inspect the result.
+- Do this cleanup autonomously within the task's authorization before the final
+  handoff. If a process must remain, state its purpose and how to stop it. If
+  permissions prevent cleanup, report the actual remaining process and blocker;
+  do not claim cleanup is complete or leave the user to discover the residue.
+
 ## Git and release hygiene
 
 - Preserve unrelated and untracked work. Stage only files belonging to the
