@@ -111,6 +111,18 @@ screenshots alone are not visual acceptance.
   a verified leftover process if necessary. Never kill every process with the
   same executable name or interrupt another task, a user application, or an
   explicitly retained long-running service.
+- A shared parent process, matching executable/command, startup batch, age or
+  apparent idleness proves neither task ownership nor a leak. In particular,
+  one Codex app-server can host multiple chats with separate MCP connections.
+  Require an explicit task-owned launch handle or verified session/connection
+  identity; leave processes with uncertain ownership untouched.
+- Host-managed MCP servers follow their owning connection's lifecycle. Release
+  them through that lifecycle when available; do not deduplicate distinct live
+  sessions, kill an older batch just to retain the newest one, or use an idle
+  timeout as a substitute for ownership. Diagnose repeated startup with a
+  bounded isolated reproduction before changing launchers, shared settings or
+  cleanup policy. Do not claim a lifecycle defect is fixed from a lower process
+  count alone.
 - Recheck after cleanup that task processes have exited, temporary ports are
   released and stopped processes have not immediately respawned. Keep only
   necessary current application connections and explicitly retained services;
