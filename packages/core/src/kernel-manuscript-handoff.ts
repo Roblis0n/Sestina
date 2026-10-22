@@ -103,11 +103,12 @@ export class KernelManuscriptHandoff {
     const executionRecords = [...refs.values()].map(ref => {
       const job = this.runs.repository.record(ref.runId, "attempt", ref.jobAttemptId) ?? agentFail("result_unproven");
       const observation = kernelRecord(job.payload.result, ["outcome", "manifest", "elapsedMs"]);
-      const manifest = observation.manifest as { status: string; identity: { backend: string; codeDigest: string; environment: Record<string, string> } };
+      const manifest = observation.manifest as { status: string; identity: { backend: string; codeDigest: string; environment: Record<string, string>; method: {version:string}; preparation?:{version:string;confirmationDigest:string;sourceDigest:string;snapshotDigest:string}; inputSnapshotDigest?:string; inputs:unknown[] } };
       if (kernelHash(observation.manifest) !== ref.manifestDigest) agentFail("result_unproven");
       return { runId: ref.runId, jobAttemptId: ref.jobAttemptId, ownerTaskId: ref.ownerTaskId, ownerAgentId: ref.ownerAgentId,
         executionIdentity: ref.executionIdentity, manifestDigest: ref.manifestDigest, status: manifest.status,
         backend: manifest.identity.backend, codeDigest: manifest.identity.codeDigest,
+        ...(manifest.identity.preparation ? {methodVersion:manifest.identity.method.version,preparation:manifest.identity.preparation,inputSnapshotDigest:manifest.identity.inputSnapshotDigest,inputs:manifest.identity.inputs} : {}),
         environment: Object.fromEntries(Object.entries(manifest.identity.environment).filter(([key]) => environmentKeys.has(key))),
         omittedEnvironmentFields: Object.keys(manifest.identity.environment).filter(key => !environmentKeys.has(key)),
         environmentCompleteness: "Only existing allowlisted runtime facts are included; independent execution conditions remain unestablished." };
@@ -123,7 +124,7 @@ export class KernelManuscriptHandoff {
     }
     for (const block of blocks) for (const binding of block.bindings) {
       const projection = projections.find(p => p.sourceId === binding.sourceId) ?? agentFail("result_unproven");
-      const actual = buildResultsBindings(projection, [binding.metric], binding.group === null ? [] : [binding.group]).find(b => b.id === binding.id);
+      const actual = buildResultsBindings(projection, [binding.metric], binding.group === null ? [] : [binding.group], binding.groupKind === "missing").find(b => b.id === binding.id);
       if (!actual || kernelHash(actual) !== kernelHash(binding)) agentFail("result_unproven");
     }
     const sourceIndex = [...sources.values()].map(ref => {

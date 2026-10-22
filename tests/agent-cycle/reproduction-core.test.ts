@@ -1,7 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { KernelReproduction, WORKFLOW_TOOL_LIMITS } from "@sestina/core";
+import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER } from "@sestina/application";
+import { KernelReproduction, WORKFLOW_TOOL_LIMITS, kernelBytesHash } from "@sestina/core";
 import { agentFixture } from "./agent-fixture.js";
 import { decodeWorkflowResults } from "../../apps/research-room/client/src/api/workflow-dto.js";
+import * as analysisWorkflow from "../../packages/research/src/kernel/analysis-workflow.js";
 
 export function contractFixture(f: Awaited<ReturnType<typeof agentFixture>>) {
   const m = f.scope.materials[0];
@@ -355,6 +357,94 @@ it("keeps an interrupted reproduction uncertain and never invents or replays a n
       }).sources,
     ).toEqual([]);
   } finally {
+    await f.close();
+  }
+});
+
+it("uses the verified source execution code digest when the current generator has drifted", async () => {
+  const records = [
+    { subject: "a1", group: "A", value: 2 },
+    { subject: "a2", group: "A", value: 4 },
+  ];
+  const f = await agentFixture(false, JSON.stringify(records), "dataset.json");
+  const jobs = new AnalysisJobService(f.runs);
+  try {
+    const service = new KernelReproduction(f.k.database, f.run.projectId),
+      baseline = contractFixture(f);
+    const contract = {
+      ...baseline,
+      patch: {
+        originalCode: "# frozen original code",
+        reason: "Synthetic compatibility review",
+        semanticImpact: "No statistical meaning is asserted",
+      },
+      workflow: {
+        ...baseline.workflow,
+        config: { ...baseline.workflow.config, backend: "trusted_statistics" as const },
+      },
+    };
+    const saved = await service.save({
+      requestId: "generator-drift-contract",
+      parentId: null,
+      contract,
+    });
+    const workflow = saved.contract.workflow;
+    if (!workflow) throw Error("generator_drift_workflow_missing");
+    const run = f.runs.create({
+      requestId: "generator-drift-source-run",
+      projectSessionId: "generator-drift-session",
+      goal: "Compute synthetic descriptive statistics for a verified reproduction source.",
+      scope: {
+        ...f.scope,
+        materials: f.scope.materials,
+        provider: LOCAL_ANALYSIS_PROVIDER,
+        workflow,
+        toolLimits: WORKFLOW_TOOL_LIMITS,
+      },
+    });
+    f.runs.approve(run.id, run.revision, "synthetic-user");
+    jobs.start(run.id);
+    expect((await jobs.wait(run.id)).run.status).toBe("completed");
+    const source = f.k.resultsSources({}, f.cap).sources.find((item) => item.ref.runId === run.id);
+    if (!source) throw Error("generator_drift_source_missing");
+    const job = f.runs.repository.record(run.id, "attempt", source.ref.jobAttemptId);
+    const observed = job?.payload.result;
+    if (!observed || typeof observed !== "object" || !("manifest" in observed))
+      throw Error("generator_drift_manifest_missing");
+    const executionManifest = observed.manifest;
+    if (!executionManifest || typeof executionManifest !== "object" || !("identity" in executionManifest))
+      throw Error("generator_drift_identity_missing");
+    const identity = executionManifest.identity;
+    if (!identity || typeof identity !== "object" || !("codeDigest" in identity) || typeof identity.codeDigest !== "string")
+      throw Error("generator_drift_code_digest_missing");
+    const actualCodeDigest = identity.codeDigest;
+    const generator = vi.spyOn(analysisWorkflow, "approvedAnalysisCode");
+    const currentCandidate = "# changed generator output";
+    generator.mockReturnValue(currentCandidate);
+    try {
+      const comparison = service.compare({
+        contractId: saved.id,
+        runId: run.id,
+        timing: "post_hoc",
+        sourceRef: source.ref,
+      });
+      expect(comparison.codeDigest).toBe(actualCodeDigest);
+      expect(comparison.compatibility).toMatchObject({
+        candidateCode: currentCandidate,
+        executedCode: null,
+      });
+      const preview = service.compare({
+        contractId: saved.id,
+        runId: run.id,
+        timing: "post_hoc",
+        sourceRef: null,
+      });
+      expect(preview.codeDigest).toBe(kernelBytesHash(currentCandidate));
+    } finally {
+      generator.mockRestore();
+    }
+  } finally {
+    jobs.close();
     await f.close();
   }
 });

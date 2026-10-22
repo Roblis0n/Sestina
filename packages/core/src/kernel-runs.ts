@@ -1,4 +1,5 @@
 import { verifyReproductionOrigin } from "./kernel-reproduction.js";
+import { verifyAnalysisPreparation } from "./kernel-analysis-preparation.js";
 import { randomUUID } from "node:crypto";
 import { RunRepository } from "@sestina/research-store";
 import {
@@ -304,6 +305,7 @@ export class KernelRuns {
     };
   }
   verifyScope(scope: AgentScope) {
+    verifyAnalysisPreparation(this.db, this.projectId, scope);
     if (Date.parse(scope.validUntil) <= this.now()) agentFail("grant_expired");
     const materials = new KernelMaterials(this.db, this.projectId);
     const literature = new KernelLiterature(this.db, this.projectId);

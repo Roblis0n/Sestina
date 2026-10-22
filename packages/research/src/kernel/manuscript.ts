@@ -286,27 +286,34 @@ export function manuscriptReferenceId(refInput: MaterialSourceRef) {
   return `mref_${kernelHash({ artifactId: ref.artifactId, revisionId: ref.revisionId }).slice(0, 24)}`;
 }
 function parseBinding(input: unknown): ResultsNumericBinding {
-  const b = kernelRecord(input, ["id", "sourceId", "fieldPath", "metric", "group", "rawValue", "displayValue", "displayRule", "denominator", "sampleDefinition", "variable", "meaning", "unit", "methodConditions"]);
+  const b = kernelRecord(input, ["id", "sourceId", "fieldPath", "metric", "group", "groupKind", "rawValue", "displayValue", "displayRule", "denominator", "sampleDefinition", "variable", "meaning", "unit", "methodConditions", "observationUnit", "sampleUnit", "undefinedReason"]);
   agentId(b.id); agentId(b.sourceId); kernelText(b.fieldPath, 512);
-  if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean"].includes(String(b.metric)) ||
+  if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean", "minimum", "maximum", "median", "sampleStandardDeviation"].includes(String(b.metric)) ||
       (b.group !== null && typeof b.group !== "string") ||
       (b.rawValue !== null && (typeof b.rawValue !== "number" || !Number.isFinite(b.rawValue))) ||
       (b.displayValue !== null && typeof b.displayValue !== "string") ||
-      !["integer", "decimal-2", "unknown"].includes(String(b.displayRule)) || b.unit !== null)
+      !["integer", "decimal-2", "unknown"].includes(String(b.displayRule)) ||
+      (b.unit !== null && typeof b.unit !== "string"))
     agentFail("invalid_record");
   if (b.group !== null) kernelText(b.group, 1024);
+  if (b.groupKind !== undefined && (b.groupKind !== "missing" || b.group !== null)) agentFail("invalid_record");
   if (b.displayValue !== null) kernelText(b.displayValue, 128, true);
   if (b.variable !== null) kernelText(b.variable, 512);
   if (b.meaning !== null) kernelText(b.meaning, 2048);
+  if (b.unit !== null) kernelText(b.unit, 128);
+  for (const key of ["observationUnit", "sampleUnit"]) if (b[key] !== undefined && b[key] !== null) kernelText(b[key], 128);
+  if (b.undefinedReason !== undefined && b.undefinedReason !== null && b.undefinedReason !== "no_valid_values" && b.undefinedReason !== "requires_at_least_two_values") agentFail("invalid_record");
   kernelText(b.sampleDefinition, 4096);
   if (b.denominator !== null) {
     const d = kernelRecord(b.denominator, ["metric", "value"]);
-    if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean"].includes(String(d.metric))) agentFail("invalid_record");
+    if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean", "minimum", "maximum", "median", "sampleStandardDeviation"].includes(String(d.metric))) agentFail("invalid_record");
     agentInt(d.value, ANALYSIS_LIMITS.maxRows);
   }
   const conditions = kernelRecord(b.methodConditions, ["methodId", "methodVersion", "missing", "duplicates"]);
   kernelText(conditions.methodId, 256); kernelText(conditions.methodVersion, 32);
   if (conditions.missing !== "exclude_value_keep_record" || !["subject_group_value_keep_first", "keep_all"].includes(String(conditions.duplicates))) agentFail("invalid_record");
+  if (conditions.methodVersion === "1.0.0" && ["observationUnit", "sampleUnit", "undefinedReason", "groupKind"].some((key) => b[key] !== undefined)) agentFail("invalid_record");
+  if (conditions.methodVersion === "2.0.0" && (b.observationUnit === undefined || b.sampleUnit === undefined || b.undefinedReason === undefined)) agentFail("invalid_record");
   return b as unknown as ResultsNumericBinding;
 }
 function parseEditOrigin(input: unknown): ManuscriptEditOrigin {

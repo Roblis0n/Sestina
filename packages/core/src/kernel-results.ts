@@ -9,7 +9,7 @@ import {
   kernelText,
   parseAnalysisMethod,
   approvedAnalysisCode,
-  createAnalysisPythonScript,
+  analysisGeneratedCodeDigestMatches,
   createAnalysisExecutionManifest,
   parseResultsDraftConfig,
   parseResultsDraftOutput,
@@ -18,6 +18,7 @@ import {
   parseManuscriptDraftConfig,
   resultsSourceId,
   buildResultsBindings,
+  resultMetricSupported,
   resultsTableMarkdown,
   renderResultsText,
   type AgentFence,
@@ -531,6 +532,8 @@ function verifySource(
     agentFail("source_changed");
   const method = parseAnalysisMethod(identity.method),
     input = inputRefOf(identity);
+  if ((method.version === "2.0.0") !== (identity.preparation !== undefined))
+    agentFail("source_changed");
   if (kernelHash(input) !== kernelHash(ref.input)) agentFail("source_changed");
   verifyInputAndReads(runs, run, job, identity, input);
   if (expectedPlan) {
@@ -545,6 +548,12 @@ function verifySource(
         kernelHash(identity.dataDictionary)
     )
       agentFail("source_changed");
+    if (
+      method.version === "2.0.0" &&
+      kernelHash(expectedPlan.request.preparation) !==
+        kernelHash(identity.preparation)
+    )
+      agentFail("source_changed");
   } else {
     const workflow = run.scope.workflow ?? agentFail("result_unproven");
     if (
@@ -554,17 +563,43 @@ function verifySource(
         kernelHash(method)
     )
       agentFail("result_unproven");
-    const code =
-      workflow.config.backend === "isolated_python"
-        ? approvedAnalysisCode(
+    const configuredPreparation = workflow.config.preparation;
+    if (method.version === "2.0.0") {
+      const configured = kernelRecord(configuredPreparation, [
+        "version",
+        "confirmationDigest",
+        "sourceDigest",
+        "snapshotDigest",
+      ]);
+      const executed = kernelRecord(identity.preparation, [
+        "version",
+        "confirmationDigest",
+        "sourceDigest",
+        "snapshotDigest",
+      ]);
+      if (
+        kernelHash(configured) !== kernelHash(executed) ||
+        configured.version !== "1.0.0" ||
+        configured.sourceDigest !== input.digest
+      )
+        agentFail("source_changed");
+    } else if (
+      configuredPreparation !== undefined ||
+      identity.preparation !== undefined
+    ) {
+      agentFail("source_changed");
+    }
+    const isolated = workflow.config.backend === "isolated_python";
+    const codeMatches = isolated && workflow.config.execution !== undefined
+        ? kernelBytesHash(approvedAnalysisCode(
             method,
             workflow.config.execution as
               | { kind: "python" | "notebook"; source: string; digest: string }
               | undefined,
-          )
-        : createAnalysisPythonScript(method);
+          )) === identity.codeDigest
+        : analysisGeneratedCodeDigestMatches(method, identity.codeDigest, isolated);
     if (
-      kernelBytesHash(code) !== identity.codeDigest ||
+      !codeMatches ||
       kernelHash(workflow.config.dataDictionary) !==
         kernelHash(identity.dataDictionary)
     )
@@ -654,6 +689,7 @@ function verifySource(
     ref,
     status: completed ? "completed" : "partial",
     method,
+    ...(method.version === "2.0.0" ? { preparationCommitment: identity.preparation } : {}),
     dataDictionary: dictionary,
     statistics: stats,
     coverage: {
@@ -1255,17 +1291,23 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
         "nonmissingRows",
         "sum",
         "mean",
+        "minimum",
+        "maximum",
+        "median",
+        "sampleStandardDeviation",
       ].includes(String(m))
     )
       agentFail("invalid_record");
     return m as ResultMetricId;
   });
+  if (metrics.some((metric) => sources.some((source) => !resultMetricSupported(source.method, metric)))) agentFail("unsupported_schema");
   const groups = v.groups.map((g) => {
     kernelText(g, 512);
     return g;
   });
+  const includeMissingGroup = Array.isArray(v.bindings) && v.bindings.some((raw) => Boolean(raw && typeof raw === "object" && !Array.isArray(raw) && (raw as Record<string, unknown>).groupKind === "missing"));
   const bindings = sources.flatMap((source) =>
-    buildResultsBindings(source, metrics, groups),
+    buildResultsBindings(source, metrics, groups, includeMissingGroup),
   );
   if (kernelHash(bindings) !== kernelHash(v.bindings))
     agentFail("result_unproven");
@@ -1453,10 +1495,22 @@ function renderMarkdown(doc: ResultsDocument) {
   const refs = doc.sources
     .map((source) => {
       const ref = source.ref;
-      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest}); execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)}; 字典 / Dictionary: ${JSON.stringify(source.dataDictionary)}; 单位 / Unit: 未提供 / unknown.\n  ${source.notes.join("; ")}`;
+      const preparation = source.method.version === "2.0.0" ? source.method.preparation : null;
+      const commitment = source.preparationCommitment;
+      const snapshotRef = preparation && commitment ? `; original file ${ref.input.originalDigest}; managed source ${ref.input.digest}; execution input snapshot ${ref.inputSnapshotDigest}; prepared snapshot ${commitment.snapshotDigest}; preparation confirmation ${commitment.confirmationDigest}` : "";
+      const semantics = preparation
+        ? ` 准备版本 / Preparation: ${preparation.version}; 数值转换 / Numeric conversion: ${preparation.numericConversion}; 缺失标记 / Missing markers: ${JSON.stringify(preparation.missingMarkers)}; 数值变量含义 / Value meaning: ${preparation.dictionary.valueMeaning ?? "未知 / unknown"}; 单位 / Unit: ${preparation.dictionary.unit ?? "未知 / unknown"}; 观察单位 / Observation unit: ${preparation.dictionary.observationUnit ?? "未知 / unknown"}; 样本单位 / Sample unit: ${preparation.dictionary.sampleUnit ?? "未知 / unknown"}.`
+        : ` Dictionary: ${JSON.stringify(source.dataDictionary)}; Unit: unknown.`;
+      const legacyDetails = preparation ? "" : ` 字典 / Dictionary: ${JSON.stringify(source.dataDictionary)}; 单位 / Unit: 未提供 / unknown.`;
+      const preparationDetails = preparation ? semantics : legacyDetails;
+      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest})${snapshotRef}; execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)};${preparationDetails}\n  ${source.notes.join("; ")}`;
     })
     .join("\n");
-  return `# Results / 结果\n\n${blocks}\n\n## 来源与运行依据 / Sources and execution provenance\n\n${refs}\n\n显示规则：计数保留整数；总和与均值最多显示两位小数，原始精度保存在受管绑定。缺失为未知，不替换为零。 Display: integer counts; sums and means rounded to two decimal places, with original precision retained in managed bindings. Missing values remain unknown.\n\n数值及引用关系核验不证明科学解释、因果、显著性或总体代表性成立。 Numerical and reference checks do not establish scientific interpretation, causality, significance or population representativeness.\n`;
+  const v2 = doc.sources.some((source) => source.method.version === "2.0.0");
+  const displayNotes = v2
+    ? "显示规则：计数保留整数；数值统计最多显示两位小数，原始精度保存在受管绑定；未定义的统计量保留未知值和原因。 Display: counts remain integers; numeric statistics are shown to at most two decimal places with original precision retained in managed bindings; undefined metrics remain unknown with their reason."
+    : "显示规则：计数保留整数；总和与均值最多显示两位小数，原始精度保存在受管绑定。缺失为未知，不替换为零。 Display: integer counts; sums and means rounded to two decimal places, with original precision retained in managed bindings. Missing values remain unknown.";
+  return `# Results / 结果\n\n${blocks}\n\n## 来源与运行依据 / Sources and execution provenance\n\n${refs}\n\n${displayNotes}\n\n数值及引用关系核验不证明科学解释、因果、显著性或总体代表性成立。 Numerical and reference checks do not establish scientific interpretation, causality, significance or population representativeness.\n`;
 }
 function projection(
   doc: ResultsDocument,
@@ -1722,6 +1776,7 @@ export class KernelResults {
       "selectedSources",
       "metrics",
       "groups",
+      "includeMissingGroup",
       "writingGoal",
       "confirmed",
     ]);
@@ -1740,10 +1795,12 @@ export class KernelResults {
         ],
         metrics: v.metrics,
         groups: v.groups,
+        includeMissingGroup: v.includeMissingGroup,
         bindingCatalog: buildResultsBindings(
           projection,
           v.metrics as ResultMetricId[],
           v.groups as string[],
+          v.includeMissingGroup === true,
         ),
         writingGoal: v.writingGoal,
         confirmed: true,
@@ -1964,21 +2021,23 @@ export class KernelResults {
         intersection = [...selected].filter((id) => coherent.has(id));
       if (intersection.length && intersection.length !== coherent.size)
         agentFail("incoherent_result_selection");
+      const includeMissingGroup = current.bindings.some((binding) => binding.groupKind === "missing");
       const sourceBinding = buildResultsBindings(
           newSource,
           current.metrics,
           current.groups,
+          includeMissingGroup,
         ),
         oldBindings = new Map(current.bindings.map((b) => [b.id, b])),
         newByMetric = new Map(
-          sourceBinding.map((b) => [`${b.metric}\0${b.group ?? ""}`, b]),
+          sourceBinding.map((b) => [JSON.stringify([b.metric, b.group, b.groupKind ?? null]), b]),
         );
       const byId = new Map<string, ResultsNumericBinding>();
       const oldSourceId = comparison.oldSource.sourceId;
       for (const old of current.bindings) {
         if (old.sourceId !== oldSourceId) continue;
         const replacement = newByMetric.get(
-          `${old.metric}\0${old.group ?? ""}`,
+          JSON.stringify([old.metric, old.group, old.groupKind ?? null]),
         );
         if (replacement) byId.set(old.id, replacement);
       }
@@ -2240,6 +2299,10 @@ export class KernelResults {
     add("variables", old.method.variables, newSource.method.variables);
     add("duplicateRule", old.method.duplicates, newSource.method.duplicates);
     add("missingRule", old.method.missing, newSource.method.missing);
+    if (old.method.version === "2.0.0" || newSource.method.version === "2.0.0")
+      add("preparation", old.method.version === "2.0.0" ? old.method.preparation : null, newSource.method.version === "2.0.0" ? newSource.method.preparation : null);
+    if (old.method.version === "2.0.0" || newSource.method.version === "2.0.0")
+      add("preparationCommitment", old.preparationCommitment ?? null, newSource.preparationCommitment ?? null);
     add("seed", old.method.seed, newSource.method.seed);
     add("dataDictionary", old.dataDictionary, newSource.dataDictionary);
     add(
@@ -2253,6 +2316,7 @@ export class KernelResults {
       kernelHash(old.method.variables) ===
         kernelHash(newSource.method.variables) &&
       kernelHash(old.dataDictionary) === kernelHash(newSource.dataDictionary) &&
+      kernelHash(old.method.version === "2.0.0" ? old.method.preparation.dictionary : null) === kernelHash(newSource.method.version === "2.0.0" ? newSource.method.preparation.dictionary : null) &&
       kernelHash(old.statistics.groups.map((g) => g.group)) ===
         kernelHash(newSource.statistics.groups.map((g) => g.group));
     const conditionsChanged = conditionDiffs.some(
@@ -2261,10 +2325,12 @@ export class KernelResults {
     const applicableGroups = doc.groups.filter((group) =>
       newSource.statistics.groups.some((g) => g.group === group),
     );
+    const includeMissingGroup = doc.bindings.some((binding) => binding.sourceId === old.sourceId && binding.groupKind === "missing");
     const newBindings = buildResultsBindings(
       newSource,
       doc.metrics,
       applicableGroups,
+      includeMissingGroup,
     );
     const metricDiffs: ResultsComparison["metricDiffs"] = doc.bindings
       .filter((binding) => binding.sourceId === old.sourceId)
@@ -2272,12 +2338,14 @@ export class KernelResults {
         const next = newBindings.find(
           (candidate) =>
             candidate.metric === binding.metric &&
-            candidate.group === binding.group,
+            candidate.group === binding.group &&
+            candidate.groupKind === binding.groupKind,
         );
         return !mappingCertain || !next
           ? {
               metric: binding.metric,
               group: binding.group,
+              ...(binding.groupKind ? { groupKind: binding.groupKind } : {}),
               before: binding.rawValue,
               after: next?.rawValue ?? null,
               status: "mapping_uncertain",
@@ -2285,6 +2353,7 @@ export class KernelResults {
           : {
               metric: binding.metric,
               group: binding.group,
+              ...(binding.groupKind ? { groupKind: binding.groupKind } : {}),
               before: binding.rawValue,
               after: next.rawValue,
               status: Object.is(binding.rawValue, next.rawValue)

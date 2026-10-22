@@ -341,7 +341,7 @@ export class KernelManuscripts {
         for (const [sourceId, bindings] of grouped) {
           const source = bySource.get(sourceId) ?? block.resultSources.find((item) => item.sourceId === sourceId) ?? agentFail("result_unproven");
           for (const binding of bindings) {
-            const expected = buildResultsBindings(source, [binding.metric], binding.group === null ? [] : [binding.group]).find((candidate) => candidate.id === binding.id);
+            const expected = buildResultsBindings(source, [binding.metric], binding.group === null ? [] : [binding.group], binding.groupKind === "missing").find((candidate) => candidate.id === binding.id);
             if (!expected || kernelHash(expected) !== kernelHash(binding)) agentFail("result_unproven");
           }
         }
@@ -428,6 +428,34 @@ export class KernelManuscripts {
       const chosen = this.materials.read({ artifactId: selection.results.artifactId, revisionId: selection.results.revisionId }), provenance = chosen.material.results;
       if (!provenance) agentFail("relation_mismatch");
       const result = new KernelResults(this.db, this.projectId).readDraft({ runId: provenance.runId, candidateId: provenance.candidateId, draftId: provenance.draftCandidateId }), doc = result.document;
+      const executedMethods = sectionFor("methods");
+      for (const source of doc.sources) {
+        if (source.method.version !== "2.0.0") continue;
+        const method = source.method;
+        const preparation = method.preparation;
+        const commitment = source.preparationCommitment ?? agentFail("result_unproven");
+        const text = [
+          `实际描述统计方法：${method.id}/${method.version}。`,
+          `变量：${method.variables.value}；含义：${preparation.dictionary.valueMeaning ?? "未知"}；单位：${preparation.dictionary.unit ?? "未知"}。`,
+          `观察单位：${preparation.dictionary.observationUnit ?? "未知"}；样本单位：${preparation.dictionary.sampleUnit ?? "未知"}。主体标识：${method.variables.subject ?? "未指定"}；分组：${method.variables.group ?? "无分组"}。技术行号仅用于定位，不证明样本独立。`,
+          `准备规则：数值转换 ${preparation.numericConversion}；缺失标记 ${JSON.stringify(preparation.missingMarkers)}；缺失值按规则保留记录并排除在数值统计之外；重复处理 ${method.duplicates}。`,
+          `统计包括计数、总和、均值、最小值、最大值、中位数，以及样本标准差（分母 n−1）。无法定义的统计量保持未知并保留原因。`,
+          `来源数据：${source.ref.input.artifactId}/${source.ref.input.revisionId}；原始文件摘要 ${source.ref.input.originalDigest}；受管内容摘要 ${source.ref.input.digest}；执行输入快照摘要 ${source.ref.inputSnapshotDigest}；准备规则确认摘要 ${commitment.confirmationDigest}；准备源摘要 ${commitment.sourceDigest}；准备后快照摘要 ${commitment.snapshotDigest}；方法摘要 ${source.ref.methodDigest}。`,
+        ].join("\n\n");
+        (executedMethods.blocks as ManuscriptBlock[]).push({
+          id: id("mb_", { manuscriptId, executedAnalysisMethod: source.sourceId }),
+          kind: "methods",
+          text,
+          basis: "executed_fact",
+          sourceRefs: [],
+          citations: [],
+          resultRefs: [source.ref],
+          resultSources: [source],
+          bindings: [],
+          bindingStatus: "verified",
+          updateStatus: "current",
+        });
+      }
       const section = sectionFor("results");
       for (const resultBlock of doc.blocks.filter((block) => block.selected)) {
         const sources = doc.sources.filter((source) => resultBlock.sourceIds.includes(source.sourceId)), bindings = doc.bindings.filter((binding) => resultBlock.bindingIds.includes(binding.id)), resultRefs = uniq(sources.map((source) => source.ref), (ref) => kernelHash(ref));
@@ -540,7 +568,7 @@ export class KernelManuscripts {
     const config = parseManuscriptDraftConfig({ ...baseConfig, draftDigest: manuscriptDraftDigest(baseConfig as Omit<ManuscriptDraftConfig, "draftDigest" | "confirmed">) });
     this.verifyDraftWritingScope(config);
     const requestId = `manuscript-draft:${randomUUID().replaceAll("-", "")}`, workflow = { schemaVersion: "1.0.0", kind: "manuscript_draft", revision: 1, config }, materials = this.materialScopes(selectedSources, true);
-    return { requestId, goal: `Edit only the selected manuscript blocks using the explicitly approved sources and current-body context. Use {{result:<bindingId>}} only for a value you actually read in read_result. Scope: ${config.instruction}`, workflow, blocks: config.blocks, materials, sources: selectedSources, selectedResults: config.selectedResults, contextBlocks: config.contextBlocks, selectedBindings: config.selectedBindings.map(({ id, sourceId, fieldPath, metric, group, displayRule, sampleDefinition, variable, meaning, unit, methodConditions }) => ({ id, sourceId, fieldPath, metric, group, displayRule, sampleDefinition, variable, meaning, unit, methodConditions })), outboundContext: { purpose: "manuscript_draft", manuscriptId: config.manuscriptId, draftId: config.draftId, draftDigest: config.draftDigest, blockIds: config.blockIds, contextBlockIds: config.contextBlockIds, instruction: config.instruction, selectedSources, selectedResults: config.selectedResults, designConstraints: config.designConstraints } };
+    return { requestId, goal: `Edit only the selected manuscript blocks using the explicitly approved sources and current-body context. Use {{result:<bindingId>}} only for a value you actually read in read_result. Scope: ${config.instruction}`, workflow, blocks: config.blocks, materials, sources: selectedSources, selectedResults: config.selectedResults, contextBlocks: config.contextBlocks, selectedBindings: config.selectedBindings.map(({ id, sourceId, fieldPath, metric, group, groupKind, displayRule, sampleDefinition, variable, meaning, unit, observationUnit, sampleUnit, undefinedReason, methodConditions }) => ({ id, sourceId, fieldPath, metric, group, ...(groupKind ? { groupKind } : {}), displayRule, sampleDefinition, variable, meaning, unit, ...(observationUnit !== undefined ? { observationUnit } : {}), ...(sampleUnit !== undefined ? { sampleUnit } : {}), ...(undefinedReason !== undefined ? { undefinedReason } : {}), methodConditions })), outboundContext: { purpose: "manuscript_draft", manuscriptId: config.manuscriptId, draftId: config.draftId, draftDigest: config.draftDigest, blockIds: config.blockIds, contextBlockIds: config.contextBlockIds, instruction: config.instruction, selectedSources, selectedResults: config.selectedResults, designConstraints: config.designConstraints } };
   }
   private materialScopes(refs: readonly ReturnType<typeof parseMaterialSourceRef>[], outbound: boolean) {
     const groups = new Map<string, { artifactId: string; revisionId: string; contentHash: string; permissionVersion: number; fragmentIds: string[]; outbound: boolean }>();
@@ -685,7 +713,7 @@ export class KernelManuscripts {
     if (!nextRefs.length || nextSources.length !== nextRefs.length) agentFail("result_unproven");
     const oldSourceBlock = previous.resultMaterialRef ? this.readResultsMaterial(previous.resultMaterialRef).results.document.blocks.find((block) => block.id === previous.sourceBlockId) : undefined;
     const authorEdited = previous.editOrigin?.kind === "author" || (oldSourceBlock !== undefined && previous.text !== oldSourceBlock.text), preserveText = authorEdited || oldSourceBlock === undefined;
-    const semantic = (bindings: readonly ResultsNumericBinding[]) => bindings.map(({ id: omittedId, sourceId: omittedSourceId, ...binding }) => { void omittedId; void omittedSourceId; return binding; }).sort((left, right) => `${left.metric}:${left.group ?? ""}:${left.fieldPath}`.localeCompare(`${right.metric}:${right.group ?? ""}:${right.fieldPath}`));
+    const semantic = (bindings: readonly ResultsNumericBinding[]) => bindings.map(({ id: omittedId, sourceId: omittedSourceId, ...binding }) => { void omittedId; void omittedSourceId; return binding; }).sort((left, right) => `${left.metric}:${left.groupKind ?? (left.group ?? "overall")}:${left.fieldPath}`.localeCompare(`${right.metric}:${right.groupKind ?? (right.group ?? "overall")}:${right.fieldPath}`));
     const numericContextChanged = kernelHash(semantic(previous.bindings)) !== kernelHash(semantic(nextBindings));
     const nextText = preserveText ? previous.text : nextSourceBlock.text;
     const needsCalibration = preserveText && numericContextChanged && (previous.bindings.length > 0 || nextBindings.length > 0);

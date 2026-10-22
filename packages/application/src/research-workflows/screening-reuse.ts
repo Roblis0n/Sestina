@@ -45,8 +45,12 @@ function resultsDraftWorkflowProjection(workflow: ReturnType<typeof parseWorkflo
       groups: config.groups,
       // Binding IDs and scientific context are useful for writing. Numeric
       // values stay inside the read_result tool and are filled by Kernel.
-      bindingCatalog: config.bindingCatalog.map(({ id, sourceId, fieldPath, metric, group, displayRule, denominator, sampleDefinition, variable, meaning, unit, methodConditions }) => ({
+      bindingCatalog: config.bindingCatalog.map(({ id, sourceId, fieldPath, metric, group, groupKind, displayRule, denominator, sampleDefinition, variable, meaning, unit, methodConditions, observationUnit, sampleUnit, undefinedReason }) => ({
         id, sourceId, fieldPath, metric, group, displayRule,
+        ...(groupKind ? { groupKind } : {}),
+        ...(observationUnit !== undefined ? { observationUnit } : {}),
+        ...(sampleUnit !== undefined ? { sampleUnit } : {}),
+        ...(undefinedReason !== undefined ? { undefinedReason } : {}),
         denominator: denominator ? { metric: denominator.metric } : null,
         sampleDefinition, variable, meaning, unit, methodConditions,
       })),
@@ -125,8 +129,12 @@ function manuscriptDraftWorkflowProjection(workflow: ReturnType<typeof parseWork
       })),
       // IDs and definitions authorize tokens; exact values remain behind
       // the selected, paged read_result tool.
-      selectedBindings: config.selectedBindings.map(({ id, sourceId, fieldPath, metric, group, displayRule, sampleDefinition, variable, meaning, unit, methodConditions }) => ({
+      selectedBindings: config.selectedBindings.map(({ id, sourceId, fieldPath, metric, group, groupKind, displayRule, sampleDefinition, variable, meaning, unit, methodConditions, observationUnit, sampleUnit, undefinedReason }) => ({
         id, sourceId, fieldPath, metric, group, displayRule, sampleDefinition,
+        ...(groupKind ? { groupKind } : {}),
+        ...(observationUnit !== undefined ? { observationUnit } : {}),
+        ...(sampleUnit !== undefined ? { sampleUnit } : {}),
+        ...(undefinedReason !== undefined ? { undefinedReason } : {}),
         variable, meaning, unit, methodConditions,
       })),
       designConstraints: config.designConstraints,

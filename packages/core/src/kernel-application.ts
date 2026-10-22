@@ -6,6 +6,7 @@ import { KernelBranches } from "./kernel-branches.js";
 import { KernelImpact } from "./kernel-impact.js";
 import { KernelClaimRevisions } from "./kernel-claim-revisions.js";
 import { KernelResults } from "./kernel-results.js";
+import { previewAnalysisPreparationSource } from "./kernel-analysis-preparation.js";
 import { KernelOpinions } from "./kernel-opinions.js";
 import { KernelDesigns } from "./kernel-designs.js";
 import { KernelReproduction } from "./kernel-reproduction.js";
@@ -657,6 +658,15 @@ export class ResearchDeliberationKernel {
   materials(capability: unknown) { this.user(capability); return this.materialStore().list(); }
   materialCandidateByRequest(requestId: string, capability: unknown) { this.user(capability); return this.materialStore().byRequest(requestId); }
   readMaterialSource(input: unknown, capability: unknown) { this.user(capability); return this.materialStore().read(input); }
+  previewAnalysisPreparation(input: unknown, capability: unknown) {
+    this.user(capability);
+    const value = kernelRecord(input, ["artifactId", "revisionId", "format", "method"]);
+    agentId(value.artifactId); agentId(value.revisionId);
+    if (!["csv", "json"].includes(String(value.format))) agentFail("invalid_record");
+    const source = this.materialStore().read({artifactId:value.artifactId,revisionId:value.revisionId});
+    const result = previewAnalysisPreparationSource(source, {artifactId:value.artifactId,revisionId:value.revisionId,format:String(value.format),...(value.method===undefined?{}:{method:value.method})});
+    return {...result, prepared:result.prepared ? {...result.prepared,snapshotText:null,retainedRows:result.prepared.retainedRows.slice(0,50),excludedDuplicates:result.prepared.excludedDuplicates.slice(0,50),failureLocations:result.prepared.failureLocations.slice(0,50)} : null};
+  }
   exportMaterial(input:unknown, capability:unknown) {this.user(capability);const v=kernelRecord(input,["artifactId","revisionId","part"]);return v.part==="literature_markdown"?new KernelLiterature(this.database,this.projectId).exportMatrix({artifactId:v.artifactId,revisionId:v.revisionId}):this.materialStore().export(input);}
   previewForgetMaterial(artifactId: string, capability: unknown) {
     this.user(capability);

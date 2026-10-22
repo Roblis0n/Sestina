@@ -54,6 +54,7 @@ export interface ReproductionTarget {
   mapping: {
     metric: string;
     group: string | null;
+    groupKind?: "missing";
     outputUnit: string | null;
     scopeBasis: string | null;
     conversion: { scale: number; offset: number; reason: string } | null;
@@ -215,6 +216,14 @@ export function decodeReproductionView(input: unknown): ReproductionView {
       !Array.isArray(t.missing)
     )
       throw Error("invalid_reproduction_projection");
+    if (t.mapping !== null && t.mapping !== undefined) {
+      const mapping = object(t.mapping);
+      if (typeof mapping.metric !== "string" ||
+        !(mapping.group === null || typeof mapping.group === "string") ||
+        !(mapping.groupKind === undefined || mapping.groupKind === "missing") ||
+        (mapping.groupKind === "missing" && mapping.group !== null))
+        throw Error("invalid_reproduction_projection");
+    }
     object(t.rule);
   }
   object(v.readiness);

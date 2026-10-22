@@ -161,11 +161,13 @@ export { DESIGN_DRAFT_KINDS, DESIGN_BRIEF_FIELD_KEYS, parseDesignDraftPayload, p
 export type { DesignWorkflowKind, DesignBriefFieldKey, ResearchDesignCitation, ResearchDesignBasisKind, ResearchDesignBasis, ResearchDesignMethod, ResearchDesignMaterials, ResearchDesignStep, ResearchDesignContent, ResearchDesignCandidate, DesignDraftPayload, DesignDraftConfig, DesignDraftReadPage, AgentDesignOrigin } from "@sestina/research";
 export { normalizeBibliographyDoi } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";
-export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
+export { ANALYSIS_LIMITS, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, analysisStatisticsMatch, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
 export type { AnalysisMethod, AnalysisStatistics, AnalysisExecutionManifest, AnalysisExecutionIdentityInput, AnalysisJobStatus } from "@sestina/research";
+export { previewAnalysisData, prepareAnalysisData } from "@sestina/research";
+export { executionSnapshot, previewAnalysisPreparationSource, verifyAnalysisPreparation } from "./kernel-analysis-preparation.js";
 export { RESULTS_SCHEMA, RESULTS_METRICS, parseResultsStatistics, parseResultsSourceRef, parseResultsSourceProjection, resultsSourceId, resultsBindingId, buildResultsBindings, parseResultsDraftConfig, parseResultsDraftOutput, resultsTableMarkdown, renderResultsText } from "@sestina/research";
 export { RESULTS_TOOLS } from "@sestina/research";
-export type { ResultMetricId, ResultSourceKind, ResultsSourceRef, ResultsSourceProjection, ResultsNumericBinding, ResultsDraftConfig, ResultsDraftOutput, ResultsDraftOutputBlock, ResultsTextBlock, ResultsDocument, ResultsComparison } from "@sestina/research";
+export type { ResultMetricId, ResultSourceKind, ResultsSourceRef, ResultsSourceProjection, ResultsPreparationCommitment, ResultsNumericBinding, ResultsDraftConfig, ResultsDraftOutput, ResultsDraftOutputBlock, ResultsTextBlock, ResultsDocument, ResultsComparison } from "@sestina/research";
 export { ANALYSIS_AGENT_TOOLS, TEAM_ANALYSIS_ARTIFACT_NAMES, PI_ANALYSIS_LIMITS, parsePiAnalysisRequest, parsePiAnalysisPlan, parseAnalysisArtifactRef, parseAnalysisArtifactReference, piAnalysisCode } from "@sestina/research";
 export type { AnalysisArtifactRef, TeamAnalysisArtifactName } from "@sestina/research";
 export type { PiAnalysisPlan, PiAnalysisRequest } from "@sestina/research";

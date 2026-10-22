@@ -1,4 +1,22 @@
-# 2026-10-19 W05／ST-030／ST-063 研究稿件与本地交接：当前唯一接续入口
+# 2026-10-22 W03／ST-025 数据准备与描述统计扩展：当前唯一接续入口
+
+**本轮 A→B 两阶段已连续实现，定向验收通过。** 从实际 HEAD `22530a955ecfc3ea0a0d0b221abcfd1b53f913e6`、最高格式46接续，当前最高格式47。本轮关闭用户授权的数据预览、受控准备、版本化描述统计及既有 Results／W04／稿件／本地交接局部闭环，不扩展为整个 W03／ST-025 完成或发行验收。
+
+- 已实现：确切受管 CSV／JSON 版本的完整扫描与有界预览、实际字段映射、显式无分组／无主体、独立的含义／单位／观察单位／样本单位、按字段缺失标记、严格转换、明确重复规则、可核对样本流与原始数据记录定位。准备确认绑定源版本、原始摘要、解析器、完整规则和准备快照，并在创建／授权／执行前复核。
+- `descriptive-statistics/1.0.0` 保持原解释；新 `2.0.0` 增加 minimum／maximum／median／sampleStandardDeviation，缺失和不可定义值分开。新统计经真实隔离 Python 输出并独立核验；仅 v2 样本标准差具有明确的浮点舍入允许范围。新 Results 准备承诺、缺失分组身份、单位和数值绑定已接入 W04、稿件 Methods 与交接索引。详见 [格式47契约](../migrations/SCHEMA-047-ANALYSIS-PREPARATION-STATISTICS.md)。
+- 新 v2 数值实现使用有界中位数平均与锚定、缩放、补偿的两遍样本标准差，涵盖极小有限值、相邻次正规数和常数。旧 v1 计算／严格输出检查不变。历史 v2 Run 只额外识别本轮已实际执行的确定性旧生成器摘要，仍须真实清单、代码与输出一致；新执行只生成当前代码。W04 对照使用已核验的实际执行代码摘要，不把当前重新生成的代码冒充旧 Run 代码。其用户复现容差与执行输出核验误差独立。
+- W04 可将所选完成 Run 的确切分析设置载入待确认合同，显示完整设置并由用户保存新版本；保留源版本／定位、准备、后端及字典。此操作不执行、不批准或采纳研究。已有稿件、作者解释和未选内容不随新规则自动替换。
+- 有效定向证据：方法／边界15项、v2 执行核验3项、准备与批准绑定1项、格式47升级／恢复1项；Results／W04／稿件／交接直接回归20项，并对最终历史代码读取与 W04 实际代码身份分别补测通过（2项／4项）；Renderer最终12项通过。提交前补齐 v1非零汇总却空分组的拒绝回归，先红后绿，Results文件最终6项通过；只为 v2无分组豁免分组汇总，v1严格性保留，最终桌面构建已纳入该修正。旧分析 Job 的11项受限环境常规用例通过，其2项 Windows 原生回归在获准本机执行后通过；新 v2 真实 Windows Python 两项用例通过，覆盖常规分组与极小有限数边界。受影响包／agent-cycle 类型检查及全部本轮 TS／TSX strict lint通过，桌面驱动语法与标准 JS lint通过。有效日志包括 `.tmp/preparation-native-finite-boundaries.log`、`preparation-existing-native.log`、`preparation-outbound-compatibility.log`、`preparation-historical-code-compatibility.log`、`preparation-w04-executed-code.log`；较早失败日志保留为诊断历史。
+- 最终可运行桌面构建入口 `apps/desktop/dist`，仓库内运行 `pnpm --filter @sestina/desktop start`；复用 Pi0.99.1／Node24.13.0 与既有 Python 快照，成功构建日志 `.tmp/preparation-desktop-delivery-build.log`。既有 chunk体积与 CJS import.meta 警告保留。
+- 同一合成项目 `.tmp/agent-cycle/new/windows-preparation-Z5l5cJ/同一合成研究项目` 已实际经过材料注册、预览、准备确认、可信批准及两个真实隔离 Python Run。第一 Run `run_d314efcd-26c7-4313-89bc-8275175881df` 选择按主体／分组／数值组合保留首条：7输入、5保留、2排除、4有效、1缺失，sum=5.25、mean=1.3125、minimum=-2、maximum=3.25、median=2、sampleStandardDeviation=2.3217719526258387。修改为保留全部后，第二 Run `run_4387cfca-0c4d-4d85-a0d9-baac486fa8b8` 为7输入、7保留、0排除、5有效、2缺失，sum=7.75、mean=1.55、median=2.5、sampleStandardDeviation=2.079663434308542；原始版本／摘要相同，准备确认与快照不同。原 CSV 读回 SHA256 为 `0a87ac6b43c05dc0f9fbb927acfd0cb6a0f323f8d229ff8ef95afdd268cc6825`，保持不变。
+- 正式 Results 通过既有 Pi 真实工具链读取实际分析输出、Review 采纳并选择性更新。只更新选中的总体表，median由2变2.5，作者解释与未选内容保持。W04 新增 median映射并实际比较第一 Run 的2与论文目标2.0，绝对容差0，结果 `within_tolerance`。首版未采纳稿件草稿及身份保留；最终稿件 `rman_0NK32N9FFYK7GS8GN4CKNK8SBF` 经 Review 正式采纳为 `rrev_69SSD7JCS9XK5NCZVSX0XG6KH1`，Methods、数值绑定和来源索引包含确切 v2 方法、准备与原始输入关系。
+- 实际交接文件 `.tmp/agent-cycle/new/windows-preparation-Z5l5cJ/研究稿件交接包.zip` 共11,406字节，SHA256 `fab07745822c326e905befab2dd128dc64cfc8ff865ccc9aa13463dc8664c7fc`。读回解包恰有 `研究稿件.md`、`来源与运行索引.json`、`交接说明.md`；准备承诺与第二 Run完全一致，实际输入摘要与准备快照分别记录，未选择原始附件因而未复制。退出重开同一项目后正式稿件、作者文字及来源关系保持。
+- built Research Room共72个去重视图组合：数据源预览、准备确认、Results、W04对照、稿件、交接六状态 × 中英文 × 浅／深／高对比 × 1100／1440宽度，均检查200%文字，并检查长内容与键盘；W04与Results表格局部横向滚动有效。代表截图已目视复核。最终 `report.json` 为 `passed=true, stage=desktop-acceptance-complete, reopened=true`，Renderer错误0，真实外部模型请求0。合成写作服务只检验工具／绑定流程，不证明模型科研质量；较早两次合成夹具断言失败及未知／预算耗尽写作尝试保留，不重放未知执行，不为显示检查重算已完成分析。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` 原有 SHA256保持 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，不修改、不暂存。其他原有资料保持。未运行全仓 verify／verify:public／verify:platform，未制作安装器、推送或公开发布。
+
+---
+
+# 2026-10-19 W05／ST-030／ST-063 研究稿件与本地交接：历史记录
 
 **本轮 A→B 两个局部阶段已连续实现，真实 built Research Room 验收通过。** 从实际 HEAD `0ebd654`、最高格式45接续，复用研究设计、文献矩阵／综述、Results、意见处置和论文结果复现；定向采用执行包 W05、ST-030、ST-063 与 ST-034 的来源一致性约束。最高格式现为46。本记录仅关闭此次组稿与选择性本地交接范围，不关闭整个 W05／ST-030／ST-063，不恢复历史公共门、多平台或发布验收。
 

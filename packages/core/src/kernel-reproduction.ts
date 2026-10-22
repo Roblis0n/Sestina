@@ -5,6 +5,7 @@ import {
   kernelRecord,
   kernelText,
   kernelHash,
+  kernelSha,
   kernelBytesHash,
   parseReproductionContract,
   parseReproductionOrigin,
@@ -57,6 +58,49 @@ export interface ReproductionAuthor {
   }[];
   limitations: string;
   rerunConditions: string;
+}
+function sourceExecutionCodeDigest(ref: ResultsSourceRef, observation: unknown) {
+  if (observation === null || typeof observation !== "object")
+    agentFail("result_unproven");
+  const result = kernelRecord(observation, ["outcome", "manifest", "elapsedMs"]),
+    manifest = kernelRecord(result.manifest, [
+      "schemaVersion",
+      "executionIdentity",
+      "identity",
+      "status",
+      "exitCode",
+      "artifacts",
+      "safeLog",
+      "unfinishedSteps",
+    ]);
+  if (
+    manifest.schemaVersion !== "1.0.0" ||
+    manifest.executionIdentity !== ref.executionIdentity ||
+    kernelHash(manifest) !== ref.manifestDigest
+  )
+    agentFail("source_changed");
+  const identity = kernelRecord(manifest.identity, [
+    "schemaVersion",
+    "projectId",
+    "runId",
+    "taskId",
+    "agentId",
+    "goalRevision",
+    "inputs",
+    "method",
+    "codeDigest",
+    "backend",
+    "environment",
+    "limits",
+    "dataDictionary",
+    "preparation",
+    "inputSnapshotDigest",
+    "permissions",
+    "expectedArtifacts",
+  ]);
+  if (typeof identity.codeDigest !== "string") agentFail("result_unproven");
+  kernelSha(identity.codeDigest);
+  return identity.codeDigest;
 }
 function parseAuthor(input: unknown): ReproductionAuthor {
   const v = kernelRecord(input, [
@@ -435,6 +479,10 @@ export class KernelReproduction {
           >[1],
         )
       : null;
+    const candidateCodeDigest = code === null ? null : kernelBytesHash(code),
+      codeDigest = source
+        ? sourceExecutionCodeDigest(source.ref, manifest)
+        : candidateCodeDigest;
     return {
       contractId: record.id,
       contractDigest: record.digest,
@@ -456,15 +504,15 @@ export class KernelReproduction {
       scientificValidity: "not_established" as const,
       dataOriginVerification: "user_declaration_only" as const,
       manifest: manifest ?? null,
-      codeDigest: code === null ? null : kernelBytesHash(code),
+      codeDigest,
       compatibility:
         c.patch && code
           ? {
               ...c.patch,
               candidateCode: code,
-              executedCode: source ? code : null,
+              executedCode: source && candidateCodeDigest === codeDigest ? code : null,
               originalDigest: kernelBytesHash(c.patch.originalCode),
-              codeDigest: kernelBytesHash(code),
+              codeDigest: candidateCodeDigest,
               diff: `--- original\n+++ candidate\n${c.patch.originalCode
                 .split("\n")
                 .map((line) => `-${line}`)

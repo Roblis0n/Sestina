@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import {
   compareReproductionNumber,
   compareReproductionTarget,
+  parseReproductionContract,
   parseReproductionRule,
   type ReproductionTarget,
   type ResultsSourceProjection,
@@ -95,6 +96,12 @@ it("never turns null, ambiguous groups, unknown units or partial coverage into p
     absoluteDifference: null,
   });
   expect(
+    compareReproductionTarget(
+      { ...target, value: 4, mapping: { ...mapping, group: null, groupKind: "missing" } },
+      { ...source, statistics: { mean: 9, groups: [{ group: "A", mean: null }, { group: null, mean: 4 }] } as unknown as ResultsSourceProjection["statistics"] } as ResultsSourceProjection,
+    ),
+  ).toMatchObject({ rawActual: 4, actual: 4, judgment: "within_tolerance" });
+  expect(
     compareReproductionTarget(target, { ...source, status: "partial" })
       .judgment,
   ).toBe("partial");
@@ -128,6 +135,74 @@ it("keeps unknowns and raw differences without inventing a success criterion", (
   expect(
     compareReproductionNumber(null, 0, { kind: "unconfirmed" }),
   ).toMatchObject({ judgment: "missing_material", absoluteDifference: null });
+});
+
+it("maps version 2 summary metrics through the same deterministic comparison rule", () => {
+  const target = {
+    kind: "numeric",
+    source: {},
+    missing: [],
+    value: 3,
+    definition: "Median reported score",
+    sample: "Three retained records",
+    unit: "points",
+    mapping: {
+      metric: "median",
+      group: null,
+      outputUnit: "points",
+      scopeBasis: "Same retained records",
+      conversion: null,
+    },
+    rule: { kind: "absolute", absolute: 0, reason: "Exact synthetic result" },
+  } as unknown as ReproductionTarget;
+  const source = {
+    status: "completed",
+    method: { version: "2.0.0" },
+    statistics: { median: 3, groups: [] },
+  } as unknown as ResultsSourceProjection;
+  expect(compareReproductionTarget(target, source)).toMatchObject({
+    rawActual: 3,
+    actual: 3,
+    judgment: "within_tolerance",
+  });
+  expect(
+    compareReproductionTarget(target, {
+      ...source,
+      statistics: { median: null, undefinedMetrics: { median: "no_valid_values" }, groups: [] },
+    } as unknown as ResultsSourceProjection),
+  ).toMatchObject({ rawActual: null, judgment: "missing_result" });
+});
+
+it("preserves the explicit missing-group mapping through the W04 contract decoder", () => {
+  const parsed = parseReproductionContract({
+    schemaVersion: "1.0.0",
+    title: "Synthetic comparison",
+    dataOrigin: "synthetic_demo",
+    dataOriginNote: "Synthetic fixture only",
+    targets: [{
+      id: "target_missing_group",
+      kind: "numeric",
+      source: null,
+      manualLocator: "fixture",
+      metric: "Median",
+      definition: null,
+      sample: null,
+      reportedText: "4",
+      value: 4,
+      unit: "points",
+      precision: null,
+      requiredData: [],
+      requiredCode: [],
+      missing: [],
+      mapping: { metric: "median", group: null, groupKind: "missing", outputUnit: "points", scopeBasis: "Missing labels", conversion: null },
+      rule: { kind: "absolute", absolute: 0, reason: "Exact synthetic result" },
+    }],
+    workflow: null,
+    patch: null,
+    conditions: "",
+    confirmed: true,
+  });
+  expect(parsed.targets[0]?.mapping).toMatchObject({ metric: "median", group: null, groupKind: "missing" });
 });
 
 it("uses declared combination and explicit rounding interval boundaries", () => {

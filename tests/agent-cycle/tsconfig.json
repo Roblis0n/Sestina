@@ -42,6 +42,14 @@
     ]
   },
   "include": [
+    "./analysis-workflow.test.ts",
+    "./analysis-job.test.ts",
+    "./analysis-preparation-integration.test.ts",
+    "./analysis-statistics-windows.test.ts",
+    "./analysis-v2-verification.test.ts",
+    "./results-preparation-identity.test.ts",
+    "./synthetic-preparation-results.ts",
+    "./recovery/analysis-preparation-format.test.ts",
     "./manuscript*.test.ts",
     "./manuscripts*.test.ts",
     "./synthetic-manuscript.ts",

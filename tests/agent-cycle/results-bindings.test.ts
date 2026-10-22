@@ -4,10 +4,16 @@ import {
   computeAnalysisStatistics,
   kernelHash,
   parseAnalysisMethod,
+  parseResultsDraftConfig,
   parseResultsDraftOutput,
   parseResultsStatistics,
+  resultsTableMarkdown,
+  resultMetricSupported,
   renderResultsText,
+  resultsSourceId,
   RESULTS_METRICS,
+  type AnalysisMethodV1,
+  type AnalysisMethodV2,
   type ResultsSourceProjection,
 } from "@sestina/research";
 
@@ -19,7 +25,7 @@ const method = parseAnalysisMethod({
   missing: "exclude_value_keep_record",
   duplicates: "subject_group_value_keep_first",
   seed: 0,
-});
+}) as AnalysisMethodV1;
 function source(values: (number | null)[]): ResultsSourceProjection {
   const statistics = computeAnalysisStatistics(
     values.map((value, i) => ({
@@ -28,7 +34,7 @@ function source(values: (number | null)[]): ResultsSourceProjection {
       value,
     })),
     method,
-  );
+  ) as ReturnType<typeof computeAnalysisStatistics> & { methodVersion: "1.0.0" };
   return {
     sourceId: kernelHash(values),
     ref: {
@@ -72,6 +78,212 @@ function source(values: (number | null)[]): ResultsSourceProjection {
   };
 }
 describe("Results numerical contracts", () => {
+  it("preserves v1 grouped-accounting validation for non-empty results", () => {
+    expect(() =>
+      parseResultsStatistics({
+        schemaVersion: "1.0.0",
+        methodVersion: "1.0.0",
+        inputRows: 1,
+        uniqueRows: 1,
+        duplicateRows: 0,
+        missingValueRows: 0,
+        nonmissingRows: 1,
+        sum: 5,
+        mean: 5,
+        groups: [],
+        processedRows: 1,
+        unprocessedRows: 0,
+      }),
+    ).toThrow("result_unproven");
+  });
+
+  it("projects version 2 descriptive metrics with their declared unit and sample denominator", () => {
+    const methodV2 = parseAnalysisMethod({
+      schemaVersion: "1.0.0",
+      id: "descriptive-statistics",
+      version: "2.0.0",
+      variables: { subject: "subject", group: null, value: "score" },
+      missing: "exclude_value_keep_record",
+      duplicates: "keep_all",
+      seed: 0,
+      preparation: {
+        version: "1.0.0",
+        missingMarkers: {},
+        numericConversion: "strict_decimal",
+        dictionary: {
+          valueMeaning: "Reported score",
+          unit: "points",
+          observationUnit: "visit",
+          sampleUnit: "participant",
+        },
+      },
+    }) as AnalysisMethodV2;
+    const v2Stats = {
+      schemaVersion: "1.0.0",
+      methodVersion: "2.0.0",
+      inputRows: 3,
+      uniqueRows: 3,
+      duplicateRows: 0,
+      missingValueRows: 0,
+      nonmissingRows: 3,
+      sum: 9,
+      mean: 3,
+      minimum: 1,
+      maximum: 5,
+      median: 3,
+      sampleStandardDeviation: 2,
+      undefinedMetrics: {},
+      groups: [],
+      processedRows: 3,
+      unprocessedRows: 0,
+    };
+    expect(parseResultsStatistics(v2Stats)).toMatchObject({
+      methodVersion: "2.0.0",
+      minimum: 1,
+      maximum: 5,
+      median: 3,
+      sampleStandardDeviation: 2,
+      undefinedMetrics: {},
+    });
+    expect(parseResultsStatistics({
+      ...v2Stats,
+      uniqueRows: 1,
+      nonmissingRows: 0,
+      missingValueRows: 1,
+      sum: 0,
+      mean: null,
+      minimum: null,
+      maximum: null,
+      median: null,
+      sampleStandardDeviation: null,
+      undefinedMetrics: {
+        minimum: "no_valid_values",
+        maximum: "no_valid_values",
+        median: "no_valid_values",
+        sampleStandardDeviation: "no_valid_values",
+      },
+      groups: [],
+      processedRows: 1,
+      inputRows: 1,
+    })).toMatchObject({ nonmissingRows: 0, sampleStandardDeviation: null });
+    const v2Source = {
+      ...source([1, 3, 5]),
+      method: methodV2,
+      dataDictionary: { score: "legacy free text must remain free text" },
+      statistics: v2Stats,
+      ref: { ...source([1, 3, 5]).ref, methodDigest: kernelHash(methodV2) },
+      coverage: { inputRows: 3, processedRows: 3, unprocessedRows: 0 },
+    } as unknown as ResultsSourceProjection;
+    const bindings = buildResultsBindings(
+      v2Source,
+      ["median", "sampleStandardDeviation", "minimum", "maximum", "inputRows"],
+      [],
+    );
+    expect(RESULTS_METRICS).toContain("median");
+    expect(bindings.find((binding) => binding.metric === "median")).toMatchObject({
+      rawValue: 3,
+      denominator: { metric: "nonmissingRows", value: 3 },
+      meaning: "Reported score",
+      unit: "points",
+      observationUnit: "visit",
+      sampleUnit: "participant",
+    });
+    expect(bindings.find((binding) => binding.metric === "sampleStandardDeviation")).toMatchObject({
+      rawValue: 2,
+      denominator: { metric: "nonmissingRows", value: 3 },
+      unit: "points",
+    });
+    expect(bindings.find((binding) => binding.metric === "inputRows")?.unit).toBe("records");
+  });
+
+  it("keeps a missing-label group bucket distinct from the overall binding", () => {
+    const methodV2 = parseAnalysisMethod({
+      schemaVersion: "1.0.0",
+      id: "descriptive-statistics",
+      version: "2.0.0",
+      variables: { subject: null, group: "arm", value: "score" },
+      missing: "exclude_value_keep_record",
+      duplicates: "keep_all",
+      seed: 0,
+      preparation: {
+        version: "1.0.0",
+        missingMarkers: {},
+        numericConversion: "strict_decimal",
+        dictionary: { valueMeaning: null, unit: null, observationUnit: null, sampleUnit: null },
+      },
+    }) as AnalysisMethodV2;
+    const statistics = parseResultsStatistics({
+      schemaVersion: "1.0.0",
+      methodVersion: "2.0.0",
+      inputRows: 3,
+      uniqueRows: 3,
+      duplicateRows: 0,
+      missingValueRows: 0,
+      nonmissingRows: 3,
+      sum: 16,
+      mean: 16 / 3,
+      minimum: 2,
+      maximum: 10,
+      median: 4,
+      sampleStandardDeviation: 4,
+      undefinedMetrics: {},
+      groups: [
+        { group: "A", uniqueRows: 2, nonmissingRows: 2, missingValueRows: 0, sum: 12, mean: 6, minimum: 2, maximum: 10, median: 6, sampleStandardDeviation: Math.sqrt(32), undefinedMetrics: {} },
+        { group: null, uniqueRows: 1, nonmissingRows: 1, missingValueRows: 0, sum: 4, mean: 4, minimum: 4, maximum: 4, median: 4, sampleStandardDeviation: null, undefinedMetrics: { sampleStandardDeviation: "requires_at_least_two_values" } },
+      ],
+      processedRows: 3,
+      unprocessedRows: 0,
+    }) as ReturnType<typeof parseResultsStatistics> & { methodVersion: "2.0.0" };
+    const base = source([2, 4, 10]);
+    const ref = { ...base.ref, methodDigest: kernelHash(methodV2) };
+    const v2Source = {
+      ...base,
+      sourceId: resultsSourceId(ref),
+      method: methodV2,
+      preparationCommitment: { version: "1.0.0", confirmationDigest: kernelHash("confirm"), sourceDigest: ref.input.digest, snapshotDigest: kernelHash("prepared snapshot") },
+      statistics,
+      ref,
+      coverage: { inputRows: 3, processedRows: 3, unprocessedRows: 0 },
+    } as unknown as ResultsSourceProjection;
+    const bindings = buildResultsBindings(v2Source, ["mean", "inputRows"], [], true);
+    const overall = bindings.find((binding) => binding.metric === "mean" && binding.group === null && !binding.groupKind);
+    const missing = bindings.find((binding) => binding.metric === "mean" && binding.groupKind === "missing");
+    expect(overall?.rawValue).toBeCloseTo(16 / 3);
+    expect(missing).toMatchObject({
+      group: null,
+      groupKind: "missing",
+      fieldPath: "groups[null].mean",
+      rawValue: 4,
+    });
+    expect(missing?.sampleDefinition).toContain("Missing group");
+    expect(missing?.id).not.toBe(overall?.id);
+    expect(bindings.filter((binding) => binding.metric === "inputRows")).toHaveLength(1);
+    expect(resultsTableMarkdown(bindings, [])).toContain("Missing group / 缺失分组");
+    const config = parseResultsDraftConfig({
+      selectedSources: [{ sourceId: v2Source.sourceId, ref: v2Source.ref, projection: v2Source, projectionDigest: kernelHash(v2Source) }],
+      metrics: ["mean"],
+      groups: [],
+      includeMissingGroup: true,
+      bindingCatalog: buildResultsBindings(v2Source, ["mean"], [], true),
+      writingGoal: "Describe the observed means.",
+      confirmed: true,
+    });
+    expect(config.includeMissingGroup).toBe(true);
+    expect(config.bindingCatalog.filter((binding) => binding.group === null)).toHaveLength(2);
+    expect(() => parseResultsDraftConfig({
+      selectedSources: [{ sourceId: v2Source.sourceId, ref: v2Source.ref, projection: v2Source, projectionDigest: kernelHash(v2Source) }],
+      metrics: ["mean"],
+      groups: [],
+      includeMissingGroup: true,
+      bindingCatalog: buildResultsBindings(v2Source, ["mean"], []),
+      writingGoal: "Describe the observed means.",
+      confirmed: true,
+    })).toThrow();
+    expect(() => buildResultsBindings(v2Source, ["mean"], [], true)).not.toThrow();
+    const noMissingBucket = { ...v2Source, statistics: { ...statistics, groups: statistics.groups.filter((group) => group.group !== null) } } as unknown as ResultsSourceProjection;
+    expect(() => buildResultsBindings(noMissingBucket, ["mean"], [], true)).toThrow();
+  });
+
   it("keeps sparse multi-metric and multi-group token selections exact", () => {
     const s = source([2, 4, 10, 20]), catalog = buildResultsBindings(s, ["mean", "sum"], ["A", "B"]),
       selected = [
@@ -95,7 +307,8 @@ describe("Results numerical contracts", () => {
 
   it("keeps null unknown, preserves raw precision and binds group denominators only where the operator supplies them", () => {
     const s = source([null, null, 1.004, 1.004]);
-    const bindings = buildResultsBindings(s, RESULTS_METRICS, ["A", "B"]);
+    const v1Metrics = RESULTS_METRICS.filter((metric) => resultMetricSupported(s.method, metric));
+    const bindings = buildResultsBindings(s, v1Metrics, ["A", "B"]);
     expect(
       bindings.find((b) => b.metric === "mean" && b.group === "A"),
     ).toMatchObject({

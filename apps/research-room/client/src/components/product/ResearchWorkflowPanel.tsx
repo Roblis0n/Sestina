@@ -14,6 +14,9 @@ import {
 import {
   extractClaimMappings,
   type AnalysisMethodDto,
+  type AnalysisMethodV2Dto,
+  type AnalysisPreparationPreviewDto,
+  decodeAnalysisPreparationPreview,
   type ClaimMappingDto,
   type ScreeningRulesDto,
   type WorkflowInputDto,
@@ -22,6 +25,7 @@ import { Button } from "../primitives/Button.js";
 import { BibliographyPanel } from "./BibliographyPanel.js";
 import type { LiteratureInputDto } from "../../api/literature-dto.js";
 import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+import { AnalysisPreparationReview } from "./AnalysisPreparationReview.js";
 
 type ResearchWorkflowKind = Extract<WorkflowInputDto["kind"], "claim_check" | "screening" | "analysis">;
 
@@ -31,6 +35,36 @@ interface LoadedMaterial {
   title: string;
   source: MaterialSourceDto;
 }
+
+const blankAnalysisMethod = (): AnalysisMethodV2Dto => ({
+  schemaVersion: "1.0.0",
+  id: "descriptive-statistics",
+  version: "2.0.0",
+  variables: { subject: null, group: null, value: "" },
+  missing: "exclude_value_keep_record",
+  duplicates: "keep_all",
+  seed: 0,
+  preparation: {
+    version: "1.0.0",
+    missingMarkers: {},
+    numericConversion: "strict_decimal",
+    dictionary: {
+      valueMeaning: null,
+      unit: null,
+      observationUnit: null,
+      sampleUnit: null,
+    },
+  },
+});
+const v2AnalysisMethod = (method: AnalysisMethodDto): AnalysisMethodV2Dto =>
+  method.version === "2.0.0"
+    ? method
+    : {
+        ...blankAnalysisMethod(),
+        variables: { ...method.variables },
+        duplicates: method.duplicates,
+        seed: method.seed,
+      };
 
 export function ResearchWorkflowPanel({
   projectId,
@@ -81,25 +115,18 @@ export function ResearchWorkflowPanel({
   });
   const [format, setFormat] = useState<"json" | "csv">("json"),
     [backend, setBackend] = useState<"trusted_statistics" | "export_only" | "isolated_python">(
-      "trusted_statistics",
+      "isolated_python",
     );
   const [executionKind,setExecutionKind] = useState<"python"|"notebook">("python");
   const [executionOutput,setExecutionOutput] = useState("result.txt");
   const [executionSource,setExecutionSource] = useState("");
-  const [method, setMethod] = useState<AnalysisMethodDto>({
-    schemaVersion: "1.0.0",
-    id: "descriptive-statistics",
-    version: "1.0.0",
-    variables: { subject: "subject", group: "group", value: "value" },
-    missing: "exclude_value_keep_record",
-    duplicates: "subject_group_value_keep_first",
-    seed: 0,
-  });
-  const [dictionary, setDictionary] = useState({
-    subject: "",
-    group: "",
-    value: "",
-  });
+  const [method, setMethod] = useState<AnalysisMethodDto>(blankAnalysisMethod);
+  const [legacyDictionary, setLegacyDictionary] = useState<Record<string, string>>({});
+  const [datasetInspection, setDatasetInspection] = useState<AnalysisPreparationPreviewDto>();
+  const [datasetInspectionKey, setDatasetInspectionKey] = useState("");
+  const [preparationInspection, setPreparationInspection] = useState<AnalysisPreparationPreviewDto>();
+  const [preparationInspectionKey, setPreparationInspectionKey] = useState("");
+  const [duplicateRuleError, setDuplicateRuleError] = useState("");
   const [budget, setBudget] = useState<AgentBudgetDto>({
     requests: 12,
     tools: 60,
@@ -119,6 +146,8 @@ export function ResearchWorkflowPanel({
   } | null>(null);
   dirty.current = Boolean(
     goal ||
+    document ||
+    confirmed ||
     selected.length ||
     mappings.length ||
     Object.values(rules).some((v) => typeof v === "string" && v),
@@ -148,13 +177,11 @@ export function ResearchWorkflowPanel({
           const config = workflow.config as Extract<WorkflowInputDto, {kind:"analysis"}>["config"];
           setDocument(config.sourceKey.split(":")[1] ?? "");
           setFormat(config.format);
-          setMethod(config.method);
+          setMethod(v2AnalysisMethod(config.method));
           setBackend(config.backend);
-          setDictionary({
-            subject: config.dataDictionary[config.method.variables.subject] ?? "",
-            group: config.dataDictionary[config.method.variables.group] ?? "",
-            value: config.dataDictionary[config.method.variables.value] ?? "",
-          });
+          setLegacyDictionary(config.dataDictionary);
+          setDatasetInspection(undefined);
+          setPreparationInspection(undefined);
         }
         if (panelRef.current) { panelRef.current.open = true; panelRef.current.scrollIntoView({block:"start"}); }
       }
@@ -167,7 +194,7 @@ export function ResearchWorkflowPanel({
       setKind("claim_check");setGoal(p.question??"");setDocument(p.workflow.config.document.split(":")[1]??"");setSelected(p.materials.slice(1).map(m=>m.revisionId));setLoaded(sources);setMappings(p.workflow.config.mappings);setIncluded(p.workflow.config.mappings.map(m=>m.id));setOutbound(false);setConfirmed(false);setMappingPage(0);
       if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}
     })().catch((e:unknown)=>{ setError(`${say("预填核查未完成，请检查来源依赖。","Claim prefill failed; check source dependencies.")} (${e instanceof Error?e.message:"operation_failed"})`); });};
-    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setConfirmed(false);setExecutionSource("");setDictionary({subject:"",group:"",value:""});if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
+    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setMethod(blankAnalysisMethod());setLegacyDictionary({});setDatasetInspection(undefined);setPreparationInspection(undefined);setConfirmed(false);setExecutionSource("");if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
     window.addEventListener("sestina-workflow-prefill",prefill);
     window.addEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);
     return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);window.removeEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);};
@@ -203,6 +230,82 @@ export function ResearchWorkflowPanel({
           current: r.id === a.activeRevisionId,
         })),
     );
+  const analysisChoice = choices.find((choice) => choice.id === document);
+  const analysisDatasetKey = analysisChoice
+    ? JSON.stringify({ artifactId: analysisChoice.artifactId, revisionId: analysisChoice.id, format })
+    : "";
+  const currentDatasetInspection = datasetInspectionKey === analysisDatasetKey
+    ? datasetInspection
+    : undefined;
+  const currentAnalysisMethod = v2AnalysisMethod(method);
+  const currentPreparationKey = analysisDatasetKey
+    ? JSON.stringify({ dataset: analysisDatasetKey, method: currentAnalysisMethod })
+    : "";
+  const currentPreparationInspection = preparationInspectionKey === currentPreparationKey
+    ? preparationInspection
+    : undefined;
+  const prepared = currentPreparationInspection?.prepared;
+  const preparationReady = Boolean(
+    prepared?.status === "ready" &&
+    typeof prepared.counts?.retainedRecords === "number" &&
+    currentPreparationInspection?.preview.status === "ready" &&
+    currentPreparationInspection.preview.readStatus === "complete" &&
+    currentPreparationInspection.preview.inputRows === prepared.counts.originalRecords &&
+    prepared.counts.retainedRecords + prepared.counts.excludedDuplicateRecords === prepared.counts.originalRecords &&
+    prepared.counts.retainedValidValues + prepared.counts.retainedMissingValues === prepared.counts.retainedRecords &&
+    currentPreparationInspection.confirmationDigest &&
+    currentPreparationInspection.preparedSnapshotDigest,
+  );
+  const preparationConfirmed = confirmed && preparationReady;
+  const analysisPreview = currentPreparationInspection?.preview ?? currentDatasetInspection?.preview;
+  const analysisSourceFingerprint = currentPreparationInspection?.source ?? currentDatasetInspection?.source;
+  const updateAnalysisMethod = (update: (current: AnalysisMethodV2Dto) => AnalysisMethodV2Dto) => {
+    setMethod((old) => update(v2AnalysisMethod(old)));
+    setPreparationInspection(undefined);
+    setPreparationInspectionKey("");
+    setConfirmed(false);
+  };
+  const inspectAnalysisDataset = () => run(async () => {
+    const choice = choices.find((item) => item.id === document);
+    if (!choice) throw Error("analysis_source_required");
+    const requestKey = JSON.stringify({ artifactId: choice.artifactId, revisionId: choice.id, format });
+    const result = await researchRoomApi.kernel(
+      projectId,
+      "workflow_analysis_preview",
+      { input: { artifactId: choice.artifactId, revisionId: choice.id, format } },
+      decodeAnalysisPreparationPreview,
+    );
+    setDatasetInspection(result);
+    setDatasetInspectionKey(requestKey);
+    setPreparationInspection(undefined);
+    setPreparationInspectionKey("");
+    setConfirmed(false);
+  });
+  const inspectAnalysisPreparation = () => run(async () => {
+    const choice = choices.find((item) => item.id === document);
+    if (!choice) throw Error("analysis_source_required");
+    const selectedMethod = v2AnalysisMethod(method),
+      requestKey = JSON.stringify({
+        dataset: JSON.stringify({ artifactId: choice.artifactId, revisionId: choice.id, format }),
+        method: selectedMethod,
+      });
+    const result = await researchRoomApi.kernel(
+      projectId,
+      "workflow_analysis_preview",
+      {
+        input: {
+          artifactId: choice.artifactId,
+          revisionId: choice.id,
+          format,
+          method: selectedMethod,
+        },
+      },
+      decodeAnalysisPreparationPreview,
+    );
+    setPreparationInspection(result);
+    setPreparationInspectionKey(requestKey);
+    setConfirmed(false);
+  });
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setError("");
@@ -262,7 +365,45 @@ export function ResearchWorkflowPanel({
         ? `${primary.artifactId}:${primary.revisionId}:${primary.source.fragments[0].id}`
         : "";
       let workflow: WorkflowInputDto;
-      if (designStepPrefill) {
+      if (kind === "analysis") {
+        const inspection = currentPreparationInspection,
+          methodV2 = currentAnalysisMethod,
+          preparedWorkflow = designStepPrefill?.prefill.workflow;
+        if (!primary || !key || !preparationConfirmed || inspection?.prepared?.status !== "ready" ||
+          inspection.source.artifactId !== primary.artifactId ||
+          inspection.source.revisionId !== primary.revisionId ||
+          inspection.source.digest !== primary.source.material.parsed.digest ||
+          inspection.source.originalDigest !== primary.source.material.original.digest ||
+          inspection.source.parser !== primary.source.material.parser ||
+          !inspection.confirmationDigest || !inspection.preparedSnapshotDigest ||
+          methodV2.variables.value === "" ||
+          !inspection.preview.columns.some((column) => column.name === methodV2.variables.value))
+          throw Error("preparation_confirmation_required");
+        if (preparedWorkflow && preparedWorkflow.kind !== "analysis")
+          throw Error("design_workflow_changed");
+        const oldConfig = preparedWorkflow?.kind === "analysis" ? preparedWorkflow.config : null;
+        workflow = {
+          schemaVersion: "1.0.0",
+          kind: "analysis",
+          revision: preparedWorkflow?.kind === "analysis" ? preparedWorkflow.revision + 1 : 1,
+          config: {
+            sourceKey: key,
+            format,
+            method: methodV2,
+            backend,
+            preparation: {
+              version: "1.0.0",
+              confirmationDigest: inspection.confirmationDigest,
+              sourceDigest: inspection.source.digest,
+              snapshotDigest: inspection.preparedSnapshotDigest,
+            },
+            ...((backend === "isolated_python" && executionSource.trim())
+              ? {execution:{kind:executionKind,source:executionSource,expectedArtifacts:[executionOutput],digest:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(executionSource)))).map(byte=>byte.toString(16).padStart(2,"0")).join("")}}
+              : oldConfig?.execution ? { execution: oldConfig.execution } : {}),
+            dataDictionary: oldConfig?.dataDictionary ?? legacyDictionary,
+          },
+        };
+      } else if (designStepPrefill) {
         const prepared = designStepPrefill.prefill.workflow;
         if (prepared.kind !== kind) throw Error("design_workflow_changed");
         if (prepared.kind === "screening") {
@@ -280,7 +421,7 @@ export function ResearchWorkflowPanel({
             mappings: mappings.filter((m) => included.includes(m.id)),
           },
         };
-      } else if (kind === "screening") {
+      } else {
         if (!confirmed) throw Error("rules_confirmation_required");
         workflow = {
           schemaVersion: "1.0.0",
@@ -289,26 +430,6 @@ export function ResearchWorkflowPanel({
           config: {
             rules: { ...rules, confirmed: true },
             previousRunId: previousRunId.trim() || null,
-          },
-        };
-      } else {
-        if (!key || !confirmed) throw Error("method_confirmation_required");
-        workflow = {
-          schemaVersion: "1.0.0",
-          kind,
-          revision: 1,
-          config: {
-            sourceKey: key,
-            format,
-            method,
-            backend,
-            ...(backend === "isolated_python" && executionSource.trim() ? {execution:{kind:executionKind,source:executionSource,expectedArtifacts:[executionOutput],digest:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(executionSource)))).map(byte=>byte.toString(16).padStart(2,"0")).join("")}} : {}),
-            dataDictionary: Object.fromEntries(
-              Object.entries(dictionary).map(([key, value]) => [
-                method.variables[key as keyof typeof dictionary],
-                value,
-              ]),
-            ),
           },
         };
       }
@@ -500,8 +621,12 @@ export function ResearchWorkflowPanel({
         {designStepPrefill && (
           <p role="status">
             {say(
-              "此步骤的目标、方法、材料版本和规则已绑定到采纳的设计。要修改它们，请返回“选题与研究设计”编辑候选；此处仍可单独确认外发和任务授权范围。",
-              "This step's goal, method, material revisions and rules are bound to the adopted design. Return to Topic and research design to edit the candidate; you can still confirm outbound use and task authorization here.",
+              kind === "analysis"
+                ? "此步骤沿用采纳设计的目标与数据版本。分析字段和准备规则仍须在执行前检查；修改后会形成新的工作流版本。"
+                : "此步骤的目标、方法、材料版本和规则已绑定到采纳的设计。要修改它们，请返回“选题与研究设计”编辑候选；此处仍可单独确认外发和任务授权范围。",
+              kind === "analysis"
+                ? "This step retains the adopted design goal and data revision. Analysis fields and preparation rules still require review before execution; changes create a new workflow revision."
+                : "This step's goal, method, material revisions and rules are bound to the adopted design. Return to Topic and research design to edit the candidate; you can still confirm outbound use and task authorization here.",
             )}
           </p>
         )}
@@ -554,12 +679,16 @@ export function ResearchWorkflowPanel({
                   ? "Input data revision"
                   : "Document revision",
               )}
-              disabled={Boolean(designStepPrefill)}
+              disabled={Boolean(designStepPrefill && kind !== "analysis")}
               value={document}
               onChange={(e) => {
                 setDocument(e.target.value);
                 setMappings([]);
                 setLoaded([]);
+                setDatasetInspection(undefined);
+                setDatasetInspectionKey("");
+                setPreparationInspection(undefined);
+                setPreparationInspectionKey("");
                 setConfirmed(false);
               }}
             >
@@ -949,18 +1078,21 @@ export function ResearchWorkflowPanel({
           <>
             <p>
               {say(
-                "固定算子提供计数、去重、缺失、总和、均值和分组汇总。受限执行另行检查实际隔离能力，只执行明确选定的 Python 或 Notebook 可见代码单元；导出模式不执行代码。",
-                "Fixed operators provide counts, deduplication, missing values, sums, means and groups. Isolated execution separately verifies OS capabilities and runs explicitly selected Python or visible Notebook code cells. Export mode does not execute code.",
+                "描述统计 v2 在均值、总和与计数外，提供最小值、最大值、中位数和按 n−1 定义的样本标准差。先完整预览所选数据版本，再映射实际字段、查看准备影响并确认。预览仅在本机进行；正式运行仍由既有 Run、Grant 与批准流程控制。",
+                "Descriptive statistics v2 adds minimum, maximum, median and sample standard deviation using n−1 to counts, sum and mean. Fully preview the selected data revision, map its actual columns, review preparation impact and confirm. Preview stays local; execution still follows the existing Run, Grant and approval flow.",
               )}
             </p>
             <label>
               {say("数据格式", "Data format")}
               <select
                 aria-label={say("数据格式", "Data format")}
-                disabled={Boolean(designStepPrefill)}
                 value={format}
                 onChange={(e) => {
                   setFormat(e.target.value as typeof format);
+                  setDatasetInspection(undefined);
+                  setDatasetInspectionKey("");
+                  setPreparationInspection(undefined);
+                  setPreparationInspectionKey("");
                   setConfirmed(false);
                 }}
               >
@@ -968,83 +1100,227 @@ export function ResearchWorkflowPanel({
                 <option value="csv">CSV</option>
               </select>
             </label>
-            <div className="kernel-form-grid">
-              {(
-                [
-                  ["subject", "记录主体变量", "Subject variable"],
-                  ["group", "分组变量", "Group variable"],
-                  ["value", "数值变量", "Value variable"],
-                ] as const
-              ).map(([key, zh, english]) => (
-                <label key={key}>
-                  {say(zh, english)}
-                  <input
-                    disabled={Boolean(designStepPrefill)}
-                    value={method.variables[key]}
-                    onChange={(e) => {
-                      setMethod((old) => ({
-                        ...old,
-                        variables: { ...old.variables, [key]: e.target.value },
-                      }));
-                      setConfirmed(false);
-                    }}
-                  />
-                  <span>{say("变量含义和单位", "Meaning and unit")}</span>
-                  <input
-                    aria-label={say(
-                      `${zh}含义和单位`,
-                      `${english} meaning and unit`,
-                    )}
-                    disabled={Boolean(designStepPrefill)}
-                    value={dictionary[key]}
-                    onChange={(e) => {
-                      setDictionary((old) => ({
-                        ...old,
-                        [key]: e.target.value,
-                      }));
-                      setConfirmed(false);
-                    }}
-                  />
-                </label>
-              ))}
+            <div className="kernel-actions">
+              <Button
+                data-testid="analysis-preview-source"
+                disabled={!analysisChoice || busy}
+                onClick={() => void inspectAnalysisDataset()}
+              >
+                {say("预览完整数据", "Preview complete data")}
+              </Button>
+              {analysisChoice && (
+                <span>
+                  {analysisChoice.title} · {analysisChoice.id} · {format.toUpperCase()}
+                </span>
+              )}
             </div>
+            {analysisSourceFingerprint && (
+              <details data-testid="analysis-source-fingerprint">
+                <summary>{say("查看确切来源与准备摘要", "Inspect exact source and preparation fingerprints")}</summary>
+                <dl>
+                  <div><dt>{say("数据版本", "Data revision")}</dt><dd>{analysisSourceFingerprint.artifactId} · {analysisSourceFingerprint.revisionId}</dd></div>
+                  <div><dt>{say("解析器", "Parser")}</dt><dd>{analysisSourceFingerprint.parser}</dd></div>
+                  <div><dt>{say("解析数据摘要", "Parsed data digest")}</dt><dd><code>{analysisSourceFingerprint.digest}</code></dd></div>
+                  <div><dt>{say("原件摘要", "Original file digest")}</dt><dd><code>{analysisSourceFingerprint.originalDigest}</code></dd></div>
+                  {currentPreparationInspection?.preparedSnapshotDigest && <div><dt>{say("准备快照摘要", "Prepared snapshot digest")}</dt><dd><code>{currentPreparationInspection.preparedSnapshotDigest}</code></dd></div>}
+                  {currentPreparationInspection?.confirmationDigest && <div><dt>{say("准备确认摘要", "Preparation confirmation digest")}</dt><dd><code>{currentPreparationInspection.confirmationDigest}</code></dd></div>}
+                </dl>
+              </details>
+            )}
+            {analysisPreview && (
+              <AnalysisPreparationReview
+                preview={analysisPreview}
+                prepared={currentPreparationInspection?.prepared}
+                groupingSelected={currentAnalysisMethod.variables.group !== null}
+                en={en}
+              />
+            )}
+            <div className="kernel-form-grid">
+              {currentDatasetInspection?.preview.status === "ready" &&
+                currentDatasetInspection.preview.readStatus === "complete" && (
+                  <>
+                    {(
+                      [
+                        ["value", "数值变量", "Value variable"],
+                        ["subject", "主体标识（可选）", "Subject identifier (optional)"],
+                        ["group", "分组变量（可选）", "Group variable (optional)"],
+                      ] as const
+                    ).map(([key, zh, english]) => (
+                      <label key={key}>
+                        {say(zh, english)}
+                        <select
+                          aria-label={say(zh, english)}
+                          value={currentAnalysisMethod.variables[key] ?? ""}
+                          onChange={(event) => {
+                            const value = event.target.value || null;
+                            if (key === "subject" && value === null && currentAnalysisMethod.duplicates !== "keep_all") {
+                              setDuplicateRuleError(say("无主体标识时不能按主体去重。请先将重复处理改为“保留全部记录”。", "Without a subject identifier, subject-based deduplication is unavailable. Choose “Keep all records” first."));
+                              return;
+                            }
+                            setDuplicateRuleError("");
+                            updateAnalysisMethod((current) => ({
+                              ...current,
+                              variables: { ...current.variables, [key]: value },
+                            }));
+                          }}
+                        >
+                          {key !== "value" && (
+                            <option value="">
+                              {key === "subject"
+                                ? say("无主体标识", "No subject identifier")
+                                : say("无分组", "No group")}
+                            </option>
+                          )}
+                          {currentDatasetInspection.preview.columns.map((column) => (
+                            <option
+                              key={column.name}
+                              value={column.name}
+                              disabled={column.name !== currentAnalysisMethod.variables[key] &&
+                                Object.entries(currentAnalysisMethod.variables).some(([otherKey, otherValue]) => otherKey !== key && otherValue === column.name)}
+                            >
+                              {column.name} · {column.observedType} · {say("数值", "numeric")} {column.numericRows}/{currentDatasetInspection.preview.inputRows ?? 0}
+                            </option>
+                          ))}
+                        </select>
+                        {key === "subject" && (
+                          <span>{say("原始记录号只用于追踪，不能证明主体身份或观察独立。", "Source row numbers locate records; they do not establish subject identity or independent observations.")}</span>
+                        )}
+                      </label>
+                    ))}
+                    <label>
+                      {say("变量含义（未知可留空）", "Variable meaning (leave blank if unknown)")}
+                      <input
+                        aria-label={say("数值变量含义", "Value variable meaning")}
+                        value={currentAnalysisMethod.preparation.dictionary.valueMeaning ?? ""}
+                        onChange={(event) => { updateAnalysisMethod((current) => ({
+                          ...current,
+                          preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, valueMeaning: event.target.value || null } },
+                        })); }}
+                      />
+                    </label>
+                    <label>
+                      {say("数值单位（未知可留空）", "Value unit (leave blank if unknown)")}
+                      <input
+                        aria-label={say("数值单位", "Value unit")}
+                        value={currentAnalysisMethod.preparation.dictionary.unit ?? ""}
+                        onChange={(event) => { updateAnalysisMethod((current) => ({
+                          ...current,
+                          preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, unit: event.target.value || null } },
+                        })); }}
+                      />
+                    </label>
+                    <label>
+                      {say("观察单位（未知可留空）", "Observation unit (leave blank if unknown)")}
+                      <input
+                        aria-label={say("观察单位", "Observation unit")}
+                        value={currentAnalysisMethod.preparation.dictionary.observationUnit ?? ""}
+                        onChange={(event) => { updateAnalysisMethod((current) => ({
+                          ...current,
+                          preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, observationUnit: event.target.value || null } },
+                        })); }}
+                      />
+                    </label>
+                    <label>
+                      {say("样本单位（未知可留空）", "Sample unit (leave blank if unknown)")}
+                      <input
+                        aria-label={say("样本单位", "Sample unit")}
+                        value={currentAnalysisMethod.preparation.dictionary.sampleUnit ?? ""}
+                        onChange={(event) => { updateAnalysisMethod((current) => ({
+                          ...current,
+                          preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, sampleUnit: event.target.value || null } },
+                        })); }}
+                      />
+                    </label>
+                  </>
+                )}
+            </div>
+            {Object.keys(legacyDictionary).length > 0 && (
+              <details>
+                <summary>{say("查看旧数据字典文本（保留原文，未确认单位）", "Review legacy data dictionary text (preserved, units not inferred)")}</summary>
+                <dl>{Object.entries(legacyDictionary).map(([field, definition]) => <div key={field}><dt>{field}</dt><dd>{definition}</dd></div>)}</dl>
+              </details>
+            )}
+            {currentDatasetInspection?.preview.status === "ready" && currentDatasetInspection.preview.readStatus === "complete" && (
+              <fieldset>
+                <legend>{say("按实际字段指定缺失标记（每行一个精确标记）", "Specify missing markers by actual field (one exact marker per line)")}</legend>
+                <p>{say("未列入某字段的值不视为缺失。未被明确标记的非法数值会使准备失败并定位记录，不会静默丢弃。", "Values are missing only when listed for that field. Unmarked invalid numbers fail preparation with record locations; they are never silently discarded.")}</p>
+                {currentDatasetInspection.preview.columns.map((column) => (
+                  <label key={column.name}>
+                    {column.name} · {say("已观察到空缺", "observed missing")}: {column.missingRows}
+                    <textarea
+                      aria-label={say(`${column.name} 缺失标记`, `${column.name} missing markers`)}
+                      value={currentAnalysisMethod.preparation.missingMarkers[column.name]?.join("\n") ?? ""}
+                      onChange={(event) => { updateAnalysisMethod((current) => {
+                        const markers = { ...current.preparation.missingMarkers }, values = event.target.value.split(/\r?\n/).filter((value) => value.length > 0);
+                        if (values.length) markers[column.name] = values;
+                        else if (Object.hasOwn(markers, column.name)) {
+                          return { ...current, preparation: { ...current.preparation, missingMarkers: Object.fromEntries(Object.entries(markers).filter(([name]) => name !== column.name)) } };
+                        }
+                        return { ...current, preparation: { ...current.preparation, missingMarkers: markers } };
+                      }); }}
+                      rows={2}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label>
               {say("重复记录处理", "Duplicate handling")}
               <select
                 aria-label={say("重复记录处理", "Duplicate handling")}
-                disabled={Boolean(designStepPrefill)}
-                value={method.duplicates}
-                onChange={(e) => {
-                  setMethod((old) => ({
-                    ...old,
-                    duplicates: e.target
-                      .value as AnalysisMethodDto["duplicates"],
+                value={currentAnalysisMethod.duplicates}
+                onChange={(event) => {
+                  updateAnalysisMethod((current) => ({
+                    ...current,
+                    duplicates: event.target.value as AnalysisMethodV2Dto["duplicates"],
                   }));
-                  setConfirmed(false);
+                  setDuplicateRuleError("");
                 }}
               >
-                <option value="subject_group_value_keep_first">
-                  {say(
-                    "主体、分组、数值相同：保留第一条",
-                    "Same subject, group and value: keep first",
-                  )}
-                </option>
-                <option value="keep_all">
-                  {say("保留全部记录", "Keep all records")}
+                <option value="keep_all">{say("保留全部记录", "Keep all records")}</option>
+                <option value="subject_group_value_keep_first" disabled={!currentAnalysisMethod.variables.subject}>
+                  {say("主体、分组、数值相同：保留第一条", "Same subject, group and value: keep first")}
                 </option>
               </select>
             </label>
+            {duplicateRuleError && <p role="alert">{duplicateRuleError}</p>}
             <p>
               {say(
-                "缺失数值保留在记录数中，不进入均值；此方法不进行因果推断或显著性检验。",
-                "Missing values count as records but are excluded from means. This method does not infer causality or perform significance tests.",
+                "普通缺失保留在记录数中，但不参与数值统计。严格转换无法解析的值会定位并阻止准备；本方法不进行插补、因果推断或显著性检验。",
+                "Ordinary missing values remain in record counts but do not enter numeric statistics. Unparseable values block preparation with locations; this method does not impute, infer causality or perform significance tests.",
               )}
             </p>
+            <div className="kernel-actions">
+              <Button
+                data-testid="analysis-preview-preparation"
+                disabled={!analysisChoice || currentDatasetInspection?.preview.status !== "ready" || currentDatasetInspection.preview.readStatus !== "complete" || !currentAnalysisMethod.variables.value || busy}
+                onClick={() => void inspectAnalysisPreparation()}
+              >
+                {say("预览准备影响", "Preview preparation impact")}
+              </Button>
+              {preparationReady && (
+                <span role="status">
+                  {say("源版本与准备快照摘要已绑定。", "Source revision and prepared snapshot digests are bound.")}
+                </span>
+              )}
+            </div>
+            {preparationReady && (
+              <label data-testid="analysis-confirm-preparation">
+                <input
+                  type="checkbox"
+                  checked={preparationConfirmed}
+                  onChange={(event) => { setConfirmed(event.target.checked); }}
+                />
+                {say(
+                  `我已核对实际数据、字段映射、缺失与重复处理，并确认保留 ${prepared?.counts?.retainedRecords ?? 0} 条、排除 ${prepared?.counts?.excludedDuplicateRecords ?? 0} 条。`,
+                  `I reviewed the actual data, field mapping, missing-value and duplicate rules, and confirm retaining ${prepared?.counts?.retainedRecords ?? 0} records and excluding ${prepared?.counts?.excludedDuplicateRecords ?? 0}.`,
+                )}
+              </label>
+            )}
             <label>
               {say("执行方式", "Execution mode")}
               <select
                 aria-label={say("执行方式", "Execution mode")}
-                disabled={Boolean(designStepPrefill)}
                 value={backend}
                 onChange={(e) => {
                   setBackend(e.target.value as typeof backend);
@@ -1068,24 +1344,11 @@ export function ResearchWorkflowPanel({
             </label>
             {backend === "isolated_python" && <section aria-label={say("已选执行代码", "Selected execution code")}>
               <p>{say("执行前实测 Windows / Linux x64 单进程隔离；禁止网络、子进程和临时文件，仅提供 Python 标准库。输出限于 /output 下 statistics.json、result.json、result.csv、result.txt 四个槽。Windows 使用 open、io.open 或 pathlib 写入内存输出槽，不支持直接文件系统写入。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Windows / Linux x64 isolation is verified before execution. No network, subprocesses or temporary files; Python standard library only. Output slots under /output: statistics.json, result.json, result.csv, result.txt. On Windows, use open, io.open or pathlib for memory output slots; direct filesystem writes are unavailable. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
-              <label>{say("必需输出文件", "Required output file")}<select disabled={Boolean(designStepPrefill)} value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
-              <label>{say("代码类型", "Code type")}<select disabled={Boolean(designStepPrefill)} value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
-              <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea disabled={Boolean(designStepPrefill)} aria-label={say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")} value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>
+              <label>{say("必需输出文件", "Required output file")}<select value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
+              <label>{say("代码类型", "Code type")}<select value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>
+              <label>{say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")}<textarea aria-label={say("明确选择的完整代码或 Notebook JSON", "Explicit full code or Notebook JSON")} value={executionSource} maxLength={131072} onChange={e=>{setExecutionSource(e.target.value);setConfirmed(false);}} /></label>
               <p>{say("Notebook 旧输出不作为执行证据；隐藏代码单元会被拒绝。执行成功不代表科研方法正确。", "Prior Notebook output is not execution evidence; hidden code cells are rejected. Successful execution does not establish scientific validity.")}</p>
             </section>}
-            <label>
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => {
-                  setConfirmed(e.target.checked);
-                }}
-              />
-              {say(
-                "我已核对输入版本、变量含义、去重、缺失及方法；保存后还需批准执行范围。",
-                "I checked the input revision, variable definitions, duplicates, missing values and method. Execution scope still requires approval after saving.",
-              )}
-            </label>
           </>
         )}
         {needsProvider && (
@@ -1209,10 +1472,12 @@ export function ResearchWorkflowPanel({
                 ))) ||
             (kind === "analysis" &&
               (!document ||
-                !confirmed ||
-                Object.values(method.variables).some((v) => !v.trim()) ||
-                Object.values(dictionary).some((v) => !v.trim())))
+                !preparationConfirmed ||
+                !currentAnalysisMethod.variables.value ||
+                currentDatasetInspection?.preview.status !== "ready" ||
+                currentDatasetInspection.preview.readStatus !== "complete"))
           }
+          data-testid={kind === "analysis" ? "analysis-create-run" : undefined}
           onClick={() => void create()}
         >
           {say("保存工作流草稿", "Save workflow draft")}

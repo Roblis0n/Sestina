@@ -1,5 +1,9 @@
 import { decodeLocalJson } from "./kernel-dto.js";
-import type { WorkflowInputDto, AnalysisMethodDto } from "./workflow-dto.js";
+import {
+  decodeAnalysisMethod,
+  type WorkflowInputDto,
+  type AnalysisMethodDto,
+} from "./workflow-dto.js";
 import type { AgentScopeDto } from "./agent-dto.js";
 
 export const resultsMetrics = [
@@ -10,23 +14,43 @@ export const resultsMetrics = [
   "nonmissingRows",
   "sum",
   "mean",
+  "minimum",
+  "maximum",
+  "median",
+  "sampleStandardDeviation",
 ] as const;
+const v2OnlyMetrics = new Set<string>([
+  "minimum",
+  "maximum",
+  "median",
+  "sampleStandardDeviation",
+]);
+export const resultsMetricsForMethod = (method: AnalysisMethodDto) =>
+  resultsMetrics.filter((metric) => method.version === "2.0.0" || !v2OnlyMetrics.has(metric));
 export type ResultsSourceRefDto = Record<string, unknown> & {
   sourceKind: "analysis-job" | "pi-analysis-job";
   runId: string;
   jobAttemptId: string;
   executionIdentity: string;
+  input?: { digest: string };
   output: { candidateId: string; name: string; digest: string; bytes: number };
 };
+export interface ResultsPreparationCommitmentDto {
+  version: "1.0.0";
+  confirmationDigest: string;
+  sourceDigest: string;
+  snapshotDigest: string;
+}
 export interface ResultsSourceDto {
   sourceId: string;
   ref: ResultsSourceRefDto;
   status: "completed" | "partial";
   projectionDigest?: string;
   method: AnalysisMethodDto;
+  preparationCommitment?: ResultsPreparationCommitmentDto;
   dataDictionary: Record<string, string>;
-  statistics: Record<string, number | null | string | unknown[]> & {
-    groups: { group: string; [key: string]: unknown }[];
+  statistics: Record<string, unknown> & {
+    groups: { group: string | null; [key: string]: unknown }[];
   };
   coverage: {
     processedRows: number;
@@ -59,6 +83,7 @@ export interface ResultsBindingDto {
   sourceId: string;
   metric: string;
   group: string | null;
+  groupKind?: "missing";
   rawValue: number | null;
   displayValue: string | null;
   [key: string]: unknown;
@@ -115,10 +140,66 @@ const record = (v: unknown): Record<string, unknown> => {
     throw Error("invalid_results_projection");
   return v as Record<string, unknown>;
 };
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+const descriptiveMetricNames = [
+  "minimum",
+  "maximum",
+  "median",
+  "sampleStandardDeviation",
+] as const;
+const decodeStatistics = (raw: unknown, method: AnalysisMethodDto) => {
+  const stats = record(raw);
+  if (
+    stats.schemaVersion !== "1.0.0" ||
+    stats.methodVersion !== method.version ||
+    !Array.isArray(stats.groups)
+  ) throw Error("invalid_results_projection");
+  const checkMetrics = (item: Record<string, unknown>) => {
+    const undefinedMetrics = item.undefinedMetrics === undefined
+      ? {}
+      : record(item.undefinedMetrics);
+    if (Object.keys(undefinedMetrics).some((metric) => !v2OnlyMetrics.has(metric)))
+      throw Error("invalid_results_projection");
+    for (const metric of descriptiveMetricNames) {
+      const value = item[metric], reason = undefinedMetrics[metric];
+      if (method.version === "1.0.0") {
+        if (value !== undefined || reason !== undefined)
+          throw Error("invalid_results_projection");
+        continue;
+      }
+      if (
+        (value !== null && (typeof value !== "number" || !Number.isFinite(value))) ||
+        (value === null && !["no_valid_values", "requires_at_least_two_values"].includes(String(reason))) ||
+        (value !== null && reason !== undefined)
+      ) throw Error("invalid_results_projection");
+    }
+    if (Object.keys(undefinedMetrics).some((key) =>
+      !descriptiveMetricNames.includes(key as (typeof descriptiveMetricNames)[number]),
+    )) throw Error("invalid_results_projection");
+  };
+  if (method.version === "2.0.0") {
+    checkMetrics(stats);
+    for (const group of stats.groups) {
+      const item = record(group);
+      if (!(item.group === null || typeof item.group === "string")) throw Error("invalid_results_projection");
+      checkMetrics(item);
+    }
+  } else if (Object.hasOwn(stats, "minimum") || Object.hasOwn(stats, "undefinedMetrics")) {
+    throw Error("invalid_results_projection");
+  }
+  for (const group of stats.groups) {
+    const item = record(group);
+    if (!(item.group === null || typeof item.group === "string"))
+      throw Error("invalid_results_projection");
+  }
+  return stats;
+};
 const source = (raw: unknown) => {
   const v = record(raw),
     ref = record(v.ref),
     output = record(ref.output);
+  const method = decodeAnalysisMethod(v.method);
   if (
     typeof v.sourceId !== "string" ||
     !["analysis-job", "pi-analysis-job"].includes(String(ref.sourceKind)) ||
@@ -133,7 +214,20 @@ const source = (raw: unknown) => {
     !Array.isArray(v.notes)
   )
     throw Error("invalid_results_projection");
-  record(v.method);
+  if (method.version === "2.0.0") {
+    const input = record(ref.input), commitment = record(v.preparationCommitment);
+    if (
+      commitment.version !== "1.0.0" ||
+      !isDigest(commitment.confirmationDigest) ||
+      !isDigest(commitment.sourceDigest) ||
+      !isDigest(commitment.snapshotDigest) ||
+      !isDigest(input.digest) ||
+      commitment.sourceDigest !== input.digest
+    ) throw Error("invalid_results_projection");
+  } else if (v.preparationCommitment !== undefined) {
+    throw Error("invalid_results_projection");
+  }
+  decodeStatistics(v.statistics, method);
   record(v.coverage);
   record(v.dataDictionary);
 };
@@ -164,15 +258,26 @@ export function decodeResults(input: unknown): ResultsViewDto {
   const sourceIds = new Set(
     v.sources.map((raw) => String(record(raw).sourceId)),
   );
+  const decodedSources = v.sources.map((raw) => record(raw));
   const bindingIds = new Set<string>();
   v.bindings.forEach((raw) => {
     const b = record(raw);
+    const bindingSource = decodedSources.find((candidate) => candidate.sourceId === b.sourceId),
+      bindingMethod = bindingSource ? decodeAnalysisMethod(bindingSource.method) : null,
+      bindingStatistics = bindingSource ? record(bindingSource.statistics) : null,
+      bindingGroups = Array.isArray(bindingStatistics?.groups) ? bindingStatistics.groups : [];
     if (
       typeof b.id !== "string" ||
       bindingIds.has(b.id) ||
       !sourceIds.has(String(b.sourceId)) ||
       !resultsMetrics.includes(b.metric as (typeof resultsMetrics)[number]) ||
       !(b.group === null || typeof b.group === "string") ||
+      !(b.groupKind === undefined || b.groupKind === "missing") ||
+      (b.groupKind === "missing" &&
+        (b.group !== null || !bindingSource ||
+          bindingMethod?.version !== "2.0.0" ||
+          bindingMethod.variables.group === null ||
+          !bindingGroups.some((rawGroup) => record(rawGroup).group === null))) ||
       !(
         b.rawValue === null ||
         (typeof b.rawValue === "number" && Number.isFinite(b.rawValue))

@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import {
   analysisExecutionIdentity,
+  analysisGeneratedCodeDigestMatches,
   computeAnalysisStatistics,
   createAnalysisNotebook,
   createAnalysisPythonScript,
+  createIsolatedAnalysisCode,
   inspectAnalysisNotebook,
   parseAnalysisDataset,
   parseAnalysisMethod,
+  previewAnalysisData,
+  prepareAnalysisData,
+  analysisStatisticsMatch,
   transitionAnalysisJob,
 } from "@sestina/research";
 import {
@@ -35,6 +41,331 @@ const rows = [
 ];
 
 describe("W20 trusted statistics and reproducible analysis", () => {
+  it("recognizes only current or frozen generated v2 code digests", () => {
+    const v2 = parseAnalysisMethod({
+      ...method,
+      version: "2.0.0",
+      duplicates: "keep_all",
+      variables: { subject: null, group: null, value: "score" },
+      preparation: {
+        version: "1.0.0",
+        numericConversion: "strict_decimal",
+        missingMarkers: { score: ["NA"] },
+        dictionary: { valueMeaning: null, unit: null, observationUnit: null, sampleUnit: null },
+      },
+    });
+    if (v2.version !== "2.0.0") throw new Error("Expected v2 analysis method");
+    const replaceExactlyOnce = (source: string, before: string, after: string) => {
+      expect(source.indexOf(before)).toBeGreaterThanOrEqual(0);
+      expect(source.indexOf(before)).toBe(source.lastIndexOf(before));
+      return source.replace(before, after);
+    };
+    const current = createAnalysisPythonScript(v2),
+      currentIsolated = createIsolatedAnalysisCode(v2),
+      historical = replaceExactlyOnce(
+        replaceExactlyOnce(
+          current,
+          "median = ordered[middle] if n % 2 else (ordered[middle - 1] + ordered[middle]) / 2",
+          "median = ordered[middle] if n % 2 else ordered[middle - 1] / 2 + ordered[middle] / 2",
+        ),
+        "            anchor = values[0]\n            scale = max(abs(value - anchor) for value in values)\n            if scale == 0:\n                sd = 0.0\n            else:\n                offsets = [(value - anchor) / scale for value in values]\n                mean_offset = 0.0\n                for value in offsets: mean_offset += value / n\n                squared = compensation = 0.0\n                for value in offsets:\n                    term = (value - mean_offset) ** 2 - compensation\n                    next_value = squared + term\n                    compensation = (next_value - squared) - term\n                    squared = next_value\n                sd = scale * math.sqrt(max(0.0, squared / (n - 1)))",
+          "            mean_term = 0.0\n            for value in values: mean_term += value / n\n            squared = compensation = 0.0\n            for value in values:\n                term = (value - mean_term) ** 2 - compensation\n                next_value = squared + term\n                compensation = (next_value - squared) - term\n                squared = next_value\n            sd = math.sqrt(max(0.0, squared / (n - 1)))",
+        ),
+        digest = (code: string) => createHash("sha256").update(code, "utf8").digest("hex"),
+      historicalIsolated = historical.replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",');
+    expect(digest(historical)).toBe("b22d976cb5697363f93412f770426534ca7a6b15dcc61f3132efc5066f9b1786");
+    expect(analysisGeneratedCodeDigestMatches(v2, digest(current), false)).toBe(true);
+    expect(analysisGeneratedCodeDigestMatches(v2, digest(currentIsolated), true)).toBe(true);
+    expect(analysisGeneratedCodeDigestMatches(v2, digest(historical), false)).toBe(true);
+    expect(analysisGeneratedCodeDigestMatches(v2, digest(historicalIsolated), true)).toBe(true);
+    expect(analysisGeneratedCodeDigestMatches(v2, digest(`${historical}# changed`), false)).toBe(false);
+    const currentV1 = createAnalysisPythonScript(method);
+    expect(analysisGeneratedCodeDigestMatches(method, digest(currentV1), false)).toBe(true);
+    expect(analysisGeneratedCodeDigestMatches(method, digest(`${currentV1}# changed`), false)).toBe(false);
+  });
+
+  it("calculates versioned descriptive statistics with explicit ungrouped and undefined metrics", () => {
+    const v2 = parseAnalysisMethod({
+      ...method,
+      version: "2.0.0",
+      variables: { subject: "participant", group: null, value: "score" },
+      preparation: {
+        version: "1.0.0",
+        numericConversion: "strict_decimal",
+        missingMarkers: { score: ["NA", "missing"] },
+        dictionary: {
+          valueMeaning: null,
+          unit: null,
+          observationUnit: "measurement occasion",
+          sampleUnit: null,
+        },
+      },
+    });
+    const input = JSON.stringify([
+      { participant: "p1", score: "1" },
+      { participant: "p2", score: "2" },
+      { participant: "p3", score: "8" },
+      { participant: "p4", score: "NA" },
+    ]);
+    const data = parseAnalysisDataset(input, "json", v2);
+    const stats = computeAnalysisStatistics(data, v2);
+    expect(stats).toMatchObject({
+      methodVersion: "2.0.0",
+      inputRows: 4,
+      uniqueRows: 4,
+      missingValueRows: 1,
+      nonmissingRows: 3,
+      sum: 11,
+      mean: 11 / 3,
+      minimum: 1,
+      maximum: 8,
+      median: 2,
+      undefinedMetrics: {},
+      groups: [],
+    });
+    expect(stats.sampleStandardDeviation).toBeCloseTo(Math.sqrt(43 / 3), 14);
+    expect(analysisStatisticsMatch({...stats, sampleStandardDeviation:(stats.sampleStandardDeviation ?? 0)+Number.EPSILON},stats,v2)).toBe(true);
+    expect(analysisStatisticsMatch({...stats, sum:stats.sum+1e-12},stats,v2)).toBe(false);
+    expect(analysisStatisticsMatch({...stats, sampleStandardDeviation:(stats.sampleStandardDeviation ?? 0)+1e-12},stats,v2)).toBe(false);
+    expect(analysisStatisticsMatch({...stats, sampleStandardDeviation:JSON.parse("1e999") as number},stats,v2)).toBe(false);
+    const one = computeAnalysisStatistics(
+      parseAnalysisDataset(
+        JSON.stringify([{ participant: "p1", score: "-7" }]),
+        "json",
+        v2,
+      ),
+      v2,
+    );
+    expect(one).toMatchObject({
+      minimum: -7,
+      maximum: -7,
+      median: -7,
+      sampleStandardDeviation: null,
+      undefinedMetrics: {
+        sampleStandardDeviation: "requires_at_least_two_values",
+      },
+    });
+  });
+
+  it("applies field-scoped missing markers and rejects unmarked malformed numeric values with row location", () => {
+    const v2 = parseAnalysisMethod({
+      ...method,
+      version: "2.0.0",
+      variables: { subject: null, group: "arm", value: "score" },
+      duplicates: "keep_all",
+      preparation: {
+        version: "1.0.0",
+        numericConversion: "strict_decimal",
+        missingMarkers: { score: ["NA"], arm: ["-"] },
+        dictionary: {
+          valueMeaning: "response score",
+          unit: "points",
+          observationUnit: "record",
+          sampleUnit: "participant",
+        },
+      },
+    });
+    expect(
+      computeAnalysisStatistics(
+        parseAnalysisDataset(
+          JSON.stringify([
+            { arm: "A", score: "NA" },
+            { arm: "-", score: "2.5" },
+            { arm: "B", score: "3.5" },
+          ]),
+          "json",
+          v2,
+        ),
+        v2,
+      ),
+    ).toMatchObject({
+      inputRows: 3,
+      uniqueRows: 3,
+      duplicateRows: 0,
+      missingValueRows: 1,
+      nonmissingRows: 2,
+      groups: [
+        { group: "A", missingValueRows: 1, nonmissingRows: 0, minimum: null },
+        { group: null, missingValueRows: 0, nonmissingRows: 1, minimum: 2.5 },
+        { group: "B", missingValueRows: 0, nonmissingRows: 1, minimum: 3.5 },
+      ],
+    });
+    expect(() =>
+      parseAnalysisDataset(
+        JSON.stringify([{ arm: "A", score: "typo" }]),
+        "json",
+        v2,
+      ),
+    ).toThrow(/record 1.*score/i);
+  });
+
+  it("defines v2 empty, constant, negative, and finite-boundary metric behavior", () => {
+    const v2 = parseAnalysisMethod({
+      ...method, version:"2.0.0", variables:{subject:null,group:null,value:"score"}, duplicates:"keep_all",
+      preparation:{version:"1.0.0",numericConversion:"strict_decimal",missingMarkers:{score:["NA"]},dictionary:{valueMeaning:null,unit:null,observationUnit:null,sampleUnit:null}},
+    });
+    const empty = computeAnalysisStatistics(parseAnalysisDataset("score\r\n","csv",v2),v2);
+    expect(empty).toMatchObject({minimum:null,maximum:null,median:null,sampleStandardDeviation:null,undefinedMetrics:{minimum:"no_valid_values",maximum:"no_valid_values",median:"no_valid_values",sampleStandardDeviation:"no_valid_values"}});
+    const constant = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:"-4"},{score:"-4"}]),"json",v2),v2);
+    expect(constant).toMatchObject({minimum:-4,maximum:-4,median:-4,sampleStandardDeviation:0,undefinedMetrics:{}});
+    const repeatedConstant = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify(Array.from({length:6},()=>({score:"0.1"}))),"json",v2),v2);
+    expect(repeatedConstant.sampleStandardDeviation).toBe(0);
+    const bounds = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:"-1000000000"},{score:"1000000000"}]),"json",v2),v2);
+    expect(bounds).toMatchObject({minimum:-1000000000,maximum:1000000000,median:0,sampleStandardDeviation:Math.sqrt(2e18)});
+    const subnormalPair = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:Number.MIN_VALUE},{score:Number.MIN_VALUE}]),"json",v2),v2);
+    expect(subnormalPair.median).toBe(Number.MIN_VALUE);
+    expect(subnormalPair.sampleStandardDeviation).toBe(0);
+    const adjacentSubnormals = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:Number.MIN_VALUE},{score:2 * Number.MIN_VALUE}]),"json",v2),v2);
+    expect(adjacentSubnormals.median).toBe(2 * Number.MIN_VALUE);
+    const tinySpread = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:-1e-200},{score:1e-200}]),"json",v2),v2);
+    expect(tinySpread.median).toBe(0);
+    expect(tinySpread.sampleStandardDeviation).toBe(Math.SQRT2 * 1e-200);
+    expect(analysisStatisticsMatch({...tinySpread,sampleStandardDeviation:0},tinySpread,v2)).toBe(false);
+    const allMissing = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify([{score:"NA"},{score:null}]),"json",v2),v2);
+    expect(allMissing).toMatchObject({nonmissingRows:0,mean:null,minimum:null,maximum:null,median:null,sampleStandardDeviation:null,undefinedMetrics:{minimum:"no_valid_values",maximum:"no_valid_values",median:"no_valid_values",sampleStandardDeviation:"no_valid_values"}});
+  });
+
+  it("profiles the complete source while bounding samples, anomalies, and duplicate candidates", () => {
+    const source = `arm,score
+A,1
+A,1
+B,NA
+C,bad
+`;
+    const preview = previewAnalysisData(source, "csv");
+    expect(preview).toMatchObject({
+      status: "ready",
+      readStatus: "complete",
+      inputRows: 4,
+      duplicateCandidateCount: 1,
+      duplicateCandidates: [{ firstRecord: 1, duplicateRecord: 2, kind: "exact_row" }],
+      columns: [
+        { name: "arm", observedType: "string", missingRows: 0, numericRows: 0, invalidNumericRows: 4 },
+        { name: "score", observedType: "string", missingRows: 0, numericRows: 2, invalidNumericRows: 2 },
+      ],
+    });
+    expect(preview.sampleRows).toHaveLength(4);
+    expect(preview.issues.some((issue) => issue.kind === "invalid_numeric" && issue.field === "score" && issue.sourceRecord === 4)).toBe(true);
+    expect(previewAnalysisData("{broken", "json")).toMatchObject({ status:"invalid", reason:"malformed_syntax", readStatus:"incomplete", inputRows:null });
+  });
+
+  it("preserves empty CSV headers, separates source failures from missing cells, and retains missing subjects", () => {
+    const emptyCsv = previewAnalysisData("person,arm,score\r\n", "csv");
+    expect(emptyCsv).toMatchObject({
+      status: "ready",
+      readStatus: "complete",
+      inputRows: 0,
+      columns: [
+        { name: "person", observedType: "empty", missingRows: 0 },
+        { name: "arm", observedType: "empty", missingRows: 0 },
+        { name: "score", observedType: "empty", missingRows: 0 },
+      ],
+    });
+    const emptyMethod = parseAnalysisMethod({
+      ...method,
+      version: "2.0.0",
+      variables: { subject: "person", group: null, value: "score" },
+      duplicates: "subject_group_value_keep_first",
+      preparation: {
+        version: "1.0.0",
+        numericConversion: "strict_decimal",
+        missingMarkers: { score: ["NA"] },
+        dictionary: {
+          valueMeaning: null,
+          unit: null,
+          observationUnit: null,
+          sampleUnit: null,
+        },
+      },
+    });
+    expect(prepareAnalysisData("person,score\r\n", "csv", emptyMethod)).toMatchObject({
+      status: "ready",
+      counts: { originalRecords: 0, retainedRecords: 0 },
+    });
+    expect(prepareAnalysisData("other,score\r\n", "csv", emptyMethod)).toMatchObject({
+      status: "invalid",
+      failureLocations: [{ sourceRecord: 1, field: "person" }],
+    });
+
+    const duplicateMethod = parseAnalysisMethod({
+      ...emptyMethod,
+      variables: { subject: "person", group: null, value: "score" },
+    });
+    const missingIdSource = JSON.stringify([
+      { person: null, score: "2.5" },
+      { person: "", score: "2.5" },
+      { person: "p1", score: "2.5" },
+      { person: "p1", score: "2.5" },
+    ]);
+    const prepared = prepareAnalysisData(missingIdSource, "json", duplicateMethod);
+    expect(prepared).toMatchObject({
+      status: "ready",
+      counts: { originalRecords: 4, retainedRecords: 3, excludedDuplicateRecords: 1 },
+      retainedRows: [
+        { preparedRecord: 1, sourceRecord: 1, subject: null, value: 2.5 },
+        { preparedRecord: 2, sourceRecord: 2, subject: null, value: 2.5 },
+        { preparedRecord: 3, sourceRecord: 3, subject: "p1", value: 2.5 },
+      ],
+      excludedDuplicates: [{ sourceRecord: 4, firstSourceRecord: 3 }],
+    });
+
+    const ordinaryMissing = previewAnalysisData("person,score\np1,\np2,2.5\n", "csv");
+    expect(ordinaryMissing).toMatchObject({ status: "ready", readStatus: "complete", inputRows: 2 });
+    expect(ordinaryMissing.issues).toContainEqual({
+      sourceRecord: 1,
+      field: "score",
+      kind: "ordinary_missing",
+      value: "",
+    });
+    expect(previewAnalysisData("{broken", "json")).toMatchObject({
+      status: "invalid",
+      reason: "malformed_syntax",
+      readStatus: "incomplete",
+      inputRows: null,
+    });
+    expect(previewAnalysisData('person,score\n"p1,2.5', "csv")).toMatchObject({
+      status: "invalid",
+      reason: "malformed_syntax",
+      readStatus: "incomplete",
+      inputRows: null,
+    });
+    expect(previewAnalysisData("x".repeat(2_097_153), "csv")).toMatchObject({
+      status: "input_limit_exceeded",
+      reason: "input_limit_exceeded",
+      readStatus: "incomplete",
+      inputRows: null,
+    });
+  });
+
+  it("keeps the historical v1 output comparison exact", () => {
+    const data = parseAnalysisDataset(JSON.stringify(rows), "json", method);
+    const expected = computeAnalysisStatistics(data, method);
+    expect(analysisStatisticsMatch(expected, expected, method)).toBe(true);
+    expect(analysisStatisticsMatch({...expected, sum:expected.sum + 1e-12}, expected, method)).toBe(false);
+  });
+
+  it("freezes preparation source, rules, retained rows, and exact duplicate exclusions", () => {
+    const v2 = parseAnalysisMethod({
+      ...method, version:"2.0.0", variables:{subject:"person",group:null,value:"score"},
+      preparation:{version:"1.0.0",numericConversion:"strict_decimal",missingMarkers:{score:["NA"]},dictionary:{valueMeaning:null,unit:null,observationUnit:null,sampleUnit:null}},
+    });
+    if (v2.version !== "2.0.0") throw new Error("Expected v2 analysis method");
+    const source = JSON.stringify([{person:"p1",score:"2"},{person:"p1",score:"2"},{person:"p2",score:"NA"}]);
+    const prepared = prepareAnalysisData(source,"json",v2);
+    expect(prepared).toMatchObject({
+      status:"ready",
+      counts:{originalRecords:3,retainedRecords:2,excludedDuplicateRecords:1,retainedValidValues:1,retainedMissingValues:1},
+      excludedDuplicates:[{sourceRecord:2,firstSourceRecord:1}],
+      retainedRows:[{preparedRecord:1,sourceRecord:1,subject:"p1",group:null,value:2},{preparedRecord:2,sourceRecord:3,subject:"p2",group:null,value:null}],
+    });
+    expect(prepared.snapshotDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(prepared.confirmationDigest).toMatch(/^[a-f0-9]{64}$/);
+    const changed = prepareAnalysisData(source,"json",parseAnalysisMethod({...v2,preparation:{...v2.preparation,missingMarkers:{score:["NA","-"]}}}));
+    expect(changed.confirmationDigest).not.toBe(prepared.confirmationDigest);
+    const invalid = prepareAnalysisData(JSON.stringify([{person:"p1",score:"typo"}]),"json",v2);
+    expect(invalid).toMatchObject({status:"invalid",failureLocations:[{sourceRecord:1,field:"score",reason:"invalid_dataset"}]});
+  });
+
   it("W20-T01 computes the hand-calculated sample and a changed-input counterexample", async () => {
     const result = await runTrustedAnalysis({
       text: JSON.stringify(rows),
@@ -130,7 +461,7 @@ describe("W20 trusted statistics and reproducible analysis", () => {
       code,
       "Candidate analysis; researcher confirms method.",
     );
-    const parsed = JSON.parse(notebook);
+    const parsed = JSON.parse(notebook) as { nbformat:number; nbformat_minor:number; cells:[Record<string,unknown>,{cell_type:string;execution_count:number|null;metadata:{jupyter?:{source_hidden:boolean};tags?:string[]};outputs:{output_type:string;data:Record<string,unknown>;metadata:Record<string,unknown>}[]}] };
     expect(parsed).toMatchObject({ nbformat: 4, nbformat_minor: 5 });
     expect(parsed.cells[1]).toMatchObject({
       cell_type: "code",
@@ -163,7 +494,9 @@ describe("W20 trusted statistics and reproducible analysis", () => {
       inspectAnalysisNotebook(JSON.stringify({ ...parsed, extra: true })),
     ).toThrow();
     const malformed = structuredClone(parsed);
-    malformed.cells[1].outputs[0].data["text/plain"] = 42;
+    const malformedOutput = malformed.cells[1].outputs[0];
+    if (!malformedOutput) throw Error("synthetic_notebook_output_missing");
+    malformedOutput.data["text/plain"] = 42;
     expect(() => inspectAnalysisNotebook(JSON.stringify(malformed))).toThrow();
     const invalidMetadata = structuredClone(parsed);
     invalidMetadata.cells[1].metadata.tags = ["duplicated", "duplicated"];
@@ -208,7 +541,7 @@ describe("W20 trusted statistics and reproducible analysis", () => {
     });
     const code = await runTrustedAnalysis({
       text: "import os; os.system('whoami')",
-      format: "python" as "json",
+      format: "python",
       method,
     });
     expect(code).toMatchObject({
@@ -298,11 +631,13 @@ describe("W20 trusted statistics and reproducible analysis", () => {
       limits: { maxRows: 10000 },
     };
     const original = analysisExecutionIdentity(identity);
+    const firstInput = identity.inputs[0];
+    if (!firstInput) throw Error("synthetic_input_missing");
     expect(analysisExecutionIdentity({ ...identity })).toBe(original);
     expect(
       analysisExecutionIdentity({
         ...identity,
-        inputs: [{ ...identity.inputs[0]!, revision: 2 }],
+        inputs: [{ ...firstInput, revision: 2 }],
       }),
     ).not.toBe(original);
     expect(

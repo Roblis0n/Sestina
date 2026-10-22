@@ -160,6 +160,10 @@ export function WorkflowResults({
       nonmissingRows: ["非缺失记录", "Nonmissing records"],
       sum: ["总和", "Sum"],
       mean: ["均值", "Mean"],
+      minimum: ["最小值", "Minimum"],
+      maximum: ["最大值", "Maximum"],
+      median: ["中位数", "Median"],
+      sampleStandardDeviation: ["样本标准差（n−1）", "Sample standard deviation (n−1)"],
       processed: ["已处理", "Processed"],
       unread: ["未读", "Unread"],
       failedAttempts: ["失败尝试数", "Failed attempts"],
@@ -583,7 +587,7 @@ export function WorkflowResults({
                                   .slice(groupOffset, groupOffset + 20)
                                   .map((group, index) => (
                                     <tr key={index}>
-                                      <th scope="row">{text(group.group)}</th>
+                                      <th scope="row">{group.group === null ? say("分组缺失", "Missing group") : text(group.group)}</th>
                                       {[
                                         "uniqueRows",
                                         "nonmissingRows",

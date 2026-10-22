@@ -8,7 +8,7 @@ import {
 import { decodeLocalJson } from "../../api/kernel-dto.js";
 import {
   decodeResultsSources,
-  resultsMetrics,
+  resultsMetricsForMethod,
   type ResultsInputDto,
   type ResultsSourceDto,
 } from "../../api/results-dto.js";
@@ -23,6 +23,10 @@ export const resultMetricLabel = (id: string, en: boolean) =>
     nonmissingRows: ["有效值数", "Nonmissing values"],
     sum: ["总和", "Sum"],
     mean: ["均值", "Mean"],
+    minimum: ["最小值", "Minimum"],
+    maximum: ["最大值", "Maximum"],
+    median: ["中位数", "Median"],
+    sampleStandardDeviation: ["样本标准差（n−1）", "Sample standard deviation (n−1)"],
   })[id]?.[en ? 1 : 0] ?? id;
 
 export function ResultsWorkflowPanel({
@@ -45,8 +49,9 @@ export function ResultsWorkflowPanel({
   const say = (zh: string, english: string) => (en ? english : zh);
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
     [selected, setSelected] = useState(""),
-    [metrics, setMetrics] = useState<string[]>([...resultsMetrics]),
+    [metrics, setMetrics] = useState<string[]>([]),
     [groups, setGroups] = useState<string[]>([]),
+    [includeMissingGroup, setIncludeMissingGroup] = useState(false),
     [goal, setGoal] = useState(""),
     [outbound, setOutbound] = useState(false),
     [preview, setPreview] = useState<ResultsInputDto>(),
@@ -111,7 +116,9 @@ export function ResultsWorkflowPanel({
           );
         if (chosen) {
           setSelected(chosen.sourceId);
-          setGroups(chosen.statistics.groups.map((g) => g.group));
+          setGroups(chosen.statistics.groups.map((g) => g.group).filter((group): group is string => group !== null));
+          setMetrics([...resultsMetricsForMethod(chosen.method)]);
+          setIncludeMissingGroup(false);
           reset();
         } else
           setError(
@@ -145,6 +152,12 @@ export function ResultsWorkflowPanel({
     };
   }, [projectId]);
   const chosen = sources.find((s) => s.sourceId === selected);
+  const availableMetrics = chosen ? resultsMetricsForMethod(chosen.method) : [];
+  const availableGroups = chosen?.statistics.groups.flatMap((group) => group.group === null ? [] : [group.group]) ?? [];
+  const hasMissingGroupBucket =
+    chosen?.method.version === "2.0.0" &&
+    chosen.method.variables.group !== null &&
+    chosen.statistics.groups.some((group) => group.group === null);
   return (
     <details ref={root} className="kernel-workflow-panel results-workflow">
       <summary>
@@ -182,7 +195,9 @@ export function ResultsWorkflowPanel({
             onChange={(e) => {
               const s = sources.find((v) => v.sourceId === e.target.value);
               setSelected(e.target.value);
-              setGroups(s?.statistics.groups.map((g) => g.group) ?? []);
+              setGroups(s?.statistics.groups.map((g) => g.group).filter((group): group is string => group !== null) ?? []);
+              setMetrics(s ? [...resultsMetricsForMethod(s.method)] : []);
+              setIncludeMissingGroup(false);
               reset();
             }}
           >
@@ -222,7 +237,7 @@ export function ResultsWorkflowPanel({
             ))}
             <fieldset>
               <legend>{say("选择指标", "Select metrics")}</legend>
-              {resultsMetrics.map((m) => (
+              {availableMetrics.map((m) => (
                 <label key={m}>
                   <input
                     type="checkbox"
@@ -242,21 +257,34 @@ export function ResultsWorkflowPanel({
             </fieldset>
             <fieldset>
               <legend>{say("选择分组", "Select groups")}</legend>
-              {chosen.statistics.groups.map((g) => (
-                <label key={g.group}>
+              {hasMissingGroupBucket && (
+                <label data-testid="results-missing-group">
                   <input
                     type="checkbox"
-                    checked={groups.includes(g.group)}
+                    checked={includeMissingGroup}
+                    onChange={(event) => {
+                      setIncludeMissingGroup(event.target.checked);
+                      reset();
+                    }}
+                  />
+                  {say("分组缺失", "Missing group")}
+                </label>
+              )}
+              {availableGroups.map((group) => (
+                <label key={group}>
+                  <input
+                    type="checkbox"
+                    checked={groups.includes(group)}
                     onChange={(e) => {
                       setGroups(
                         e.target.checked
-                          ? [...groups, g.group]
-                          : groups.filter((v) => v !== g.group),
+                          ? [...groups, group]
+                          : groups.filter((v) => v !== group),
                       );
                       reset();
                     }}
                   />
-                  {g.group}
+                  {group}
                 </label>
               ))}
             </fieldset>
@@ -318,6 +346,7 @@ export function ResultsWorkflowPanel({
                     selectedSources: [chosen.ref],
                     metrics,
                     groups,
+                    ...(hasMissingGroupBucket && includeMissingGroup ? { includeMissingGroup: true } : {}),
                     writingGoal: goal,
                     confirmed: true,
                   },

@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 46;
+export const AGENT_SCHEMA_VERSION = 47;
 export const AGENT_TABLE_SQL = {
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -146,5 +146,11 @@ export const migration045: Migration = {
  * material, Run, candidate and Review ledgers; no parallel persistence store. */
 export const migration046: Migration = {
   version: 46, name: "046-manuscript-writing-workflows",
+  up() { /* Format gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Frozen preparation and descriptive statistics v2 in the existing Run ledger. */
+export const migration047: Migration = {
+  version: 47, name: "047-analysis-preparation-statistics",
   up() { /* Format gate only; no DDL or historical record rewrite. */ },
 };

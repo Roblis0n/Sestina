@@ -21,14 +21,250 @@ export interface ScreeningRulesDto {
   exclude: string;
   confirmed: boolean;
 }
-export interface AnalysisMethodDto {
+interface AnalysisMethodBaseDto {
   schemaVersion: "1.0.0";
   id: "descriptive-statistics";
-  version: "1.0.0";
-  variables: { subject: string; group: string; value: string };
   missing: "exclude_value_keep_record";
   duplicates: "subject_group_value_keep_first" | "keep_all";
   seed: number;
+}
+export interface AnalysisMethodV1Dto extends AnalysisMethodBaseDto {
+  version: "1.0.0";
+  variables: { subject: string; group: string; value: string };
+}
+export interface AnalysisPreparationDefinitionDto {
+  version: "1.0.0";
+  missingMarkers: Record<string, string[]>;
+  numericConversion: "strict_decimal";
+  dictionary: {
+    valueMeaning: string | null;
+    unit: string | null;
+    observationUnit: string | null;
+    sampleUnit: string | null;
+  };
+}
+export interface AnalysisMethodV2Dto extends AnalysisMethodBaseDto {
+  version: "2.0.0";
+  variables: { subject: string | null; group: string | null; value: string };
+  preparation: AnalysisPreparationDefinitionDto;
+}
+export type AnalysisMethodDto = AnalysisMethodV1Dto | AnalysisMethodV2Dto;
+export interface AnalysisPreparationProvenanceDto {
+  version: "1.0.0";
+  confirmationDigest: string;
+  sourceDigest: string;
+  snapshotDigest: string;
+}
+export interface AnalysisDataPreviewDto {
+  schemaVersion: "1.0.0";
+  status: "ready" | "invalid" | "input_limit_exceeded" | "row_limit_exceeded";
+  reason: string | null;
+  sourceDigest: string | null;
+  byteLength: number | null;
+  readStatus: "complete" | "incomplete";
+  inputRows: number | null;
+  columns: {
+    name: string;
+    observedType: "number" | "string" | "mixed" | "empty" | "boolean" | "other";
+    missingRows: number;
+    numericRows: number;
+    invalidNumericRows: number;
+  }[];
+  sampleRows: { sourceRecord: number; values: Record<string, unknown>; truncatedFields: string[] }[];
+  issues: {
+    sourceRecord: number;
+    field: string;
+    kind: "ordinary_missing" | "invalid_numeric" | "non_finite_numeric";
+    value: string | null;
+  }[];
+  duplicateCandidates: { firstRecord: number; duplicateRecord: number; kind: "exact_row" }[];
+  duplicateCandidateCount: number;
+}
+export interface AnalysisPreparationResultDto {
+  schemaVersion: "1.0.0";
+  methodVersion: "2.0.0";
+  status: "ready" | "invalid";
+  reason: string | null;
+  sourceDigest: string;
+  methodDigest: string;
+  snapshotDigest: string | null;
+  snapshotText: string | null;
+  confirmationDigest: string | null;
+  counts: {
+    originalRecords: number;
+    retainedRecords: number;
+    excludedDuplicateRecords: number;
+    retainedValidValues: number;
+    retainedMissingValues: number;
+  } | null;
+  retainedRows: {
+    preparedRecord: number;
+    sourceRecord: number;
+    subject: string | null;
+    group: string | null;
+    value: number | null;
+  }[];
+  excludedDuplicates: { sourceRecord: number; firstSourceRecord: number }[];
+  failureLocations: { sourceRecord: number | null; field: string | null; reason: string }[];
+}
+export interface AnalysisPreparationPreviewDto {
+  source: {
+    artifactId: string;
+    revisionId: string;
+    digest: string;
+    originalDigest: string;
+    parser: string;
+  };
+  preview: AnalysisDataPreviewDto;
+  prepared: AnalysisPreparationResultDto | null;
+  confirmationDigest: string | null;
+  preparedSnapshotDigest: string | null;
+}
+export function decodeAnalysisMethod(input: unknown): AnalysisMethodDto {
+  const method = record(input), variables = record(method.variables);
+  if (
+    method.schemaVersion !== "1.0.0" ||
+    method.id !== "descriptive-statistics" ||
+    !["1.0.0", "2.0.0"].includes(String(method.version)) ||
+    method.missing !== "exclude_value_keep_record" ||
+    !["subject_group_value_keep_first", "keep_all"].includes(
+      String(method.duplicates),
+    ) ||
+    !Number.isSafeInteger(method.seed) || Number(method.seed) < 0 ||
+    typeof variables.value !== "string" || !variables.value.trim()
+  )
+    throw Error("invalid_workflow_projection");
+  if (method.version === "1.0.0") {
+    if (
+      typeof variables.subject !== "string" || !variables.subject ||
+      typeof variables.group !== "string" || !variables.group ||
+      new Set([variables.subject, variables.group, variables.value]).size !== 3 ||
+      Object.hasOwn(method, "preparation")
+    )
+      throw Error("invalid_workflow_projection");
+    return method as unknown as AnalysisMethodV1Dto;
+  }
+  const preparation = record(method.preparation),
+    markers = record(preparation.missingMarkers),
+    dictionary = record(preparation.dictionary),
+    subject = variables.subject,
+    group = variables.group;
+  if (
+    !(subject === null || (typeof subject === "string" && subject.length > 0)) ||
+    !(group === null || (typeof group === "string" && group.length > 0)) ||
+    (subject === null && method.duplicates !== "keep_all") ||
+    new Set([subject, group, variables.value].filter((x) => x !== null)).size !==
+      [subject, group, variables.value].filter((x) => x !== null).length ||
+    preparation.version !== "1.0.0" ||
+    preparation.numericConversion !== "strict_decimal" ||
+    Object.keys(dictionary).length !== 4 ||
+    !["valueMeaning", "unit", "observationUnit", "sampleUnit"].every(
+      (key) => dictionary[key] === null || typeof dictionary[key] === "string",
+    ) ||
+    Object.values(markers).some((values) =>
+      !Array.isArray(values) || values.length > 128 || values.some((marker) => typeof marker !== "string"),
+    )
+  )
+    throw Error("invalid_workflow_projection");
+  return method as unknown as AnalysisMethodV2Dto;
+}
+const isDigest = (value: unknown): value is string =>
+  typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+export function decodeAnalysisPreparationPreview(
+  input: unknown,
+): AnalysisPreparationPreviewDto {
+  decodeLocalJson(input);
+  const value = record(input), source = record(value.source),
+    preview = record(value.preview);
+  if (
+    typeof source.artifactId !== "string" ||
+    typeof source.revisionId !== "string" ||
+    !isDigest(source.digest) || !isDigest(source.originalDigest) ||
+    typeof source.parser !== "string" ||
+    preview.schemaVersion !== "1.0.0" ||
+    !["ready", "invalid", "input_limit_exceeded", "row_limit_exceeded"].includes(String(preview.status)) ||
+    !(preview.reason === null || typeof preview.reason === "string") ||
+    !(preview.sourceDigest === null || isDigest(preview.sourceDigest)) ||
+    !(preview.byteLength === null || Number.isSafeInteger(preview.byteLength)) ||
+    !["complete", "incomplete"].includes(String(preview.readStatus)) ||
+    !(preview.inputRows === null || (Number.isSafeInteger(preview.inputRows) && Number(preview.inputRows) >= 0)) ||
+    !Array.isArray(preview.columns) || preview.columns.length > 128 ||
+    !Array.isArray(preview.sampleRows) || preview.sampleRows.length > 50 ||
+    !Array.isArray(preview.issues) || preview.issues.length > 50 ||
+    !Array.isArray(preview.duplicateCandidates) || preview.duplicateCandidates.length > 50 ||
+    !Number.isSafeInteger(preview.duplicateCandidateCount) || Number(preview.duplicateCandidateCount) < 0
+  ) throw Error("invalid_workflow_projection");
+  for (const raw of preview.columns) {
+    const column = record(raw);
+    if (typeof column.name !== "string" || !column.name ||
+      !["number", "string", "mixed", "empty", "boolean", "other"].includes(String(column.observedType)) ||
+      ![column.missingRows, column.numericRows, column.invalidNumericRows].every((n) => Number.isSafeInteger(n) && Number(n) >= 0))
+      throw Error("invalid_workflow_projection");
+  }
+  for (const raw of preview.sampleRows) {
+    const row = record(raw);
+    if (!Number.isSafeInteger(row.sourceRecord) || Number(row.sourceRecord) < 1) throw Error("invalid_workflow_projection");
+    record(row.values);
+    if (!Array.isArray(row.truncatedFields) || row.truncatedFields.some((field) => typeof field !== "string")) throw Error("invalid_workflow_projection");
+  }
+  for (const raw of preview.issues) {
+    const issue = record(raw);
+    if (!Number.isSafeInteger(issue.sourceRecord) || Number(issue.sourceRecord) < 1 ||
+      typeof issue.field !== "string" ||
+      !["ordinary_missing", "invalid_numeric", "non_finite_numeric"].includes(String(issue.kind)) ||
+      !(issue.value === null || typeof issue.value === "string")) throw Error("invalid_workflow_projection");
+  }
+  for (const raw of preview.duplicateCandidates) {
+    const duplicate = record(raw);
+    if (!Number.isSafeInteger(duplicate.firstRecord) || Number(duplicate.firstRecord) < 1 ||
+      !Number.isSafeInteger(duplicate.duplicateRecord) || Number(duplicate.duplicateRecord) < 1 ||
+      Number(duplicate.firstRecord) >= Number(duplicate.duplicateRecord) || duplicate.kind !== "exact_row") throw Error("invalid_workflow_projection");
+  }
+  let prepared: AnalysisPreparationResultDto | null = null;
+  if (value.prepared !== null) {
+    const p = record(value.prepared), counts = p.counts === null ? null : record(p.counts);
+    if (
+      p.schemaVersion !== "1.0.0" || p.methodVersion !== "2.0.0" ||
+      !["ready", "invalid"].includes(String(p.status)) ||
+      !(p.reason === null || typeof p.reason === "string") ||
+      !isDigest(p.sourceDigest) || !isDigest(p.methodDigest) ||
+      !(p.snapshotDigest === null || isDigest(p.snapshotDigest)) ||
+      !(p.snapshotText === null || typeof p.snapshotText === "string") ||
+      !(p.confirmationDigest === null || isDigest(p.confirmationDigest)) ||
+      !Array.isArray(p.retainedRows) || p.retainedRows.length > 50 ||
+      !Array.isArray(p.excludedDuplicates) || p.excludedDuplicates.length > 50 ||
+      !Array.isArray(p.failureLocations) || p.failureLocations.length > 50
+    ) throw Error("invalid_workflow_projection");
+    if (p.sourceDigest !== preview.sourceDigest) throw Error("invalid_workflow_projection");
+    if (counts && !["originalRecords", "retainedRecords", "excludedDuplicateRecords", "retainedValidValues", "retainedMissingValues"].every((key) => Number.isSafeInteger(counts[key]) && Number(counts[key]) >= 0)) throw Error("invalid_workflow_projection");
+    for (const raw of p.retainedRows) {
+      const row = record(raw);
+      if (![row.preparedRecord, row.sourceRecord].every((n) => Number.isSafeInteger(n) && Number(n) >= 1) ||
+        !(row.subject === null || typeof row.subject === "string") ||
+        !(row.group === null || typeof row.group === "string") ||
+        !(row.value === null || (typeof row.value === "number" && Number.isFinite(row.value)))) throw Error("invalid_workflow_projection");
+    }
+    for (const raw of p.excludedDuplicates) {
+      const duplicate = record(raw);
+      if (![duplicate.sourceRecord, duplicate.firstSourceRecord].every((n) => Number.isSafeInteger(n) && Number(n) >= 1) ||
+        Number(duplicate.firstSourceRecord) >= Number(duplicate.sourceRecord)) throw Error("invalid_workflow_projection");
+    }
+    for (const raw of p.failureLocations) {
+      const failure = record(raw);
+      if (!(failure.sourceRecord === null || (Number.isSafeInteger(failure.sourceRecord) && Number(failure.sourceRecord) >= 1)) || !(failure.field === null || typeof failure.field === "string") || typeof failure.reason !== "string") throw Error("invalid_workflow_projection");
+    }
+    if (p.status === "ready" && (!counts || !p.snapshotDigest || !p.confirmationDigest)) throw Error("invalid_workflow_projection");
+    if (p.status === "invalid" && p.confirmationDigest !== null) throw Error("invalid_workflow_projection");
+    prepared = p as unknown as AnalysisPreparationResultDto;
+  }
+  if (
+    !(value.confirmationDigest === null || isDigest(value.confirmationDigest)) ||
+    !(value.preparedSnapshotDigest === null || isDigest(value.preparedSnapshotDigest)) ||
+    value.preparedSnapshotDigest !== (prepared?.snapshotDigest ?? null) ||
+    (prepared?.status === "ready" && value.confirmationDigest === null) ||
+    (prepared?.status === "invalid" && value.confirmationDigest !== null)
+  ) throw Error("invalid_workflow_projection");
+  return value as unknown as AnalysisPreparationPreviewDto;
 }
 export type WorkflowInputDto = {
   schemaVersion: "1.0.0";
@@ -52,6 +288,7 @@ export type WorkflowInputDto = {
         format: "json" | "csv";
         method: AnalysisMethodDto;
         backend: "trusted_statistics" | "export_only" | "isolated_python";
+        preparation?: AnalysisPreparationProvenanceDto;
         execution?: {kind:"python"|"notebook";source:string;digest:string;expectedArtifacts:string[]};
         dataDictionary: Record<string, string>;
       }
@@ -138,6 +375,20 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
       !["trusted_statistics", "export_only", "isolated_python"].includes(String(config.backend)))
   )
     throw Error("invalid_workflow_projection");
+  if (v.kind === "analysis") {
+    const method = decodeAnalysisMethod(config.method);
+    if (method.version === "2.0.0") {
+      if (!config.preparation) throw Error("invalid_workflow_projection");
+      const provenance = record(config.preparation);
+      if (
+        provenance.version !== "1.0.0" ||
+        ![provenance.confirmationDigest, provenance.sourceDigest, provenance.snapshotDigest]
+          .every((digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
+      ) throw Error("invalid_workflow_projection");
+    }
+    if (!config.dataDictionary || typeof config.dataDictionary !== "object" || Array.isArray(config.dataDictionary))
+      throw Error("invalid_workflow_projection");
+  }
   if (v.kind === "design_draft") {
     if (typeof config.question !== "string" || typeof config.goal !== "string" || !(config.briefVersionId === null || typeof config.briefVersionId === "string") ||
       !(config.briefContext === null || (config.briefContext && typeof config.briefContext === "object" && !Array.isArray(config.briefContext))) ||

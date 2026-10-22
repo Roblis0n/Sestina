@@ -216,6 +216,8 @@ export interface ReproductionTarget {
   mapping: {
     metric: ResultMetricId;
     group: string | null;
+    /** Present only for the explicit null-label group bucket; absent preserves old overall mappings. */
+    groupKind?: "missing";
     outputUnit: string | null;
     scopeBasis: string | null;
     conversion: { scale: number; offset: number; reason: string } | null;
@@ -328,12 +330,14 @@ export function parseReproductionContract(
       const m = kernelRecord(t.mapping, [
         "metric",
         "group",
+        "groupKind",
         "outputUnit",
         "scopeBasis",
         "conversion",
       ]);
       if (!(RESULTS_METRICS as readonly unknown[]).includes(m.metric))
         agentFail("invalid_record");
+      if (m.groupKind !== undefined && (m.groupKind !== "missing" || m.group !== null)) agentFail("invalid_record");
       let conversion: NonNullable<ReproductionTarget["mapping"]>["conversion"] =
         null;
       if (m.conversion !== null) {
@@ -350,6 +354,7 @@ export function parseReproductionContract(
       mapping = {
         metric: m.metric as ResultMetricId,
         group: optionalText(m.group, 512),
+        ...(m.groupKind === "missing" ? { groupKind: "missing" as const } : {}),
         outputUnit: optionalText(m.outputUnit, 128),
         scopeBasis: optionalText(m.scopeBasis),
         conversion,
@@ -447,8 +452,9 @@ export function compareReproductionTarget(
       judgment: "mapping_uncertain" as const,
       rawActual: null,
     };
-  const row =
-    m.group === null
+  const row = m.groupKind === "missing"
+    ? source.statistics.groups.find((g) => g.group === null)
+    : m.group === null
       ? source.statistics
       : source.statistics.groups.find((g) => g.group === m.group);
   if (!row || !Object.hasOwn(row, m.metric))

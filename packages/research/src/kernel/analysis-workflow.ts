@@ -10,6 +10,7 @@ import {
 } from "./records.js";
 
 export const ANALYSIS_METHOD_VERSION = "1.0.0" as const;
+export const ANALYSIS_METHOD_VERSION_V2 = "2.0.0" as const;
 export interface AnalysisResourceLimits {
   maxInputBytes: number;
   maxRows: number;
@@ -24,7 +25,7 @@ export const ANALYSIS_LIMITS: Readonly<AnalysisResourceLimits> = Object.freeze({
   maxOutputBytes: 1_048_576,
   timeoutMs: 5000,
 });
-export interface AnalysisMethod {
+export interface AnalysisMethodV1 {
   schemaVersion: "1.0.0";
   id: "descriptive-statistics";
   version: "1.0.0";
@@ -33,22 +34,84 @@ export interface AnalysisMethod {
   duplicates: "subject_group_value_keep_first" | "keep_all";
   seed: number;
 }
+export interface AnalysisPreparationV2 {
+  version: "1.0.0";
+  numericConversion: "strict_decimal";
+  missingMarkers: Record<string, string[]>;
+  dictionary: {
+    valueMeaning: string | null;
+    unit: string | null;
+    observationUnit: string | null;
+    sampleUnit: string | null;
+  };
+}
+export interface AnalysisMethodV2 {
+  schemaVersion: "1.0.0";
+  id: "descriptive-statistics";
+  version: "2.0.0";
+  variables: { subject: string | null; group: string | null; value: string };
+  missing: "exclude_value_keep_record";
+  duplicates: "subject_group_value_keep_first" | "keep_all";
+  seed: number;
+  preparation: AnalysisPreparationV2;
+}
+export type AnalysisMethod = AnalysisMethodV1 | AnalysisMethodV2;
 export interface AnalysisRow {
-  subject: string;
-  group: string;
+  subject: string | null;
+  group: string | null;
   value: number | null;
+  sourceRecord?: number;
 }
 export interface AnalysisGroupStatistics {
-  group: string;
+  group: string | null;
   uniqueRows: number;
   nonmissingRows: number;
   missingValueRows: number;
   sum: number;
   mean: number | null;
+  minimum?: number | null;
+  maximum?: number | null;
+  median?: number | null;
+  sampleStandardDeviation?: number | null;
+  undefinedMetrics?: Partial<Record<AnalysisMetricV2, AnalysisMetricUndefinedReason>>;
+}
+export type AnalysisMetricV2 = "minimum" | "maximum" | "median" | "sampleStandardDeviation";
+export type AnalysisMetricUndefinedReason = "no_valid_values" | "requires_at_least_two_values";
+export const ANALYSIS_V2_DEFINITION_SOURCES = Object.freeze({
+  median: "NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.5.1 Measures of Location: https://www.itl.nist.gov/div898/handbook/eda/section3/eda351.htm",
+  sampleStandardDeviation: "NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.5.6 Measures of Scale: https://itl.nist.gov/div898/handbook/eda/section3/eda356.htm",
+});
+/** Strict output identity check, with one v2 sample-SD-specific Python/JS libm allowance. */
+export function analysisStatisticsMatch(observed: unknown, expected: AnalysisStatistics, inputMethod: AnalysisMethod): boolean {
+  const method = parseAnalysisMethod(inputMethod);
+  const equal = (actual: unknown, wanted: unknown, key = ""): boolean => {
+    if (typeof actual === "number" || typeof wanted === "number") {
+      if (typeof actual !== "number" || typeof wanted !== "number" || !Number.isFinite(actual) || !Number.isFinite(wanted)) return false;
+      if (actual === wanted) return true;
+      if (method.version === "2.0.0" && key === "sampleStandardDeviation") {
+        if (actual === 0 || wanted === 0) return false;
+        // Relative error scales with the statistic. The additive subnormal
+        // allowance is capped at eight representable subnormal steps.
+        const tolerance = 8 * Number.EPSILON * Math.max(Math.abs(actual), Math.abs(wanted)) + 8 * Number.MIN_VALUE;
+        return Math.abs(actual - wanted) <= tolerance;
+      }
+      return false;
+    }
+    if (Object.is(actual, wanted)) return true;
+    if (Array.isArray(actual) || Array.isArray(wanted)) {
+      if (!Array.isArray(actual) || !Array.isArray(wanted) || actual.length !== wanted.length) return false;
+      return actual.every((item,index)=>equal(item,wanted[index]));
+    }
+    if (!actual || !wanted || typeof actual !== "object" || typeof wanted !== "object") return false;
+    const actualKeys = Object.keys(actual).sort(), wantedKeys = Object.keys(wanted).sort();
+    if (actualKeys.length !== wantedKeys.length || actualKeys.some((item,index)=>item !== wantedKeys[index])) return false;
+    return actualKeys.every((item)=>equal((actual as Record<string,unknown>)[item],(wanted as Record<string,unknown>)[item],item));
+  };
+  return equal(observed,expected);
 }
 export interface AnalysisStatistics {
   schemaVersion: "1.0.0";
-  methodVersion: "1.0.0";
+  methodVersion: "1.0.0" | "2.0.0";
   inputRows: number;
   uniqueRows: number;
   duplicateRows: number;
@@ -57,6 +120,11 @@ export interface AnalysisStatistics {
   sum: number;
   mean: number | null;
   groups: AnalysisGroupStatistics[];
+  minimum?: number | null;
+  maximum?: number | null;
+  median?: number | null;
+  sampleStandardDeviation?: number | null;
+  undefinedMetrics?: Partial<Record<AnalysisMetricV2, AnalysisMetricUndefinedReason>>;
   processedRows: number;
   unprocessedRows: number;
 }
@@ -65,15 +133,18 @@ export class AnalysisWorkflowError extends Error {
     readonly reason:
       | "invalid_method"
       | "invalid_dataset"
+      | "malformed_syntax"
       | "input_limit_exceeded"
       | "row_limit_exceeded"
+      | "column_limit_exceeded"
       | "group_limit_exceeded"
       | "invalid_notebook"
       | "unsupported_notebook_version"
       | "output_limit_exceeded",
     readonly processedRows?: number,
+    readonly location?: { record: number; field: string },
   ) {
-    super(reason);
+    super(location ? `${reason}: record ${location.record}, field ${location.field}` : reason);
     this.name = "AnalysisWorkflowError";
   }
 }
@@ -86,10 +157,12 @@ export function parseAnalysisMethod(input: unknown): AnalysisMethod {
     "missing",
     "duplicates",
     "seed",
+    "preparation",
   ]);
+  const version = m.version;
   if (
     m.schemaVersion !== "1.0.0" ||
-    m.version !== "1.0.0" ||
+    (version !== "1.0.0" && version !== "2.0.0") ||
     m.id !== "descriptive-statistics" ||
     m.missing !== "exclude_value_keep_record" ||
     !["subject_group_value_keep_first", "keep_all"].includes(
@@ -98,32 +171,71 @@ export function parseAnalysisMethod(input: unknown): AnalysisMethod {
   )
     throw new AnalysisWorkflowError("invalid_method");
   const variables = kernelRecord(m.variables, ["subject", "group", "value"]);
-  for (const field of Object.values(variables)) {
+  const selected = [variables.subject, variables.group, variables.value];
+  for (const field of selected) {
+    if (field === null && version === "2.0.0") continue;
     kernelText(field, 128);
     if (field !== field.normalize("NFC"))
       throw new AnalysisWorkflowError("invalid_method");
   }
   if (
-    new Set(Object.values(variables)).size !== 3 ||
-    Object.values(variables).some((v) =>
+    (version === "1.0.0" && selected.some((v) => v === null)) ||
+    variables.value === null ||
+    new Set(selected.filter((v) => v !== null)).size !==
+      selected.filter((v) => v !== null).length ||
+    selected.some((v) =>
       ["__proto__", "constructor", "prototype"].includes(String(v)),
-    )
+    ) ||
+    (version === "2.0.0" && variables.subject === null && m.duplicates !== "keep_all")
   )
     throw new AnalysisWorkflowError("invalid_method");
   kernelInteger(m.seed, 0);
-  return {
+  kernelText(variables.value, 128);
+  const base = {
     schemaVersion: "1.0.0",
     id: "descriptive-statistics",
-    version: "1.0.0",
-    variables: {
-      subject: String(variables.subject),
-      group: String(variables.group),
-      value: String(variables.value),
-    },
+    version,
+    variables: { subject: variables.subject as string | null, group: variables.group as string | null, value: variables.value },
     missing: "exclude_value_keep_record",
     duplicates: m.duplicates as AnalysisMethod["duplicates"],
     seed: m.seed,
   };
+  if (version === "1.0.0") {
+    if (m.preparation !== undefined) throw new AnalysisWorkflowError("invalid_method");
+    return base as AnalysisMethodV1;
+  }
+  const prep = kernelRecord(m.preparation, ["version", "numericConversion", "missingMarkers", "dictionary"]);
+  if (prep.version !== "1.0.0" || prep.numericConversion !== "strict_decimal")
+    throw new AnalysisWorkflowError("invalid_method");
+  const missingMarkers = kernelRecord(prep.missingMarkers, Object.keys(prep.missingMarkers as object));
+  if (Object.keys(missingMarkers).length > 128) throw new AnalysisWorkflowError("invalid_method");
+  const normalizedMarkers: Record<string, string[]> = {};
+  for (const [field, rawMarkers] of Object.entries(missingMarkers)) {
+    kernelText(field, 128);
+    if (field !== field.normalize("NFC") || !Array.isArray(rawMarkers) || rawMarkers.length > 32)
+      throw new AnalysisWorkflowError("invalid_method");
+    const markers = rawMarkers.map((marker) => {
+      kernelText(marker, 256);
+      return marker;
+    });
+    if (new Set(markers).size !== markers.length) throw new AnalysisWorkflowError("invalid_method");
+    normalizedMarkers[field] = markers;
+  }
+  const dictionary = kernelRecord(prep.dictionary, ["valueMeaning", "unit", "observationUnit", "sampleUnit"]);
+  const normalizedDictionary = {} as AnalysisPreparationV2["dictionary"];
+  for (const key of ["valueMeaning", "unit", "observationUnit", "sampleUnit"] as const) {
+    const value = dictionary[key];
+    if (value !== null) kernelText(value, key === "valueMeaning" ? 2048 : 128);
+    normalizedDictionary[key] = value;
+  }
+  if (variables.subject === variables.group && variables.subject !== null)
+    throw new AnalysisWorkflowError("invalid_method");
+  return {
+    ...base,
+    version: "2.0.0",
+    variables: base.variables,
+    preparation: { version: "1.0.0", numericConversion: "strict_decimal", missingMarkers: normalizedMarkers, dictionary: normalizedDictionary },
+  } as AnalysisMethodV2;
 }
 function record(input: unknown): Record<string, unknown> {
   if (input === null || typeof input !== "object" || Array.isArray(input))
@@ -132,7 +244,8 @@ function record(input: unknown): Record<string, unknown> {
 }
 // Strict CSV state machine: quoted commas/newlines, escaped quotes and CRLF.
 // It neither evaluates formulas nor treats malformed rows as missing data.
-function csvRows(text: string): Record<string, string>[] {
+export type AnalysisRecords = Record<string, unknown>[] & { columns: readonly string[] };
+function csvRows(text: string): AnalysisRecords {
   const table: string[][] = [];
   let row: string[] = [],
     field = "",
@@ -172,11 +285,11 @@ function csvRows(text: string): Record<string, string>[] {
     } else if (char === '"' && field === "" && !closed) quoted = true;
     else {
       if (closed || char === '"')
-        throw new AnalysisWorkflowError("invalid_dataset");
+        throw new AnalysisWorkflowError("malformed_syntax");
       field += char;
     }
   }
-  if (quoted) throw new AnalysisWorkflowError("invalid_dataset");
+  if (quoted) throw new AnalysisWorkflowError("malformed_syntax");
   if (field !== "" || row.length > 0 || closed) addRow();
   const headers = table.shift();
   if (
@@ -186,35 +299,39 @@ function csvRows(text: string): Record<string, string>[] {
     new Set(headers).size !== headers.length
   )
     throw new AnalysisWorkflowError("invalid_dataset");
-  return table.map((values) => {
+  const records = table.map((values) => {
     if (values.length !== headers.length)
       throw new AnalysisWorkflowError("invalid_dataset");
     return Object.fromEntries(
       headers.map((header, index) => [header, values[index] ?? ""]),
     );
   });
+  Object.defineProperty(records, "columns", { value: headers, enumerable: false });
+  return records as AnalysisRecords;
 }
 function label(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 512)
     throw new AnalysisWorkflowError("invalid_dataset");
   return value;
 }
-export function parseAnalysisDataset(
-  text: string,
-  format: string,
-  method: AnalysisMethod,
-): AnalysisRow[] {
-  parseAnalysisMethod(method);
+export function parseAnalysisRecords(text: string, format: string): AnalysisRecords {
   if (
     typeof text !== "string" ||
     Buffer.byteLength(text, "utf8") > ANALYSIS_LIMITS.maxInputBytes
   )
     throw new AnalysisWorkflowError("input_limit_exceeded");
-  let raw: unknown;
+  let raw: unknown, columns: string[] = [];
   try {
-    if (format === "csv") raw = csvRows(text.replace(/^\uFEFF/, ""));
+    if (format === "csv") {
+      raw = csvRows(text.replace(/^\uFEFF/, ""));
+      columns = [...(raw as AnalysisRecords).columns];
+    }
     else if (format === "json") {
-      raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+      try {
+        raw = JSON.parse(text.replace(/^\uFEFF/, ""));
+      } catch {
+        throw new AnalysisWorkflowError("malformed_syntax");
+      }
       if (!Array.isArray(raw)) {
         const wrapper = record(raw);
         if (Object.keys(wrapper).some((key) => key !== "rows"))
@@ -224,17 +341,64 @@ export function parseAnalysisDataset(
     } else throw new AnalysisWorkflowError("invalid_dataset");
   } catch (error) {
     if (error instanceof AnalysisWorkflowError) throw error;
-    throw new AnalysisWorkflowError("invalid_dataset");
+    throw new AnalysisWorkflowError("malformed_syntax");
   }
   if (!Array.isArray(raw)) throw new AnalysisWorkflowError("invalid_dataset");
   if (raw.length > ANALYSIS_LIMITS.maxRows)
     throw new AnalysisWorkflowError("row_limit_exceeded");
-  return raw.map((item) => {
+  if (format === "json") columns = [...new Set((raw as unknown[]).flatMap((item) => Object.keys(record(item))))];
+  const records = raw.map((item) => {
     const r = record(item);
-    if (
-      Object.keys(r).length > 128 ||
-      !Object.values(method.variables).every((key) => Object.hasOwn(r, key))
-    )
+    if (Object.keys(r).length > 128)
+      throw new AnalysisWorkflowError("invalid_dataset");
+    return r;
+  });
+  Object.defineProperty(records, "columns", { value: columns, enumerable: false });
+  return records as AnalysisRecords;
+}
+export function parseAnalysisDataset(
+  text: string,
+  format: string,
+  inputMethod: AnalysisMethod,
+): AnalysisRow[] {
+  const method = parseAnalysisMethod(inputMethod);
+  let raw: AnalysisRecords;
+  try { raw = parseAnalysisRecords(text, format); }
+  catch (error) {
+    if (method.version === "1.0.0" && error instanceof AnalysisWorkflowError && error.reason === "malformed_syntax")
+      throw new AnalysisWorkflowError("invalid_dataset");
+    throw error;
+  }
+  if (method.version === "2.0.0") {
+    if (raw.columns.length > 128) throw new AnalysisWorkflowError("column_limit_exceeded");
+    const markers = method.preparation.missingMarkers;
+    const mapped = [method.variables.subject, method.variables.group, method.variables.value].filter((key): key is string => key !== null);
+    for (const field of mapped) {
+      if (!raw.columns.includes(field))
+        throw new AnalysisWorkflowError("invalid_dataset", undefined, {record:1,field});
+    }
+    return raw.map((r, index) => {
+      const isMissing = (field: string, value: unknown) => value === undefined || value === null || value === "" || (typeof value === "string" && (markers[field] ?? []).includes(value));
+      const nullableLabel = (field: string | null) => {
+        if (field === null) return null;
+        const rawValue = r[field];
+        if (isMissing(field, rawValue)) return null;
+        return label(rawValue);
+      };
+      const rawValue = r[method.variables.value];
+      let value: number | null = null;
+      if (!isMissing(method.variables.value, rawValue)) {
+        if (typeof rawValue === "number") value = rawValue;
+        else if (typeof rawValue === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(rawValue)) value = Number(rawValue);
+        else throw new AnalysisWorkflowError("invalid_dataset", undefined, {record:index + 1,field:method.variables.value});
+        if (!Number.isFinite(value)) throw new AnalysisWorkflowError("invalid_dataset", undefined, {record:index + 1,field:method.variables.value});
+        if (Math.abs(value) > 1_000_000_000) throw new AnalysisWorkflowError("invalid_dataset", undefined, {record:index + 1,field:method.variables.value});
+      }
+      return {subject: nullableLabel(method.variables.subject), group: nullableLabel(method.variables.group), value, sourceRecord:index + 1};
+    });
+  }
+  return raw.map((r) => {
+    if (!Object.values(method.variables).every((key) => Object.hasOwn(r, key)))
       throw new AnalysisWorkflowError("invalid_dataset");
     const rawValue = r[method.variables.value];
     let value: number | null = null;
@@ -267,6 +431,7 @@ export function* iterateAnalysisStatistics(
   input: AnalysisMethod,
 ): Generator<number, AnalysisStatistics> {
   const method = parseAnalysisMethod(input);
+  if (method.version === "2.0.0") return yield* iterateAnalysisStatisticsV2(rows, method);
   if (rows.length > ANALYSIS_LIMITS.maxRows)
     throw new AnalysisWorkflowError("row_limit_exceeded");
   const seen = new Set<string>(),
@@ -286,6 +451,7 @@ export function* iterateAnalysisStatistics(
     unprocessedRows: rows.length,
   };
   for (const row of rows) {
+    if (row.subject === null || row.group === null) throw new AnalysisWorkflowError("invalid_dataset");
     label(row.subject);
     label(row.group);
     if (
@@ -341,6 +507,86 @@ export function* iterateAnalysisStatistics(
   }));
   return stats;
 }
+function metricsV2(values: readonly number[]) {
+  const sorted = [...values].sort((a, b) => a - b), n = sorted.length;
+  const undefinedMetrics: Partial<Record<AnalysisMetricV2, AnalysisMetricUndefinedReason>> = {};
+  let minimum: number | null = null, maximum: number | null = null, median: number | null = null, sampleStandardDeviation: number | null = null;
+  if (n === 0) {
+    for (const metric of ["minimum", "maximum", "median", "sampleStandardDeviation"] as const) undefinedMetrics[metric] = "no_valid_values";
+  } else {
+    minimum = sorted[0] ?? null;
+    maximum = sorted[n - 1] ?? null;
+    const middle = Math.floor(n / 2);
+    median = n % 2 === 1 ? sorted[middle] ?? null : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+    if (n < 2) undefinedMetrics.sampleStandardDeviation = "requires_at_least_two_values";
+    else {
+      // Scale offsets from the first observation so both tiny squares and large
+      // common offsets remain representable during the two-pass sample variance.
+      const anchor = values[0] ?? 0;
+      let scale = 0;
+      for (const value of values) scale = Math.max(scale, Math.abs(value - anchor));
+      if (scale === 0) sampleStandardDeviation = 0;
+      else {
+        const offsets = values.map((value) => (value - anchor) / scale), meanOffset = offsets.reduce((sum, value) => sum + value / n, 0);
+        let squaredDeviation = 0, compensation = 0;
+        for (const value of offsets) {
+          const term = (value - meanOffset) ** 2 - compensation;
+          const next = squaredDeviation + term;
+          compensation = (next - squaredDeviation) - term;
+          squaredDeviation = next;
+        }
+        sampleStandardDeviation = scale * Math.sqrt(Math.max(0, squaredDeviation / (n - 1)));
+      }
+    }
+  }
+  return {minimum, maximum, median, sampleStandardDeviation, undefinedMetrics};
+}
+function* iterateAnalysisStatisticsV2(rows: readonly AnalysisRow[], method: AnalysisMethodV2): Generator<number, AnalysisStatistics> {
+  if (rows.length > ANALYSIS_LIMITS.maxRows) throw new AnalysisWorkflowError("row_limit_exceeded");
+  const seen = new Set<string>(), grouped = new Map<string | null, {rows:number; missing:number; values:number[]}>(), values: number[] = [];
+  let uniqueRows=0, duplicateRows=0, missingValueRows=0, sum=0, processedRows=0;
+  for (const row of rows) {
+    if (row.subject !== null) label(row.subject);
+    if (row.group !== null) label(row.group);
+    if (method.variables.subject === null && row.subject !== null || method.variables.group === null && row.group !== null)
+      throw new AnalysisWorkflowError("invalid_dataset", processedRows, {record:processedRows+1,field:"mapping"});
+    if (row.value !== null && (typeof row.value !== "number" || !Number.isFinite(row.value) || Math.abs(row.value) > 1_000_000_000))
+      throw new AnalysisWorkflowError("invalid_dataset", processedRows, {record:processedRows+1,field:method.variables.value});
+    const duplicateKey = JSON.stringify([row.subject, row.group, row.value]);
+    const duplicate = method.duplicates !== "keep_all" && row.subject !== null && seen.has(duplicateKey);
+    if (duplicate) duplicateRows++;
+    else {
+      if (row.subject !== null) seen.add(duplicateKey);
+      uniqueRows++;
+      if (row.value === null) missingValueRows++;
+      else { values.push(row.value); sum += row.value; }
+      if (method.variables.group !== null) {
+        let group = grouped.get(row.group);
+        if (!group) {
+          if (grouped.size >= ANALYSIS_LIMITS.maxGroups) throw new AnalysisWorkflowError("group_limit_exceeded", processedRows);
+          group = {rows:0,missing:0,values:[]}; grouped.set(row.group,group);
+        }
+        group.rows++;
+        if (row.value === null) group.missing++;
+        else group.values.push(row.value);
+      }
+    }
+    processedRows++;
+    if (processedRows % 128 === 0) yield processedRows;
+  }
+  const summary = (n:number, missing:number, selected:number, valuesForSummary:readonly number[], total:number) => ({
+    uniqueRows:n, nonmissingRows:selected, missingValueRows:missing, sum:total,
+    mean:selected ? total / selected : null, ...metricsV2(valuesForSummary),
+  });
+  const overall = summary(uniqueRows,missingValueRows,values.length,values,sum);
+  const groups: AnalysisGroupStatistics[] = [...grouped.entries()].map(([group, value]) => ({
+    group, ...summary(value.rows,value.missing,value.values.length,value.values,value.values.reduce((a,b)=>a+b,0)),
+  }));
+  return {
+    schemaVersion:"1.0.0", methodVersion:"2.0.0", inputRows:rows.length,
+    ...overall, duplicateRows, groups, processedRows, unprocessedRows:rows.length-processedRows,
+  };
+}
 export function computeAnalysisStatistics(
   rows: readonly AnalysisRow[],
   method: AnalysisMethod,
@@ -395,6 +641,12 @@ export interface AnalysisExecutionIdentityInput {
   environment: Record<string, string>;
   limits: Record<string, number>;
   dataDictionary?: Record<string, string>;
+  preparation?: {
+    version: "1.0.0";
+    confirmationDigest: string;
+    sourceDigest: string;
+    snapshotDigest: string;
+  };
   inputSnapshotDigest?: string;
   permissions?: {
     read: "approved_input_snapshot";
@@ -421,6 +673,7 @@ export function analysisExecutionIdentity(
     "environment",
     "limits",
     "dataDictionary",
+    "preparation",
     "inputSnapshotDigest",
     "permissions",
     "expectedArtifacts",
@@ -436,7 +689,15 @@ export function analysisExecutionIdentity(
     kernelText(id, 512);
   kernelInteger(input.goalRevision, 0);
   kernelSha(input.codeDigest);
-  parseAnalysisMethod(input.method);
+  const method = parseAnalysisMethod(input.method);
+  if ((method.version === "2.0.0") !== (input.preparation !== undefined)) throw new KernelFault("invalid_record");
+  if (input.preparation !== undefined) {
+    const preparation = kernelRecord(input.preparation, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
+    if (preparation.version !== "1.0.0") throw new KernelFault("invalid_record");
+    kernelSha(preparation.confirmationDigest);
+    kernelSha(preparation.sourceDigest);
+    kernelSha(preparation.snapshotDigest);
+  }
   if (
     !Array.isArray(shape.inputs) ||
     !input.inputs.length ||
@@ -555,8 +816,121 @@ export function createAnalysisExecutionManifest(
 
 export function createAnalysisPythonScript(input: AnalysisMethod): string {
   const method = parseAnalysisMethod(input);
+  if (method.version === "2.0.0") return createAnalysisPythonScriptV2(method);
   // Standard-library reproduction only. This script is never executed by this module.
   return `# Sestina descriptive-statistics/1.0.0; candidate reproduction, not executed.\n# Run explicitly in your own reviewed environment: python analysis.py input.json result.json\n# JSON input: array of records or {"rows": [...]}; CSV uses UTF-8 with unique headers.\nimport csv, json, math, pathlib, sys\nMETHOD = json.loads(${JSON.stringify(JSON.stringify(method))})\n\ndef analyze(path):\n    text = pathlib.Path(path).read_text(encoding="utf-8-sig")\n    if len(text.encode("utf-8")) > 2097152:\n        raise ValueError("input_limit_exceeded")\n    is_csv = str(path).lower().endswith(".csv")\n    if is_csv:\n        import io\n        reader = csv.DictReader(io.StringIO(text), strict=True)\n        if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):\n            raise ValueError("invalid_dataset")\n        records = list(reader)\n    else:\n        records = json.loads(text)\n        if isinstance(records, dict):\n            if set(records) != {"rows"}:\n                raise ValueError("invalid_dataset")\n            records = records["rows"]\n    if not isinstance(records, list) or len(records) > 10000:\n        raise ValueError("row_limit_exceeded")\n    result = dict(schemaVersion="1.0.0", methodVersion="1.0.0", inputRows=len(records), uniqueRows=0, duplicateRows=0, missingValueRows=0, nonmissingRows=0, sum=0.0, mean=None, groups=[], processedRows=len(records), unprocessedRows=0)\n    seen, groups = set(), {}\n    for record in records:\n        subject, group, value = [record[METHOD["variables"][key]] for key in ("subject", "group", "value")]\n        if not isinstance(subject, str) or not subject or len(subject) > 512 or not isinstance(group, str) or not group or len(group) > 512:\n            raise ValueError("invalid_dataset")\n        if value is None or value == "":\n            value = None\n        else:\n            if not is_csv and (isinstance(value, bool) or not isinstance(value, (int, float))):\n                raise ValueError("invalid_dataset")\n            value = float(value)\n            if not math.isfinite(value) or abs(value) > 1000000000:\n                raise ValueError("invalid_dataset")\n        key = (subject, group, value)\n        if METHOD["duplicates"] != "keep_all" and key in seen:\n            result["duplicateRows"] += 1\n            continue\n        seen.add(key)\n        if group not in groups:\n            if len(groups) >= 1000:\n                raise ValueError("group_limit_exceeded")\n            groups[group] = dict(group=group, uniqueRows=0, nonmissingRows=0, missingValueRows=0, sum=0.0, mean=None)\n        current = groups[group]\n        for target in (result, current):\n            target["uniqueRows"] += 1\n            if value is None:\n                target["missingValueRows"] += 1\n            else:\n                target["nonmissingRows"] += 1\n                target["sum"] += value\n    for target in [result, *groups.values()]:\n        target["mean"] = target["sum"] / target["nonmissingRows"] if target["nonmissingRows"] else None\n    result["groups"] = list(groups.values())\n    return result\n\nif __name__ == "__main__":\n    if len(sys.argv) != 3:\n        raise SystemExit("Usage: python analysis.py input.json|input.csv result.json")\n    output = json.dumps(analyze(sys.argv[1]), ensure_ascii=False, indent=2, allow_nan=False)\n    if len(output.encode("utf-8")) > 1048576:\n        raise ValueError("output_limit_exceeded")\n    with open(sys.argv[2], "x", encoding="utf-8") as destination:\n        destination.write(output + "\\n")\n`;
+}
+function createAnalysisPythonScriptV2(method: AnalysisMethodV2): string {
+  return `# Sestina descriptive-statistics/2.0.0
+# Sample standard deviation uses n-1. Median averages the two middle values for even n.
+import csv, json, math, pathlib, re, sys
+METHOD = json.loads(${JSON.stringify(JSON.stringify(method))})
+VARIABLES = METHOD["variables"]
+MARKERS = METHOD["preparation"]["missingMarkers"]
+NUMBER = re.compile(r"^[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?$")
+def read_data(path):
+    content = pathlib.Path(path).read_text(encoding="utf-8-sig")
+    if len(content.encode("utf-8")) > 2097152: raise ValueError("input_limit_exceeded")
+    if str(path).lower().endswith(".csv"):
+        import io
+        reader = csv.DictReader(io.StringIO(content, newline=""), strict=True)
+        columns = reader.fieldnames
+        if not columns or len(columns) > 128 or any(not field or len(field) > 128 for field in columns) or len(set(columns)) != len(columns): raise ValueError("invalid_dataset")
+        rows = list(reader)
+        if any(None in row or any(row.get(field) is None for field in columns) for row in rows): raise ValueError("invalid_dataset")
+    else:
+        rows = json.loads(content)
+        if isinstance(rows, dict):
+            if set(rows) != {"rows"}: raise ValueError("invalid_dataset")
+            rows = rows["rows"]
+        columns = None
+    if not isinstance(rows, list): raise ValueError("invalid_dataset")
+    if len(rows) > 10000: raise ValueError("row_limit_exceeded")
+    if any(not isinstance(row, dict) or len(row) > 128 for row in rows): raise ValueError("invalid_dataset")
+    if columns is None: columns = {field for row in rows for field in row}
+    if len(columns) > 128: raise ValueError("column_limit_exceeded")
+    return rows, set(columns)
+def is_missing(field, value):
+    return value is None or value == "" or (isinstance(value, str) and value in MARKERS.get(field, []))
+def parse_numeric(field, value, row_number):
+    if is_missing(field, value): return None
+    if isinstance(value, bool): raise ValueError(f"invalid_dataset: record {row_number}, field {field}")
+    if isinstance(value, (int, float)): number = float(value)
+    elif isinstance(value, str) and NUMBER.fullmatch(value): number = float(value)
+    else: raise ValueError(f"invalid_dataset: record {row_number}, field {field}")
+    if not math.isfinite(number) or abs(number) > 1000000000: raise ValueError(f"invalid_dataset: record {row_number}, field {field}")
+    return number
+def parse_label(field, value, row_number):
+    if field is None or is_missing(field, value): return None
+    if not isinstance(value, str) or not value or len(value) > 512: raise ValueError(f"invalid_dataset: record {row_number}, field {field}")
+    return value
+def summary(values, unique, missing_count):
+    total = 0.0
+    for value in values: total += value
+    n = len(values)
+    mean = total / n if n else None
+    undefined = {}
+    if n == 0:
+        minimum = maximum = median = sd = None
+        undefined = {"minimum":"no_valid_values", "maximum":"no_valid_values", "median":"no_valid_values", "sampleStandardDeviation":"no_valid_values"}
+    else:
+        ordered = sorted(values)
+        minimum, maximum = ordered[0], ordered[-1]
+        middle = n // 2
+        median = ordered[middle] if n % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+        if n < 2:
+            sd = None
+            undefined["sampleStandardDeviation"] = "requires_at_least_two_values"
+        else:
+            anchor = values[0]
+            scale = max(abs(value - anchor) for value in values)
+            if scale == 0:
+                sd = 0.0
+            else:
+                offsets = [(value - anchor) / scale for value in values]
+                mean_offset = 0.0
+                for value in offsets: mean_offset += value / n
+                squared = compensation = 0.0
+                for value in offsets:
+                    term = (value - mean_offset) ** 2 - compensation
+                    next_value = squared + term
+                    compensation = (next_value - squared) - term
+                    squared = next_value
+                sd = scale * math.sqrt(max(0.0, squared / (n - 1)))
+    return dict(uniqueRows=unique, nonmissingRows=n, missingValueRows=missing_count, sum=total, mean=mean, minimum=minimum, maximum=maximum, median=median, sampleStandardDeviation=sd, undefinedMetrics=undefined)
+def analyze(path):
+    records, columns = read_data(path)
+    selected = [field for field in VARIABLES.values() if field is not None]
+    if len(selected) != len(set(selected)): raise ValueError("invalid_method")
+    if any(field not in columns for field in selected): raise ValueError("invalid_dataset: record 1, field mapping")
+    seen, grouped, values = set(), {}, []
+    unique = duplicates = missing_count = 0
+    for index, row in enumerate(records, 1):
+        subject = parse_label(VARIABLES["subject"], row.get(VARIABLES["subject"]) if VARIABLES["subject"] else None, index)
+        group = parse_label(VARIABLES["group"], row.get(VARIABLES["group"]) if VARIABLES["group"] else None, index)
+        value = parse_numeric(VARIABLES["value"], row.get(VARIABLES["value"]), index)
+        key = (subject, group, value)
+        if METHOD["duplicates"] != "keep_all" and subject is not None and key in seen:
+            duplicates += 1
+            continue
+        if subject is not None: seen.add(key)
+        unique += 1
+        if value is None: missing_count += 1
+        else: values.append(value)
+        if VARIABLES["group"] is not None:
+            current = grouped.setdefault(group, {"unique":0, "missing":0, "values":[]})
+            if len(grouped) > 1000: raise ValueError("group_limit_exceeded")
+            current["unique"] += 1
+            if value is None: current["missing"] += 1
+            else: current["values"].append(value)
+    output_groups = [dict(group=group, **summary(item["values"], item["unique"], item["missing"])) for group, item in grouped.items()]
+    return dict(schemaVersion="1.0.0", methodVersion="2.0.0", inputRows=len(records), **summary(values, unique, missing_count), duplicateRows=duplicates, groups=output_groups, processedRows=len(records), unprocessedRows=0)
+if __name__ == "__main__":
+    if len(sys.argv) != 3: raise SystemExit("Usage: python analysis.py input.json|input.csv result.json")
+    result = json.dumps(analyze(sys.argv[1]), ensure_ascii=False, indent=2, allow_nan=False)
+    if len(result.encode("utf-8")) > 1048576: raise ValueError("output_limit_exceeded")
+    with open(sys.argv[2], "x", encoding="utf-8") as destination: destination.write(result + "\\n")
+`;
 }
 function notebookRecord(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
@@ -893,6 +1267,42 @@ export function createAnalysisNotebook(
 /** Exact variant for a preallocated output slot; never executes in the Kernel. */
 export function createIsolatedAnalysisCode(method: AnalysisMethod): string {
   return createAnalysisPythonScript(method).replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",');
+}
+function replaceGeneratedSegment(source: string, current: string, historical: string): string | null {
+  const start = source.indexOf(current);
+  if (start < 0 || source.slice(start + current.length).includes(current)) return null;
+  return `${source.slice(0, start)}${historical}${source.slice(start + current.length)}`;
+}
+function initialV2GeneratedCode(method: AnalysisMethodV2): string | null {
+  const current = createAnalysisPythonScriptV2(method),
+    withInitialMedian = replaceGeneratedSegment(
+      current,
+      "median = ordered[middle] if n % 2 else (ordered[middle - 1] + ordered[middle]) / 2",
+      "median = ordered[middle] if n % 2 else ordered[middle - 1] / 2 + ordered[middle] / 2",
+    );
+  if (withInitialMedian === null) return null;
+  return replaceGeneratedSegment(
+    withInitialMedian,
+    "            anchor = values[0]\n            scale = max(abs(value - anchor) for value in values)\n            if scale == 0:\n                sd = 0.0\n            else:\n                offsets = [(value - anchor) / scale for value in values]\n                mean_offset = 0.0\n                for value in offsets: mean_offset += value / n\n                squared = compensation = 0.0\n                for value in offsets:\n                    term = (value - mean_offset) ** 2 - compensation\n                    next_value = squared + term\n                    compensation = (next_value - squared) - term\n                    squared = next_value\n                sd = scale * math.sqrt(max(0.0, squared / (n - 1)))",
+    "            mean_term = 0.0\n            for value in values: mean_term += value / n\n            squared = compensation = 0.0\n            for value in values:\n                term = (value - mean_term) ** 2 - compensation\n                next_value = squared + term\n                compensation = (next_value - squared) - term\n                squared = next_value\n            sd = math.sqrt(max(0.0, squared / (n - 1)))",
+  );
+}
+/**
+ * Recognizes only exact built-in generated analysis code. The initial v2 Python
+ * implementation is retained for completed Run identity checks; it is never
+ * selected for new execution. User-selected code remains byte-for-byte checked.
+ */
+export function analysisGeneratedCodeDigestMatches(methodInput: AnalysisMethod, codeDigest: string, isolated: boolean): boolean {
+  if (!/^[0-9a-f]{64}$/.test(codeDigest)) return false;
+  const method = parseAnalysisMethod(methodInput),
+    digest = (code: string) => createHash("sha256").update(code, "utf8").digest("hex"),
+    current = isolated ? createIsolatedAnalysisCode(method) : createAnalysisPythonScript(method);
+  if (digest(current) === codeDigest) return true;
+  if (method.version !== "2.0.0") return false;
+  const initial = initialV2GeneratedCode(method);
+  if (initial === null) return false;
+  const generated = isolated ? initial.replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",') : initial;
+  return digest(generated) === codeDigest;
 }
 /** Explicit selection only. Prior notebook outputs are never executable evidence. */
 export function approvedAnalysisCode(method: AnalysisMethod, execution?: {kind: "python" | "notebook"; source: string; digest: string}): string {

@@ -495,6 +495,7 @@ function normalizeAnalysisResult(
     identity.agentId !== (f.agentId ?? "coordinator") ||
     identity.goalRevision !== run.goalRevision ||
     kernelHash(identity.method) !== kernelHash(method) ||
+    (method.version === "2.0.0" && kernelHash(identity.preparation) !== kernelHash(w.config.preparation)) ||
     identity.codeDigest !==
       kernelBytesHash(w.config.backend === "isolated_python" ? approvedAnalysisCode(method,w.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined) : createAnalysisPythonScript(method)) ||
     !(w.config.backend === "isolated_python"

@@ -14,7 +14,7 @@ import {
 } from "../../api/material-dto.js";
 import {
   decodeResultsSources,
-  resultsMetrics,
+  resultsMetricsForMethod,
   type ResultsSourceDto,
 } from "../../api/results-dto.js";
 import {
@@ -38,6 +38,13 @@ import type {
 } from "../../api/workflow-dto.js";
 import { Button } from "../primitives/Button.js";
 
+type AnalysisWorkflowInputDto = Extract<WorkflowInputDto, { kind: "analysis" }>;
+type ReproductionResultMapping = NonNullable<ReproductionTarget["mapping"]>;
+interface WorkflowSourceRunDto {
+  status: string;
+  scope: { workflow?: WorkflowInputDto };
+}
+
 const methodDefault: AnalysisMethodDto = {
   schemaVersion: "1.0.0",
   id: "descriptive-statistics",
@@ -47,6 +54,106 @@ const methodDefault: AnalysisMethodDto = {
   duplicates: "subject_group_value_keep_first",
   seed: 0,
 };
+export function copyExactV2AnalysisWorkflow(
+  run: WorkflowSourceRunDto | undefined,
+): AnalysisWorkflowInputDto | null {
+  const workflow = run?.scope.workflow;
+  return run?.status === "completed" && workflow?.kind === "analysis" &&
+    workflow.config.method.version === "2.0.0" && workflow.config.preparation
+    ? structuredClone(workflow)
+    : null;
+}
+export function exactV2WorkflowForSave(
+  workflow: WorkflowInputDto | null,
+  method: AnalysisMethodDto,
+): AnalysisWorkflowInputDto | null {
+  if (method.version !== "2.0.0") return null;
+  if (
+    workflow?.kind !== "analysis" ||
+    workflow.config.method.version !== "2.0.0" ||
+    !workflow.config.preparation
+  )
+    throw Error("exact_analysis_workflow_required");
+  return structuredClone(workflow);
+}
+export function reproductionWorkflowEditorState(
+  workflow: WorkflowInputDto | null | undefined,
+): {
+  dataKey: string;
+  method: AnalysisMethodDto;
+  format: "json" | "csv";
+  dictionary: { subject: string; group: string; value: string };
+  code: string;
+  codeKind: "python" | "notebook";
+  output: string;
+} {
+  if (workflow?.kind !== "analysis")
+    return {
+      dataKey: "",
+      method: structuredClone(methodDefault),
+      format: "json",
+      dictionary: { subject: "", group: "", value: "" },
+      code: "",
+      codeKind: "python",
+      output: "statistics.json",
+    };
+  const config = workflow.config;
+  return {
+    dataKey: config.sourceKey.split(":").slice(0, 2).join(":"),
+    method: config.method,
+    format: config.format,
+    dictionary: {
+      subject: config.method.variables.subject
+        ? config.dataDictionary[config.method.variables.subject] ?? ""
+        : "",
+      group: config.method.variables.group
+        ? config.dataDictionary[config.method.variables.group] ?? ""
+        : "",
+      value: config.dataDictionary[config.method.variables.value] ?? "",
+    },
+    code: config.execution?.source ?? "",
+    codeKind: config.execution?.kind ?? "python",
+    output: config.execution?.expectedArtifacts[0] ?? "statistics.json",
+  };
+}
+
+export function reproductionMappingWithGroup(
+  mapping: ReproductionResultMapping,
+  group: string | null,
+): ReproductionResultMapping {
+  const next = { ...mapping, group };
+  delete next.groupKind;
+  return next;
+}
+
+export function newReproductionMapping(
+  metric: string,
+): ReproductionResultMapping {
+  return {
+    metric,
+    group: null,
+    outputUnit: null,
+    scopeBasis: null,
+    conversion: null,
+  };
+}
+
+export function reproductionMappingWithMissingGroup(
+  mapping: ReproductionResultMapping,
+  enabled: boolean,
+): ReproductionResultMapping {
+  const next = { ...mapping, group: null };
+  if (enabled) next.groupKind = "missing";
+  else delete next.groupKind;
+  return next;
+}
+
+export function pendingSavedReproductionMetric(
+  metrics: string[],
+  mapping: ReproductionResultMapping | null,
+): string | null {
+  return mapping && !metrics.includes(mapping.metric) ? mapping.metric : null;
+}
 const emptyTarget = (): ReproductionTarget => ({
   id: `target-${crypto.randomUUID()}`,
   kind: "numeric",
@@ -152,6 +259,7 @@ export function ReproductionPanel({
     [runId, setRunId] = useState(""),
     [allRuns, setAllRuns] = useState<AgentRunDto[]>([]),
     [timing, setTiming] = useState<"prospective" | "post_hoc">("prospective");
+  const [workflowSourceRunId, setWorkflowSourceRunId] = useState<string | null>(null);
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
     [sourceId, setSourceId] = useState("");
   const [comparison, setComparison] = useState<ReproductionComparison>(),
@@ -163,6 +271,25 @@ export function ReproductionPanel({
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [dirty, setDirty] = useState(false);
+  const target =
+    contract.targets[targetIndex] ?? contract.targets[0] ?? emptyTarget();
+  const metricSource = sources.find((source) => source.sourceId === sourceId);
+  const reproductionMetrics = metricSource ? resultsMetricsForMethod(metricSource.method) : [];
+  const pendingSavedMetric = pendingSavedReproductionMetric(
+    reproductionMetrics,
+    target.mapping,
+  );
+  const metricSourceHasMissingGroup =
+    metricSource?.method.version === "2.0.0" &&
+    metricSource.method.variables.group !== null &&
+    metricSource.statistics.groups.some((group) => group.group === null);
+  const selectedPostHocRun = allRuns.find((run) => run.id === runId);
+  const selectedPostHocWorkflow = copyExactV2AnalysisWorkflow(selectedPostHocRun);
+  const frozenV2Workflow =
+    contract.workflow?.kind === "analysis" &&
+    contract.workflow.config.method.version === "2.0.0"
+      ? contract.workflow
+      : null;
   const requests = useRef(new Map<string, { key: string; id: string }>()),
     validUntil = useRef(new Map<string, string>()),
     alive = useRef(true);
@@ -216,24 +343,15 @@ export function ReproductionPanel({
     setRunId(v.runs.at(-1)?.id ?? "");
     setAuthor(emptyAuthor());
     setExported(undefined);
-    const w = v.contract.workflow;
-    if (w?.kind === "analysis") {
-      const c = w.config;
-      setDataKey(c.sourceKey.split(":").slice(0, 2).join(":"));
-      setMethod(c.method);
-      setFormat(c.format);
-      setDictionary({
-        subject: c.dataDictionary[c.method.variables.subject] ?? "",
-        group: c.dataDictionary[c.method.variables.group] ?? "",
-        value: c.dataDictionary[c.method.variables.value] ?? "",
-      });
-      setCode(c.execution?.source ?? "");
-      setCodeKind(c.execution?.kind ?? "python");
-      setOutput(c.execution?.expectedArtifacts[0] ?? "statistics.json");
-    } else {
-      setDataKey("");
-      setCode("");
-    }
+    setWorkflowSourceRunId(null);
+    const editor = reproductionWorkflowEditorState(v.contract.workflow);
+    setDataKey(editor.dataKey);
+    setMethod(editor.method);
+    setFormat(editor.format);
+    setDictionary(editor.dictionary);
+    setCode(editor.code);
+    setCodeKind(editor.codeKind);
+    setOutput(editor.output);
   };
   useEffect(() => {
     alive.current = true;
@@ -250,8 +368,27 @@ export function ReproductionPanel({
     setDirty(true);
     setPrefill(undefined);
   };
-  const target =
-    contract.targets[targetIndex] ?? contract.targets[0] ?? emptyTarget();
+  const adoptSelectedRunWorkflow = () => {
+    if (timing !== "post_hoc" || !selectedPostHocRun || !selectedPostHocWorkflow)
+      throw Error("completed_v2_analysis_run_required");
+    const workflow = selectedPostHocWorkflow,
+      editor = reproductionWorkflowEditorState(workflow);
+    change({ workflow });
+    setWorkflowSourceRunId(selectedPostHocRun.id);
+    setMethod(editor.method);
+    setDataKey(editor.dataKey);
+    setFormat(editor.format);
+    setDictionary(editor.dictionary);
+    setCode(editor.code);
+    setCodeKind(editor.codeKind);
+    setOutput(editor.output);
+    setSources([]);
+    setSourceId("");
+    setComparison(undefined);
+    setReport(undefined);
+    setPrefill(undefined);
+    setExported(undefined);
+  };
   const sourceStatus = !dirty
     ? view?.sourceChecks.find((s) => s.targetId === target.id)?.status
     : undefined;
@@ -309,7 +446,9 @@ export function ReproductionPanel({
   };
   const save = async () => {
     let workflow: WorkflowInputDto | null = null;
-    if (dataKey) {
+    if (method.version === "2.0.0") {
+      workflow = exactV2WorkflowForSave(contract.workflow, method);
+    } else if (dataKey) {
       const [artifactId, revisionId] = dataKey.split(":"),
         data = await researchRoomApi.kernel(
           projectId,
@@ -318,6 +457,7 @@ export function ReproductionPanel({
           decodeMaterialSource,
         );
       if (!data.fragments[0]) throw Error("data_unparsed");
+      const previousAnalysis = contract.workflow?.kind === "analysis" ? contract.workflow : null;
       workflow = {
         schemaVersion: "1.0.0",
         kind: "analysis",
@@ -327,12 +467,15 @@ export function ReproductionPanel({
           format,
           backend: "isolated_python",
           method,
-          dataDictionary: Object.fromEntries(
-            Object.entries(dictionary).map(([k, value]) => [
-              method.variables[k as keyof typeof dictionary],
-              value,
-            ]),
-          ),
+          dataDictionary: {
+            ...(previousAnalysis?.config.dataDictionary ?? {}),
+            ...Object.fromEntries(
+              Object.entries(dictionary).flatMap(([k, value]) => {
+                const field = method.variables[k as keyof typeof dictionary];
+                return field ? [[field, value]] : [];
+              }),
+            ),
+          },
           ...(code.trim()
             ? {
                 execution: {
@@ -1023,19 +1166,19 @@ export function ReproductionPanel({
             onChange={(e) => {
               changeTarget({
                 mapping: e.target.value
-                  ? {
-                      metric: e.target.value,
-                      group: null,
-                      outputUnit: null,
-                      scopeBasis: null,
-                      conversion: null,
-                    }
+                  ? newReproductionMapping(e.target.value)
                   : null,
               });
             }}
           >
             <option value="">{say("待映射", "Unmapped")}</option>
-            {resultsMetrics.map((m) => (
+            {pendingSavedMetric && (
+              <option value={pendingSavedMetric}>
+                {pendingSavedMetric}
+                {say("（已保存映射待核验）", " (saved mapping; pending verification)")}
+              </option>
+            )}
+            {reproductionMetrics.map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
@@ -1044,16 +1187,37 @@ export function ReproductionPanel({
           <>
             {textInput(
               say(
-                "确切分组值（空白为总体）",
-                "Exact group value (blank means overall)",
+                "确切分组值（空白为总体；缺失分组单独选择）",
+                "Exact group value (blank means overall; select missing group separately)",
               ),
               target.mapping.group,
               (s) => {
                 if (target.mapping)
                   changeTarget({
-                    mapping: { ...target.mapping, group: optional(s) },
+                    mapping: reproductionMappingWithGroup(
+                      target.mapping,
+                      optional(s),
+                    ),
                   });
               },
+            )}
+            {metricSourceHasMissingGroup && (
+              <label data-testid="reproduction-missing-group">
+                <input
+                  type="checkbox"
+                  checked={target.mapping.groupKind === "missing"}
+                  onChange={(event) => {
+                    if (target.mapping)
+                      changeTarget({
+                        mapping: reproductionMappingWithMissingGroup(
+                          target.mapping,
+                          event.target.checked,
+                        ),
+                      });
+                  }}
+                />
+                {say("比较缺失分组桶（与总体分开）", "Compare the missing-group bucket (separate from overall)")}
+              </label>
             )}
             {textInput(
               say("输出单位", "Output unit"),
@@ -1316,6 +1480,26 @@ export function ReproductionPanel({
           <summary>
             {say("确切数据、方法与代码", "Exact data, method and code")}
           </summary>
+          {frozenV2Workflow && (
+            <section data-testid="reproduction-exact-analysis-settings">
+              <p>
+                {workflowSourceRunId
+                  ? say(
+                      `已从后验运行 ${workflowSourceRunId} 复制。保存合同只记录新的复现版本，不会采纳稿件、批准任务或执行分析。修改准备规则请回到分析工作流创建新准备版本与新 Run。`,
+                      `Copied from post-hoc run ${workflowSourceRunId}. Saving records a new reproduction contract version only; it does not adopt a manuscript, approve a task or execute analysis. To change preparation rules, create a new preparation version and Run in the analysis workflow.`,
+                    )
+                  : say(
+                      "本版保留已保存的 v2 分析设置。修改准备规则请回到分析工作流创建新准备版本与新 Run。",
+                      "This version retains its saved v2 analysis settings. To change preparation rules, create a new preparation version and Run in the analysis workflow.",
+                    )}
+              </p>
+              <details>
+                <summary>{say("检查冻结的完整分析设置", "Inspect the complete frozen analysis settings")}</summary>
+                <pre>{JSON.stringify(frozenV2Workflow, null, 2)}</pre>
+              </details>
+            </section>
+          )}
+          <fieldset disabled={Boolean(frozenV2Workflow)} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
           <label>
             {say("分析数据版本", "Analysis data revision")}
             <select
@@ -1354,21 +1538,24 @@ export function ReproductionPanel({
           </label>
           <p>
             {say(
-              "当前可比较方法：descriptive-statistics/1.0.0。隔离 Python / Notebook，网络与子进程禁止；运行时重新探测环境与固定资源上限。其他方法保存为待补条件。",
-              "Comparable output: descriptive-statistics/1.0.0. Isolated Python / Notebook, no network or subprocesses. Environment and fixed resource limits are checked at execution. Record other methods as unmet conditions.",
+              method.version === "2.0.0"
+                ? "当前精确方法：descriptive-statistics/2.0.0。后验比较沿用所选运行冻结的输入版本、准备规则、字段字典、执行后端与代码；这些设置只读。"
+                : "当前可比较方法：descriptive-statistics/1.0.0。隔离 Python / Notebook，网络与子进程禁止；运行时重新探测环境与固定资源上限。其他方法保存为待补条件。",
+              method.version === "2.0.0"
+                ? "Exact method: descriptive-statistics/2.0.0. A post-hoc comparison retains the selected run's frozen input revision, preparation rules, field dictionary, execution backend and code; these settings are read-only."
+                : "Comparable output: descriptive-statistics/1.0.0. Isolated Python / Notebook, no network or subprocesses. Environment and fixed resource limits are checked at execution. Record other methods as unmet conditions.",
             )}
           </p>
           {(["subject", "group", "value"] as const).map((key) => (
             <div key={key}>
               {textInput(
                 `${say("变量", "Variable")} ${key}`,
-                method.variables[key],
+                method.variables[key] ?? "",
                 (s) => {
                   executionChange(() => {
-                    setMethod({
-                      ...method,
-                      variables: { ...method.variables, [key]: s },
-                    });
+                    setMethod(method.version === "2.0.0"
+                      ? { ...method, variables: { ...method.variables, [key]: key !== "value" && !s.trim() ? null : s } }
+                      : { ...method, variables: { ...method.variables, [key]: s } });
                   });
                 },
               )}
@@ -1454,6 +1641,7 @@ export function ReproductionPanel({
               <option>result.json</option>
             </select>
           </label>
+          </fieldset>
           <label>
             <input
               type="checkbox"
@@ -1532,6 +1720,7 @@ export function ReproductionPanel({
           )}
         </label>
         <Button
+          disabled={readOnly || busy || Boolean(frozenV2Workflow && !contract.confirmed)}
           onClick={() => {
             perform(save);
           }}
@@ -1651,6 +1840,30 @@ export function ReproductionPanel({
               ))}
             </select>
           </label>
+          {timing === "post_hoc" && selectedPostHocWorkflow && (
+            <div className="inline-warning">
+              <p>
+                {say(
+                  "后验复现需把已完成运行中的 v2 分析设置明确写入本版目标合同。此操作只创建待确认草稿，不会改动原合同或启动运行。",
+                  "Post-hoc reproduction must explicitly copy the completed run's v2 analysis settings into this contract version. This creates an unconfirmed draft only; it does not change the saved contract or start a run.",
+                )}
+              </p>
+              <Button
+                disabled={busy || readOnly}
+                onClick={() => {
+                  perform(() => {
+                    adoptSelectedRunWorkflow();
+                    return Promise.resolve();
+                  });
+                }}
+              >
+                {say(
+                  "采用所选运行的确切分析设置",
+                  "Use this run's exact analysis settings",
+                )}
+              </Button>
+            </div>
+          )}
           <Button
             disabled={busy || !runId}
             onClick={() => {

@@ -284,6 +284,7 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
       "backend",
       "dataDictionary",
       "execution",
+      "preparation",
     ]);
     workflowKey(c.sourceKey);
     if (
@@ -291,7 +292,12 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
       !["trusted_statistics", "export_only", "isolated_python"].includes(String(c.backend))
     )
       agentFail("invalid_record");
-    parseAnalysisMethod(c.method);
+    const method = parseAnalysisMethod(c.method);
+    if (method.version === "2.0.0") {
+      const preparation = kernelRecord(c.preparation, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
+      if (preparation.version !== "1.0.0") agentFail("invalid_record");
+      for (const key of ["confirmationDigest", "sourceDigest", "snapshotDigest"]) kernelSha(preparation[key]);
+    } else if (c.preparation !== undefined) agentFail("invalid_record");
     if (c.execution !== undefined) {
       if (c.backend !== "isolated_python") agentFail("permission_denied");
       const execution = kernelRecord(c.execution, ["kind", "source", "digest", "expectedArtifacts"]);

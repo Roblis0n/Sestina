@@ -8,6 +8,8 @@ import {
   createAnalysisExecutionManifest,
   parseAnalysisMethod,
   ANALYSIS_LIMITS,
+  executionSnapshot,
+  previewAnalysisPreparationSource,
   type KernelRuns,
   type AnalysisExecutionIdentityInput,
   type AnalysisExecutionManifest,
@@ -40,8 +42,6 @@ const PERMISSIONS = Object.freeze({
 import { ANALYSIS_ISOLATION_PROFILE, ANALYSIS_ISOLATION_DIGEST, ANALYSIS_OUTPUT_NAMES } from "./analysis-isolation-linux.js";
 import { WINDOWS_ANALYSIS_DIGEST } from "./analysis-isolation-windows.js";
 const CSV_PARSER = "csv-parse/6.1.0+sestina/1";
-const CSV_HEADER_NOTE =
-  "CSV record numbers include the first record; fields use 1-based column positions. Header semantics are not inferred.";
 export function analysisPlan(runs: KernelRuns, runId: string) {
   const run = runs.read(runId),
     workflow = run.scope.workflow;
@@ -52,6 +52,7 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
       : createAnalysisPythonScript(method);
   return {
     method,
+    ...(method.version === "2.0.0" ? {preparation:workflow.config.preparation} : {}),
     code,
     codeDigest: kernelBytesHash(code),
     capabilities: workflow.config.backend === "isolated_python" ? {backend:isolatedAnalysisBackendId(),arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:`${process.platform}/${process.arch}`} : analysisBackendCapabilities(),
@@ -62,6 +63,7 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     expectedArtifacts: [
       "analysis.py",
       "analysis.ipynb",
+      ...(method.version === "2.0.0" ? ["preparation.json"] : []),
       ...(workflow.config.execution ? (workflow.config.execution as {expectedArtifacts:string[]}).expectedArtifacts : workflow.config.backend === "trusted_statistics" || workflow.config.backend === "isolated_python" ? ["statistics.json"] : []),
     ],
     reproductionPackage: "reproduction.json",
@@ -75,61 +77,17 @@ export interface AnalysisJobObservation {
   outcome: AnalysisBackendResult;
   manifest: AnalysisExecutionManifest;
 }
-/** Reconstruct only CSV fields represented in the complete authorized source index.
- * Parsed CSV text is a field stream, not the original CSV. Its representation
- * version and separate snapshot digest are bound into the execution identity. */
-export function executionSnapshot(
-  source: ReturnType<KernelRuns["workflowMaterial"]>,
-  format: string,
-): string {
-  if (format !== "csv" || source.material.parser !== CSV_PARSER) {
-    if (
-      source.material.availability !== "parsed" ||
-      source.fragments.some((f) => f.locator.kind !== "text")
-    )
-      agentFail("source_parse_incomplete");
-    return source.text;
-  }
-  if (
-    !["parsed", "partial"].includes(source.material.availability) ||
-    source.material.gaps.some((gap) => gap !== CSV_HEADER_NOTE)
-  )
-    agentFail("source_parse_incomplete");
-  const rows: string[][] = [];
-  for (const fragment of source.fragments) {
-    const { kind, record, field, start, end } = fragment.locator;
-    if (
-      kind !== "csv" ||
-      record === undefined ||
-      field === undefined ||
-      !/^[1-9]\d*$/.test(field) ||
-      record > ANALYSIS_LIMITS.maxRows + 1 ||
-      record > rows.length + 1 ||
-      Number(field) > 128
-    )
-      agentFail("source_parse_incomplete");
-    const row = (rows[record - 1] ??= []);
-    if (Number(field) !== row.length + 1) agentFail("source_parse_incomplete");
-    row.push(source.text.slice(start, end));
-  }
-  if (!rows.length || rows.some((row) => row.length !== rows[0]?.length))
-    agentFail("source_parse_incomplete");
-  return (
-    rows
-      .map((row) =>
-        row.map((value) => `"${value.replaceAll('"', '""')}"`).join(","),
-      )
-      .join("\n") + "\n"
-  );
-}
+export { executionSnapshot } from "@sestina/core";
 export function filesFor(
   code: string,
   notebook: string,
   outcome: AnalysisBackendResult,
+  preparationText?: string,
 ): AnalysisFile[] {
   return [
     { name: "analysis.py", text: code },
     { name: "analysis.ipynb", text: notebook },
+    ...(preparationText === undefined ? [] : [{name:"preparation.json",text:preparationText}]),
     ...(outcome.artifacts?.map(({name,text})=>({name,text})) ?? (outcome.outputText === null ? [] : [{ name: "statistics.json", text: outcome.outputText }])),
   ];
 }
@@ -231,6 +189,8 @@ export class AnalysisJobService {
     this.runs.assertFence(f);
     signal.throwIfAborted();
     const snapshot = executionSnapshot(source, String(workflow.config.format));
+    const preparation = plan.method.version === "2.0.0" ? previewAnalysisPreparationSource(source, {artifactId, revisionId, format:String(workflow.config.format),method:plan.method}) : null;
+    if (preparation && (preparation.confirmationDigest !== (workflow.config.preparation as {confirmationDigest:string}).confirmationDigest || preparation.prepared?.status !== "ready")) agentFail("source_changed");
     const isolation = workflow.config.backend === "isolated_python" ? await probeAnalysisIsolation({signal}) : null;
     signal.throwIfAborted(); this.runs.assertFence(f);
     const identity: AnalysisExecutionIdentityInput = {
@@ -272,6 +232,7 @@ export class AnalysisJobService {
       permissions: PERMISSIONS,
       expectedArtifacts: plan.expectedArtifacts,
       inputSnapshotDigest: kernelBytesHash(snapshot),
+      ...(preparation ? {preparation:workflow.config.preparation as NonNullable<AnalysisExecutionIdentityInput["preparation"]>} : {}),
     };
     const prepared = createAnalysisExecutionManifest({
       identity,
@@ -344,7 +305,7 @@ export class AnalysisJobService {
         if (expected.some(name=>!outcome.artifacts?.some(artifact=>artifact.name===name))) outcome = {...outcome,status:"failed",reason:"expected_output_missing",safeLog:[...outcome.safeLog,"Required approved outputs were not produced; exit zero alone is insufficient."]};
       }
       if (this.isClosed()) return;
-      const files = filesFor(plan.code, notebook, outcome);
+      const files = filesFor(plan.code, notebook, outcome, preparation?.prepared?.snapshotText ?? undefined);
       const manifest = createAnalysisExecutionManifest({
         identity,
         status: outcome.status,
@@ -370,7 +331,7 @@ export class AnalysisJobService {
     signal.throwIfAborted();
     this.runs.assertFence(f);
     const { outcome, manifest } = observation;
-    const artifacts = filesFor(plan.code, notebook, outcome);
+    const artifacts = filesFor(plan.code, notebook, outcome, preparation?.prepared?.snapshotText ?? undefined);
     const sources = [...broker.sourceRefs.keys()];
     for (const [index, artifact] of artifacts.entries()) {
       signal.throwIfAborted();

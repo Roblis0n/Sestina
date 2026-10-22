@@ -9,6 +9,7 @@ import {
   createIsolatedAnalysisCode,
   approvedAnalysisCode,
   computeAnalysisStatistics,
+  analysisStatisticsMatch,
   type AnalysisMethod,
   type AnalysisStatistics,
 } from "@sestina/core";
@@ -261,7 +262,7 @@ export async function runIsolatedAnalysis(input: {
     if (Buffer.byteLength(code) > ANALYSIS_ISOLATION_PROFILE.maxCodeBytes)
       return { ...empty, reason: "code_limit_exceeded" };
     // Parsing the data for the known algorithm is independent of process success.
-    const expected = custom
+    const expected = custom && method.version === "1.0.0"
       ? null
       : computeAnalysisStatistics(
           parseAnalysisDataset(input.text, input.format, method),
@@ -303,37 +304,20 @@ export async function runIsolatedAnalysis(input: {
         : { executionEvidence: executed.executionEvidence }),
       safeLog: executed.safeLog,
     };
-    if (executed.status !== "completed" || custom || expected === null)
+    if (executed.status !== "completed" || expected === null)
       return result;
-    const artifact = executed.artifacts.find(
-      (item) => item.name === "statistics.json",
-    );
+    const artifacts = executed.artifacts.filter((item) => item.name === "statistics.json" || (method.version === "2.0.0" && item.name === "result.json"));
+    const artifact = artifacts[0];
     if (!artifact)
       return { ...result, status: "failed", reason: "expected_output_missing" };
     const observed: unknown = JSON.parse(artifact.text);
     // Compare the actual subprocess result to an independently computed fixed
     // algorithm, without replacing or fabricating the subprocess's output.
-    if (JSON.stringify(observed) !== JSON.stringify(expected)) {
-      // Python and JS may order object keys differently; compare canonical data.
-      const canonical = (value: unknown): string =>
-        JSON.stringify(value, (_key, item: unknown) =>
-          item && typeof item === "object" && !Array.isArray(item)
-            ? Object.fromEntries(
-                Object.entries(item).sort(([a], [b]) => a.localeCompare(b)),
-              )
-            : item,
-        );
-      if (canonical(observed) !== canonical(expected))
-        return {
-          ...result,
-          status: "failed",
-          reason: "analysis_result_mismatch",
-          safeLog: [
-            ...result.safeLog,
-            "Process output did not match the independent method check.",
-          ],
-        };
-    }
+    if (artifacts.some(item => !analysisStatisticsMatch(JSON.parse(item.text), expected, method)))
+      return {...result,status:"failed",reason:"analysis_result_mismatch",safeLog:[...result.safeLog,"Process output did not match the independent method check."]};
+    // A custom-source Job retains its existing observation shape; its real
+    // artifact bytes have still passed the independent v2 method check above.
+    if (custom) return result;
     return {
       ...result,
       statistics: observed as AnalysisStatistics,
