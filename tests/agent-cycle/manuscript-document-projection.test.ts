@@ -1,0 +1,217 @@
+import { createHash } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
+import { expect, it } from "vitest";
+import {
+  KernelManuscripts,
+  createManuscriptDocx,
+  createManuscriptExportProjection,
+  manuscriptExportProjectionHash,
+  manuscriptReferenceId,
+  parseManuscriptMarkdown,
+  type ManuscriptCitation,
+  type ManuscriptDocument,
+} from "@sestina/core";
+import { kernelHash, type ManuscriptBlock, type ManuscriptSection } from "@sestina/research";
+import { agentFixture } from "./agent-fixture.js";
+
+const theorySelection = { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null };
+const sha256 = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bZcAAAAASUVORK5CYII=", "base64");
+
+function required<T>(value: T | null | undefined, name: string): T {
+  if (value === null || value === undefined) throw new Error(`fixture_value_missing:${name}`);
+  return value;
+}
+function section(document: ManuscriptDocument, kind: ManuscriptSection["kind"]): ManuscriptSection {
+  return required(document.sections.find(item => item.kind === kind), `${kind}_section`);
+}
+function adopted(block: ManuscriptBlock): ManuscriptBlock {
+  return {
+    ...block,
+    id: "figure-export-block",
+    kind: "figure",
+    text: "",
+    basis: "executed_fact",
+    sourceRefs: [],
+    citations: [],
+    resultRefs: [],
+    resultSources: [],
+    bindings: [],
+    bindingStatus: "verified",
+    updateStatus: "current",
+    figureRef: { artifactId: "rart_figure_export000000000000", revisionId: "rrev_figure_export000000000000" },
+    figureCaption: "Group values from the exact adopted Results revision.",
+    figureAltText: "A single plotted value with axes and labels.",
+    figureAuthorExplanation: "The displayed groups appear similar.",
+  };
+}
+function unzipEntries(input: Uint8Array): Record<string, Buffer> {
+  const bytes = Buffer.from(input), entries: Record<string, Buffer> = {};
+  let offset = 0;
+  while (offset + 30 <= bytes.length && bytes.readUInt32LE(offset) === 0x04034b50) {
+    const method = bytes.readUInt16LE(offset + 8), compressedSize = bytes.readUInt32LE(offset + 18),
+      nameLength = bytes.readUInt16LE(offset + 26), extraLength = bytes.readUInt16LE(offset + 28),
+      nameStart = offset + 30, name = bytes.toString("utf8", nameStart, nameStart + nameLength),
+      dataStart = nameStart + nameLength + extraLength, compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+    entries[name] = method === 0 ? Buffer.from(compressed) : method === 8 ? inflateRawSync(compressed) : (() => { throw new Error(`unsupported_zip_method:${method}`); })();
+    offset = dataStart + compressedSize;
+  }
+  return entries;
+}
+
+it("parses a bounded editable Markdown subset and visibly preserves unsupported and oversized tables", () => {
+  const wideHeader = Array.from({ length: 9 }, (_item, index) => `c${index + 1}`),
+    wideSeparator = wideHeader.map(() => "---"), wideValues = wideHeader.map((_item, index) => `v${index + 1}`),
+    rawTable = `| ${wideHeader.join(" | ")} |\n| ${wideSeparator.join(" | ")} |\n| ${wideValues.join(" | ")} |`,
+    parsed = parseManuscriptMarkdown(`## Heading\n\nA **bold** statement.\n\n1. first\n2. second\n\n~~~txt\nline one\nline two\n~~~\n\n${rawTable}\n\nFormula $x$ and raw <em>markup</em>.`, { sectionId: "sec", blockId: "block" });
+
+  expect(parsed.nodes.map(node => node.type)).toEqual(["heading", "paragraph", "list", "code_block", "unsupported", "unsupported"]);
+  expect(parsed.nodes[1]).toMatchObject({ type: "paragraph", children: [{ type: "text", text: "A " }, { type: "strong", children: [{ type: "text", text: "bold" }] }, { type: "text", text: " statement." }] });
+  expect(parsed.nodes[2]).toMatchObject({ type: "list", ordered: true, start: 1, items: [{ nodes: [{ type: "paragraph" }] }, { nodes: [{ type: "paragraph" }] }] });
+  expect(parsed.nodes[4]).toEqual({ type: "unsupported", raw: rawTable });
+  expect(parsed.nodes[5]).toEqual({ type: "unsupported", raw: "Formula $x$ and raw <em>markup</em>." });
+  expect(parsed.warnings.map(item => item.code)).toContain("markdown_table_column_limit");
+  expect(parsed.warnings.every(item => item.blockId === "block" && item.sectionId === "sec")).toBe(true);
+});
+
+it("preserves ordinary backslashes and identifier underscores while bounding unmatched inline delimiters", () => {
+  const source = String.raw`C:\data\run_1\sample_standard_deviation.csv and URL a_b_c; \*literal asterisk\*`;
+  const parsed = parseManuscriptMarkdown(source);
+  expect(parsed.nodes).toEqual([{ type: "paragraph", children: [{ type: "text", text: String.raw`C:\data\run_1\sample_standard_deviation.csv and URL a_b_c; *literal asterisk*` }] }]);
+
+  const unmatchedBracket = `[`.repeat(12_000), unmatchedBackticks = `\`\`${"`a".repeat(6_000)}`;
+  expect(parseManuscriptMarkdown(unmatchedBracket).nodes).toEqual([{ type: "unsupported", raw: unmatchedBracket }]);
+  expect(parseManuscriptMarkdown(unmatchedBackticks).nodes).toEqual([{ type: "unsupported", raw: unmatchedBackticks }]);
+});
+
+it("exports only the exact adopted manuscript identity into a common deterministic editable DOCX projection", async () => {
+  const fixture = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(fixture.k.database, fixture.k.projectId),
+      created = await manuscripts.create({ requestId: "manuscript-document-projection", title: "可编辑的精确稿件 / Exact editable manuscript", language: "zh-CN", selected: theorySelection }),
+      abstract = section(created.manuscript, "abstract"), abstractBlock = required(abstract.blocks[0], "abstract_block"),
+      authored = await manuscripts.save({
+        manuscriptId: created.manuscript.manuscriptId,
+        draftId: created.manuscript.draftId,
+        requestId: "author-document-markdown",
+        edits: [{
+          blockId: abstractBlock.id,
+          text: "# 可编辑小节\n\n作者文字 **保持编辑性**，并显示 [来源链接](https://example.test/source)。\n\n1. 第一项\n2. 第二项\n\n~~~txt\nline one\nline two\n~~~\n\n| 左栏 | 右栏 |\n|---|---|\n| 甲 | 乙 |",
+        }],
+      }),
+      sourceRef = {
+        ...required(fixture.source.sourceRef, "fixture_source_ref"),
+        revisionId: required(fixture.source.sourceRef?.revisionId, "fixture_source_revision"),
+      },
+      quote = fixture.source.text.slice(0, 40),
+      adoptedSection = section(authored.manuscript, "abstract"),
+      adoptedBlock = required(adoptedSection.blocks.find(item => item.id === abstractBlock.id), "authored_abstract_block"),
+      adoptionDraftId = `md_${"c".repeat(32)}`,
+      citation: ManuscriptCitation = {
+        sourceKey: kernelHash("synthetic citation key"), start: 0, end: quote.length, quote, sourceRef,
+        locator: { ...sourceRef.locator, start: sourceRef.locator.start, end: sourceRef.locator.start + quote.length },
+        manuscriptLocation: { sectionId: adoptedSection.id, blockId: adoptedBlock.id, offset: 1 },
+      },
+      adoptedDocument = {
+        ...authored.manuscript,
+        draftId: adoptionDraftId,
+        parentDraftId: authored.manuscript.draftId,
+        previousDraftId: authored.manuscript.draftId,
+        version: authored.manuscript.version + 1,
+        references: [{ id: manuscriptReferenceId(sourceRef), sourceRef, sourceName: fixture.source.material.name, title: null, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi", "title"] }],
+        sections: authored.manuscript.sections.map(item => item.id !== adoptedSection.id ? item : { ...item, blocks: item.blocks.map(block => block.id !== adoptedBlock.id ? block : { ...block, sourceRefs: [sourceRef], citations: [citation] }) }),
+      } as ManuscriptDocument,
+      manuscriptCandidate = await manuscripts.materials.intake({ requestId: `manuscript:draft:${adoptedDocument.manuscriptId}:${adoptionDraftId}`, name: "研究稿件.json", mode: "text", text: JSON.stringify(adoptedDocument) }),
+      adoptedDraft = manuscripts.read({ manuscriptId: adoptedDocument.manuscriptId, draftId: adoptionDraftId }),
+      prepared = await fixture.k.manuscriptPrepareAdoption({
+        manuscriptId: adoptedDraft.manuscript.manuscriptId,
+        draftId: adoptedDraft.manuscript.draftId,
+        previewHash: adoptedDraft.previewHash,
+        requestId: "adopt-document-projection",
+        reason: "Adopt the synthetic manuscript for an exact export test.",
+        target: null,
+      }, fixture.cap),
+      effect = required(prepared.review.effectDraft, "adoption_effect");
+    if (!effect.authorityCommandId) throw new Error("adoption_authority_missing");
+    const receipt = fixture.k.commitEffect(prepared.review.id, prepared.review.version, effect.previewHash, effect.authorityCommandId, fixture.cap),
+      adoptedRead = await fixture.k.manuscriptRecordAdoption({ manuscriptId: adoptedDraft.manuscript.manuscriptId, draftId: adoptedDraft.manuscript.draftId, receiptId: receipt.id }, fixture.cap),
+      artifactId = required(adoptedRead.adoption?.artifactId, "adopted_artifact"),
+      revisionId = required(adoptedRead.adoption?.revisionId, "adopted_revision"),
+      adoptionInput = { manuscriptId: adoptedDraft.manuscript.manuscriptId, draftId: adoptedDraft.manuscript.draftId, artifactId, revisionId },
+      projection = manuscripts.exportProjection(adoptionInput);
+
+    expect(manuscriptCandidate.material.name).toBe("研究稿件.json");
+    expect(projection.identity).toMatchObject({ manuscriptId: adoptedDraft.manuscript.manuscriptId, draftId: adoptedDraft.manuscript.draftId, artifactId, revisionId, receiptId: receipt.id });
+    expect(projection.sourceAppendix[0]?.kind).toBe("document");
+    expect(projection.sourceAppendix[0]?.lines[2]).toContain(`${artifactId}@${revisionId}`);
+    expect(projection.references).toHaveLength(1);
+    expect(projection.sourceAppendix.some(item => item.kind === "block" && item.lines.some(line => line.includes(`${sourceRef.artifactId}@${sourceRef.revisionId}`)))).toBe(true);
+    const block = projection.sections.flatMap(item => item.blocks).find(item => item.blockId === abstractBlock.id);
+    expect(block?.nodes.map(node => node.type)).toEqual(["heading", "paragraph", "list", "code_block", "table"]);
+    expect(() => manuscripts.exportProjection({ ...adoptionInput, revisionId: "rrev_ffffffffffffffffffffffff" })).toThrow();
+    expect(() => manuscripts.exportProjection({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, artifactId, revisionId })).toThrow();
+
+    const resultSection = section(adoptedRead.manuscript, "results"), originalResultBlock = required(resultSection.blocks[0], "results_block"),
+      referenceId = manuscriptReferenceId(sourceRef),
+      syntheticDocument = {
+        ...adoptedRead.manuscript,
+        sections: adoptedRead.manuscript.sections.map(item => item.id === resultSection.id ? { ...item, blocks: [adopted(originalResultBlock)] } : item),
+      } as ManuscriptDocument,
+      figureRef = { artifactId: "rart_figure_export000000000000", revisionId: "rrev_figure_export000000000000" },
+      projectionWithFigure = createManuscriptExportProjection(syntheticDocument, projection.identity, new Map([["figure-export-block", {
+        figureId: "rfig_00000000000000000000000000000000",
+        figureRef,
+        caption: "Group values from the exact adopted Results revision.",
+        altText: "A single plotted value with axes and labels.",
+        authorExplanation: "The displayed groups appear similar.",
+        png: { base64: png.toString("base64"), digest: sha256(png), bytes: png.length, width: 1, height: 1 },
+        specDigest: "a".repeat(64), plotDataDigest: "b".repeat(64),
+      }]])),
+      body = projectionWithFigure.content.filter(item => item.type === "markdown_block").flatMap(item => item.nodes),
+      citationMarker = body.flatMap(node => node.type === "paragraph" ? node.children : []).find(node => node.type === "citation_marker");
+    expect(citationMarker).toMatchObject({ type: "citation_marker", referenceId, number: 1, label: "[1]" });
+    const exportedFigure = projectionWithFigure.content.find((item): item is Extract<typeof item, { type: "figure" }> => item.type === "figure");
+    expect(exportedFigure?.figure.captionText).toBe("图 1. Group values from the exact adopted Results revision.");
+    expect(exportedFigure?.figure.explanationText).toContain("not independently verified");
+
+    const first = await createManuscriptDocx(projectionWithFigure), second = await createManuscriptDocx(projectionWithFigure),
+      zip = unzipEntries(first), xml = required(zip["word/document.xml"], "word_document").toString("utf8"), footer = required(zip["word/footer1.xml"], "word_footer").toString("utf8"),
+      coreProperties = required(zip["docProps/core.xml"], "core_properties").toString("utf8");
+    expect(first).toEqual(second);
+    expect(xml).toContain("w:tblHeader");
+    expect(xml).toContain("w:numPr");
+    expect(xml).toContain("w:br");
+    expect(xml).toContain("w:drawing");
+    expect(xml).toContain('descr="A single plotted value with axes and labels."');
+    expect(xml).toContain('w:color w:val="000000"');
+    expect(xml).toContain("w:eastAsia=\"Microsoft YaHei\"");
+    expect(xml).toContain("11906");
+    expect(xml).toContain("16838");
+    expect(xml).toContain("Citation records");
+    expect(xml).toContain("Source and version index");
+    expect(xml).toContain("图 1. Group values from the exact adopted Results revision.");
+    expect(xml).toContain("not independently verified");
+    expect(Object.entries(zip).find(([path]) => path.startsWith("word/media/") && path.endsWith(".png"))?.[1]).toEqual(png);
+    expect(footer).toContain("PAGE");
+    expect(coreProperties).not.toContain("Dr.J");
+
+    const alteredPng = Buffer.from(png);
+    alteredPng[32] = (alteredPng[32] ?? 0) ^ 1;
+    const damagedContent = projectionWithFigure.content.map(item => item.type === "figure"
+        ? { ...item, figure: { ...item.figure, png: { ...item.figure.png, base64: alteredPng.toString("base64") } } }
+        : item),
+      damagedWithoutHash = { ...projectionWithFigure, content: damagedContent },
+      damagedProjection = { ...damagedWithoutHash, projectionHash: manuscriptExportProjectionHash(damagedWithoutHash) };
+    await expect(createManuscriptDocx(damagedProjection)).rejects.toThrow();
+
+    const laterDraft = await manuscripts.save({ manuscriptId: adoptionInput.manuscriptId, draftId: adoptionInput.draftId, requestId: "unsaved-after-adoption", edits: [{ blockId: abstractBlock.id, text: "An unsaved later draft that must not enter the adopted export." }] });
+    expect(() => manuscripts.exportProjection({ ...adoptionInput, draftId: laterDraft.manuscript.draftId })).toThrow();
+    expect(manuscripts.exportProjection(adoptionInput).projectionHash).toBe(projection.projectionHash);
+
+    const forget = fixture.k.previewForgetMaterial(sourceRef.artifactId, fixture.cap);
+    fixture.k.forgetMaterial("forget-manuscript-export-source", forget.projectRevision, { artifactId: sourceRef.artifactId, expectedVersion: forget.artifact.version, reason: "Exercise exact source revalidation for the synthetic export." }, fixture.cap);
+    expect(() => manuscripts.exportProjection(adoptionInput)).toThrow();
+  } finally {
+    await fixture.close();
+  }
+});

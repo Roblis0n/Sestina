@@ -9,6 +9,12 @@ import { markdownFor, withManuscriptDraftHead } from "./manuscript-preview.js";
 import { figureAssetPath } from "./manuscript-preview.js";
 import { decodeFigureList, decodeFigureReadResult, type FigureAssetsDto, type FigureListDto, type FigureReadResultDto } from "../../api/figure-dto.js";
 import { FigureAssetImage } from "./FigureAssetImage.js";
+import { decodeManuscriptExportProjection, type ManuscriptExportFormatDto, type ManuscriptExportPreparationDto, type ManuscriptExportProjectionDto } from "../../api/manuscript-export-dto.js";
+import { prepareManuscriptExport, releaseManuscriptExport, saveManuscriptExport } from "../../api/manuscript-export-api.js";
+import { manuscriptExportErrorMessage } from "../../api/safe-errors.js";
+import { ManuscriptExportContentPreview } from "./ManuscriptExportContentPreview.js";
+import { ManuscriptPdfPreview } from "./ManuscriptPdfPreview.js";
+import { manuscriptExportStatusText, type ManuscriptExportStatus } from "./manuscript-export-status.js";
 
 const sectionKinds = [
   ["abstract", "摘要", "Abstract"],
@@ -173,7 +179,12 @@ export function ManuscriptPanel({
   const [handoffChoices, setHandoffChoices] = useState<ManuscriptHandoffPreviewDto["choices"]>([]);
   const [selectedHandoffChoices, setSelectedHandoffChoices] = useState<string[]>([]);
   const [handoffPreview, setHandoffPreview] = useState<ManuscriptHandoffPreviewDto>();
-  const [exportState, setExportState] = useState("");
+  const [exportProjection, setExportProjection] = useState<ManuscriptExportProjectionDto>();
+  const [exportPreparation, setExportPreparation] = useState<ManuscriptExportPreparationDto>();
+  const [selectedExportFormats, setSelectedExportFormats] = useState<ManuscriptExportFormatDto[]>(["docx", "pdf"]);
+  const [exportState, setExportState] = useState<ManuscriptExportStatus>("");
+  const [exportRequestId, setExportRequestId] = useState<string>();
+  const exportLease = useRef<{ projectId: string; sessionGeneration: number; requestId: string; exportId?: string } | undefined>(undefined);
   const alive = useRef(true);
   const dirtyRef = useRef(false);
   const saveOperation = useRef<{ key: string; requestId: string } | null>(null);
@@ -191,14 +202,42 @@ export function ManuscriptPanel({
   const handoffFigureAssets = useMemo(() => assetsByPath(handoffFigureRefs, handoffFigureAssetReads), [handoffFigureRefs, handoffFigureAssetReads]);
   const directRefs = useMemo(() => blockRefs(allBlocks.filter((block) => writeBlockIds.includes(block.id) || writeContextBlockIds.includes(block.id))), [allBlocks, writeBlockIds, writeContextBlockIds]);
 
-  const perform = async (work: () => Promise<void>) => {
+  const perform = async (work: () => Promise<void>, safeExportError = false) => {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try { await work(); }
-    catch (failure) { if (alive.current) setError(`${say("操作未完成。已保存的稿件和你的编辑仍保留。", "The action did not complete. The saved manuscript and your edits are retained.")} (${localMessage(failure)})`); }
+    catch (failure) { if (alive.current) setError(safeExportError ? manuscriptExportErrorMessage(failure, en) : `${say("操作未完成。已保存的稿件和你的编辑仍保留。", "The action did not complete. The saved manuscript and your edits are retained.")} (${localMessage(failure)})`); }
     finally { if (alive.current) setBusy(false); }
   };
+  const releaseExport = () => {
+    const lease = exportLease.current;
+    exportLease.current = undefined;
+    setExportPreparation(undefined); setExportRequestId(undefined);
+    if (!lease) return;
+    void releaseManuscriptExport({ projectId: lease.projectId, sessionGeneration: lease.sessionGeneration, ...(lease.exportId ? { exportId: lease.exportId } : { requestId: lease.requestId }) }).catch(() => undefined);
+  };
+  const cancelExportGeneration = () => {
+    const requestId = exportRequestId, lease = exportLease.current;
+    if (!requestId || lease?.requestId !== requestId) return;
+    exportLease.current = undefined;
+    setExportRequestId(undefined); setExportPreparation(undefined);
+    void releaseManuscriptExport({ projectId: lease.projectId, sessionGeneration: lease.sessionGeneration, requestId }).catch(() => undefined);
+    setExportState(say("正在取消本次导出；稿件和现有文件保持不变。", "Cancelling this export. The manuscript and existing files are unchanged."));
+  };
+  const closeExportPreview = () => {
+    if (exportRequestId) cancelExportGeneration(); else releaseExport();
+    setExportProjection(undefined); setHandoffPreview(undefined); setExportState("");
+  };
+  const exportRequestIsActive = (requestId: string) => {
+    return exportLease.current?.requestId === requestId;
+  };
+  useEffect(() => () => {
+    const lease = exportLease.current;
+    exportLease.current = undefined;
+    if (lease) void releaseManuscriptExport({ projectId: lease.projectId, sessionGeneration: lease.sessionGeneration, ...(lease.exportId ? { exportId: lease.exportId } : { requestId: lease.requestId }) }).catch(() => undefined);
+  }, [projectId]);
   const receive = (projection: ManuscriptReadDto, keepDirty = false) => {
+    releaseExport(); setExportProjection(undefined); setHandoffPreview(undefined); setExportState("");
     setView(projection);
     setDocument(structuredClone(projection.manuscript));
     setSelectedId(projection.manuscript.manuscriptId);
@@ -281,7 +320,7 @@ export function ManuscriptPanel({
   }, [projectId]);
 
   const mark = () => {
-    setDirty(true); dirtyRef.current = true; setHandoffPreview(undefined); setExportState(""); setWriteScopeConfirmed(false);
+    releaseExport(); setExportProjection(undefined); setDirty(true); dirtyRef.current = true; setHandoffPreview(undefined); setExportState(""); setWriteScopeConfirmed(false);
     setUpdateCheck(undefined); setAvailableUpdateBlockIds([]); setUpdateBlockIds([]); setUpdateSources({}); setUpdateRevisionEvidence([]);
   };
   const selectManuscript = (manuscriptId: string) => perform(async () => {
@@ -300,6 +339,7 @@ export function ManuscriptPanel({
   });
   const startAnother = () => perform(async () => {
     if (dirtyRef.current) await save();
+    releaseExport(); setExportProjection(undefined);
     setDocument(undefined); setView(undefined); setSelectedId(""); setDirty(false); dirtyRef.current = false;
     setCompareDraft(undefined); setUpdateCheck(undefined); setUpdateBlockIds([]); setHandoffPreview(undefined); setHistory([]); setHandoffChoices([]); setSelectedHandoffChoices([]); setExportState("");
     setNewTitle(""); setSelectedSources({}); setSelectedRevisionEvidence([]);
@@ -319,6 +359,7 @@ export function ManuscriptPanel({
   const loadDraft = (draftId: string) => perform(async () => {
     if (!activeSummary) throw Error("manuscript_missing");
     if (dirtyRef.current) throw Error("save_or_discard_edits_first");
+    releaseExport(); setExportProjection(undefined);
     const current = draftId !== activeSummary.draftId ? await read(activeSummary.manuscriptId, activeSummary.draftId) : undefined;
     const projection = await read(activeSummary.manuscriptId, draftId);
     receive(projection); setHandoffPreview(undefined); setUpdateCheck(undefined);
@@ -483,6 +524,7 @@ export function ManuscriptPanel({
   const historyForHandoff = () => perform(async () => {
     if (!activeSummary) throw Error("manuscript_missing");
     if (dirtyRef.current) throw Error("save_or_discard_edits_first");
+    releaseExport(); setExportProjection(undefined);
     const unavailableDrafts: string[] = [];
     const versions = await Promise.all(activeSummary.draftIds.map(async (draftId) => {
       try {
@@ -502,15 +544,22 @@ export function ManuscriptPanel({
     return { manuscriptId: activeSummary.manuscriptId, draftId: selected.draftId, artifactId: selected.artifactId, revisionId: selected.revisionId, attachments };
   };
   const previewHandoff = () => perform(async () => {
+    releaseExport(); setExportProjection(undefined); setHandoffPreview(undefined);
     const attachments = handoffChoices.filter((choice) => selectedHandoffChoices.includes(choice.key)).map((choice) => choice.selection);
     const args = handoffArgs(attachments);
     const exactManuscript = await read(args.manuscriptId, args.draftId);
+    const selectedAdoption = history.find((item) => item.draftId === args.draftId);
+    if (!selectedAdoption || exactManuscript.adoption?.artifactId !== selectedAdoption.artifactId || exactManuscript.adoption.revisionId !== selectedAdoption.revisionId) throw Error("export_content_changed");
+    const exportProjection = selectedExportFormats.length ? await researchRoomApi.kernel(projectId, "manuscript_export_projection", {
+      input: { manuscriptId: args.manuscriptId, draftId: args.draftId, artifactId: args.artifactId, revisionId: args.revisionId },
+    }, decodeManuscriptExportProjection) : undefined;
+    if (exportProjection && (exportProjection.identity.projectId !== projectId || exportProjection.identity.manuscriptId !== args.manuscriptId || exportProjection.identity.draftId !== args.draftId || exportProjection.identity.artifactId !== args.artifactId || exportProjection.identity.revisionId !== args.revisionId || exportProjection.identity.revisionDigest !== selectedAdoption.revisionDigest)) throw Error("export_content_changed");
     const exactRefs = manuscriptFigureRefs(exactManuscript.manuscript);
     const loadedFigureAssets = await fetchFigureAssets(exactRefs);
     const preview = await researchRoomApi.kernel(projectId, "manuscript_handoff_preview", { input: args }, decodeManuscriptHandoffPreview);
     setHandoffFigureRefs(exactRefs); setHandoffFigureAssetReads(loadedFigureAssets);
-    setHandoffChoices(preview.choices); setHandoffPreview(preview); setExportState("");
-  });
+    setExportProjection(exportProjection); setHandoffChoices(preview.choices); setHandoffPreview(preview); setExportState("");
+  }, true);
   const exportHandoff = () => perform(async () => {
     if (!handoffPreview || !activeSummary) throw Error("handoff_preview_required");
     const bridge = desktop();
@@ -523,6 +572,51 @@ export function ManuscriptPanel({
     if (!result?.exported || !result.verified || !result.digest) throw Error("handoff_archive_not_verified");
     setExportState(`${say("已保存并重新核对交接包", "Handoff package saved and re-verified")} · ${result.digest} · ${result.files ?? "?"} ${say("个文件", "files")} · ${result.bytes ?? "?"} ${say("字节", "bytes")}`);
   });
+  const prepareExport = () => perform(async () => {
+    if (!exportProjection || !handoffPreview || !handoffRevision || selectedExportFormats.length === 0) throw Error("export_preview_required");
+    const selected = history.find((item) => item.draftId === handoffRevision);
+    const attachments = handoffChoices.filter((choice) => selectedHandoffChoices.includes(choice.key)).map((choice) => choice.selection);
+    if (selected?.artifactId !== exportProjection.identity.artifactId || selected.revisionId !== exportProjection.identity.revisionId || exportProjection.projectionHash === "") throw Error("export_content_changed");
+    releaseExport();
+    const session = await researchRoomApi.kernelSession();
+    const requestId = id();
+    exportLease.current = { projectId, sessionGeneration: session.sessionGeneration, requestId };
+    const request = {
+      projectId,
+      sessionGeneration: session.sessionGeneration,
+      manuscriptId: exportProjection.identity.manuscriptId,
+      draftId: exportProjection.identity.draftId,
+      artifactId: exportProjection.identity.artifactId,
+      revisionId: exportProjection.identity.revisionId,
+      projectionHash: exportProjection.projectionHash,
+      requestId,
+      attachments,
+      formats: selectedExportFormats,
+    } as const;
+    setExportRequestId(requestId);
+    try {
+      const prepared = await prepareManuscriptExport(request);
+      if (!exportRequestIsActive(requestId) || !alive.current) {
+        void releaseManuscriptExport({ projectId, sessionGeneration: session.sessionGeneration, requestId, exportId: prepared.exportId }).catch(() => undefined);
+        return;
+      }
+      exportLease.current = { projectId, sessionGeneration: session.sessionGeneration, requestId, exportId: prepared.exportId };
+      setExportPreparation(prepared);
+      setExportState({ kind: "prepared" });
+    } finally {
+      setExportRequestId((current) => current === requestId ? undefined : current);
+    }
+  }, true);
+  const savePreparedExport = (format: "docx" | "pdf" | "zip") => perform(async () => {
+    const prepared = exportPreparation, lease = exportLease.current;
+    if (!prepared || !lease || !prepared.previewHash) throw Error("export_preview_expired");
+    const result = await saveManuscriptExport({ projectId: lease.projectId, sessionGeneration: lease.sessionGeneration, exportId: prepared.exportId, previewHash: prepared.previewHash, format });
+    if (result.cancelled) {
+      setExportState(say("已取消保存；稿件与现有文件未改变。", "Save cancelled. The manuscript and existing files are unchanged."));
+      return;
+    }
+    setExportState(`${say("文件已保存并重新核对", "File saved and re-verified")} · ${result.digest} · ${result.bytes} ${say("字节", "bytes")}${result.files ? ` · ${result.files} ${say("个文件", "files")}` : ""}`);
+  }, true);
 
   const toggleSource = (kind: ManuscriptUpdateSourceKind, choice: ManuscriptSourceChoiceDto, target: "create" | "update") => {
     if (target === "create") {
@@ -763,11 +857,25 @@ export function ManuscriptPanel({
           <p>{say("交接从确切已采纳的稿件版本开始。来源索引和运行关系随包提供；原始材料、代码和运行候选只有在这里明确选中后才加入。", "The handoff starts from an exact adopted manuscript revision. Source and run indexes are included; original materials, code and run candidates are added only when you explicitly select them here.")}</p>
           <div className="action-row"><Button variant="quiet" disabled={busy || dirty} onClick={() => void historyForHandoff()}>{say("读取已采纳版本", "Load adopted revisions")}</Button></div>
           {history.length > 0 && <>
-            <label>{say("选择稿件采纳版本", "Choose adopted manuscript revision")}<select aria-label={say("选择稿件采纳版本", "Choose adopted manuscript revision")} value={handoffRevision} disabled={busy} onChange={(event) => { setHandoffRevision(event.target.value); setHandoffPreview(undefined); setSelectedHandoffChoices([]); }}><option value="">{say("请选择确切版本", "Choose an exact revision")}</option>{history.map((item) => <option key={item.draftId} value={item.draftId}>{item.title} · {item.draftId} · {item.revisionId} · {item.revisionDigest}</option>)}</select></label>
-            <Button disabled={busy || !handoffRevision} onClick={() => void previewHandoff()}>{say("生成交接包预览", "Prepare handoff preview")}</Button>
+            <label>{say("选择稿件采纳版本", "Choose adopted manuscript revision")}<select aria-label={say("选择稿件采纳版本", "Choose adopted manuscript revision")} value={handoffRevision} disabled={busy} onChange={(event) => { releaseExport(); setHandoffRevision(event.target.value); setExportProjection(undefined); setHandoffPreview(undefined); setSelectedHandoffChoices([]); setExportState(""); }}><option value="">{say("请选择确切版本", "Choose an exact revision")}</option>{history.map((item) => <option key={item.draftId} value={item.draftId}>{item.title} · {item.draftId} · {item.revisionId} · {item.revisionDigest}</option>)}</select></label>
           </>}
-          {handoffChoices.length > 0 && <fieldset disabled={busy}><legend>{say("选择附加文件", "Select optional attachments")}</legend>{handoffChoices.map((choice) => <label key={choice.key}><input type="checkbox" checked={selectedHandoffChoices.includes(choice.key)} onChange={(event) => { setSelectedHandoffChoices((old) => event.target.checked ? [...new Set([...old, choice.key])] : old.filter((key) => key !== choice.key)); setHandoffPreview(undefined); setExportState(""); }} />{choice.name} · {choice.bytes} bytes · {choice.digest} · {choice.relation}</label>)}</fieldset>}
-          {handoffChoices.length > 0 && <Button disabled={busy || !handoffRevision} onClick={() => void previewHandoff()}>{say("用当前选择重新核对预览", "Recheck preview with current selections")}</Button>}
+          {history.length > 0 && <fieldset className="manuscript-export-format-options" disabled={busy} aria-label={say("交接中加入文档格式", "Document formats to include in handoff package")}><legend>{say("选择加入交接包的文档", "Choose documents to include in the handoff package")}</legend>
+            <label><input type="checkbox" aria-label={say("将 DOCX 加入交接包", "Include DOCX in handoff package")} checked={selectedExportFormats.includes("docx")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "docx"])) : formats.filter((format) => format !== "docx")); setExportState(""); }} />{say("将 DOCX 加入交接包", "Include DOCX in handoff package")}</label>
+            <label><input type="checkbox" aria-label={say("将 PDF 加入交接包", "Include PDF in handoff package")} checked={selectedExportFormats.includes("pdf")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "pdf"])) : formats.filter((format) => format !== "pdf")); setExportState(""); }} />{say("将 PDF 加入交接包", "Include PDF in handoff package")}</label>
+            <p>{say("所选格式会从下方显示的同一冻结稿件投影生成，也可分别保存；取消两项会保留旧的 Markdown／图形交接流程。", "Selected formats are generated from the same frozen manuscript projection shown below and can also be saved separately. Clear both to use the existing Markdown/figure handoff flow.")}</p>
+          </fieldset>}
+          {handoffChoices.length > 0 && <fieldset disabled={busy}><legend>{say("选择附加文件", "Select optional attachments")}</legend>{handoffChoices.map((choice) => <label key={choice.key}><input type="checkbox" checked={selectedHandoffChoices.includes(choice.key)} onChange={(event) => { releaseExport(); setSelectedHandoffChoices((old) => event.target.checked ? [...new Set([...old, choice.key])] : old.filter((key) => key !== choice.key)); setHandoffPreview(undefined); setExportState(""); }} />{choice.name} · {choice.bytes} bytes · {choice.digest} · {choice.relation}</label>)}</fieldset>}
+          {history.length > 0 && <div className="action-row manuscript-export-controls">
+            <Button disabled={busy || !handoffRevision} onClick={() => void previewHandoff()}>{say("读取导出内容与限制", "Read export content and limits")}</Button>
+            {exportProjection && <Button variant="quiet" disabled={busy && !exportRequestId} onClick={() => { closeExportPreview(); }}>{say("关闭导出预览", "Close export preview")}</Button>}
+          </div>}
+          {exportProjection && <section className="manuscript-export-source-preview" aria-label={say("确切稿件导出内容", "Exact manuscript export content")}>
+            <h3>{say("冻结内容与限制", "Frozen content and limitations")}</h3>
+            <p>{say("已采纳版本", "Adopted revision")}: {exportProjection.identity.artifactId}@{exportProjection.identity.revisionId} · {say("草稿", "Draft")} {exportProjection.identity.draftId} · {say("版本摘要", "Revision digest")} {exportProjection.identity.revisionDigest}</p>
+            <p>{say("导出投影摘要", "Export projection digest")}: <code>{exportProjection.projectionHash}</code></p>
+            {exportProjection.warnings.length > 0 && <section><h4>{say("导出限制与待复核事项", "Export limitations and review notes")}</h4><ul>{exportProjection.warnings.map((item, index) => <li key={`${item.code}:${index}`}>{item.message}</li>)}</ul></section>}
+            <ManuscriptExportContentPreview projection={exportProjection} en={en} />
+          </section>}
           {handoffPreview && <div className="manuscript-handoff-preview" aria-label={say("交接包内容预览", "Handoff package contents preview")}>
             <h3>{say("冻结交付内容", "Frozen package contents")}</h3>
             <p>{say("稿件草稿", "Manuscript draft")} {handoffPreview.draftId} · {handoffPreview.revisionId} · {say("预览摘要", "Preview digest")} {handoffPreview.previewHash}</p>
@@ -776,9 +884,28 @@ export function ManuscriptPanel({
             {handoffPreview.excluded.length > 0 && <section><h4>{say("未包含内容", "Excluded content")}</h4><ul>{handoffPreview.excluded.map((item, i) => <li key={i}>{item}</li>)}</ul></section>}
             {handoffPreview.files.some((file) => file.name.startsWith("figures/")) && <section><h4>{say("稿件引用的图形与追溯文件", "Figures referenced by the manuscript and trace files")}</h4><ul>{handoffPreview.files.filter((file) => file.name.startsWith("figures/")).map((file) => <li key={file.name}><code>{file.name}</code> · {file.encoding} · {"mimeType" in file ? file.mimeType ?? "" : ""} · {file.bytes} bytes · {file.digest}</li>)}</ul></section>}
             <ol>{handoffPreview.files.map((file) => <li key={file.name}><details><summary><code>{file.name}</code> · {file.encoding} · {"mimeType" in file ? file.mimeType ?? "" : ""} · {file.bytes} bytes · {file.digest}</summary>{file.name === "研究稿件.md" && file.encoding === "utf8" ? <ManuscriptMarkdownPreview markdown={file.text} en={en} figureAssets={handoffFigureAssets} /> : <p role="status">{file.encoding === "base64" ? say("二进制文件只显示编码、字节数与摘要，不按文本渲染。", "Binary file metadata is shown without rendering its contents as text.") : say("文件内容保留在冻结交接包中；此处显示文件元数据。", "File contents remain in the frozen handoff package; this view shows file metadata.")}</p>}</details></li>)}</ol>
-            <Button disabled={busy} onClick={() => void exportHandoff()}>{say("用桌面保存对话框导出本地交接包", "Save local handoff package with desktop dialog")}</Button>
+            {selectedExportFormats.length === 0 && <Button disabled={busy} onClick={() => void exportHandoff()}>{say("用桌面保存对话框导出本地交接包", "Save local handoff package with desktop dialog")}</Button>}
           </div>}
-          {exportState && <p role="status">{exportState}</p>}
+          {exportProjection && handoffPreview && selectedExportFormats.length > 0 && <div className="manuscript-export-preparation-panel" data-testid="manuscript-export-preparation">
+            {exportRequestId
+              ? <Button variant="quiet" onClick={cancelExportGeneration}>{say("取消导出生成", "Cancel export generation")}</Button>
+              : <Button disabled={busy} onClick={() => void prepareExport()}>{say("生成所选格式", "Prepare selected formats")}</Button>}
+            {exportPreparation && <section className="manuscript-handoff-preview" aria-label={say("冻结导出预览", "Frozen export preview")}>
+              <h3>{say("生成文件清单", "Generated file manifest")}</h3>
+              <p>{say("版式版本", "Layout version")}: {exportPreparation.layoutVersion} · {say("生成器版本", "Generator version")}: {exportPreparation.generatorVersion}</p>
+              <p>{say("投影摘要", "Projection digest")}: <code>{exportPreparation.projectionHash}</code> · {say("交付摘要", "Preview digest")}: <code>{exportPreparation.previewHash}</code></p>
+              {exportPreparation.issues.length > 0 && <section><h4>{say("限制与待复核事项", "Limitations and review notes")}</h4><ul>{exportPreparation.issues.map((item, index) => <li key={index}>{item}</li>)}</ul></section>}
+              {exportPreparation.excluded.length > 0 && <section><h4>{say("未纳入文件", "Excluded files")}</h4><ul>{exportPreparation.excluded.map((item, index) => <li key={index}>{item}</li>)}</ul></section>}
+              <ul className="manuscript-export-file-list">{exportPreparation.files.map((file) => <li key={file.name}><code>{file.name}</code> · {file.mimeType} · {file.bytes} bytes · {file.digest}</li>)}</ul>
+              {selectedExportFormats.includes("pdf") && exportPreparation.pdf && <ManuscriptPdfPreview base64={exportPreparation.pdf.base64} digest={exportPreparation.pdf.digest} en={en} />}
+              <div className="action-row manuscript-export-save-actions">
+                {selectedExportFormats.includes("docx") && <Button disabled={busy} onClick={() => void savePreparedExport("docx")}>{say("保存 DOCX", "Save DOCX")}</Button>}
+                {selectedExportFormats.includes("pdf") && <Button disabled={busy} onClick={() => void savePreparedExport("pdf")}>{say("保存 PDF", "Save PDF")}</Button>}
+                <Button disabled={busy} onClick={() => void savePreparedExport("zip")}>{say("保存包含所选格式的交接包", "Save handoff package")}</Button>
+              </div>
+            </section>}
+          </div>}
+          {exportState && <p role="status">{manuscriptExportStatusText(exportState, en)}</p>}
         </section>
       </div> : null}
     </div>

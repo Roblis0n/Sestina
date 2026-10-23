@@ -29,6 +29,7 @@
     "@sestina/application": "workspace:*",
     "@sestina/core": "workspace:*",
     "@sestina/mcp": "workspace:*",
+    "pdfjs-dist": "5.4.296",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "@sestina/application-ports": "workspace:*"

@@ -44,15 +44,19 @@ export async function saveFrozenBytes<T>(
     finally { await handle.close(); }
     const actual = await readFile(temporary);
     verify(actual);
-    const current = await lstat(target).catch((error: unknown) => {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-      return undefined;
-    });
-    if (current && (!current.isFile() || current.isSymbolicLink()) ||
-      Boolean(current) !== Boolean(existing) ||
-      current && existing && (current.ino !== existing.ino || current.size !== existing.size || current.mtimeMs !== existing.mtimeMs))
-      throw Error("destination_changed");
+    const checkDestination = async () => {
+      const current = await lstat(target).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        return undefined;
+      });
+      if (current && (!current.isFile() || current.isSymbolicLink()) ||
+        Boolean(current) !== Boolean(existing) ||
+        current && existing && (current.ino !== existing.ino || current.size !== existing.size || current.mtimeMs !== existing.mtimeMs))
+        throw Error("destination_changed");
+    };
+    await checkDestination();
     await revalidate();
+    await checkDestination();
     await rename(temporary, target);
     created = false;
     published = true;

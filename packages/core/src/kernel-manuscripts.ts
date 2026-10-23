@@ -20,6 +20,7 @@ import { KernelResults, resolveResultsSource } from "./kernel-results.js";
 import { KernelFigures } from "./kernel-figures.js";
 import { KernelReproduction } from "./kernel-reproduction.js";
 import { projectBrief } from "./kernel-brief.js";
+import { createManuscriptExportProjection, type ManuscriptExportFigureInput, type ManuscriptExportProjection } from "./manuscript-document-export.js";
 
 const id = (prefix: string, seed: unknown) => `${prefix}${kernelHash(seed).slice(0, 32)}`;
 const researchId = (prefix: string, seed: unknown) => {
@@ -243,6 +244,52 @@ export class KernelManuscripts {
     const record = this.doc(manuscriptId, draftId), { document } = record,
       markdown = renderManuscriptMarkdown(document), adoption = this.adoptionFor(document.manuscriptId, document.draftId), pendingReview = this.pendingFor(document.manuscriptId, document.draftId), sourceStates = this.sourceStates(document);
     return { manuscript: document, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates };
+  }
+  /**
+   * Create an export only from the exact manuscript draft/revision whose Kernel
+   * adoption receipt and managed bytes still validate. Draft previews never
+   * enter this path.
+   */
+  exportProjection(input: unknown): ManuscriptExportProjection {
+    const value = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId"]);
+    if (typeof value.manuscriptId !== "string" || typeof value.draftId !== "string" ||
+      typeof value.artifactId !== "string" || typeof value.revisionId !== "string") agentFail("invalid_record");
+    kernelId(value.manuscriptId, "rman_");
+    agentId(value.draftId); agentId(value.artifactId); agentId(value.revisionId);
+    const record = this.doc(value.manuscriptId, value.draftId), document = record.document;
+    const adoption = this.adoptionFor(document.manuscriptId, document.draftId);
+    if (!adoption) agentFail("authority_required");
+    if (adoption.manuscriptId !== value.manuscriptId || adoption.draftId !== value.draftId ||
+      adoption.artifactId !== value.artifactId || adoption.revisionId !== value.revisionId) agentFail("relation_mismatch");
+    this.validateDocumentEvidence(document);
+
+    const figures = new Map<string, ManuscriptExportFigureInput>();
+    for (const section of document.sections) for (const block of section.blocks) {
+      if (block.kind !== "figure") continue;
+      const ref = block.figureRef ?? agentFail("relation_mismatch"), exact = this.adoptedFigure(ref), png = exact.figure.assets.png;
+      figures.set(block.id, {
+        figureId: exact.figure.figureId,
+        figureRef: { artifactId: ref.artifactId, revisionId: ref.revisionId },
+        caption: block.figureCaption ?? exact.figure.spec.caption,
+        altText: block.figureAltText ?? exact.figure.spec.altText,
+        authorExplanation: block.figureAuthorExplanation ?? exact.figure.spec.authorExplanation,
+        png: { base64: png.data, digest: png.digest, bytes: png.bytes, width: png.width, height: png.height },
+        specDigest: kernelHash(exact.figure.spec),
+        plotDataDigest: exact.figure.plotData.plotDataDigest,
+      });
+    }
+    return createManuscriptExportProjection(document, {
+      projectId: this.projectId,
+      manuscriptId: document.manuscriptId,
+      draftId: document.draftId,
+      artifactId: adoption.artifactId,
+      revisionId: adoption.revisionId,
+      receiptId: adoption.receiptId,
+      revisionDigest: adoption.revisionDigest,
+      title: document.title,
+      language: document.language,
+      version: document.version,
+    }, figures);
   }
   list() {
     const groups = new Map<string, ReturnType<KernelManuscripts["docs"]>>();

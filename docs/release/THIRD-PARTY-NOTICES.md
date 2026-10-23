@@ -40,20 +40,87 @@ Apache-2.0), fflate 0.8.3 (MIT), saxes 6.0.0 (ISC), xmlchars 2.2.0 (MIT),
 and csv-parse 6.1.0 (MIT). The lockfile fixes PDF.js's Node dependency
 `@napi-rs/canvas` and the matching platform package at 0.1.100 (MIT).
 That public dependency supplies PDF.js's geometry types; Sestina uses only
-text extraction and does not run document scripts or render canvases.
+text extraction for imported materials. Separately, the desktop renderer uses
+PDF.js locally to render pages from the generated manuscript PDF for preview;
+it does not run document scripts or fetch remote PDF resources.
 PDF.js standard fonts and their complete `LICENSE_FOXIT` and
 `LICENSE_LIBERATION` accompany the parser's `standard_fonts` directory.
+
+The local desktop build also bundles `docx` 9.7.1 (MIT) to generate the
+editable Word document. Its complete upstream license is copied from the
+resolved project dependency to `dist/third-party/docx-9.7.1-LICENSE`. The
+lock-resolved runtime dependency tree is `hash.js` 1.1.7 (MIT), `jszip` 3.10.2
+(MIT option selected from MIT OR GPL-3.0-or-later), `nanoid` 5.1.16 (MIT),
+`xml` 1.0.1 (MIT), `xml-js` 1.6.11 (MIT), `lie` 3.3.0 (MIT), `immediate`
+3.0.6 (MIT), `pako` 1.0.11 (MIT and zlib), `readable-stream` 2.3.8 (MIT),
+`setimmediate` 1.0.5 (MIT), `core-util-is` 1.0.3 (MIT), `isarray` 1.0.0
+(MIT), `process-nextick-args` 2.0.1 (MIT), `safe-buffer` 5.1.2 (MIT),
+`string_decoder` 1.1.1 (MIT), `util-deprecate` 1.0.2 (MIT), `inherits` 2.0.4
+(ISC), `minimalistic-assert` 1.0.1 (ISC), and `sax` 1.6.1 (Blue Oak Model
+License 1.0.0). `@types/node` is declared by docx for types and is not a
+runtime bundle dependency. The MIT and ISC terms below apply to these
+components; pako's zlib portion and sax's license are noted separately.
 
 MIT notices, under the complete MIT terms reproduced below:
 
 - fflate: Copyright (c) 2026 Arjun Barrett.
 - xmlchars: Copyright Louis-Dominique Dubeau and contributors to xmlchars.
 - csv-parse: Copyright (c) 2010 Adaltas.
+- docx: Copyright (c) 2016 Dolan.
+- hash.js: author Fedor Indutny (the pinned npm package declares MIT and has no
+  separate license file).
+- JSZip: Copyright (c) 2009-2016 Stuart Knightley, David Duponchel, Franz
+  Buchinger, António Afonso (MIT option).
+- nanoid: Copyright 2017 Andrey Sitnik.
+- xml: Copyright (c) 2011-2016 Dylan Greene.
+- xml-js: Copyright (c) 2016-2017 Yousuf Almarzooqi.
+- lie: Copyright (c) 2014-2018 Calvin Metcalf and Jordan Harband.
+- immediate: Copyright (c) 2012 Barnesandnoble.com, LLC, Donavon West, Domenic
+  Denicola and Brian Cavalier.
+- setimmediate: Copyright (c) 2012 Barnesandnoble.com, LLC, Donavon West and
+  Domenic Denicola.
+- pako: Copyright (C) 2014-2017 Vitaly Puzrin and Andrei Tuputcyn; its zlib
+  portion is Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler.
+- readable-stream, core-util-is and string_decoder: Copyright Node.js
+  contributors.
+- process-nextick-args: Copyright (c) 2015 Calvin Metcalf.
+- isarray: author Julian Gruber (the pinned npm package declares MIT and has no
+  separate license file).
+- safe-buffer: Copyright (c) Feross Aboukhadijeh.
+- util-deprecate: Copyright (c) 2014 Nathan Rajlich.
+- inherits: Copyright (c) Isaac Z. Schlueter.
+- minimalistic-assert: Copyright 2015 Calvin Metcalf.
 - @napi-rs/canvas: Copyright (c) 2020 lynweklm@gmail.com
   ([versioned license](https://github.com/Brooooooklyn/canvas/blob/v0.1.100/LICENSE)).
 
 PDF.js: Copyright Mozilla Foundation; the complete Apache-2.0 terms are in
 the root LICENSE. Bundling preserves upstream license comments.
+
+Pako's zlib portion is under the zlib license:
+
+Copyright (C) 1995-2013 Jean-loup Gailly and Mark Adler
+
+This software is provided 'as-is', without any express or implied warranty.
+In no event will the authors be held liable for any damages arising from the
+use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not claim
+   that you wrote the original software. If you use this software in a product,
+   an acknowledgment in the product documentation would be appreciated but is
+   not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+
+### sax 1.6.1 — Blue Oak Model License 1.0.0
+
+The complete license text is available at
+<https://blueoakcouncil.org/license/1.0.0>. Its notice condition permits
+providing this text or the linked license.
 
 ### saxes 6.0.0 — ISC
 

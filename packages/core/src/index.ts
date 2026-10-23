@@ -180,6 +180,8 @@ export { getOpinionInvalidations, getOpinionDraftInvalidations } from "./opinion
 export type { OpinionVersionReader, OpinionVersionInvalidation } from "./opinion-version-impact.js";
 export { KernelManuscripts } from "./kernel-manuscripts.js";
 export type { ManuscriptSummary, ManuscriptReadResult, ManuscriptSourceState, ManuscriptSourceChoice, ManuscriptAdoption } from "./kernel-manuscripts.js";
+export { MANUSCRIPT_DOCX_GENERATOR_VERSION, MANUSCRIPT_EXPORT_LIMITS, MANUSCRIPT_EXPORT_SCHEMA, createManuscriptDocx, createManuscriptExportProjection, manuscriptExportContent, manuscriptExportProjectionHash, parseManuscriptMarkdown } from "./manuscript-document-export.js";
+export type { ManuscriptExportBlock, ManuscriptExportContentNode, ManuscriptExportFigure, ManuscriptExportFigureInput, ManuscriptExportIdentity, ManuscriptExportInlineNode, ManuscriptExportMarkdownNode, ManuscriptExportProjection, ManuscriptExportSection, ManuscriptExportSourceAppendixEntry, ManuscriptExportWarning, ParsedManuscriptMarkdown } from "./manuscript-document-export.js";
 export { KernelFigures } from "./kernel-figures.js";
 export type { FigureAdoption, FigureReadResult, FigureSummary, FigureSourceState, FigureAdoptedVersion } from "./kernel-figures.js";
 export { renderFigureAssets } from "./kernel-figures.js";

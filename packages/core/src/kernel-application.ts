@@ -378,6 +378,7 @@ export class ResearchDeliberationKernel {
     return { ...service.read({ figureId: document.figureId, draftId: document.draftId }), review };
   }
   manuscriptRead(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).read(input); }
+  manuscriptExportProjection(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).exportProjection(input); }
   manuscriptDraftInput(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).draftInput(input); }
   manuscriptCheckUpdates(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).checkUpdates(input); }
   manuscriptHandoffPreview(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscriptHandoff(this.database, this.projectId).preview(input); }

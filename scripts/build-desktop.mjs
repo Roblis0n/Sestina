@@ -153,6 +153,7 @@ if(emittedInputs.some(path=>/node_modules.*(?:pi-agent-core|pi-telemetry|pi-chor
 await mkdir(join(out,"third-party"),{recursive:true});
 await cp(join(root,"packages/application/src/agent/vendor/pi-0.87.0/LICENSE"),join(out,"third-party/pi-0.87.0-LICENSE"));
 await cp(join(root,"packages/application/node_modules/typebox/license"),join(out,"third-party/typebox-1.3.27-LICENSE"));
+await cp(join(dirname(dirname(parserRequire.resolve("docx"))),"LICENSE"),join(out,"third-party/docx-9.7.1-LICENSE"));
 const mainOutput=Object.entries(runtime.metafile.outputs).find(([path])=>path.replaceAll("\\","/").endsWith("/main.cjs"))?.[1];
 if(!mainOutput)throw Error("desktop_main_output_missing");
 const agentInputs=Object.entries(mainOutput.inputs).filter(([path,v])=>v.bytesInOutput>0&&/(?:packages\/application\/src\/agent\/|node_modules.*(?:pi-ai|typebox))/.test(path.replaceAll("\\","/")));
@@ -175,7 +176,7 @@ async function scan(relative = "") {
   })) {
     const name = relative + entry.name;
     if (entry.isDirectory()) await scan(name + "/");
-    else if (entry.isFile() && /\.(html|js|css|png|woff2)$/.test(name))
+    else if (entry.isFile() && /\.(html|js|mjs|css|png|woff2)$/.test(name))
       assets["/" + name] = name;
     else throw new Error("Unapproved desktop asset");
   }

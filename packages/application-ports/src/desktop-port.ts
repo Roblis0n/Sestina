@@ -18,6 +18,9 @@ export const DESKTOP_METHODS = [
   "exportMaterial",
   "exportAgentCandidate",
   "exportManuscriptHandoff",
+  "prepareManuscriptExport",
+  "saveManuscriptExport",
+  "releaseManuscriptExport",
   "exportFigureAsset",
   "open",
   "createProject",
@@ -37,6 +40,36 @@ export const DESKTOP_METHODS = [
   "closeWindow",
 ] as const;
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
+
+export type ManuscriptExportFormat = "docx" | "pdf";
+export type ManuscriptExportAttachment =
+  | { readonly kind: "run_candidate"; readonly runId: string; readonly candidateId: string }
+  | { readonly kind: "material"; readonly artifactId: string; readonly revisionId: string };
+export interface PrepareManuscriptExportInput {
+  readonly projectId: string;
+  readonly sessionGeneration: number;
+  readonly manuscriptId: string;
+  readonly draftId: string;
+  readonly artifactId: string;
+  readonly revisionId: string;
+  readonly projectionHash: string;
+  readonly requestId: string;
+  readonly attachments: readonly ManuscriptExportAttachment[];
+  readonly formats: readonly ManuscriptExportFormat[];
+}
+export interface SaveManuscriptExportInput {
+  readonly projectId: string;
+  readonly sessionGeneration: number;
+  readonly exportId: string;
+  readonly previewHash: string;
+  readonly format: ManuscriptExportFormat | "zip";
+}
+export interface ReleaseManuscriptExportInput {
+  readonly projectId: string;
+  readonly sessionGeneration: number;
+  readonly requestId?: string;
+  readonly exportId?: string;
+}
 export interface DesktopUpdateProjection {
   stage:
     | "not_checked"

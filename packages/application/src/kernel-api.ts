@@ -421,7 +421,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
     const fields: Record<string, readonly string[]> = {
       backup_project:[],
       figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
-      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"],
+      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
@@ -547,6 +547,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action === "manuscript_check_updates") return k.manuscriptCheckUpdates(body.input, cap);
     if(action === "manuscript_update") return k.manuscriptUpdate(body.input, cap);
     if(action === "manuscript_handoff_preview") return k.manuscriptHandoffPreview(body.input, cap);
+    if(action === "manuscript_export_projection") return k.manuscriptExportProjection(body.input, cap);
     if(typeof action==="string" && action.startsWith("workflow_")) {
       if(action==="workflow_bibliography_import") {
         const v=kernelRecord(body.input,["format","text","requestId","previousMaterial"]);kernelText(v.text,2097152);agentId(v.requestId);

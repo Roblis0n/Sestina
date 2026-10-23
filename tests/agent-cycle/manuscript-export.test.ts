@@ -50,3 +50,15 @@ it("restores the original destination when final read-back verification fails", 
     expect(await readdir(directory)).toEqual(["figure.png"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+it("protects a destination changed while the asynchronous source revalidation is pending", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sestina-revalidate-save-")), path = join(directory, "稿件.pdf");
+  try {
+    await writeFile(path, "original");
+    await expect(saveFrozenBytes(path, Buffer.from("frozen"), async () => {
+      await writeFile(path, "new user content during revalidation");
+    }, bytes => bytes.length)).rejects.toThrow("destination_changed");
+    expect(await readFile(path, "utf8")).toBe("new user content during revalidation");
+    expect(await readdir(directory)).toEqual(["稿件.pdf"]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

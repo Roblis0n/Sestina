@@ -512,6 +512,23 @@
 .manuscript-handoff-section :is(ol, ul, details, .manuscript-handoff-preview, .manuscript-rendered-preview) { min-width: 0; max-width: 100%; }
 .manuscript-handoff-section :is(summary, span, code, dt, dd, li) { min-width: 0; overflow-wrap: anywhere; }
 .manuscript-handoff-preview li { margin-block: .6rem; }
+.manuscript-export-content-preview { max-height: 48rem; overflow: auto; padding: .75rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
+.manuscript-export-content-preview > :first-child { margin-top: 0; }
+.manuscript-export-block { min-width: 0; overflow-wrap: anywhere; }
+.manuscript-export-figure { margin: 1rem 0; page-break-inside: avoid; }
+.manuscript-export-figure img { display: block; max-width: min(100%, 54rem); max-height: 36rem; width: auto; height: auto; object-fit: contain; margin-inline: auto; }
+.manuscript-export-figure figcaption { margin-top: .5rem; font-weight: 600; }
+.manuscript-export-reference { overflow-wrap: anywhere; }
+.manuscript-export-reference p { margin-block: .2rem; }
+.manuscript-export-citation { white-space: nowrap; }
+.manuscript-export-source-preview, .manuscript-export-preparation-panel { min-width: 0; margin-block: .75rem; }
+.manuscript-export-format-options { margin-block: .75rem; }
+.manuscript-export-file-list { max-height: 22rem; overflow: auto; padding-inline-start: 1.3rem; }
+.manuscript-export-save-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.manuscript-pdf-preview { min-width: 0; margin-block: .75rem; }
+.manuscript-pdf-page-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .75rem; margin-block: .5rem; }
+.manuscript-pdf-page { min-width: 0; min-height: 12rem; max-height: 70vh; overflow: auto; padding: .75rem; border: 1px solid var(--border-subtle); border-radius: .5rem; background: var(--surface-subtle); }
+.manuscript-pdf-page canvas { display: block; max-width: 100%; height: auto; margin: 0 auto; background: white; box-shadow: 0 1px 8px rgb(0 0 0 / 18%); }
 .manuscript-editor .action-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 @container manuscript (max-width: 45em) {
   .manuscript-layout { grid-template-columns: minmax(0, 1fr); }
