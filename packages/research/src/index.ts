@@ -545,6 +545,7 @@ export * from "./kernel/literature.js";
 export * from "./kernel/analysis-workflow.js";
 export * from "./kernel/analysis-preparation.js";
 export * from "./kernel/results.js";
+export * from "./kernel/figures.js";
 export * from "./kernel/reproduction.js";
 export * from "./kernel/opinions.js";
 export * from "./kernel/pi-analysis.js";

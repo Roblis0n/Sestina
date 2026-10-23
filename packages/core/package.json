@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@napi-rs/canvas": "0.1.100",
     "@sestina/reports": "workspace:*",
     "@sestina/research": "workspace:*",
     "@sestina/research-store": "workspace:*",

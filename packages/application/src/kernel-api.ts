@@ -420,6 +420,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       ]);
     const fields: Record<string, readonly string[]> = {
       backup_project:[],
+      figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
       manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"],
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
@@ -534,6 +535,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       return {...backup.value,pausedForBackup:true,session:this.status()};
     }
     if(action.startsWith("reproduction_"))return k.paperReproduction(action.slice("reproduction_".length),body.input??{},cap);
+    if(action.startsWith("figures_")) return k.figures(action.slice("figures_".length), body.input ?? {}, cap);
     if(action === "manuscripts") { kernelRecord(body.input ?? {}, []); return k.manuscripts(cap); }
     if(action === "manuscript_read") return k.manuscriptRead(body.input, cap);
     if(action === "manuscript_create") return k.manuscriptCreate(body.input, cap);

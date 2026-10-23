@@ -18,6 +18,7 @@ export const DESKTOP_METHODS = [
   "exportMaterial",
   "exportAgentCandidate",
   "exportManuscriptHandoff",
+  "exportFigureAsset",
   "open",
   "createProject",
   "closeProject",

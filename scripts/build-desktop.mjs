@@ -93,7 +93,7 @@ const runtime = await build({
   // Native adapters must use this CommonJS entry's installed module.paths;
   // ESM dynamic import would ignore it and lose unpacked native resources.
   supported: { "dynamic-import": false },
-  external: ["electron", "@primno/dpapi", "@napi-rs/keyring"],
+  external: ["electron", "@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas"],
   plugins: [
     {
       name: "pdf-node-worker-module-location",

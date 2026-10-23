@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import {
-  agentFail, agentId, buildResultsBindings, kernelBytesHash, kernelHash, kernelRecord,
+  agentFail, agentId, buildResultsBindings, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths,
   manuscriptBlockDigest, type ManuscriptBlock, type MaterialSourceRef, type ResultsSourceRef,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
@@ -27,10 +28,18 @@ export interface ManuscriptHandoffPreview {
   artifactId: string;
   revisionId: string;
   files: ManuscriptHandoffFile[];
+  figureAssets: ManuscriptHandoffFigureAsset[];
   choices: ManuscriptHandoffChoice[];
   issues: string[];
   excluded: string[];
   canRerun: false;
+}
+export interface ManuscriptHandoffFigureAsset {
+  figureRef: { artifactId: string; revisionId: string };
+  figureId: string;
+  title: string;
+  blockIds: string[];
+  files: { path: string; mimeType: string; encoding: "utf8" | "base64"; digest: string; bytes: number }[];
 }
 function attachment(input: unknown): ManuscriptHandoffAttachment {
   const v = kernelRecord(input, ["kind", "runId", "candidateId", "artifactId", "revisionId"]);
@@ -45,7 +54,14 @@ function attachment(input: unknown): ManuscriptHandoffAttachment {
   return agentFail("invalid_record");
 }
 function file(name: string, text: string): ManuscriptHandoffFile {
-  return { name, text, digest: kernelBytesHash(text), bytes: Buffer.byteLength(text) };
+  const lower = name.toLocaleLowerCase("en-US"), mimeType = lower.endsWith(".json") ? "application/json" :
+    lower.endsWith(".md") ? "text/markdown" : lower.endsWith(".svg") ? "image/svg+xml" : "text/plain";
+  return { name, encoding: "utf8", mimeType, text, digest: kernelBytesHash(text), bytes: Buffer.byteLength(text) };
+}
+function binaryFile(name: string, base64: string, digest: string, bytes: number, mimeType: string): ManuscriptHandoffFile {
+  const actual = Buffer.from(base64, "base64");
+  if (actual.toString("base64") !== base64 || actual.byteLength !== bytes || createHash("sha256").update(actual).digest("hex") !== digest) agentFail("source_changed");
+  return { name, encoding: "base64", mimeType, base64, digest, bytes };
 }
 
 /** A selected dependency is a relationship, never an implicit file-copy grant. */
@@ -177,6 +193,32 @@ export class KernelManuscriptHandoff {
       const name = `附件/${choice.key.slice(0, 16)}/${choice.name}`;
       return { selection, relation: choice.relation, file: file(name, text) };
     });
+    const figureFiles: ManuscriptHandoffFile[] = [], figureAssets: ManuscriptHandoffFigureAsset[] = [], figureIndex: Record<string, unknown>[] = [],
+      figureBlocks = blocks.filter(block => block.kind === "figure" && block.figureRef),
+      uniqueFigures = new Map(figureBlocks.flatMap(block => block.figureRef ? [[`${block.figureRef.artifactId}:${block.figureRef.revisionId}`, block.figureRef] as const] : []));
+    for (const ref of uniqueFigures.values()) {
+      const readFigure = this.manuscripts.figures.readAdopted(ref), figure = readFigure.document, figureAdoption = readFigure.adoption;
+      if (!figureAdoption) agentFail("result_unproven");
+      if (figure.projectId !== this.projectId || figureAdoption.artifactId !== ref.artifactId || figureAdoption.revisionId !== ref.revisionId)
+        agentFail("result_unproven");
+      const paths = manuscriptFigureAssetPaths(ref), svg = file(paths.svg, figure.assets.svg.text), png = binaryFile(paths.png, figure.assets.png.data, figure.assets.png.digest, figure.assets.png.bytes, "image/png"),
+        spec = file(paths.spec, JSON.stringify(figure.spec, null, 2)), plotData = file(paths.plotData, JSON.stringify(figure.plotData, null, 2)), entries = [svg, png, spec, plotData],
+        blockIds = figureBlocks.filter(block => block.figureRef?.artifactId === ref.artifactId && block.figureRef.revisionId === ref.revisionId).map(block => block.id),
+        sourceProjection = figure.spec.source.projection, method = sourceProjection.method, preparation = "preparation" in method ? method.preparation : null;
+      if (svg.digest !== figure.assets.svg.digest || svg.bytes !== figure.assets.svg.bytes) agentFail("source_changed");
+      figureFiles.push(...entries);
+      const listedFiles = entries.map(entry => ({ path: entry.name, mimeType: entry.mimeType ?? "application/octet-stream", encoding: entry.encoding ?? "utf8" as const, digest: entry.digest, bytes: entry.bytes }));
+      figureAssets.push({ figureRef: ref, figureId: figure.figureId, title: figure.spec.title, blockIds, files: listedFiles });
+      figureIndex.push({ figureRef: ref, figureId: figure.figureId, draftId: figure.draftId, adoption: figureAdoption,
+        title: figure.spec.title, metric: figure.spec.metric, groups: figure.spec.groups, specDigest: kernelHash(figure.spec), plotDataDigest: figure.plotData.plotDataDigest,
+        source: { sourceId: figure.spec.source.sourceId, ref: figure.spec.source.ref, projectionDigest: figure.spec.source.projectionDigest,
+          method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates },
+          preparation: preparation ? { numericConversion: preparation.numericConversion, missingMarkers: preparation.missingMarkers, dictionary: preparation.dictionary } : null,
+          preparationCommitment: sourceProjection.preparationCommitment ?? null },
+        assets: { svg: { path: paths.svg, mediaType: figure.assets.svg.mediaType, digest: figure.assets.svg.digest, bytes: figure.assets.svg.bytes },
+          png: { path: paths.png, mediaType: figure.assets.png.mediaType, digest: figure.assets.png.digest, bytes: figure.assets.png.bytes, width: figure.assets.png.width, height: figure.assets.png.height },
+          spec: { path: paths.spec, digest: spec.digest, bytes: spec.bytes }, plotData: { path: paths.plotData, digest: plotData.digest, bytes: plotData.bytes } }, blockIds });
+    }
     const issues = blocks.filter(block => block.basis === "missing").map(block => `待补内容 / Missing content: ${block.id}`);
     for (const source of sourceIndex) {
       if (source.newerRevisionId) issues.push(`历史来源版本 / Historical source: ${source.ref.artifactId}:${source.ref.revisionId}`);
@@ -185,16 +227,17 @@ export class KernelManuscriptHandoff {
     for (const projection of projections) if (projection.status !== "completed")
       issues.push(`部分执行结果 / Partial execution: ${projection.ref.runId}:${projection.ref.jobAttemptId}`);
     const excluded = ["未选中的原始文件 / Unselected originals", "其他项目 / Other projects", "聊天、凭证及隐藏推理 / Chats, credentials and hidden reasoning"];
-    const notes = file("交接说明.md", `# 研究稿件交接说明\n\n稿件：${document.title}\n\n冻结版本：${adoption.artifactId} / ${adoption.revisionId}\n\n采纳回执：${adoption.receiptId}\n\n这是本地可编辑交接；不授予接收方新的研究权威。\n\n## 阅读与修改\n\n打开「研究稿件.md」；「来源与运行索引.json」记录稿件块、来源版本、定位、数值绑定与真实运行身份。Markdown 中的作者候选、缺证与待补仍保留原身份。引用关系为必需记录；原始文件仅按本次选择包含。\n\n## 执行与复现边界\n\n包不能独立重跑：运行环境、依赖、授权与原始数据是否完整尚未确立。已有运行成功不证明研究解释成立；未选附件和未知条件不能当作已提供。若明确选择 reproduction.json，它保留原输入快照、代码和结果；其中未执行的 Notebook 仍未执行。\n\n## 所选附件\n\n${attachments.length ? attachments.map(a => `- ${a.file.name}：${a.relation}`).join("\n") : "无。"}\n\n## 缺失、未知与限制\n\n${issues.length ? issues.map(issue => `- ${issue}`).join("\n") : "本次确定性关系检查未发现缺失；科研解释、使用许可和独立可复现性仍未确立。"}\n\n## 未包含\n\n${excluded.map(item => `- ${item}`).join("\n")}\n`);
+    const notes = file("交接说明.md", `# 研究稿件交接说明\n\n稿件：${document.title}\n\n冻结版本：${adoption.artifactId} / ${adoption.revisionId}\n\n采纳回执：${adoption.receiptId}\n\n这是本地可编辑交接；不授予接收方新的研究权威。\n\n## 阅读与修改\n\n打开「研究稿件.md」；「来源与运行索引.json」记录稿件块、来源版本、定位、数值绑定与真实运行身份。Markdown 中的作者候选、缺证与待补仍保留原身份。引用关系为必需记录；原始文件仅按本次选择包含。\n\n## 图形及其冻结资产\n\n每幅图形按确切已采纳版本打包：SVG 和 PNG 图像、规格数据及绘图数据均有独立相对路径、字节数与摘要。「来源与运行索引.json」将图形版本与数据来源、方法、准备记录和稿件块关联起来。作者解释与程序核验的数据分开保存。\n\n${figureAssets.length ? figureAssets.flatMap(asset => [`- ${asset.title}：${asset.figureRef.artifactId}@${asset.figureRef.revisionId}`, ...asset.files.map(item => `  - ${item.path}（${item.mimeType}，${item.bytes} 字节，SHA-256 ${item.digest}）`)]).join("\n") : "本稿没有图形块。"}\n\n## 执行与复现边界\n\n包不能独立重跑：运行环境、依赖、授权与原始数据是否完整尚未确立。已有运行成功不证明研究解释成立；未选附件和未知条件不能当作已提供。若明确选择 reproduction.json，它保留原输入快照、代码和结果；其中未执行的 Notebook 仍未执行。\n\n## 所选附件\n\n${attachments.length ? attachments.map(a => `- ${a.file.name}：${a.relation}`).join("\n") : "无。"}\n\n## 缺失、未知与限制\n\n${issues.length ? issues.map(issue => `- ${issue}`).join("\n") : "本次确定性关系检查未发现缺失；科研解释、使用许可和独立可复现性仍未确立。"}\n\n## 未包含\n\n${excluded.map(item => `- ${item}`).join("\n")}\n`);
     const manuscriptFile = file("研究稿件.md", read.markdown);
     let cursor = 0;
     const blockIndex = document.sections.flatMap((section, sectionOrder) => section.blocks.map((block, blockOrder) => {
       const start = read.markdown.indexOf(block.text, cursor);
       if (start >= 0) cursor = start + block.text.length;
       return { sectionId: section.id, sectionKind: section.kind, sectionOrder, blockId: block.id, blockOrder,
-        manuscriptPosition: start >= 0 ? { start, end: start + block.text.length, convention: "utf-16-code-units-end-exclusive" } : null,
+        manuscriptPosition: block.kind === "figure" ? null : start >= 0 ? { start, end: start + block.text.length, convention: "utf-16-code-units-end-exclusive" } : null,
         textDigest: kernelBytesHash(block.text), basis: block.basis, editKind: block.editKind ?? null, editOrigin: block.editOrigin ?? null,
         sourceRefs: block.sourceRefs, citations: block.citations, resultRefs: block.resultRefs, bindings: block.bindings, updateStatus: block.updateStatus,
+        ...(block.kind === "figure" ? { figureRef: block.figureRef, figureCaption: block.figureCaption, figureAltText: block.figureAltText, figureAuthorExplanation: block.figureAuthorExplanation } : {}),
         derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null, resultMaterialRef: block.resultMaterialRef ?? null, planRef: block.planRef ?? null, reproductionReportId: block.reproductionReportId ?? null };
     }));
     const index = file("来源与运行索引.json", JSON.stringify({ format: "sestina-manuscript-handoff", schemaVersion: "1.0.0",
@@ -202,19 +245,20 @@ export class KernelManuscriptHandoff {
         receiptId: adoption.receiptId, reviewId: adoption.reviewId, digest: manuscriptFile.digest, path: manuscriptFile.name, language: document.language },
       selection: document.selection, terminology: document.terminology, references: document.references,
       blocks: blockIndex, sources: sourceIndex, sourceStates: read.sourceStates, results: projections, executions: executionRecords,
+      figures: figureIndex,
       derivedBlockSources: [...derivedBlocks.values()].map(({ draftId, sectionId, block, blockDigest }) => ({ draftId, sectionId, blockId: block.id, blockDigest,
         textDigest: kernelBytesHash(block.text), basis: block.basis, sourceRefs: block.sourceRefs, citations: block.citations, resultRefs: block.resultRefs,
         bindings: block.bindings, derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null,
         resultMaterialRef: block.resultMaterialRef ?? null, planRef: block.planRef ?? null, reproductionReportId: block.reproductionReportId ?? null })),
       attachments: attachments.map(a => ({ ...a.selection, relation: a.relation, path: a.file.name, digest: a.file.digest, bytes: a.file.bytes })),
-      files: [manuscriptFile, notes, ...attachments.map(a => a.file)].map(f => ({ path: f.name, digest: f.digest, bytes: f.bytes })),
+      files: [manuscriptFile, notes, ...attachments.map(a => a.file), ...figureFiles].map(f => ({ path: f.name, mimeType: f.mimeType ?? "application/octet-stream", encoding: f.encoding ?? "utf8", digest: f.digest, bytes: f.bytes })),
       issues, excluded, independentlyRerunnable: "not_established", authorityTransferred: false,
     }, null, 2));
-    const files = [manuscriptFile, index, notes, ...attachments.map(a => a.file)];
+    const files = [manuscriptFile, index, notes, ...attachments.map(a => a.file), ...figureFiles];
     // The same path and content validation is applied during preview and final archive creation.
     createManuscriptArchive(files);
     const frozen = { manuscriptId: String(v.manuscriptId), draftId: String(v.draftId), artifactId: adoption.artifactId,
-      revisionId: adoption.revisionId, files, issues, excluded, canRerun: false as const };
+      revisionId: adoption.revisionId, files, figureAssets, issues, excluded, canRerun: false as const };
     return { ...frozen, previewHash: kernelHash(frozen), choices };
   }
 }

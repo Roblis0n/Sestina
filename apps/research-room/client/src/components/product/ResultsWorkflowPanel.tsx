@@ -6,6 +6,7 @@ import {
   type AgentScopeDto,
 } from "../../api/agent-dto.js";
 import { decodeLocalJson } from "../../api/kernel-dto.js";
+import type { KernelReviewDto } from "../../api/kernel-dto.js";
 import {
   decodeResultsSources,
   resultsMetricsForMethod,
@@ -13,6 +14,7 @@ import {
   type ResultsSourceDto,
 } from "../../api/results-dto.js";
 import { Button } from "../primitives/Button.js";
+import { ResultsFigurePanel } from "./ResultsFigurePanel.js";
 
 export const resultMetricLabel = (id: string, en: boolean) =>
   ({
@@ -37,6 +39,7 @@ export function ResultsWorkflowPanel({
   managedPi,
   runs,
   onCreated,
+  onReview,
 }: {
   projectId: string;
   en: boolean;
@@ -45,6 +48,7 @@ export function ResultsWorkflowPanel({
   managedPi: AgentScopeDto["managedPi"] | undefined;
   runs: AgentRunDto[];
   onCreated: (r: AgentRunDto) => void;
+  onReview: (review: KernelReviewDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
@@ -429,6 +433,7 @@ export function ResultsWorkflowPanel({
           </p>
         )}
       </fieldset>
+      <ResultsFigurePanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} onReview={onReview} />
       {error && (
         <p className="inline-error" role="alert">
           {error}

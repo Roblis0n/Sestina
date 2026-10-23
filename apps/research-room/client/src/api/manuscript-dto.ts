@@ -10,6 +10,7 @@ export type ManuscriptSourceKind =
   | "design"
   | "literature"
   | "results"
+  | "figure"
   | "reproduction"
   | "revision_evidence"
   | "source";
@@ -25,7 +26,7 @@ export interface ManuscriptSourceChoiceDto {
   revisionId: string | null;
   candidateId: string | null;
   draftId: string | null;
-  sourceRef: MaterialSourceRefDto | null;
+  sourceRef: MaterialSourceRefDto | ResultsSourceRefDto | null;
   current: boolean;
   adopted: boolean;
   available: boolean;
@@ -68,6 +69,10 @@ export interface ManuscriptBlockDto {
   reproductionReportId?: string;
   editKind?: "expression" | "restructure" | "interpretation" | "analysis_suggestion";
   editOrigin?: { kind: "author" | "model_candidate"; runId: string | null; candidateId: string | null; baseDraftId: string; baseBlockDigest: string };
+  figureRef?: { artifactId: string; revisionId: string };
+  figureCaption?: string;
+  figureAltText?: string;
+  figureAuthorExplanation?: string;
 }
 
 export interface ManuscriptSectionDto {
@@ -155,11 +160,35 @@ export interface ManuscriptUpdatePreviewDto {
     newRevisionId: string;
     state: string;
     reason: string;
-    blocks: { blockId: string; oldBlock: ManuscriptBlockDto; newBlock: ManuscriptBlockDto; changedFields: string[] }[];
+    blocks: { blockId: string; oldBlock: ManuscriptBlockDto; newBlock: ManuscriptBlockDto; changedFields: string[]; figureChangedFields?: string[]; oldFigure?: ManuscriptFigureUpdateDto | null; newFigure?: ManuscriptFigureUpdateDto | null }[];
   }[];
   affectedBlockIds: string[];
   summaryAffected: boolean;
   proposedDocument: ManuscriptDocumentDto;
+}
+
+export interface ManuscriptFigureUpdateDto {
+  figureRef: { artifactId: string; revisionId: string };
+  title: string;
+  metric: "mean" | "median";
+  groups: { identity: { kind: "overall" } | { kind: "value"; value: string } | { kind: "missing" }; label: string }[];
+  sourceRef: ResultsSourceRefDto;
+  source: {
+    sourceId: string;
+    method: Record<string, unknown>;
+    preparation: Record<string, unknown> | null;
+    preparationCommitment: Record<string, unknown> | null;
+    projectionDigest: string;
+  };
+  values: { label: string; rawValue: number | null; valueDisplay: string | null; effectiveN: number; unit: string | null; undefinedReason: string | null }[];
+  plotDataDigest: string;
+  specDigest: string;
+  svgDigest: string;
+  svgBytes: number;
+  pngDigest: string;
+  pngBytes: number;
+  pngWidth: number;
+  pngHeight: number;
 }
 
 export interface ManuscriptSourceStateDto {
@@ -207,12 +236,16 @@ export interface ManuscriptHandoffPreviewDto {
   artifactId: string;
   revisionId: string;
   previewHash: string;
-  files: { name: string; text: string; digest: string; bytes: number }[];
+  files: ManuscriptHandoffFileDto[];
   choices: { key: string; selection: { kind: "run_candidate"; runId: string; candidateId: string } | { kind: "material"; artifactId: string; revisionId: string }; name: string; bytes: number; digest: string; relation: string }[];
   issues: string[];
   excluded: string[];
   canRerun: false;
 }
+
+export type ManuscriptHandoffFileDto =
+  | { name: string; encoding: "utf8"; mimeType?: string; text: string; digest: string; bytes: number }
+  | { name: string; encoding: "base64"; mimeType: string; base64: string; digest: string; bytes: number };
 
 export type ManuscriptHandoffAttachmentDto =
   | { kind: "run_candidate"; runId: string; candidateId: string }
@@ -229,6 +262,19 @@ function decodeMaterialRef(value: unknown): MaterialSourceRefDto {
   if (ref.schemaVersion !== "1.0.0" || !str(ref.projectId) || !str(ref.artifactId) || !str(ref.revisionId) || !str(ref.digest) || !str(ref.originalDigest) || !str(ref.fragmentId) || !Number.isSafeInteger(ref.permissionVersion) || !["parsed", "partial"].includes(String(ref.availability))) throw Error("invalid_manuscript_projection");
   object(ref.locator);
   return ref as unknown as MaterialSourceRefDto;
+}
+function decodeFigureAnalysisRef(value: unknown): ResultsSourceRefDto {
+  const ref = object(value), output = object(ref.output), input = ref.input === undefined ? null : object(ref.input);
+  const digest = (candidate: unknown) => str(candidate) && /^[a-f0-9]{64}$/.test(candidate);
+  if (ref.schemaVersion !== "1.0.0" || !(ref.sourceKind === "analysis-job" || ref.sourceKind === "pi-analysis-job") || !str(ref.projectId) ||
+      !str(ref.runId) || !str(ref.jobAttemptId) || !str(ref.ownerTaskId) || !str(ref.ownerAgentId) ||
+      !Number.isSafeInteger(ref.goalRevision) || !Number.isSafeInteger(ref.grantRevision) || !str(ref.executionIdentity) ||
+      !digest(ref.manifestDigest) || !digest(ref.inputSnapshotDigest) || !digest(ref.methodDigest) ||
+      (input !== null && (!str(input.artifactId) || !str(input.revisionId) || !digest(input.digest) || !digest(input.originalDigest) || !str(input.parser))) ||
+      !str(output.candidateId) || !str(output.name) || !digest(output.digest) || !Number.isSafeInteger(output.bytes) || Number(output.bytes) < 0) {
+    throw Error("invalid_manuscript_projection");
+  }
+  return ref as unknown as ResultsSourceRefDto;
 }
 function decodeCitation(value: unknown): ManuscriptCitationDto {
   const v = object(value), sourceRef = object(v.sourceRef), manuscriptLocation = object(v.manuscriptLocation);
@@ -255,12 +301,44 @@ function decodeBlock(value: unknown): ManuscriptBlockDto {
     const origin = object(v.editOrigin);
     if (!(origin.kind === "author" || origin.kind === "model_candidate") || !(origin.runId === null || str(origin.runId)) || !(origin.candidateId === null || str(origin.candidateId)) || !str(origin.baseDraftId) || !str(origin.baseBlockDigest)) throw Error("invalid_manuscript_projection");
   }
+  if (v.kind === "figure") {
+    const figureRef = object(v.figureRef);
+    if (!str(figureRef.artifactId) || !str(figureRef.revisionId) || !str(v.figureCaption) || !str(v.figureAltText) || !str(v.figureAuthorExplanation)) throw Error("invalid_manuscript_projection");
+  } else if (v.figureRef !== undefined || v.figureCaption !== undefined || v.figureAltText !== undefined || v.figureAuthorExplanation !== undefined) {
+    throw Error("invalid_manuscript_projection");
+  }
   for (const ref of v.sourceRefs) decodeMaterialRef(ref);
   for (const citation of v.citations) decodeCitation(citation);
   for (const ref of v.resultRefs) object(ref);
   for (const source of v.resultSources) object(source);
   for (const binding of v.bindings) object(binding);
   return v as unknown as ManuscriptBlockDto;
+}
+
+function decodeFigureUpdate(value: unknown): ManuscriptFigureUpdateDto | null {
+  if (value === null) return null;
+  const v = object(value), ref = object(v.figureRef), sourceRef = object(v.sourceRef), source = object(v.source);
+  if (!str(ref.artifactId) || !str(ref.revisionId) || !str(v.title) || !["mean", "median"].includes(String(v.metric)) || !Array.isArray(v.groups) ||
+      !str(source.sourceId) || !str(source.projectionDigest) || !/^[a-f0-9]{64}$/.test(source.projectionDigest) || !Array.isArray(v.values) ||
+      !str(v.plotDataDigest) || !/^[a-f0-9]{64}$/.test(v.plotDataDigest) || !str(v.specDigest) || !/^[a-f0-9]{64}$/.test(v.specDigest) ||
+      !str(v.svgDigest) || !/^[a-f0-9]{64}$/.test(v.svgDigest) || !Number.isSafeInteger(v.svgBytes) || Number(v.svgBytes) < 0 ||
+      !str(v.pngDigest) || !/^[a-f0-9]{64}$/.test(v.pngDigest) || !Number.isSafeInteger(v.pngBytes) || Number(v.pngBytes) < 1 ||
+      !Number.isSafeInteger(v.pngWidth) || Number(v.pngWidth) < 1 || !Number.isSafeInteger(v.pngHeight) || Number(v.pngHeight) < 1 ||
+      !(source.preparation === null || source.preparation && typeof source.preparation === "object") ||
+      !(source.preparationCommitment === null || source.preparationCommitment && typeof source.preparationCommitment === "object")) throw Error("invalid_manuscript_update_preview");
+  if (!str(sourceRef.runId) || !str(sourceRef.jobAttemptId) || !sourceRef.output || typeof sourceRef.output !== "object") throw Error("invalid_manuscript_update_preview");
+  const output = object(sourceRef.output);
+  if (!str(output.candidateId) || !str(output.name) || !str(output.digest) || !/^[a-f0-9]{64}$/.test(output.digest)) throw Error("invalid_manuscript_update_preview");
+  for (const rawGroup of v.groups) {
+    const group = object(rawGroup), identity = object(group.identity);
+    if (!str(group.label) || !(identity.kind === "overall" || identity.kind === "missing" || identity.kind === "value" && str(identity.value))) throw Error("invalid_manuscript_update_preview");
+  }
+  for (const rawValue of v.values) {
+    const item = object(rawValue);
+    if (!str(item.label) || !(item.rawValue === null || typeof item.rawValue === "number" && Number.isFinite(item.rawValue)) || !(item.valueDisplay === null || str(item.valueDisplay)) ||
+        !Number.isSafeInteger(item.effectiveN) || Number(item.effectiveN) < 0 || !(item.unit === null || str(item.unit)) || !(item.undefinedReason === null || str(item.undefinedReason))) throw Error("invalid_manuscript_update_preview");
+  }
+  return v as unknown as ManuscriptFigureUpdateDto;
 }
 export function decodeManuscriptDocument(value: unknown): ManuscriptDocumentDto {
   decodeLocalJson(value);
@@ -321,8 +399,12 @@ function decodeAdoption(value: unknown): ManuscriptAdoptionDto | null {
 }
 function decodeSourceChoice(value: unknown): ManuscriptSourceChoiceDto {
   const v = object(value);
-  if (!(["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"] as unknown[]).includes(v.kind) || !str(v.id) || !str(v.title) || !(v.artifactId === null || str(v.artifactId)) || !(v.revisionId === null || str(v.revisionId)) || !(v.candidateId === null || str(v.candidateId)) || !(v.draftId === null || str(v.draftId)) || !(v.sourceRef === null || typeof v.sourceRef === "object") || typeof v.current !== "boolean" || typeof v.adopted !== "boolean" || typeof v.available !== "boolean" || !(v.receiptId === null || str(v.receiptId)) || !(v.runId === null || str(v.runId))) throw Error("invalid_manuscript_projection");
-  if (v.sourceRef !== null) decodeMaterialRef(v.sourceRef);
+  if (!(["brief", "design", "literature", "results", "figure", "reproduction", "revision_evidence", "source"] as unknown[]).includes(v.kind) || !str(v.id) || !str(v.title) || !(v.artifactId === null || str(v.artifactId)) || !(v.revisionId === null || str(v.revisionId)) || !(v.candidateId === null || str(v.candidateId)) || !(v.draftId === null || str(v.draftId)) || !(v.sourceRef === null || typeof v.sourceRef === "object") || typeof v.current !== "boolean" || typeof v.adopted !== "boolean" || typeof v.available !== "boolean" || !(v.receiptId === null || str(v.receiptId)) || !(v.runId === null || str(v.runId))) throw Error("invalid_manuscript_projection");
+  if (v.kind === "figure" && (!v.artifactId || !v.revisionId || !v.draftId || !v.adopted || !v.receiptId || !v.available || v.sourceRef === null)) throw Error("invalid_manuscript_projection");
+  if (v.sourceRef !== null) {
+    if (v.kind === "figure") decodeFigureAnalysisRef(v.sourceRef);
+    else decodeMaterialRef(v.sourceRef);
+  }
   return v as unknown as ManuscriptSourceChoiceDto;
 }
 export function decodeManuscripts(value: unknown): ManuscriptsDto {
@@ -348,7 +430,7 @@ export function decodeManuscriptRead(value: unknown): ManuscriptReadDto {
   if (!str(v.markdown) || !str(v.previewHash) || !Array.isArray(v.sourceStates)) throw Error("invalid_manuscript_projection");
   for (const raw of v.sourceStates) {
     const state = object(raw);
-    if (!str(state.key) || !["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"].includes(String(state.kind)) || !Array.isArray(state.blockIds) || state.blockIds.some((id) => !str(id)) || !str(state.selectedRevisionId) || !(state.currentRevisionId === null || str(state.currentRevisionId)) || !["current", "newer_available", "changed", "unavailable"].includes(String(state.state)) || !str(state.reason)) throw Error("invalid_manuscript_projection");
+    if (!str(state.key) || !["brief", "design", "literature", "results", "figure", "reproduction", "revision_evidence", "source"].includes(String(state.kind)) || !Array.isArray(state.blockIds) || state.blockIds.some((id) => !str(id)) || !str(state.selectedRevisionId) || !(state.currentRevisionId === null || str(state.currentRevisionId)) || !["current", "newer_available", "changed", "unavailable"].includes(String(state.state)) || !str(state.reason)) throw Error("invalid_manuscript_projection");
   }
   if (!(v.pendingReview === null || (v.pendingReview && typeof v.pendingReview === "object"))) throw Error("invalid_manuscript_projection");
   decodeAdoption(v.adoption);
@@ -365,12 +447,17 @@ export function decodeManuscriptUpdatePreview(value: unknown): ManuscriptUpdateP
   for (const id of v.affectedBlockIds) if (!str(id)) throw Error("invalid_manuscript_update_preview");
   for (const raw of v.sourceChanges) {
     const change = object(raw);
-    if (!str(change.sourceKey) || !("kind" in change) || !["brief", "design", "literature", "results", "reproduction", "revision_evidence", "source"].includes(String(change.kind)) || !Array.isArray(change.blockIds) || !str(change.oldRevisionId) || !str(change.newRevisionId) || !str(change.state) || !str(change.reason) || !Array.isArray(change.blocks)) throw Error("invalid_manuscript_update_preview");
+    if (!str(change.sourceKey) || !("kind" in change) || !["brief", "design", "literature", "results", "figure", "reproduction", "revision_evidence", "source"].includes(String(change.kind)) || !Array.isArray(change.blockIds) || !str(change.oldRevisionId) || !str(change.newRevisionId) || !str(change.state) || !str(change.reason) || !Array.isArray(change.blocks)) throw Error("invalid_manuscript_update_preview");
     for (const id of change.blockIds) if (!str(id)) throw Error("invalid_manuscript_update_preview");
     for (const rawBlock of change.blocks) {
       const row = object(rawBlock);
       if (!str(row.blockId) || !Array.isArray(row.changedFields) || row.changedFields.some((field) => !str(field))) throw Error("invalid_manuscript_update_preview");
       decodeBlock(row.oldBlock); decodeBlock(row.newBlock);
+      if (row.figureChangedFields !== undefined && (!Array.isArray(row.figureChangedFields) || row.figureChangedFields.some((field) => !str(field)))) throw Error("invalid_manuscript_update_preview");
+      if (row.oldFigure !== undefined) decodeFigureUpdate(row.oldFigure);
+      if (row.newFigure !== undefined) decodeFigureUpdate(row.newFigure);
+      const oldBlock = row.oldBlock as ManuscriptBlockDto, newBlock = row.newBlock as ManuscriptBlockDto;
+      if ((oldBlock.kind === "figure" || newBlock.kind === "figure") && (row.oldFigure === undefined || row.newFigure === undefined)) throw Error("invalid_manuscript_update_preview");
     }
   }
   const proposedDocument = decodeManuscriptDocument(v.proposedDocument);
@@ -401,7 +488,18 @@ export function decodeManuscriptHandoffPreview(value: unknown): ManuscriptHandof
   if (!str(v.manuscriptId) || !str(v.draftId) || !str(v.artifactId) || !str(v.revisionId) || !str(v.previewHash) || !Array.isArray(v.files) || !Array.isArray(v.choices) || !Array.isArray(v.issues) || !Array.isArray(v.excluded) || v.canRerun !== false) throw Error("invalid_manuscript_handoff_preview");
   for (const raw of v.files) {
     const file = object(raw);
-    if (!str(file.name) || !str(file.text) || !str(file.digest) || !Number.isSafeInteger(file.bytes)) throw Error("invalid_manuscript_handoff_preview");
+    const pathParts = str(file.name) ? file.name.split("/") : [];
+    if (!str(file.name) || !pathParts.length || pathParts.some((part) => !part || part === "." || part === "..") || file.name.includes("\\") || file.name.startsWith("/") || file.name.includes(":" ) ||
+        !str(file.digest) || !/^[a-f0-9]{64}$/.test(file.digest) || !Number.isSafeInteger(file.bytes) || Number(file.bytes) < 0) throw Error("invalid_manuscript_handoff_preview");
+    const encoding = file.encoding ?? (str(file.text) ? "utf8" : undefined);
+    if (encoding === "utf8") {
+      if (!str(file.text) || new TextEncoder().encode(file.text).byteLength !== file.bytes || file.base64 !== undefined) throw Error("invalid_manuscript_handoff_preview");
+      if (file.mimeType !== undefined && !str(file.mimeType)) throw Error("invalid_manuscript_handoff_preview");
+      Object.assign(file, { encoding: "utf8" });
+    } else if (encoding === "base64") {
+      if (!str(file.base64) || !str(file.mimeType) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.base64) ||
+          Math.floor(file.base64.length * 3 / 4) - (file.base64.endsWith("==") ? 2 : file.base64.endsWith("=") ? 1 : 0) !== file.bytes || file.text !== undefined) throw Error("invalid_manuscript_handoff_preview");
+    } else throw Error("invalid_manuscript_handoff_preview");
   }
   for (const raw of v.choices) {
     const item = object(raw);

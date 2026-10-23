@@ -20,7 +20,10 @@ function required<T>(value: T | undefined | null, label: string): T {
 }
 
 const file = (name: string, text: string) => ({ name, text,
+  encoding: "utf8" as const,
   digest: createHash("sha256").update(text).digest("hex"), bytes: Buffer.byteLength(text) });
+const binaryFile = (name: string, bytes: Uint8Array) => ({ name, encoding: "base64" as const,
+  base64: Buffer.from(bytes).toString("base64"), digest: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length });
 const files = [file("研究稿件.md", "# 合成稿件\n\n中文段落。[^source-1]\n\n|值|样本|\n|---|---|\n|9|4|\n\n[^source-1]: 原文位置"),
   file("来源与运行索引.json", JSON.stringify({ manuscriptId: "synthetic", revisionId: "revision-1", files: [] })),
   file("交接说明.md", "未包含原始数据，不能独立重跑。"), file("附件/run-1/code.py", "print(9)\n")];
@@ -42,4 +45,18 @@ it("refuses traversal, Windows aliases, duplicate output paths and stale content
   expect(() => createManuscriptArchive([...files, file("附件/RUN-1/CODE.PY", "collision")])).toThrow();
   expect(() => createManuscriptArchive([{ ...required(files[0], "first-file"), text: "changed" }, ...files.slice(1)])).toThrow();
   expect(() => createManuscriptArchive(files.slice(1))).toThrow();
+});
+
+it("archives explicitly encoded binary assets as their exact bytes and rejects ambiguous or non-canonical encodings", () => {
+  const pixels = new Uint8Array([0, 255, 137, 80, 78, 71, 13, 10, 26, 10, 128, 0, 254]),
+    image = binaryFile("图形/figure-1/rev-1/figure.png", pixels),
+    withImage = [...files, image], archive = createManuscriptArchive(withImage), opened = unzipSync(archive);
+  expect(verifyManuscriptArchive(archive, withImage).files).toBe(withImage.length);
+  expect(opened[image.name]).toEqual(pixels);
+
+  expect(() => createManuscriptArchive([...files, { ...image, base64: `${image.base64}\n` }])).toThrow();
+  const ambiguous = { ...image, text: "looks like text" } as never;
+  expect(() => createManuscriptArchive([...files, ambiguous])).toThrow();
+  expect(() => createManuscriptArchive([...files, { ...image, bytes: image.bytes + 1 }])).toThrow();
+  expect(() => createManuscriptArchive([...files, { ...image, digest: "0".repeat(64) }])).toThrow();
 });

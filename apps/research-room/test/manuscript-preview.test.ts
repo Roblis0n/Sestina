@@ -34,6 +34,27 @@ function document(sections: ManuscriptDocumentDto["sections"], references: Manus
 }
 
 describe("manuscript local Markdown preview", () => {
+  it("keeps adopted figure identity, package-relative assets, caption, alt text, and order in the rendered manuscript", () => {
+    const first = block({
+      id: "figure-block-1", kind: "figure", text: "", sourceRefs: [], citations: [], resultRefs: [],
+      figureRef: { artifactId: "rart_123456789ABCDEFGHJKMNPQRS", revisionId: "rrev_123456789ABCDEFGHJKMNPQRS" },
+      figureCaption: "均值与样本离散程度", figureAltText: "按组显示的均值点图", figureAuthorExplanation: "作者的暂定解释。",
+    });
+    const second = block({
+      id: "figure-block-2", kind: "figure", text: "", sourceRefs: [], citations: [], resultRefs: [],
+      figureRef: { artifactId: "rart_23456789ABCDEFGHJKMNPQRS1", revisionId: "rrev_23456789ABCDEFGHJKMNPQRS1" },
+      figureCaption: "中位数", figureAltText: "中位数点图", figureAuthorExplanation: "",
+    });
+    const markdown = markdownFor({ ...document([
+      { id: "section-1", kind: "results", title: "结果", blocks: [first, second] },
+    ], []), language: "en" });
+
+    expect(markdown.indexOf("Figure 1")).toBeLessThan(markdown.indexOf("Figure 2"));
+    expect(markdown).toContain("![按组显示的均值点图](figures/rart_123456789ABCDEFGHJKMNPQRS/rrev_123456789ABCDEFGHJKMNPQRS/figure.svg)");
+    expect(markdown).toContain("作者的暂定解释。");
+    expect(markdown).toContain("rart_123456789ABCDEFGHJKMNPQRS@rrev_123456789ABCDEFGHJKMNPQRS");
+  });
+
   it("keeps references at their selected section and preserves exact access scope", () => {
     const markdown = markdownFor(document([
       { id: "section-1", kind: "introduction", title: "引言", blocks: [block()] },

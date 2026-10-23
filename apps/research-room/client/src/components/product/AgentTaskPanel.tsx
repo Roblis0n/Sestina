@@ -726,7 +726,7 @@ export function AgentTaskPanel({
         runs={runs} designStepPrefill={literatureDesignStepPrefill} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));void workflowCreated(run);}} />}
       {!manuscriptDraftInput && <ResultsWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} executionHost={executionHost}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
-        runs={runs} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));selectReadTarget(run.id);setCandidate("");void perform();}} />}
+        runs={runs} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));selectReadTarget(run.id);setCandidate("");void perform();}} onReview={onReview} />}
       {!manuscriptDraftInput && <OpinionWorkflowPanel
         key={`opinions:${projectId}`}
         projectId={projectId}

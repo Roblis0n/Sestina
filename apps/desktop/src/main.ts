@@ -45,6 +45,7 @@ import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js"
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
 import { saveFrozenManuscriptArchive } from "./manuscript-export.js";
+import { saveFrozenFigureAsset } from "./figure-export.js";
 import type { ManuscriptHandoffFile } from "@sestina/core";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
@@ -506,6 +507,36 @@ async function start() {
       await writeFile(target,current.bytes,{mode:0o600});
       return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
     },
+    exportFigureAsset: async body => {
+      const before = api.status();
+      if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
+      if (!["svg", "png"].includes(String(body.format)) || typeof body.digest !== "string" || !/^[a-f0-9]{64}$/.test(body.digest)) throw Error("invalid_payload");
+      const prepare = async () => {
+        const value = await api.execute({ action: "figures_read", projectId: before.projectId, sessionGeneration: before.sessionGeneration,
+          input: { artifactId: body.artifactId, revisionId: body.revisionId } }) as { document: { assets: { svg: { text: string; digest: string; bytes: number }; png: { data: string; digest: string; bytes: number } } } };
+        const asset = body.format === "svg" ? value.document.assets.svg : value.document.assets.png;
+        if (asset.digest !== body.digest) throw Error("source_changed");
+        const bytes = "text" in asset ? Buffer.from(asset.text, "utf8") : Buffer.from(asset.data, "base64");
+        if (bytes.byteLength !== asset.bytes || createHash("sha256").update(bytes).digest("hex") !== asset.digest) throw Error("figure_asset_changed");
+        return bytes;
+      };
+      const bytes = await prepare();
+      const selected = await dialog.showSaveDialog(window, {
+        title: language === "en" ? "Save the selected scientific figure" : "保存所选科研图形",
+        defaultPath: `科研图形.${String(body.format)}`, filters: [{ name: String(body.format).toUpperCase(), extensions: [String(body.format)] }], properties: ["showOverwriteConfirmation"],
+      });
+      if (selected.canceled || !selected.filePath) return { cancelled: true };
+      await prepare();
+      const directory = await realpath(dirname(selected.filePath)), dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
+      const relation = dataRoot ? relative(dataRoot, directory) : "";
+      if (!dataRoot || !relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
+      const filename = basename(selected.filePath);
+      if (!filename || filename === "." || filename === "..") throw Error("invalid_payload");
+      const target = join(directory, filename);
+      if (dirname(target) !== directory) throw Error("permission_denied");
+      const result = await saveFrozenFigureAsset(target, bytes, body.digest, async () => { await prepare(); });
+      return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
+    },
     exportManuscriptHandoff: async body => {
       const before = api.status();
       if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration)
@@ -528,7 +559,10 @@ async function start() {
       const dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
       const relation = dataRoot ? relative(dataRoot, directory) : "";
       if (!dataRoot || !relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
-      const target = join(directory, basename(selected.filePath));
+      const filename = basename(selected.filePath);
+      if (!filename || filename === "." || filename === "..") throw Error("invalid_payload");
+      const target = join(directory, filename);
+      if (dirname(target) !== directory) throw Error("permission_denied");
       const result = await saveFrozenManuscriptArchive(target, prepared.files, async () => { await prepare(); });
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
@@ -912,6 +946,7 @@ async function start() {
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
         exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "previewHash"],
+        exportFigureAsset: ["projectId", "sessionGeneration", "artifactId", "revisionId", "format", "digest"],
         providerDeleteConfig: ["second"],
         providerDeleteSecret: ["second"],
       };
@@ -962,7 +997,7 @@ async function start() {
       headers: {
         "Content-Type": mime[extname(file)] ?? "application/octet-stream",
         "Content-Security-Policy":
-          "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+          "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "no-store",
       },

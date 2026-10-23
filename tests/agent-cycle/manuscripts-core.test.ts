@@ -3,8 +3,17 @@ import { KernelManuscripts, manuscriptReferenceId, parseManuscriptDraftPayload }
 import { WORKFLOW_TOOL_LIMITS, type AgentScope, type WorkflowInput } from "@sestina/core";
 import { ToolBroker } from "@sestina/application";
 import {
+  buildFigurePlotData,
+  createFigureSpec,
+  kernelBytesHash,
+  kernelHash,
   parseMaterialSourceRef,
+  parseResultsSourceProjection,
+  manuscriptFigureAssetPaths,
+  parseManuscriptDocument,
+  resultsSourceId,
   renderManuscriptMarkdown,
+  type FigureDocument,
   type MaterialSourceRef,
   type ManuscriptBlock,
   type ManuscriptDocument,
@@ -22,6 +31,166 @@ const theorySelection = {
   results: null,
   reproductionReportId: null,
 };
+
+const fixtureHash = (letter: string) => letter.repeat(64);
+const fixtureFigureMethod = {
+  schemaVersion: "1.0.0", id: "descriptive-statistics", version: "2.0.0",
+  variables: { subject: "id", group: null, value: "score" }, missing: "exclude_value_keep_record", duplicates: "keep_all", seed: 0,
+  preparation: { version: "1.0.0", numericConversion: "strict_decimal", missingMarkers: {}, dictionary: { valueMeaning: "score", unit: null, observationUnit: "participant", sampleUnit: "participant" } },
+} as const;
+function figureProjection(value: number, suffix: string): ResultsSourceProjection {
+  const ref: ResultsSourceRef = {
+    schemaVersion: "1.0.0", sourceKind: "analysis-job", projectId: "rprj_00000000000000000000000000",
+    runId: `run_${suffix.padStart(32, "0")}`, jobAttemptId: `attempt_${suffix.padStart(32, "0")}`,
+    ownerTaskId: "task-figure", ownerAgentId: "agent-figure", goalRevision: 1, grantRevision: 1,
+    executionIdentity: fixtureHash("a"), manifestDigest: fixtureHash("b"), inputSnapshotDigest: fixtureHash(suffix.slice(-1)), methodDigest: kernelHash(fixtureFigureMethod),
+    input: { artifactId: "rart_00000000000000000000000000", revisionId: "rrev_00000000000000000000000000", digest: fixtureHash("c"), originalDigest: fixtureHash("d"), parser: "sestina-json/1" },
+    output: { candidateId: `mat_${suffix.padStart(32, "0")}`, name: "statistics.json", digest: fixtureHash(suffix.slice(-1)), bytes: 128 },
+  };
+  return parseResultsSourceProjection({
+    sourceId: resultsSourceId(ref), ref, status: "completed", method: fixtureFigureMethod, dataDictionary: { score: "Observed score" },
+    statistics: { schemaVersion: "1.0.0", methodVersion: "2.0.0", inputRows: 2, uniqueRows: 2, duplicateRows: 0, missingValueRows: 0, nonmissingRows: 2,
+      sum: value * 2, mean: value, minimum: value - 1, maximum: value + 1, median: value, sampleStandardDeviation: 1, undefinedMetrics: {}, groups: [], processedRows: 2, unprocessedRows: 0 },
+    preparationCommitment: { version: "1.0.0", confirmationDigest: fixtureHash("e"), sourceDigest: fixtureHash("c"), snapshotDigest: fixtureHash("1") },
+    coverage: { inputRows: 2, processedRows: 2, unprocessedRows: 0 }, notes: [],
+  });
+}
+function adoptedFigureDocument(figureRef: { artifactId: string; revisionId: string }, projection: ResultsSourceProjection): FigureDocument {
+  const settings = { sourceId: projection.sourceId, metric: "mean" as const, groups: [{ identity: { kind: "overall" as const }, label: "Overall" }],
+    showSampleStandardDeviation: false, precision: 1, title: "Observed mean", caption: "Descriptive values.", altText: "One overall mean.", authorExplanation: "Author interpretation." },
+    spec = createFigureSpec(projection, settings), plotData = buildFigurePlotData(projection, settings), svgText = `<svg>${figureRef.revisionId}</svg>`;
+  return {
+    format: "sestina-figure-draft", schemaVersion: "1.0.0", projectId: projection.ref.projectId,
+    figureId: "rfig_00000000000000000000000000000000", draftId: `figure-${figureRef.revisionId.slice(-4)}`, parentDraftId: null, version: 1,
+    spec, plotData, previewHash: kernelHash({ spec, plotDataDigest: plotData.plotDataDigest }),
+    assets: { renderVersion: "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100", svg: { mediaType: "image/svg+xml", encoding: "utf-8", text: svgText, bytes: Buffer.byteLength(svgText), digest: kernelBytesHash(svgText) },
+      png: { mediaType: "image/png", encoding: "base64", data: "", bytes: 0, width: 1, height: 1, digest: fixtureHash(figureRef.revisionId.endsWith("1") ? "2" : "3") } },
+  } as unknown as FigureDocument;
+}
+
+it("uses stable package-relative paths for an exact figure revision and rejects figure blocks without verified result bindings", () => {
+  const figureRef = { artifactId: "rart_00000000000000000000000000", revisionId: "rrev_00000000000000000000000000" };
+  expect(manuscriptFigureAssetPaths(figureRef)).toEqual({
+    svg: `figures/${figureRef.artifactId}/${figureRef.revisionId}/figure.svg`,
+    png: `figures/${figureRef.artifactId}/${figureRef.revisionId}/figure.png`,
+    spec: `figures/${figureRef.artifactId}/${figureRef.revisionId}/spec.json`,
+    plotData: `figures/${figureRef.artifactId}/${figureRef.revisionId}/plot-data.json`,
+  });
+  const document = {
+    format: "sestina-manuscript-draft", schemaVersion: "1.0.0", projectId: "rprj_00000000000000000000000000",
+    manuscriptId: "rman_00000000000000000000000000", draftId: "draft-figure", parentDraftId: null, previousDraftId: null,
+    version: 1, title: "Figure test", language: "en", selection: { ...theorySelection, revisionEvidence: [] }, references: [], terminology: [],
+    sections: [{ id: "section-figure", kind: "results", title: "Results", blocks: [{ id: "figure-block", kind: "figure", text: "",
+      basis: "executed_fact", sourceRefs: [], citations: [], resultRefs: [], resultSources: [], bindings: [], bindingStatus: "verified", updateStatus: "current",
+      figureRef, figureCaption: "Mean by group", figureAltText: "A point for each group", figureAuthorExplanation: "The groups appear similar." }] }],
+  };
+  expect(() => parseManuscriptDocument(document)).toThrow();
+});
+
+it("selectively refreshes only chosen figure blocks and preserves each figure's author explanation", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId),
+      created = await manuscripts.create({ requestId: "manuscript-figure-refresh", title: "Selective figure refresh", language: "en", selected: theorySelection }),
+      artifactId = "rart_00000000000000000000000000", oldRef = { artifactId, revisionId: "rrev_00000000000000000000000000" }, newRef = { artifactId, revisionId: "rrev_11111111111111111111111111" },
+      oldProjection = figureProjection(2, "1"), newProjection = figureProjection(3, "2"), oldFigure = adoptedFigureDocument(oldRef, oldProjection), newFigure = adoptedFigureDocument(newRef, newProjection),
+      byRevision = new Map([[oldRef.revisionId, oldFigure], [newRef.revisionId, newFigure]]), internals = manuscripts as unknown as {
+        adoptedFigure(ref: { artifactId: string; revisionId: string }): { read: { document: FigureDocument; adoption: unknown; sourceState: { status: string } }; figure: FigureDocument; resultRefs: ResultsSourceRef[]; resultSources: ResultsSourceProjection[]; bindings: ResultsNumericBinding[] };
+        validateDocumentEvidence(document: ManuscriptDocument): void;
+      };
+    internals.adoptedFigure = (ref) => {
+      const figure = ref.artifactId === artifactId ? byRevision.get(ref.revisionId) : undefined;
+      if (!figure) throw Error("figure_unavailable");
+      const adoption = { artifactKind: "figure", figureId: figure.figureId, draftId: figure.draftId, artifactId, revisionId: ref.revisionId, receiptId: `receipt-${ref.revisionId}`, reviewId: `review-${ref.revisionId}`, revisionDigest: kernelHash(figure) };
+      return { read: { document: figure, adoption, sourceState: { status: "current" } }, figure,
+        resultRefs: [figure.spec.source.ref], resultSources: [figure.spec.source.projection],
+        bindings: figure.plotData.points.flatMap((point) => [point.binding, point.standardDeviationBinding].filter((binding): binding is ResultsNumericBinding => binding !== null)) };
+    };
+    internals.validateDocumentEvidence = () => undefined;
+    const versions = [oldFigure, newFigure].map((figure, index) => ({ figureId: figure.figureId, draftId: figure.draftId, artifactId, revisionId: index === 0 ? oldRef.revisionId : newRef.revisionId,
+      currentRevisionId: newRef.revisionId, isCurrent: index === 1, title: figure.spec.title, caption: figure.spec.caption, altText: figure.spec.altText,
+      svgDigest: figure.assets.svg.digest, svgBytes: figure.assets.svg.bytes, pngDigest: figure.assets.png.digest, pngBytes: figure.assets.png.bytes,
+      pngWidth: figure.assets.png.width, pngHeight: figure.assets.png.height, available: true, status: index === 1 ? "current" : "newer_available", reason: null }));
+    (manuscripts.figures as unknown as { listAdopted(): { versions: typeof versions } }).listAdopted = () => ({ versions });
+
+    const results = requiredSection(created.manuscript, "results"), placeholder = requiredBlock(results), figureBlock = (id: string, caption: string, explanation: string, figureRef = oldRef) => ({
+      ...placeholder, id, kind: "figure" as const, text: "", basis: "executed_fact" as const, sourceRefs: [], citations: [], resultRefs: [], resultSources: [], bindings: [],
+      bindingStatus: "verified" as const, updateStatus: "current" as const, figureRef, figureCaption: caption, figureAltText: `${caption} alt text`, figureAuthorExplanation: explanation,
+    }),
+      document = { ...created.manuscript, sections: created.manuscript.sections.map((section) => section.id === results.id ? { ...section, blocks: [figureBlock("figure-first", "First caption", "First author interpretation."), figureBlock("figure-second", "Second caption", "Second author interpretation.")] } : section) },
+      saved = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, requestId: "insert-two-figures", document }),
+      savedFigures = requiredSection(saved.manuscript, "results").blocks;
+    expect(savedFigures.map((block) => block.figureRef)).toEqual([oldRef, oldRef]);
+
+    const preview = manuscripts.checkUpdates({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId }),
+      change = preview.sourceChanges.find((item) => item.kind === "figure");
+    expect(change?.state).toBe("newer_available");
+    expect(change?.blocks.map((item) => item.blockId)).toEqual(["figure-first", "figure-second"]);
+    expect(change?.blocks[0]).toMatchObject({
+      oldFigure: { figureRef: oldRef, values: [{ rawValue: 2 }], svgDigest: oldFigure.assets.svg.digest },
+      newFigure: { figureRef: newRef, values: [{ rawValue: 3 }], svgDigest: newFigure.assets.svg.digest },
+    });
+    expect(change?.blocks[0]?.figureChangedFields).toContain("source");
+    expect(change?.blocks[0]?.figureChangedFields).toContain("values");
+    expect(change?.blocks[0]?.figureChangedFields).toContain("image");
+
+    const updated = await manuscripts.update({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId,
+      requestId: "refresh-only-first-figure", previewHash: preview.previewHash, blockIds: ["figure-first"],
+      sourceChoices: [{ kind: "figure", artifactId, revisionId: newRef.revisionId }] }),
+      updatedFigures = requiredSection(updated.manuscript, "results").blocks;
+    expect(updatedFigures.map((block) => block.figureRef)).toEqual([newRef, oldRef]);
+    expect(updatedFigures.map((block) => [block.figureCaption, block.figureAltText, block.figureAuthorExplanation])).toEqual([
+      ["First caption", "First caption alt text", "First author interpretation."],
+      ["Second caption", "Second caption alt text", "Second author interpretation."],
+    ]);
+    expect(updated.sourceStates.find((state) => state.kind === "figure" && state.selectedRevisionId === oldRef.revisionId)?.blockIds).toEqual(["figure-second"]);
+  } finally { await f.close(); }
+});
+
+it("keeps adopted figure JSON out of generic manuscript sources and outbound source scopes", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId),
+      created = await manuscripts.create({ requestId: "manuscript-figure-source-boundary", title: "Figure source boundary", language: "en", selected: theorySelection }),
+      artifactId = "rart_22222222222222222222222222", revisionId = "rrev_22222222222222222222222222",
+      figureRef = { artifactId, revisionId }, projection = figureProjection(2, "3"), figure = adoptedFigureDocument(figureRef, projection),
+      marker = { kind: "descriptive_summary_point" as const, figureId: figure.figureId, draftId: figure.draftId, documentDigest: kernelHash(figure),
+        specDigest: kernelHash(figure.spec), plotDataDigest: figure.plotData.plotDataDigest, sourceRefs: [figure.spec.source.ref], target: figureRef },
+      version = { figureId: figure.figureId, draftId: figure.draftId, artifactId, revisionId, currentRevisionId: revisionId, isCurrent: true,
+        title: figure.spec.title, caption: figure.spec.caption, altText: figure.spec.altText, svgDigest: figure.assets.svg.digest, svgBytes: figure.assets.svg.bytes,
+        pngDigest: figure.assets.png.digest, pngBytes: figure.assets.png.bytes, pngWidth: figure.assets.png.width, pngHeight: figure.assets.png.height,
+        available: true, status: "current" as const, reason: null },
+      internal = manuscripts as unknown as {
+        adoptedFigure(ref: typeof figureRef): { read: { document: FigureDocument; adoption: { receiptId: string } }; figure: FigureDocument; resultRefs: ResultsSourceRef[]; resultSources: ResultsSourceProjection[]; bindings: ResultsNumericBinding[] };
+        readSourceRef(ref: MaterialSourceRef): ReturnType<typeof manuscripts.materials.read>;
+      }, sourceRef = parseMaterialSourceRef(f.source.sourceRef), originalRead = internal.readSourceRef.bind(manuscripts), sourceArtifact = {
+        id: artifactId, kind: "analysis", title: "Figure draft.json", activeRevisionId: revisionId,
+        revisions: [{ id: revisionId, managedMaterial: { availability: "parsed", figure: marker } }],
+      };
+    internal.adoptedFigure = () => ({
+      read: { document: figure, adoption: { receiptId: "figure-receipt" } }, figure,
+      resultRefs: [figure.spec.source.ref], resultSources: [figure.spec.source.projection],
+      bindings: figure.plotData.points.flatMap((point) => [point.binding, point.standardDeviationBinding].filter((binding): binding is ResultsNumericBinding => binding !== null)),
+    });
+    (manuscripts.figures as unknown as { listAdopted(): { versions: typeof version[] } }).listAdopted = () => ({ versions: [version] });
+    const materialList = manuscripts.materials as unknown as { list(): ReturnType<typeof manuscripts.materials.list> }, baseList = materialList.list.bind(manuscripts.materials);
+    materialList.list = () => {
+      const current = baseList();
+      return { ...current, artifacts: [...current.artifacts, sourceArtifact as unknown as (typeof current.artifacts)[number]] };
+    };
+    expect(manuscripts.list().sources.filter((choice) => choice.artifactId === artifactId && choice.revisionId === revisionId).map((choice) => choice.kind)).toEqual(["figure"]);
+
+    internal.readSourceRef = (ref) => {
+      const exact = originalRead(ref);
+      return { ...exact, material: { ...exact.material, figure: marker } };
+    };
+    const methodsBlock = requiredBlock(requiredSection(created.manuscript, "methods"));
+    expect(() => manuscripts.draftInput({
+      manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, blockIds: [methodsBlock.id], contextBlockIds: [],
+      editKind: "expression", instruction: "Revise the selected methods block", selectedSources: [sourceRef], selectedResults: [], confirmed: true,
+    })).toThrow();
+  } finally { await f.close(); }
+});
 
 function requiredSection(document: ManuscriptDocument, kind: ManuscriptSection["kind"]): ManuscriptSection {
   const section = document.sections.find((item) => item.kind === kind);

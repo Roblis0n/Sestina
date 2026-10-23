@@ -35,9 +35,13 @@ export const MANUSCRIPT_SECTION_KINDS = [
 export type ManuscriptSectionKind = (typeof MANUSCRIPT_SECTION_KINDS)[number];
 export const MANUSCRIPT_BLOCK_KINDS = [
   "prose", "literature", "design", "methods", "results", "reproduction",
-  "references", "table", "custom",
+  "references", "table", "figure", "custom",
 ] as const;
 export type ManuscriptBlockKind = (typeof MANUSCRIPT_BLOCK_KINDS)[number];
+export interface ManuscriptFigureRef {
+  readonly artifactId: string;
+  readonly revisionId: string;
+}
 export type ManuscriptBasis =
   | "adopted_plan"
   | "executed_fact"
@@ -138,6 +142,12 @@ export interface ManuscriptBlock {
   readonly resultMaterialRef?: { readonly artifactId: string; readonly revisionId: string };
   /** Stable identity of an adopted reproduction report; its body remains author/report text. */
   readonly reproductionReportId?: string;
+  /** Exact immutable, adopted graph revision represented by this manuscript block. */
+  readonly figureRef?: ManuscriptFigureRef;
+  /** Manuscript-level caption, alternative text, and author interpretation remain separate from graph data. */
+  readonly figureCaption?: string;
+  readonly figureAltText?: string;
+  readonly figureAuthorExplanation?: string;
   readonly modelText?: string;
 }
 export interface ManuscriptSection {
@@ -184,6 +194,10 @@ export interface ManuscriptDraftBlockInput {
   readonly resultRefs: readonly ResultsSourceRef[];
   /** Binding identities are frozen for provenance, while numeric values stay out of the agent projection. */
   readonly bindingRefs: readonly { readonly id: string; readonly sourceId: string }[];
+  readonly figureRef?: ManuscriptFigureRef;
+  readonly figureCaption?: string;
+  readonly figureAltText?: string;
+  readonly figureAuthorExplanation?: string;
 }
 export interface ManuscriptDraftConfig {
   readonly manuscriptId: string;
@@ -331,7 +345,7 @@ function parsePlanRef(input: unknown): ManuscriptPlanRef {
   return agentFail("invalid_record");
 }
 function parseBlock(input: unknown): ManuscriptBlock {
-  const b = kernelRecord(input, ["id", "kind", "text", "basis", "sourceRefs", "citations", "resultRefs", "resultSources", "bindings", "bindingStatus", "updateStatus", "editKind", "editOrigin", "sourceBlockId", "planRef", "literatureMaterialRef", "citationRemaps", "derivedFromBlocks", "resultMaterialRef", "reproductionReportId", "modelText"]);
+  const b = kernelRecord(input, ["id", "kind", "text", "basis", "sourceRefs", "citations", "resultRefs", "resultSources", "bindings", "bindingStatus", "updateStatus", "editKind", "editOrigin", "sourceBlockId", "planRef", "literatureMaterialRef", "citationRemaps", "derivedFromBlocks", "resultMaterialRef", "reproductionReportId", "figureRef", "figureCaption", "figureAltText", "figureAuthorExplanation", "modelText"]);
   agentId(b.id); kernelText(b.kind, 64);
   if (!(MANUSCRIPT_BLOCK_KINDS as readonly string[]).includes(b.kind)) agentFail("invalid_record");
   kernelText(b.text, 2_097_152, true); const basis = parseBasis(b.basis);
@@ -361,13 +375,22 @@ function parseBlock(input: unknown): ManuscriptBlock {
   }
   let resultMaterialRef: ManuscriptBlock["resultMaterialRef"];
   if (b.resultMaterialRef !== undefined) { const ref = kernelRecord(b.resultMaterialRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); resultMaterialRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+  let figureRef: ManuscriptFigureRef | undefined;
+  if (b.figureRef !== undefined) { const ref = kernelRecord(b.figureRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); figureRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+  let figureFields: Pick<ManuscriptBlock, "figureRef" | "figureCaption" | "figureAltText" | "figureAuthorExplanation"> | undefined;
+  if (b.kind === "figure") {
+    if (!figureRef || typeof b.figureCaption !== "string" || typeof b.figureAltText !== "string" || typeof b.figureAuthorExplanation !== "string") agentFail("invalid_record");
+    kernelText(b.figureCaption, 4096); kernelText(b.figureAltText, 4096); kernelText(b.figureAuthorExplanation, 8192, true);
+    if (basis !== "executed_fact" || !resultRefs.length || !resultSources.length || !bindings.length || sourceRefs.length || citations.length || b.sourceBlockId !== undefined || b.resultMaterialRef !== undefined || b.literatureMaterialRef !== undefined || planRef !== undefined || citationRemaps !== undefined || derivedFromBlocks !== undefined || b.modelText !== undefined || b.reproductionReportId !== undefined) agentFail("result_unproven");
+    figureFields = { figureRef, figureCaption: b.figureCaption, figureAltText: b.figureAltText, figureAuthorExplanation: b.figureAuthorExplanation };
+  } else if (figureRef || b.figureCaption !== undefined || b.figureAltText !== undefined || b.figureAuthorExplanation !== undefined) agentFail("relation_mismatch");
   if (b.reproductionReportId !== undefined) agentId(b.reproductionReportId);
   if (b.modelText !== undefined) kernelText(b.modelText, 2_097_152, true);
   if (b.kind === "results" && (!resultRefs.length || !resultSources.length || !bindings.length)) agentFail("result_unproven");
   if (basis === "reproduction_report" && (b.kind !== "reproduction" || b.reproductionReportId === undefined)) agentFail("relation_mismatch");
   if (b.basis === "missing" && (sourceRefs.length || citations.length || resultRefs.length || resultSources.length || bindings.length)) agentFail("invalid_record");
   return { id: b.id, kind: b.kind as ManuscriptBlockKind, text: b.text, basis, sourceRefs, citations, resultRefs, resultSources, bindings, bindingStatus: b.bindingStatus as ManuscriptBindingStatus, updateStatus: b.updateStatus as ManuscriptUpdateStatus,
-    ...(b.editKind !== undefined ? { editKind: b.editKind as ManuscriptEditKind } : {}), ...(b.editOrigin !== undefined ? { editOrigin: parseEditOrigin(b.editOrigin) } : {}), ...(b.sourceBlockId !== undefined ? { sourceBlockId: b.sourceBlockId } : {}), ...(planRef ? { planRef } : {}), ...(literatureMaterialRef ? { literatureMaterialRef } : {}), ...(citationRemaps ? { citationRemaps } : {}), ...(derivedFromBlocks ? { derivedFromBlocks } : {}), ...(resultMaterialRef ? { resultMaterialRef } : {}), ...(b.reproductionReportId !== undefined ? { reproductionReportId: b.reproductionReportId } : {}), ...(b.modelText !== undefined ? { modelText: b.modelText } : {}) };
+    ...(b.editKind !== undefined ? { editKind: b.editKind as ManuscriptEditKind } : {}), ...(b.editOrigin !== undefined ? { editOrigin: parseEditOrigin(b.editOrigin) } : {}), ...(b.sourceBlockId !== undefined ? { sourceBlockId: b.sourceBlockId } : {}), ...(planRef ? { planRef } : {}), ...(literatureMaterialRef ? { literatureMaterialRef } : {}), ...(citationRemaps ? { citationRemaps } : {}), ...(derivedFromBlocks ? { derivedFromBlocks } : {}), ...(resultMaterialRef ? { resultMaterialRef } : {}), ...(b.reproductionReportId !== undefined ? { reproductionReportId: b.reproductionReportId } : {}), ...figureFields, ...(b.modelText !== undefined ? { modelText: b.modelText } : {}) };
 }
 function parseSection(input: unknown): ManuscriptSection {
   const s = kernelRecord(input, ["id", "kind", "title", "blocks"]);
@@ -433,7 +456,7 @@ export function manuscriptDraftDigest(input: Omit<ManuscriptDraftConfig, "draftD
   const { manuscriptId, draftId, draftVersion, blockIds, contextBlockIds, editKind, instruction, selectedSources, selectedResults, selectedBindings, blocks, contextBlocks, designConstraints } = input;
   return kernelHash({ manuscriptId, draftId, draftVersion, blockIds, contextBlockIds, editKind, instruction, selectedSources, selectedResults, selectedBindings, blocks, contextBlocks, designConstraints });
 }
-export function manuscriptBlockDigest(input: Pick<ManuscriptDraftBlockInput, "id" | "sectionId" | "heading" | "kind" | "basis" | "text" | "sourceRefs" | "resultRefs" | "bindingRefs">) { return kernelHash(input); }
+export function manuscriptBlockDigest(input: Pick<ManuscriptDraftBlockInput, "id" | "sectionId" | "heading" | "kind" | "basis" | "text" | "sourceRefs" | "resultRefs" | "bindingRefs" | "figureRef" | "figureCaption" | "figureAltText" | "figureAuthorExplanation">) { return kernelHash(input); }
 export function parseManuscriptDraftConfig(input: unknown): ManuscriptDraftConfig {
   const c = kernelRecord(input, ["manuscriptId", "draftId", "draftVersion", "draftDigest", "blockIds", "contextBlockIds", "editKind", "instruction", "selectedSources", "selectedResults", "selectedBindings", "blocks", "contextBlocks", "designConstraints", "confirmed"]);
   kernelId(c.manuscriptId, "rman_"); agentId(c.draftId); agentInt(c.draftVersion); kernelSha(c.draftDigest);
@@ -441,7 +464,26 @@ export function parseManuscriptDraftConfig(input: unknown): ManuscriptDraftConfi
   if (!Array.isArray(c.blockIds) || !c.blockIds.length || c.blockIds.length > 128 || !Array.isArray(c.contextBlockIds) || c.contextBlockIds.length > 256 || !Array.isArray(c.blocks) || c.blocks.length !== c.blockIds.length || !Array.isArray(c.contextBlocks) || c.contextBlocks.length !== c.contextBlockIds.length || !Array.isArray(c.selectedSources) || c.selectedSources.length > 128 || !Array.isArray(c.selectedResults) || c.selectedResults.length > 128) agentFail("invalid_record");
   const blockIds = c.blockIds.map((id) => { agentId(id); return id; });
   const contextBlockIds = c.contextBlockIds.map((id) => { agentId(id); return id; });
-  const parseInputBlock = (raw: unknown) => { const b = kernelRecord(raw, ["id", "sectionId", "heading", "kind", "basis", "text", "blockDigest", "sourceRefs", "resultRefs", "bindingRefs"]); agentId(b.id); agentId(b.sectionId); kernelText(b.heading, 512); kernelText(b.text, 2_097_152, true); kernelSha(b.blockDigest); if (!(MANUSCRIPT_BLOCK_KINDS as readonly string[]).includes(String(b.kind))) agentFail("invalid_record"); const basis = parseBasis(b.basis); if (!Array.isArray(b.sourceRefs) || b.sourceRefs.length > 128 || !Array.isArray(b.resultRefs) || b.resultRefs.length > 128 || !Array.isArray(b.bindingRefs) || b.bindingRefs.length > 2048) agentFail("invalid_record"); const sourceRefs = b.sourceRefs.map(parseMaterialSourceRef), resultRefs = b.resultRefs.map(parseResultsSourceRef), bindingRefs = b.bindingRefs.map((rawBinding) => { const binding = kernelRecord(rawBinding, ["id", "sourceId"]); agentId(binding.id); agentId(binding.sourceId); return { id: binding.id, sourceId: binding.sourceId }; }), exact = { id: b.id, sectionId: b.sectionId, heading: b.heading, kind: b.kind as ManuscriptBlockKind, basis, text: b.text, sourceRefs, resultRefs, bindingRefs }; if (new Set(bindingRefs.map((binding) => binding.id)).size !== bindingRefs.length || b.blockDigest !== manuscriptBlockDigest(exact)) agentFail("manuscript_binding_changed"); return { ...exact, blockDigest: b.blockDigest }; };
+  const parseInputBlock = (raw: unknown) => {
+    const b = kernelRecord(raw, ["id", "sectionId", "heading", "kind", "basis", "text", "blockDigest", "sourceRefs", "resultRefs", "bindingRefs", "figureRef", "figureCaption", "figureAltText", "figureAuthorExplanation"]);
+    agentId(b.id); agentId(b.sectionId); kernelText(b.heading, 512); kernelText(b.text, 2_097_152, true); kernelSha(b.blockDigest);
+    if (!(MANUSCRIPT_BLOCK_KINDS as readonly string[]).includes(String(b.kind))) agentFail("invalid_record");
+    const basis = parseBasis(b.basis);
+    if (!Array.isArray(b.sourceRefs) || b.sourceRefs.length > 128 || !Array.isArray(b.resultRefs) || b.resultRefs.length > 128 || !Array.isArray(b.bindingRefs) || b.bindingRefs.length > 2048) agentFail("invalid_record");
+    const sourceRefs = b.sourceRefs.map(parseMaterialSourceRef), resultRefs = b.resultRefs.map(parseResultsSourceRef), bindingRefs = b.bindingRefs.map((rawBinding) => { const binding = kernelRecord(rawBinding, ["id", "sourceId"]); agentId(binding.id); agentId(binding.sourceId); return { id: binding.id, sourceId: binding.sourceId }; });
+    let figureRef: ManuscriptFigureRef | undefined;
+    if (b.figureRef !== undefined) { const ref = kernelRecord(b.figureRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_"); figureRef = { artifactId: ref.artifactId, revisionId: ref.revisionId }; }
+    let figureFields: Pick<ManuscriptDraftBlockInput, "figureRef" | "figureCaption" | "figureAltText" | "figureAuthorExplanation"> | undefined;
+    if (b.kind === "figure") {
+      if (!figureRef || typeof b.figureCaption !== "string" || typeof b.figureAltText !== "string" || typeof b.figureAuthorExplanation !== "string") agentFail("invalid_record");
+      kernelText(b.figureCaption, 4096); kernelText(b.figureAltText, 4096); kernelText(b.figureAuthorExplanation, 8192, true);
+      figureFields = { figureRef, figureCaption: b.figureCaption, figureAltText: b.figureAltText, figureAuthorExplanation: b.figureAuthorExplanation };
+    } else if (figureRef || b.figureCaption !== undefined || b.figureAltText !== undefined || b.figureAuthorExplanation !== undefined) agentFail("relation_mismatch");
+    const exact = { id: b.id, sectionId: b.sectionId, heading: b.heading, kind: b.kind as ManuscriptBlockKind, basis, text: b.text, sourceRefs, resultRefs, bindingRefs,
+      ...figureFields };
+    if (new Set(bindingRefs.map((binding) => binding.id)).size !== bindingRefs.length || b.blockDigest !== manuscriptBlockDigest(exact)) agentFail("manuscript_binding_changed");
+    return { ...exact, blockDigest: b.blockDigest };
+  };
   const blocks = c.blocks.map(parseInputBlock), contextBlocks = c.contextBlocks.map(parseInputBlock);
   if (new Set(blockIds).size !== blockIds.length || blockIds.some((id, i) => id !== blocks[i]?.id) || new Set(contextBlockIds).size !== contextBlockIds.length || contextBlockIds.some((id, i) => id !== contextBlocks[i]?.id) || contextBlockIds.some((id) => blockIds.includes(id))) agentFail("invalid_record");
   const selectedSources = c.selectedSources.map(parseMaterialSourceRef), selectedResults = c.selectedResults.map((raw) => { const s = kernelRecord(raw, ["sourceId", "ref", "projection", "projectionDigest"]), ref = sourceProjectionRef(s.ref), projection = parseResultsSourceProjection(s.projection); kernelSha(s.projectionDigest); if (s.sourceId !== resultsSourceId(ref) || kernelHash(ref) !== kernelHash(projection.ref) || s.projectionDigest !== kernelHash(projection) || projection.sourceId !== s.sourceId) agentFail("result_unproven"); return { sourceId: s.sourceId, ref, projection, projectionDigest: s.projectionDigest }; });
@@ -469,9 +511,25 @@ export function parseManuscriptDraftPayload(input: unknown, configInput: unknown
   return freezeKernel({ schemaVersion: MANUSCRIPT_SCHEMA, kind: "manuscript_draft", workflowRevision: p.workflowRevision, manuscriptId: p.manuscriptId, draftId: p.draftId, draftDigest: p.draftDigest, blocks });
 }
 
+export function manuscriptFigureAssetPaths(input: ManuscriptFigureRef) {
+  const ref = kernelRecord(input, ["artifactId", "revisionId"]);
+  kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_");
+  const root = `figures/${ref.artifactId}/${ref.revisionId}`;
+  return { svg: `${root}/figure.svg`, png: `${root}/figure.png`, spec: `${root}/spec.json`, plotData: `${root}/plot-data.json` };
+}
+
+function escapeMarkdownInline(value: string) {
+  let escaped = value.replaceAll("\\", "\\\\");
+  for (const character of ["`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~"])
+    escaped = escaped.replaceAll(character, `\\${character}`);
+  return escaped.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 export function renderManuscriptMarkdown(documentInput: unknown): string {
   const document = parseManuscriptDocument(documentInput);
   const bibliographyNumber = new Map(document.references.map((reference, index) => [reference.id, index + 1]));
+  const figureNumbers = new Map<string, number>();
+  for (const section of document.sections) for (const block of section.blocks) if (block.kind === "figure") figureNumbers.set(block.id, figureNumbers.size + 1);
   const references = document.references.map((reference, index) => {
     const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
     const year = reference.year ?? "年份缺失 / Year metadata missing";
@@ -485,6 +543,14 @@ export function renderManuscriptMarkdown(documentInput: unknown): string {
   const sections = document.sections.map((section) => {
     const heading = `## ${section.title}`;
     const body = section.blocks.map((block) => {
+      if (block.kind === "figure") {
+        const ref = block.figureRef ?? agentFail("relation_mismatch"), paths = manuscriptFigureAssetPaths(ref), number = figureNumbers.get(block.id) ?? 0,
+          alt = (block.figureAltText ?? "").replaceAll("\\", "\\\\").replaceAll("\n", " ").replaceAll("]", "\\]"), caption = escapeMarkdownInline(block.figureCaption ?? ""), label = document.language.toLocaleLowerCase("en-US").startsWith("zh") ? `图 ${number}` : `Figure ${number}`,
+          authorNote = block.figureAuthorExplanation ? `\n\n> 作者解释 / Author explanation (not independently verified): ${block.figureAuthorExplanation.split("\n").map(escapeMarkdownInline).join("\n> ")}` : "",
+          statusNote = block.updateStatus === "review_required" ? "\n\n> 此图形依赖有新版本或需要人工复核；当前图形仍保持原历史版本。 / This figure has a newer dependency or requires review; the historical figure remains attached." : "",
+          resultEntry = block.resultRefs.map((result) => `${result.sourceKind}/${result.runId}/${result.jobAttemptId} · ${result.output.name} (${result.output.digest.slice(0, 12)})`).join("；");
+        return `![${alt}](${paths.svg})\n\n**${label}. ${caption}**\n\n> 图形版本 / Exact figure revision: ${ref.artifactId}@${ref.revisionId}\n>\n> 已核验数值来源 / Verified result source: ${resultEntry}${authorNote}${statusNote}`;
+      }
       const status = block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration" ? "\n\n> [!CAUTION] 数值或来源语境待校准；作者文字已保留。" : block.updateStatus === "missing" || block.basis === "missing" ? "\n\n> [!NOTE] 待补：此处没有可用的已选来源或已执行结果。" : block.basis === "adopted_plan" ? "\n\n> 研究计划（已采纳设计；不代表已执行）。" : block.basis === "reproduction_report" ? "\n\n> 复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。" : block.basis === "hypothesis" || block.basis === "model_candidate" || block.basis === "author_claim" ? `\n\n> ${block.basis === "hypothesis" ? "待检验假设" : block.basis === "model_candidate" ? "模型候选，待作者采纳" : "作者主张"}。` : "";
       const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(manuscriptReferenceId(citation.sourceRef)) ?? "?"}]`).join("");
       const sourceMarks = block.resultRefs.length ? `\n\n> 结果来源：${block.resultRefs.map((ref) => `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} (${ref.output.digest.slice(0, 12)})`).join("；")}` : "";

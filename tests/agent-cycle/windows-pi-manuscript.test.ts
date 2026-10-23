@@ -194,7 +194,7 @@ it("runs a frozen manuscript draft through real managed Windows Pi source reads 
         attachments: [],
       }),
       indexFile = required(handoff.files.find((file) => file.name === "来源与运行索引.json"), "handoff-index"),
-      index = JSON.parse(indexFile.text) as { blocks: { blockId: string; sourceRefs: MaterialSourceRef[] }[]; derivedBlockSources: { blockId: string; sourceRefs: MaterialSourceRef[] }[]; attachments: unknown[] };
+      index = JSON.parse(requiredText(indexFile, "handoff-index")) as { blocks: { blockId: string; sourceRefs: MaterialSourceRef[] }[]; derivedBlockSources: { blockId: string; sourceRefs: MaterialSourceRef[] }[]; attachments: unknown[] };
     expect(handoff.files.map((file) => file.name)).toEqual(["研究稿件.md", "来源与运行索引.json", "交接说明.md"]);
     expect(handoff.canRerun).toBe(false);
     expect(handoff.files.find((file) => file.name === "研究稿件.md")?.text).toContain("作者解释：所选综述记录参与者报告改善");
@@ -207,7 +207,8 @@ it("runs a frozen manuscript draft through real managed Windows Pi source reads 
       artifactId: required(adopted.adoption?.artifactId, "selected-original-artifact"), revisionId: required(adopted.adoption?.revisionId, "selected-original-revision"),
       attachments: [{ kind: "material", artifactId: sourceRef.artifactId, revisionId: sourceRef.revisionId }],
     });
-    const originalIndex = JSON.parse(required(withOriginal.files.find(file => file.name === "来源与运行索引.json"), "selected-original-index").text) as { sources: { ref: MaterialSourceRef; originalFileIncluded: boolean; originalFilePath: string | null }[] };
+    const originalIndexFile = required(withOriginal.files.find(file => file.name === "来源与运行索引.json"), "selected-original-index"),
+      originalIndex = JSON.parse(requiredText(originalIndexFile, "selected-original-index")) as { sources: { ref: MaterialSourceRef; originalFileIncluded: boolean; originalFilePath: string | null }[] };
     const indexedOriginal = required(originalIndex.sources.find(source => source.ref.artifactId === sourceRef.artifactId), "selected-original-source");
     expect(indexedOriginal.originalFileIncluded).toBe(true);
     expect(withOriginal.files.some(file => file.name === indexedOriginal.originalFilePath)).toBe(true);
@@ -341,4 +342,8 @@ async function adoptSelectedLiterature(f: Awaited<ReturnType<typeof agentFixture
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw Error(`synthetic_fixture_missing:${name}`);
   return value;
+}
+function requiredText(file: { encoding?: "utf8" | "base64"; text?: string }, name: string): string {
+  if (file.encoding === "base64" || typeof file.text !== "string") throw Error(`synthetic_fixture_missing:${name}`);
+  return file.text;
 }

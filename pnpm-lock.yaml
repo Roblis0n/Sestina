@@ -238,6 +238,9 @@ importers:
 
   packages/core:
     dependencies:
+      '@napi-rs/canvas':
+        specifier: 0.1.100
+        version: 0.1.100
       '@sestina/reports':
         specifier: workspace:*
         version: link:../reports

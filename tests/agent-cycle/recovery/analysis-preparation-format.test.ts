@@ -14,7 +14,7 @@ import { AGENT_SCHEMA_VERSION, migration047 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
 it("upgrades format46 to preparation format47 without changing the ledger or SQLite shape", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(47);
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(47);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -39,15 +39,15 @@ it("upgrades format46 to preparation format47 without changing the ledger or SQL
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 46,
-      targetSchema: 47,
+      targetSchema: AGENT_SCHEMA_VERSION,
     });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(beforeRun);
-    expect(k.schemaVersion).toBe(47);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     expect(
       k.database
         .all<{ version: number; name: string; status: string }>(
-          "SELECT version,name,status FROM migrations ORDER BY version",
+          "SELECT version,name,status FROM migrations WHERE version=47",
         )
         .at(-1),
     ).toEqual({
@@ -87,7 +87,7 @@ it("upgrades format46 to preparation format47 without changing the ledger or SQL
       kernelRecovery: true,
     });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(47);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = {
         projectRoot: f.root,
         backupId: backup.value.backupId,
@@ -103,7 +103,7 @@ it("upgrades format46 to preparation format47 without changing the ledger or SQL
         expectedManifestHash: preview.value.manifestHash,
       }),
     ).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(47);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(AGENT_SCHEMA_VERSION);
 
     const exec = vi.fn();
     migration047.up({ exec } as never);

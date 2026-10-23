@@ -10,6 +10,7 @@ export async function buildMcp(outputDirectory = resolve(MCP_ROOT, "dist")) {
     entryPoints: ["src/runtime.ts", "src/index.ts"],
     absWorkingDir: MCP_ROOT,
     bundle: true,
+    external: ["@napi-rs/canvas"],
     platform: "node",
     format: "esm",
     target: "node24",

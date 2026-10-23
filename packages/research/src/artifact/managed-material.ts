@@ -89,6 +89,17 @@ export interface ManagedMaterial {
   };
   /** Opinion matrix/reply/revision lineage kept with the adopted material. */
   readonly opinions?: ManagedOpinionProvenance;
+  /** Exact generated assets and verified Results provenance; only the figure Kernel writes this marker. */
+  readonly figure?: {
+    readonly kind: "descriptive_summary_point";
+    readonly figureId: string;
+    readonly draftId: string;
+    readonly documentDigest: string;
+    readonly specDigest: string;
+    readonly plotDataDigest: string;
+    readonly sourceRefs: readonly ResultsSourceRef[];
+    readonly target?: { readonly artifactId: string; readonly revisionId: string };
+  };
   /** Frozen manuscript draft identity attached only by the manuscript Kernel. */
   readonly manuscript?: {
     readonly kind: "manuscript_draft";
@@ -170,6 +181,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "results",
     "opinions",
     "manuscript",
+    "figure",
     "original",
     "parsed",
     "index",
@@ -287,6 +299,17 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     normalizedOpinions = { ...p, itemIds: itemIds as string[], sourceRefs, resultRefs, ...(matrix ? { matrix } : {}), ...(revisionBindings ? { revisionBindings } : {}) } as unknown as ManagedMaterial["opinions"];
   }
   let normalizedManuscript: ManagedMaterial["manuscript"];
+  let normalizedFigure: ManagedMaterial["figure"];
+  if (v.figure !== undefined) {
+    const p = kernelRecord(v.figure, ["kind", "figureId", "draftId", "documentDigest", "specDigest", "plotDataDigest", "sourceRefs", "target"]);
+    if (p.kind !== "descriptive_summary_point") throw new KernelFault("invalid_record");
+    kernelText(p.figureId, 160); kernelText(p.draftId, 160);
+    for (const key of ["documentDigest", "specDigest", "plotDataDigest"]) kernelSha(p[key]);
+    if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length !== 1) throw new KernelFault("invalid_record");
+    const sourceRefs = p.sourceRefs.map(parseResultsSourceRef);
+    if (p.target !== undefined) { const target = kernelRecord(p.target, ["artifactId", "revisionId"]); kernelId(target.artifactId, "rart_"); kernelId(target.revisionId, "rrev_"); }
+    normalizedFigure = { ...p, sourceRefs } as unknown as ManagedMaterial["figure"];
+  }
   if (v.manuscript !== undefined) {
     const p = kernelRecord(v.manuscript, ["kind", "manuscriptId", "draftId", "draftVersion", "documentDigest", "markdownDigest", "sourceRefs", "resultRefs", "revisionEvidence", "target"]);
     if (p.kind !== "manuscript_draft") throw new KernelFault("invalid_record");
@@ -312,7 +335,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   });
   if (v.mode === "url" && (v.availability !== "metadata_only" || !v.sourceUrl))
     throw new KernelFault("invalid_record");
-  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}), ...(normalizedOpinions ? { opinions: normalizedOpinions } : {}), ...(normalizedManuscript ? { manuscript: normalizedManuscript } : {}) } as unknown as ManagedMaterial);
+  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}), ...(normalizedOpinions ? { opinions: normalizedOpinions } : {}), ...(normalizedManuscript ? { manuscript: normalizedManuscript } : {}), ...(normalizedFigure ? { figure: normalizedFigure } : {}) } as unknown as ManagedMaterial);
 }
 export function parseMaterialSourceRef(input: unknown): MaterialSourceRef {
   const v = kernelRecord(input, [

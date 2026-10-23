@@ -1,22 +1,30 @@
 import { createHash } from "node:crypto";
 import { unzipSync, zipSync } from "fflate";
 
-export interface ManuscriptHandoffFile {
+interface ManuscriptHandoffFileIdentity {
   name: string;
-  text: string;
   digest: string;
   bytes: number;
+  mimeType?: string;
 }
+export type ManuscriptHandoffFile =
+  | (ManuscriptHandoffFileIdentity & { encoding: "utf8"; text: string; base64?: never })
+  | (ManuscriptHandoffFileIdentity & { encoding: "base64"; base64: string; text?: never })
+  /** Legacy UTF-8 entries remain readable; writers in this version emit an explicit encoding. */
+  | (ManuscriptHandoffFileIdentity & { encoding?: undefined; text: string; base64?: never });
 const requiredFiles = ["研究稿件.md", "来源与运行索引.json", "交接说明.md"];
 const maximumBytes = 32 * 1024 * 1024;
+const maximumFileBytes = 32 * 1024 * 1024;
+const maximumBase64Chars = Math.ceil(maximumFileBytes / 3) * 4;
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 function checkedFiles(files: readonly ManuscriptHandoffFile[]) {
-  if (files.length < 3 || files.length > 131)
+  if (files.length < 3 || files.length > 2048)
     throw Error("handoff_files_invalid");
   const names = new Set<string>();
   let total = 0;
   return files.map(file => {
+    const fields = file as unknown as Record<string, unknown>;
     if (typeof file.name !== "string" || file.name.length > 240 ||
       /[\\<>:"|?*]/.test(file.name) || Array.from(file.name).some(char => char.charCodeAt(0) < 32) || file.name.startsWith("/") ||
       file.name.split("/").some(p => !p || p === "." || p === ".." || /[. ]$/.test(p) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(p)))
@@ -24,10 +32,23 @@ function checkedFiles(files: readonly ManuscriptHandoffFile[]) {
     const canonical = file.name.normalize("NFC").toLocaleLowerCase("en-US");
     if (names.has(canonical)) throw Error("handoff_path_collision");
     names.add(canonical);
-    if (typeof file.text !== "string") throw Error("handoff_files_invalid");
-    const bytes = Buffer.from(file.text, "utf8");
+    if (file.mimeType !== undefined && (typeof file.mimeType !== "string" || !/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(file.mimeType) || file.mimeType.length > 128))
+      throw Error("handoff_files_invalid");
+    let bytes: Buffer;
+    if (file.encoding === "base64") {
+      if (typeof fields.base64 !== "string" || fields.text !== undefined || fields.base64.length > maximumBase64Chars ||
+        !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(fields.base64))
+        throw Error("handoff_files_invalid");
+      bytes = Buffer.from(fields.base64, "base64");
+      if (bytes.toString("base64") !== fields.base64) throw Error("handoff_files_invalid");
+    } else {
+      if ((fields.encoding !== undefined && fields.encoding !== "utf8") || typeof fields.text !== "string" || fields.base64 !== undefined)
+        throw Error("handoff_files_invalid");
+      bytes = Buffer.from(fields.text, "utf8");
+    }
     total += bytes.length;
-    if (bytes.length !== file.bytes || hash(bytes) !== file.digest || total > maximumBytes)
+    if (!Number.isSafeInteger(file.bytes) || file.bytes < 0 || bytes.length > maximumFileBytes ||
+      bytes.length !== file.bytes || !/^[a-f0-9]{64}$/.test(file.digest) || hash(bytes) !== file.digest || total > maximumBytes)
       throw Error("handoff_content_changed");
     return { ...file, content: bytes };
   });

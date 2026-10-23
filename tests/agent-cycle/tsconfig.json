@@ -42,6 +42,8 @@
     ]
   },
   "include": [
+    "./figure*.test.ts",
+    "./recovery/figures-format.test.ts",
     "./analysis-workflow.test.ts",
     "./analysis-job.test.ts",
     "./analysis-preparation-integration.test.ts",

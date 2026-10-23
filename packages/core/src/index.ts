@@ -180,5 +180,10 @@ export { getOpinionInvalidations, getOpinionDraftInvalidations } from "./opinion
 export type { OpinionVersionReader, OpinionVersionInvalidation } from "./opinion-version-impact.js";
 export { KernelManuscripts } from "./kernel-manuscripts.js";
 export type { ManuscriptSummary, ManuscriptReadResult, ManuscriptSourceState, ManuscriptSourceChoice, ManuscriptAdoption } from "./kernel-manuscripts.js";
+export { KernelFigures } from "./kernel-figures.js";
+export type { FigureAdoption, FigureReadResult, FigureSummary, FigureSourceState, FigureAdoptedVersion } from "./kernel-figures.js";
+export { renderFigureAssets } from "./kernel-figures.js";
+export { FIGURE_FORMAT, FIGURE_KIND, FIGURE_LIMITS, FIGURE_RENDER_VERSION, FIGURE_SCHEMA, FIGURE_KNOWN_RENDER_VERSIONS, buildFigurePlotData, createFigureSpec, figureBindings, figurePreviewDigest, figureSourceRefs, parseFigureDocument, parseFigurePlotData, parseFigureSettings, parseFigureSpec, renderFigureSvg } from "@sestina/research";
+export type { FigureAssets, FigureAxis, FigureDocument, FigureGroupIdentity, FigureGroupSelection, FigureIssue, FigureLayout, FigureMetric, FigurePlotData, FigurePlotPoint, FigurePreviewResult, FigureSettings, FigureSpec, FigureSvgAsset, FigurePngAsset } from "@sestina/research";
 export { MANUSCRIPT_SCHEMA, MANUSCRIPT_FORMAT, MANUSCRIPT_SECTION_KINDS, MANUSCRIPT_BLOCK_KINDS, manuscriptReferenceId, manuscriptDraftDigest, manuscriptBlockDigest, parseManuscriptSelection, parseManuscriptDocument, parseManuscriptDraftConfig, parseManuscriptDraftPayload, renderManuscriptMarkdown } from "@sestina/research";
 export type { ManuscriptSectionKind, ManuscriptBlockKind, ManuscriptBasis, ManuscriptEditKind, ManuscriptUpdateStatus, ManuscriptBindingStatus, ManuscriptCitation, ManuscriptEditOrigin, ManuscriptReference, ManuscriptTerminology, ManuscriptDesignConstraints, ManuscriptBlock, ManuscriptSection, ManuscriptSelection, ManuscriptDocument, ManuscriptDraftBlockInput, ManuscriptDraftConfig, ManuscriptDraftPayload } from "@sestina/research";
