@@ -45,8 +45,9 @@ import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js"
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
 import { saveFrozenBytes, saveFrozenManuscriptArchive } from "./manuscript-export.js";
+import { readSelectedManuscriptSnapshot } from "./manuscript-import.js";
 import { saveFrozenFigureAsset } from "./figure-export.js";
-import { createManuscriptDocx, type ManuscriptExportProjection, type ManuscriptHandoffFile, type ManuscriptHandoffPreview } from "@sestina/core";
+import { createManuscriptDocx, MANUSCRIPT_DOCX_GENERATOR_VERSION, type ManuscriptExportProjection, type ManuscriptHandoffFile, type ManuscriptHandoffPreview } from "@sestina/core";
 import { augmentManuscriptHandoff, documentByteHash, FrozenManuscriptExports, manuscriptFileNames, manuscriptLayoutVersion, type ManuscriptFileFormat } from "./manuscript-documents.js";
 import { createElectronManuscriptPrintHost, printFrozenManuscriptPdf } from "./manuscript-pdf.js";
 import { renderManuscriptPrintHtml } from "./manuscript-print-html.js";
@@ -402,7 +403,7 @@ async function start() {
       throw new Error("directory_selection_required");
     return path;
   }
-  function validate(event: Electron.IpcMainInvokeEvent, input: unknown) {
+  function validate(event: Electron.IpcMainInvokeEvent, input: unknown, channel: string) {
     if (
       window.isDestroyed() ||
       event.sender !== window.webContents ||
@@ -410,7 +411,8 @@ async function start() {
       !event.senderFrame.url.startsWith("sestina://app/")
     )
       throw new Error("invalid_sender");
-    if (Buffer.byteLength(JSON.stringify(input ?? null)) > 1048576)
+    const limit = channel === "sestina:command:manuscript_external_save" ? 8 * 1024 * 1024 : 1048576;
+    if (Buffer.byteLength(JSON.stringify(input ?? null)) > limit)
       throw new Error("request_too_large");
   }
   const handle = (
@@ -419,7 +421,7 @@ async function start() {
   ) => {
     ipcMain.handle(channel, async (event, input) => {
       try {
-        validate(event, input);
+        validate(event, input, channel);
         const epoch = navigation;
         const value = await run(record(input ?? {}));
         if (epoch !== navigation || window.isDestroyed())
@@ -478,6 +480,20 @@ async function start() {
       return { path, cancelled: false };
     },
     kernelStatus: () => api.status(),
+    importManuscriptExternal: async (body) => {
+      const before = api.status(), epoch = navigation;
+      if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration || before.readOnly) throw Error("session_changed");
+      const picked = await dialog.showOpenDialog(window, {
+        title: language === "en" ? "Import external manuscript edits" : "导入外部稿件修改",
+        properties: ["openFile"], filters: [{ name: "Markdown / DOCX", extensions: ["md", "markdown", "docx"] }],
+      });
+      if (picked.canceled || !picked.filePaths[0]) return { cancelled: true };
+      const snapshot = await readSelectedManuscriptSnapshot(picked.filePaths[0]);
+      if (window.isDestroyed() || epoch !== navigation || api.status().sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
+      const { snapshot: candidate } = await api.intakeSelectedManuscriptExternal({ manuscriptId: body.manuscriptId, baselineDraftId: body.baselineDraftId,
+        baselineReceiptId: body.baselineReceiptId, requestId: body.requestId, name: snapshot.name, format: snapshot.format }, snapshot.bytes, before.sessionGeneration);
+      return { cancelled: false, candidate };
+    },
     pickMaterial: async (body) => {
       const before = api.status();
       if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
@@ -576,7 +592,7 @@ async function start() {
         const checkedHandoff = await api.execute({ action: "manuscript_handoff_preview", projectId: before.projectId, sessionGeneration: before.sessionGeneration, input }) as ManuscriptHandoffPreview;
         if (checkedHandoff.previewHash !== handoff.previewHash) throw Error("source_changed");
         const metadata = { projectionHash: projection.projectionHash, artifactId: String(body.artifactId), revisionId: String(body.revisionId),
-          layoutVersion: manuscriptLayoutVersion, generatorVersion: `sestina-manuscript-documents/1.0.0;docx/9.7.1;electron/${process.versions.electron}` };
+          layoutVersion: manuscriptLayoutVersion, generatorVersion: `sestina-manuscript-documents/1.0.0;sestina-docx/${MANUSCRIPT_DOCX_GENERATOR_VERSION};docx/9.7.1;electron/${process.versions.electron}` };
         const files = augmentManuscriptHandoff(handoff.files, generated, metadata);
         const fileList = files.map(file => ({ name: file.name, mimeType: file.mimeType ?? "application/octet-stream", bytes: file.bytes, digest: file.digest }));
         const previewHash = documentByteHash(JSON.stringify({ ...metadata, files: fileList, handoffHash: handoff.previewHash, formats }));
@@ -1042,6 +1058,7 @@ async function start() {
         providerStatus: ["second"],
         providerSave: ["second", "input"],
         pickMaterial: ["projectId", "sessionGeneration", "requestId"],
+        importManuscriptExternal: ["projectId", "sessionGeneration", "manuscriptId", "baselineDraftId", "baselineReceiptId", "requestId"],
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
         exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "previewHash"],

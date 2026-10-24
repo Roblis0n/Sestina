@@ -1,4 +1,25 @@
-# 2026-10-23 W05／A10／ST-063 原生 DOCX、分页 PDF 与本地交接：当前唯一接续入口
+# 2026-10-24 A02／A10／ST-035 Markdown 与自有 DOCX 外改回流：当前唯一接续入口
+
+**两阶段连续完成，Windows 本机定向验收通过。** 从实际 HEAD `a98d2f7032eac6333b5b94f7dc427b8c5e97a309`、最高格式48接续。本轮仅关闭用户授权的稿件外改回流范围，不将整个 ST-035、A02/A10 或规划包标为完成，不恢复历史 S10、全仓公共门或发布验收。
+
+- 两种格式共用 Kernel 的冻结候选、稳定 sectionId/blockId 三方比较、选择性草稿和既有 Review／可信确认／append_revision／receipt。新 Markdown 以可读注释定位，新 DOCX 以唯一书签及生成器清单定位；确切基线、采纳回执、引用和来源绑定均回查本地。外部文件、索引、作者属性和修订作者只作线索，不能授予研究权限或已核验状态。
+- 仅用户主动选文件才读入。原生入口对完整字节、文件身份和重复摘要核验，保留受管原始快照、解析版本与映射依据。相同输入可复用；文件变化或解析版本变化形成独立候选，不替换旧预览。不存在监听、扫描、同步、回写外部文件、远程引用获取或真实模型调用。
+- 外改单独变化可选，本地单独变化保留；同块双方不同则明确冲突，可选本地／外部／合并全文。未选块、本地新增内容和页面未保存编辑保持隔离。预览绑定正式头及完整选择，正式头推进或来源失效后拒绝旧预览。重复确认不产生重复修订，无变化不追加空修订，中断后可恢复候选和 Review。
+- 修改后的来源文字需复核；结果文字或数值修改保留历史依据并标为 `needs_calibration`，不继承原来的已核验背书。采纳文字不验证新的科学解释，不改写分析结果、Run 或冻结图形。恢复数值核验须经过实际来源核对。外部编辑者身份为 external_editor／unknown，现有 author 编辑类别不认证真人身份。
+- 历史稿新增“从此版本继续写作”：明确复制该版本为独立可编辑草稿，保留其他探索稿和正式头。真实恢复还修正了外改候选被“最新创建草稿”误阻止的问题；真实保存回执和当前正式头仍必须匹配。读取和交接只在一次同步只读调用内复用已核验来源，调用结束清空，不跨异步或写入缓存；每个依赖根仍独立执行深度、数量与循环边界。
+- DOCX 生成器1.0.1限制书签为40字符并检查唯一性，修正 Word 实际打开会截短旧42字符锚点的问题。旧1.0.0完整定位仍可核验，截短定位不会猜测恢复。解析器1.0.5将长表块定位改为稳定章节／块身份；完整单元格锚仍在冻结原文件并与本地投影严格核对，单个异常仍指向具体书签。旧解析器候选保持不可变，不重新解释。
+- Markdown 真实路径：R1导出后产生R2本地并行修改，再只采纳外部 Abstract，保留 Introduction 的本地冲突文本、Methods同期修改及未选 Related research。正式R3为 `rrev_72QVWAZDPDNFCW8C0SSNR4MN04`，receipt `rrcp_2TAZ9GE80DPH2R3YE71YRQTYYM`；实际桌面退出重开后保持。证据 `.tmp/agent-cycle/manuscript-reflow-acceptance-20261023/desktop-reflow-2026-10-23T14-32-20-034Z/report.json`。
+- DOCX 真实路径：Word16.0在独立副本修改正文和普通表格2.5→3.5，保存关闭重开，492个书签完整、原导出文件摘要不变；Word检查点为同验收区域 `desktop-reflow-2026-10-24T07-25-44-758Z/word-edit-report.json`。Sestina先将本地正文修改采纳为R4，再从R3导出基线比较 Word 候选，仅选表格，经Review采纳为R5 `rrev_159JDCW5AC7BCC1GDB7S43B6Y6`／`rrcp_7EJKGY6XZ48J641PJEVYTHXD4J`。段落逐字保留R4本地文本，表格逐格仅改变选定单元格，bindingStatus和updateStatus均为needs_calibration。仍是稿件 `rman_0NK32N9FFYK7GS8GN4CKNK8SBF`／artifact `rart_27ZCG6979GQDVF6J0B2TCR92CF`。
+- 丢失／重复书签真实桌面候选均明确进入未映射／待处理，正式头保持R5，不按位置覆盖。采纳及负例诊断见同区域 `desktop-reflow-2026-10-24T07-43-43-194Z/report.json`；此记录尾部包含验收脚本误要求零映射负例显示三列的失败，不能单独作为最终全项通过记录。正文转义、校准文案与负例列标题的验收断言已按实际契约修正，未修改产品语义或降低来源核验。
+- 12个直接相关测试文件共72项有效定向验证：Kernel及既有稿件27、格式19、ZIP4、API／快照／导出16、交接／投影／Markdown包装6。格式19项日志 `.tmp/manuscript-docx-long-table-format-final.log`；长表schema校验先复现invalid_record再修复。Core、Research、Application／ports、Research Room client／server、Desktop、agent-cycle类型检查及修改文件lint通过；当前最终Core类型、桌面驱动语法与lint也通过。未重跑已有效且未受影响的历史验证。
+- 新增回流UI已完成中英文×浅／深／高对比×1100／1440宽度12组合，覆盖200%文字、长文本与键盘，复用同验收区域2026-10-23的有效实屏证据。最终另外目视核对DOCX三方冲突、待校准、缺失／重复定位及中英文历史稿按钮。修正未映射长定位的换行后，真实重复锚候选在1100宽、200%（32px）下scrollWidth=clientWidth=1085；两种语言的继续写作按钮均实际键盘聚焦。检查前后项目数据库摘要相同，R5回执不变。
+- 最终成功记录为 `.tmp/agent-cycle/manuscript-reflow-acceptance-20261023/desktop-reflow-2026-10-24T08-00-47-302Z/report.json`（passed=true，包含前述真实采纳／重开／导出及最终界面证据引用和独立文件核对结果）。R5已在独立桌面进程重开后再次导出：DOCX 220,454字节，SHA256 `b6daf700e841a49cbcc0f7c69cf67e1b88a450fda10ea46062d67e32c5b169cb`；PDF 631,904字节、16页，SHA256 `4d553d9b35acaa8086dddf7d8e26077c94a44ce7328f7ec55b99e9144eabfc19`。最终DOCX整表逐格等于所采纳表格；DOCX／PDF包含全部应保留标记、排除全部未选和未保存标记。受影响PDF第1、3页已渲染目视检查，中英文、表格、待校准和换行无缺字、重叠或裁切；未受影响页复用上一轮有效导出验证。
+- 最新可运行桌面构建为 `apps/desktop/dist`，入口 `apps/desktop/dist/启动Sestina.cmd`，构建日志 `.tmp/manuscript-external-desktop-build.log`。独立合成项目为 `.tmp/agent-cycle/manuscript-reflow-acceptance-20261023/合成研究项目`；外改样例在其同级 `交付样例`。上一轮原合成项目保留，不重新执行分析；7个既有Run保持。
+- 最高项目格式48保持。使用现有受管候选保存版本化JSON，无SQL变更或第二套合并／采纳权限。契约与输入边界见 [稿件格式46说明](../migrations/SCHEMA-046-MANUSCRIPT-WRITING-WORKFLOWS.md)。支持已映射正文块的段落／标题／列表及规则表格文字；复杂表、批注、未接受修订、公式、对象、图片替换和不安全结构变化保留为待处理，不宣称任意Office无损往返。Word只用于开发期验收，PDF仅导出。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` 原SHA256 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd` 保持，不修改、不暂存。其他已有改动和未跟踪资料保留；未运行全仓verify／verify:public／verify:platform，未制作安装器或推送发布。任务桌面、Word与验收进程已按启动句柄和命令行核对退出，13262端口无监听；清理本轮不再使用的专用profile，保留项目、构建、导出与必要证据，未影响其他应用或共享服务。
+
+---
+# 2026-10-23 W05／A10／ST-063 原生 DOCX、分页 PDF 与本地交接：历史记录
 
 **本轮 A→B 两阶段已连续完成，Windows 本机定向验收通过。** 从实际 HEAD `e7a50729f317225ccea7f294b0f730c018572681`、格式48接续。本轮仅实现确切已采纳稿件的单向文件交付，最高格式保持48，不新增研究状态、分析运行、模型请求或 Office 导入回流。
 

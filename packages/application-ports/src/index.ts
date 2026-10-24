@@ -14,6 +14,7 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare", "manuscript_external_save",
   "workflow_analysis_preview",
   "figures_sources", "figures_preview", "figures_save", "figures_read", "figures_list", "figures_prepare",
   "manuscripts", "manuscript_read", "manuscript_create", "manuscript_save", "manuscript_draft_input", "manuscript_save_candidate", "manuscript_prepare_adoption", "manuscript_record_adoption", "manuscript_check_updates", "manuscript_update", "manuscript_handoff_preview", "manuscript_export_projection",
@@ -79,6 +80,7 @@ export const KERNEL_COMMANDS = [
 export type KernelCommandName = (typeof KERNEL_COMMANDS)[number];
 /** Read-only desktop commands are shared by the API and native bridge boundary. */
 export const KERNEL_READ_ONLY_COMMANDS = [
+  "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare",
   "workflow_analysis_preview",
   "figures_sources", "figures_preview", "figures_read", "figures_list",
   "manuscripts", "manuscript_read", "manuscript_draft_input", "manuscript_check_updates", "manuscript_handoff_preview", "manuscript_export_projection",

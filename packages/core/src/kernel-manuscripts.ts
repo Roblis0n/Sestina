@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   agentFail, agentId, kernelHash, kernelId, kernelRecord,
   kernelText, parseKernelReceipt, parseKernelReview, parseMaterialSourceRef,
@@ -10,10 +10,12 @@ import {
   type ManuscriptSelection, type ManuscriptDraftConfig, type ManuscriptDraftBlockInput,
   type ManuscriptReference, type ResultsNumericBinding, type ManuscriptDesignConstraints,
   type ManuscriptCitation, type ManuscriptCitationSource, type ManuscriptCitationRemap,
+  parseManuscriptExternalSnapshot, parseManuscriptExternalMappings, parseManuscriptExternalResolutions,
+  type ManuscriptExternalSnapshot, type ManuscriptExternalFormatBlock, type ManuscriptExternalMapping,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { readKernelSnapshot } from "@sestina/research-store";
-import { KernelMaterials, type MaterialCandidate } from "./kernel-materials.js";
+import { KernelMaterials, MaterialFault, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
 import { KernelDesigns } from "./kernel-designs.js";
 import { KernelLiterature } from "./kernel-literature.js";
 import { KernelResults, resolveResultsSource } from "./kernel-results.js";
@@ -21,6 +23,8 @@ import { KernelFigures } from "./kernel-figures.js";
 import { KernelReproduction } from "./kernel-reproduction.js";
 import { projectBrief } from "./kernel-brief.js";
 import { createManuscriptExportProjection, type ManuscriptExportFigureInput, type ManuscriptExportProjection } from "./manuscript-document-export.js";
+import { ManuscriptExternalFormatError, parseExternalManuscriptSnapshot } from "./manuscript-external-format.js";
+import { parseManuscriptExternalFormatResult } from "@sestina/research";
 
 const id = (prefix: string, seed: unknown) => `${prefix}${kernelHash(seed).slice(0, 32)}`;
 const researchId = (prefix: string, seed: unknown) => {
@@ -33,6 +37,24 @@ const uniq = <T>(items: readonly T[], key: (item: T) => string) => [...new Map(i
 const flatten = (doc: ManuscriptDocument) => doc.sections.flatMap((section) => section.blocks.map((block) => ({ section, block })));
 const citationReferenceIds = (block: ManuscriptBlock) => [...block.citations.map((citation) => citation.sourceRef), ...(block.citationRemaps ?? []).flatMap((remap) => [remap.from.sourceRef, remap.to.sourceRef])].map(manuscriptReferenceId);
 const requestPrefix = "manuscript:";
+const externalSnapshotPrefix = `${requestPrefix}external:snapshot:`;
+const externalSavePrefix = `${requestPrefix}external:save:`;
+const externalSnapshotRequest = (snapshotId: string) => `${externalSnapshotPrefix}${snapshotId}`;
+const externalRawRequest = (snapshotId: string) => `${requestPrefix}external:raw:${snapshotId}`;
+const externalSaveRequest = (snapshotId: string, requestId: string) => `${externalSavePrefix}${snapshotId}:${kernelHash(requestId).slice(0, 32)}`;
+const byteDigest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+const externalLocator = (locator: ManuscriptExternalFormatBlock["locator"] | undefined) => locator ? typeof locator === "string" ? locator : JSON.stringify(locator) : undefined;
+const numericTokens = (text: string) => text.match(/[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s*(?:%|％|[\p{L}μµ°][\p{L}\p{N}μµ°/%·^.-]*))?/gu) ?? [];
+const blockContent = (text: string, caption?: string, explanation?: string) => ({ text, caption: caption ?? null, explanation: explanation ?? null });
+const blockAuthority = (sectionId: string, block: ManuscriptBlock) => kernelHash({
+  sectionId, kind: block.kind, basis: block.basis, sourceRefs: block.sourceRefs,
+  citations: block.citations.map(({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation }) => ({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation })),
+  citationRemaps: block.citationRemaps ?? [], resultRefs: block.resultRefs, resultSources: block.resultSources,
+  bindings: block.bindings, figureRef: block.figureRef ?? null, planRef: block.planRef ?? null,
+  literatureMaterialRef: block.literatureMaterialRef ?? null, resultMaterialRef: block.resultMaterialRef ?? null,
+  derivedFromBlocks: block.derivedFromBlocks ?? [], reproductionReportId: block.reproductionReportId ?? null,
+  bindingStatus: block.bindingStatus, updateStatus: block.updateStatus,
+});
 const citationSource = (citation: ManuscriptCitation): ManuscriptCitationSource => ({ sourceKey: citation.sourceKey, start: citation.start, end: citation.end, quote: citation.quote, sourceRef: citation.sourceRef, locator: citation.locator });
 const citationSourceKey = (citation: ManuscriptCitationSource) => kernelHash(citation);
 
@@ -63,6 +85,39 @@ export interface ManuscriptReadResult {
   manuscript: ManuscriptDocument; markdown: string; previewHash: string;
   adoption: ManuscriptAdoption | null; pendingReview: { reviewId: string; draftId: string } | null;
   sourceStates: ManuscriptSourceState[];
+}
+
+export interface ManuscriptExternalSnapshotView {
+  candidateId: string;
+  format: "markdown" | "docx";
+  name: string;
+  createdAt: string;
+  rawDigest: string;
+  parserVersion: string;
+  baseline: Pick<ManuscriptExternalSnapshot["baseline"], "manuscriptId" | "draftId" | "artifactId" | "revisionId" | "receiptId" | "revisionDigest">;
+  authorMetadata: ManuscriptExternalSnapshot["authorMetadata"];
+  unmapped: { id: string; text: string; reason: string; locator?: string }[];
+  unsupported: { code: string; message: string; locator?: string }[];
+  warnings: { code: string; message: string; locator?: string }[];
+  savedDraftIds: string[];
+}
+export interface ManuscriptExternalCandidateSummary {
+  candidateId: string; available: boolean; name?: string; format?: "markdown" | "docx"; createdAt?: string; rawDigest?: string; baselineDraftId?: string; reason?: string;
+}
+export interface ManuscriptExternalComparisonBlock {
+  sectionId: string; blockId: string; kind: string; baseText: string; currentText: string; externalText: string;
+  status: "unchanged" | "external_only" | "local_only" | "conflict" | "converged"; impacts: string[];
+  baseFigureCaption?: string; currentFigureCaption?: string; externalFigureCaption?: string;
+  baseFigureAuthorExplanation?: string; currentFigureAuthorExplanation?: string; externalFigureAuthorExplanation?: string;
+}
+export interface ManuscriptExternalComparison {
+  snapshot: ManuscriptExternalSnapshotView;
+  head: { draftId: string; adoption: ManuscriptAdoption };
+  previewHash: string;
+  blocks: ManuscriptExternalComparisonBlock[];
+  unmapped: { id: string; text: string; reason: string; locator?: string }[];
+  unsupported: { code: string; message: string; locator?: string }[];
+  warnings: { code: string; message: string; locator?: string }[];
 }
 
 /** Manuscripts are immutable, versioned managed-material candidates. Adoption remains a Review effect. */
@@ -112,9 +167,11 @@ export class KernelManuscripts {
   }
   private docs(manuscriptId?: string) {
     const found: { candidate: MaterialCandidate; document: ManuscriptDocument; requestId: string; status: string }[] = [];
-    for (const row of this.rows()) {
+    const rows = this.rows().filter(row => row.request_id.startsWith(`${requestPrefix}draft:`)), candidates = this.materials.candidates(rows.map(row => row.candidate_id));
+    for (const [index, row] of rows.entries()) {
       try {
-        const candidate = this.materials.candidate(row.candidate_id), raw = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as unknown;
+        const candidate = candidates[index]; if (!candidate) agentFail("corrupt_state");
+        const raw = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as unknown;
         if (!raw || typeof raw !== "object" || (raw as Record<string, unknown>).format !== "sestina-manuscript-draft") continue;
         const document = parseManuscriptDocument(raw, this.projectId);
         if (manuscriptId && document.manuscriptId !== manuscriptId) continue;
@@ -128,9 +185,176 @@ export class KernelManuscripts {
   }
   private doc(manuscriptId: string, draftId?: string) {
     kernelId(manuscriptId, "rman_"); if (draftId !== undefined) agentId(draftId);
-    const all = this.docs(manuscriptId), record = draftId ? all.find((item) => item.document.draftId === draftId) : all.at(-1);
+    let record: ReturnType<KernelManuscripts["docs"]>[number] | undefined;
+    if (draftId) {
+      const requestId = `${requestPrefix}draft:${manuscriptId}:${draftId}`,
+        exists = this.db.get("SELECT name FROM sqlite_schema WHERE name='research_material_candidates'"),
+        row = exists ? this.db.get<{ candidate_id: string; request_id: string; status: string }>(
+          "SELECT candidate_id,request_id,status FROM research_material_candidates WHERE project_id=? AND request_id=?", this.projectId, requestId,
+        ) : null;
+      if (row?.request_id !== requestId) agentFail("relation_mismatch");
+      const candidate = this.materials.candidate(row.candidate_id), raw = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as unknown;
+      if (candidate.projectId !== this.projectId || !raw || typeof raw !== "object" || (raw as Record<string, unknown>).format !== "sestina-manuscript-draft") agentFail("relation_mismatch");
+      const document = parseManuscriptDocument(raw, this.projectId);
+      if (document.manuscriptId !== manuscriptId || document.draftId !== draftId) agentFail("relation_mismatch");
+      record = { candidate, document, requestId, status: row.status };
+    } else record = this.docs(manuscriptId).at(-1);
     if (!record) agentFail("relation_mismatch");
     return record;
+  }
+  private externalSnapshotRecord(candidateId: unknown) {
+    if (typeof candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(candidateId)) agentFail("invalid_record");
+    const row = this.rows().find((item) => item.candidate_id === candidateId);
+    if (!row?.request_id.startsWith(externalSnapshotPrefix)) agentFail("relation_mismatch");
+    const candidate = this.materials.candidate(candidateId), json = this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8");
+    let snapshot: ManuscriptExternalSnapshot;
+    try { snapshot = parseManuscriptExternalSnapshot(JSON.parse(json), this.projectId); } catch { return agentFail("corrupt_state"); }
+    if (row.request_id !== externalSnapshotRequest(snapshot.snapshotId) || candidate.projectId !== this.projectId ||
+      kernelHash(candidate.material.derivedFromCandidateIds ?? []) !== kernelHash([snapshot.rawCandidateId, snapshot.baseline.candidateId])) agentFail("corrupt_state");
+    const raw = this.materials.candidate(snapshot.rawCandidateId), rawBytes = this.materials.blob(raw.material.original.digest, raw.material.original.bytes);
+    const baseline = this.doc(snapshot.manuscriptId, snapshot.baseline.draftId);
+    if (baseline.candidate.id !== snapshot.baseline.candidateId) agentFail("corrupt_state");
+    const expectedRawSources = [snapshot.baseline.candidateId, ...this.externalSourceCandidateIds(baseline.document)].sort();
+    if (raw.material.original.digest !== snapshot.rawDigest || byteDigest(rawBytes) !== snapshot.rawDigest ||
+      kernelHash(raw.material.derivedFromCandidateIds ?? []) !== kernelHash(expectedRawSources)) agentFail("source_changed");
+    const adoption = this.adoptionFor(snapshot.manuscriptId, snapshot.baseline.draftId);
+    if (adoption?.artifactId !== snapshot.baseline.artifactId || adoption.revisionId !== snapshot.baseline.revisionId ||
+      adoption.receiptId !== snapshot.baseline.receiptId || adoption.revisionDigest !== snapshot.baseline.revisionDigest) agentFail("authority_required");
+    const projection = this.exportProjection({ manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    if (projection.projectionHash !== snapshot.baseline.projectionHash) agentFail("manuscript_binding_changed");
+    return { candidate, snapshot, raw, rawBytes, baseline, projection };
+  }
+  private externalSavedDraftIds(snapshotCandidateId: string) {
+    const saved = new Set<string>();
+    for (const row of this.rows()) {
+      if (!row.request_id.startsWith(externalSavePrefix)) continue;
+      try {
+        const candidate = this.materials.candidate(row.candidate_id), raw = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as Record<string, unknown>;
+        if (raw.format !== "sestina-manuscript-external-save" || raw.schemaVersion !== "1.0.0" || raw.snapshotCandidateId !== snapshotCandidateId || raw.changed !== true || typeof raw.draftId !== "string") continue;
+        if (!candidate.material.derivedFromCandidateIds?.includes(snapshotCandidateId)) continue;
+        const draft = this.doc(String(raw.manuscriptId), raw.draftId);
+        if (draft.document.manuscriptId === raw.manuscriptId) saved.add(raw.draftId);
+      } catch { /* a forgotten or unavailable snapshot/save receipt is not recoverable evidence */ }
+    }
+    return [...saved];
+  }
+  private externalSnapshotView(candidateId: string, snapshot: ManuscriptExternalSnapshot): ManuscriptExternalSnapshotView {
+    const issue = (value: ManuscriptExternalSnapshot["unsupported"][number]) => ({ code: value.code, message: value.message, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }),
+      unmapped = snapshot.unmapped.map(value => ({ id: value.id, text: value.text, reason: value.reason, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }));
+    return { candidateId, format: snapshot.fileFormat, name: snapshot.name, createdAt: snapshot.createdAt, rawDigest: snapshot.rawDigest,
+      parserVersion: snapshot.parserVersion, baseline: { manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: snapshot.baseline.artifactId,
+        revisionId: snapshot.baseline.revisionId, receiptId: snapshot.baseline.receiptId, revisionDigest: snapshot.baseline.revisionDigest },
+      authorMetadata: snapshot.authorMetadata, unmapped, unsupported: snapshot.unsupported.map(issue), warnings: snapshot.warnings.map(issue),
+      savedDraftIds: this.externalSavedDraftIds(candidateId) };
+  }
+  private externalFormalHead(snapshot: ManuscriptExternalSnapshot) {
+    const artifact = this.materials.list().artifacts.find(item => item.id === snapshot.baseline.artifactId && item.kind === "manuscript");
+    if (!artifact?.activeRevisionId) agentFail("authority_required");
+    const revision = artifact.revisions.find(item => item.id === artifact.activeRevisionId), marker = revision?.managedMaterial?.manuscript;
+    if (!revision || marker?.manuscriptId !== snapshot.manuscriptId) agentFail("authority_required");
+    const record = this.doc(snapshot.manuscriptId, marker.draftId), adoption = this.adoptionFor(snapshot.manuscriptId, marker.draftId);
+    if (adoption?.artifactId !== artifact.id || adoption.revisionId !== revision.id || adoption.revisionId !== artifact.activeRevisionId) agentFail("authority_required");
+    this.validateDocumentEvidence(record.document);
+    return { record, adoption };
+  }
+  private validateExternalReflowDraft(record: { candidate: MaterialCandidate; document: ManuscriptDocument }) {
+    const rows = this.rows(), directSources = new Set(record.candidate.material.derivedFromCandidateIds ?? []),
+      externalSnapshotParent = rows.some(row => directSources.has(row.candidate_id) && row.request_id.startsWith(externalSnapshotPrefix));
+    if (!externalSnapshotParent) return false;
+    for (const row of rows) {
+      if (!row.request_id.startsWith(externalSavePrefix)) continue;
+      let candidate: MaterialCandidate;
+      try { candidate = this.materials.candidate(row.candidate_id); } catch { continue; }
+      if (!candidate.material.derivedFromCandidateIds?.includes(record.candidate.id)) continue;
+      let receipt: Record<string, unknown>;
+      try { receipt = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as Record<string, unknown>; }
+      catch { return agentFail("corrupt_state"); }
+      if (candidate.projectId !== this.projectId || receipt.format !== "sestina-manuscript-external-save" || receipt.schemaVersion !== "1.0.0" || receipt.changed !== true ||
+        receipt.manuscriptId !== record.document.manuscriptId || receipt.draftId !== record.document.draftId || typeof receipt.snapshotCandidateId !== "string" ||
+        !/^mat_[a-f0-9]{32}$/.test(receipt.snapshotCandidateId) || typeof receipt.snapshotId !== "string" || !/^[a-f0-9]{64}$/.test(receipt.snapshotId) ||
+        typeof receipt.headDraftId !== "string" || typeof receipt.previewHash !== "string" || !/^[a-f0-9]{64}$/.test(receipt.previewHash) ||
+        typeof receipt.inputHash !== "string" || !/^[a-f0-9]{64}$/.test(receipt.inputHash) || receipt.rawCandidateId === undefined ||
+        !new RegExp(`^${externalSavePrefix}${receipt.snapshotId}:[a-f0-9]{32}$`).test(row.request_id)) agentFail("corrupt_state");
+      agentId(receipt.headDraftId);
+      const stored = this.externalSnapshotRecord(receipt.snapshotCandidateId), expectedSources = [stored.candidate.id, record.candidate.id].sort();
+      if (stored.snapshot.snapshotId !== receipt.snapshotId || stored.snapshot.manuscriptId !== record.document.manuscriptId || stored.snapshot.rawCandidateId !== receipt.rawCandidateId ||
+        kernelHash([...(candidate.material.derivedFromCandidateIds ?? [])].sort()) !== kernelHash(expectedSources) ||
+        record.document.parentDraftId !== receipt.headDraftId || record.document.previousDraftId !== receipt.headDraftId) agentFail("corrupt_state");
+      const mappings = parseManuscriptExternalMappings(receipt.mappings), resolutions = parseManuscriptExternalResolutions(receipt.resolutions),
+        comparison = this.externalCompare({ candidateId: stored.candidate.id, mappings });
+      if (comparison.head.draftId !== receipt.headDraftId || comparison.previewHash !== receipt.previewHash) agentFail("manuscript_binding_changed");
+      if (kernelHash({ candidateId: stored.candidate.id, expectedHeadDraftId: receipt.headDraftId, previewHash: receipt.previewHash, mappings, resolutions }) !== receipt.inputHash)
+        agentFail("corrupt_state");
+      return true;
+    }
+    return agentFail("authority_required");
+  }
+  private externalSourceCandidateIds(document: ManuscriptDocument) {
+    const refs = new Map<string, { artifactId: string; revisionId: string }>(), remember = (ref: { artifactId: string; revisionId: string } | undefined) => {
+      if (ref) refs.set(`${ref.artifactId}:${ref.revisionId}`, ref);
+    };
+    for (const { block } of flatten(document)) {
+      for (const ref of [...block.sourceRefs, ...block.citations.map(citation => citation.sourceRef), ...(block.citationRemaps ?? []).flatMap(remap => [remap.from.sourceRef, remap.to.sourceRef])]) remember(ref);
+      remember(block.figureRef); remember(block.literatureMaterialRef); remember(block.resultMaterialRef);
+    }
+    remember(document.selection.literature ?? undefined); remember(document.selection.results ?? undefined);
+    for (const ref of document.selection.revisionEvidence) remember(ref);
+    const artifacts = new Map(this.materials.list().artifacts.map(artifact => [artifact.id, artifact])), candidates = new Set<string>();
+    for (const ref of refs.values()) {
+      const artifact = artifacts.get(ref.artifactId), revision = artifact?.revisions.find(item => item.id === ref.revisionId), candidateId = revision?.managedMaterial?.candidateId;
+      if (!artifact || artifact.tombstone || !candidateId) agentFail("authority_required");
+      candidates.add(candidateId);
+    }
+    if (candidates.size > 127) agentFail("manuscript_scope_violation");
+    return [...candidates].sort();
+  }
+  private externalMappedBlocks(snapshot: ManuscriptExternalSnapshot, baseline: ManuscriptDocument, mappings: readonly ManuscriptExternalMapping[]) {
+    const baselineBlocks = new Map(flatten(baseline).map(({ section, block }) => [`${section.id}\0${block.id}`, { section, block }])), mappedIds = new Set<string>(), mappedTargets = new Set<string>(), blocks: ManuscriptExternalFormatBlock[] = [], unmapped = snapshot.unmapped.map(item => ({ ...item }));
+    const seenCandidateBlocks = new Set(snapshot.blocks.map(block => `${block.sectionId}\0${block.blockId}`));
+    for (const external of snapshot.blocks) {
+      const key = `${external.sectionId}\0${external.blockId}`, original = baselineBlocks.get(key);
+      const mismatch = !original ? "block_identity_not_in_selected_baseline" : original.block.kind !== external.kind ? "block_kind_changed" : original.block.text !== external.baseText ? "baseline_text_mismatch" :
+        original.block.kind === "figure" && ((external.baseFigureCaption !== undefined && external.baseFigureCaption !== (original.block.figureCaption ?? "")) || (external.baseFigureAuthorExplanation !== undefined && external.baseFigureAuthorExplanation !== (original.block.figureAuthorExplanation ?? ""))) ? "baseline_figure_text_mismatch" : undefined;
+      if (external.anchorStatus !== "verified" || mismatch) {
+        const reason = external.anchorStatus !== "verified" ? `anchor_${external.anchorStatus}` : mismatch ?? "unverified_mapping";
+        const idValue = `unmapped_${kernelHash({ snapshotId: snapshot.snapshotId, key, reason, locator: external.locator }).slice(0, 32)}`;
+        if (!unmapped.some(item => item.id === idValue)) unmapped.push({ id: idValue, text: external.externalText, reason, locator: external.locator });
+        continue;
+      }
+      blocks.push(external); mappedIds.add(key);
+    }
+    for (const { section, block } of flatten(baseline)) if (!mappedIds.has(`${section.id}\0${block.id}`) && !seenCandidateBlocks.has(`${section.id}\0${block.id}`)) {
+      const idValue = `unmapped_${kernelHash({ snapshotId: snapshot.snapshotId, sectionId: section.id, blockId: block.id, reason: "baseline_block_not_present" }).slice(0, 32)}`;
+      if (!unmapped.some(item => item.id === idValue)) unmapped.push({ id: idValue, text: "", reason: "baseline_block_not_present; absence does not establish deletion", locator: { sectionId: section.id, blockId: block.id } });
+    }
+    const byUnmapped = new Map(unmapped.map(item => [item.id, item]));
+    for (const mapping of mappings) {
+      const source = byUnmapped.get(mapping.unmappedId), targetKey = `${mapping.sectionId}\0${mapping.blockId}`, target = baselineBlocks.get(targetKey);
+      if (!source || !target || target.block.kind === "figure" || mappedTargets.has(targetKey) || blocks.some(block => block.sectionId === mapping.sectionId && block.blockId === mapping.blockId)) agentFail("relation_mismatch");
+      const locatorRecord = (() => {
+        if (typeof source.locator !== "string") return source.locator;
+        try { const parsed: unknown = JSON.parse(source.locator); return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined; }
+        catch { return undefined; }
+      })();
+      const locatorNodeKind = typeof locatorRecord?.nodeKind === "string" ? locatorRecord.nodeKind : (typeof source.locator === "string"
+        ? /^docx:(paragraph|table-cell):\d+$/.exec(source.locator)?.[1]?.replace("table-cell", "table_cell")
+        : undefined);
+      let sourceBlock: ManuscriptExternalFormatBlock | undefined;
+      if (source.reason.startsWith("anchor_")) sourceBlock = snapshot.blocks.find(block => externalLocator(block.locator) === externalLocator(source.locator));
+      const safeDocxIssues = new Set(["missing_anchor", "duplicate_anchor", "moved_anchor", "unanchored_docx_text"]);
+      const docxUnsafe = snapshot.fileFormat === "docx" && snapshot.unsupported.some(issue => !safeDocxIssues.has(issue.code));
+      const legacyMarkdown = source.reason === "legacy_markdown_requires_explicit_block_mapping" && snapshot.fileFormat === "markdown" && snapshot.blocks.length === 0;
+      const legacyDocx = source.reason === "legacy_docx_candidate_requires_manual_mapping" && snapshot.fileFormat === "docx" && snapshot.blocks.length === 0 &&
+        (locatorNodeKind === "paragraph" || locatorNodeKind === "table_cell") && source.text.trim().length > 0;
+      const repairedAnchor = Boolean(sourceBlock && sourceBlock.kind !== "figure" && sourceBlock.kind === target.block.kind &&
+        ["missing", "moved"].includes(sourceBlock.anchorStatus) && source.reason === `anchor_${sourceBlock.anchorStatus}` && source.text.length > 0 &&
+        (sourceBlock.anchorStatus !== "missing" || source.text !== sourceBlock.baseText));
+      if (docxUnsafe || (!legacyMarkdown && !legacyDocx && !repairedAnchor)) agentFail("manuscript_scope_violation");
+      const manual: ManuscriptExternalFormatBlock = { sectionId: target.section.id, blockId: target.block.id, kind: target.block.kind, baseText: target.block.text, externalText: source.text,
+        locator: source.locator ?? { mapping: "user_selected", unmappedId: mapping.unmappedId }, anchorStatus: "legacy_unmapped", nodeKind: "manual_mapping" };
+      blocks.push(manual); mappedTargets.add(targetKey); mappedIds.add(targetKey);
+    }
+    return { blocks, unmapped: unmapped.filter(item => !mappings.some(mapping => mapping.unmappedId === item.id)) };
   }
   private adoptionFor(manuscriptId: string, draftId: string): ManuscriptAdoption | null {
     for (const artifact of this.materials.list().artifacts) for (const revision of artifact.revisions) {
@@ -238,6 +462,9 @@ export class KernelManuscripts {
     return states;
   }
   read(input: unknown): ManuscriptReadResult {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.readInVerificationScope(input));
+  }
+  private readInVerificationScope(input: unknown): ManuscriptReadResult {
     const v = kernelRecord(input, ["manuscriptId", "draftId"]), manuscriptId = v.manuscriptId; kernelId(manuscriptId, "rman_");
     const draftId = v.draftId;
     if (draftId !== undefined) agentId(draftId);
@@ -251,6 +478,9 @@ export class KernelManuscripts {
    * enter this path.
    */
   exportProjection(input: unknown): ManuscriptExportProjection {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.exportProjectionInVerificationScope(input));
+  }
+  private exportProjectionInVerificationScope(input: unknown): ManuscriptExportProjection {
     const value = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId"]);
     if (typeof value.manuscriptId !== "string" || typeof value.draftId !== "string" ||
       typeof value.artifactId !== "string" || typeof value.revisionId !== "string") agentFail("invalid_record");
@@ -291,7 +521,228 @@ export class KernelManuscripts {
       version: document.version,
     }, figures);
   }
+  async externalImport(input: unknown, snapshotBytes: Uint8Array): Promise<{ snapshot: ManuscriptExternalSnapshotView }> {
+    const v = kernelRecord(input, ["manuscriptId", "baselineDraftId", "baselineReceiptId", "format", "name", "requestId", "handoffManifest"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.baselineDraftId); agentId(v.baselineReceiptId);
+    if (v.format !== "markdown" && v.format !== "docx") agentFail("invalid_record");
+    kernelText(v.name, 200); kernelText(v.requestId, 128);
+    if (/[\\/]/.test(v.name) || Array.from(v.name).some(character => character.charCodeAt(0) < 32) || !v.name.trim()) agentFail("invalid_record");
+    const expectedExtension = v.format === "markdown" ? /\.(?:md|markdown)$/i : /\.docx$/i;
+    if (!expectedExtension.test(v.name)) agentFail("invalid_record");
+    if (!(snapshotBytes instanceof Uint8Array) || snapshotBytes.byteLength === 0 || snapshotBytes.byteLength > 32 * 1024 * 1024) agentFail("material_too_large");
+    const immutableBytes = new Uint8Array(snapshotBytes), rawDigest = byteDigest(immutableBytes), baseline = this.doc(v.manuscriptId, v.baselineDraftId), adoption = this.adoptionFor(v.manuscriptId, v.baselineDraftId);
+    if (adoption?.receiptId !== v.baselineReceiptId) agentFail("authority_required");
+    const projection = this.exportProjection({ manuscriptId: v.manuscriptId, draftId: v.baselineDraftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    const baselineIdentity: ManuscriptExternalSnapshot["baseline"] = { projectId: this.projectId, manuscriptId: v.manuscriptId, draftId: v.baselineDraftId,
+      artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId: adoption.receiptId, revisionDigest: adoption.revisionDigest,
+      candidateId: baseline.candidate.id, projectionHash: projection.projectionHash };
+    const formatResult = parseExternalManuscriptSnapshot({ bytes: immutableBytes, format: v.format,
+      projection, baseMarkdown: renderManuscriptMarkdown(baseline.document), ...(v.handoffManifest !== undefined ? { handoffManifest: v.handoffManifest } : {}) });
+    const parsed = parseManuscriptExternalFormatResult({ format: formatResult.format, parserVersion: formatResult.parserVersion, rawDigest: formatResult.rawDigest,
+      rawBytes: formatResult.rawBytes, authorMetadata: formatResult.authorMetadata, blocks: formatResult.blocks, unmapped: formatResult.unmapped,
+      unsupported: formatResult.unsupported, warnings: formatResult.warnings });
+    if (parsed.format !== v.format || parsed.rawDigest !== rawDigest || parsed.rawBytes !== immutableBytes.byteLength) agentFail("source_changed");
+    const snapshotId = kernelHash({ projectId: this.projectId, manuscriptId: v.manuscriptId, format: v.format, name: v.name, rawDigest,
+      parserVersion: parsed.parserVersion, baseline: baselineIdentity });
+    const previewSnapshot = {
+      format: "sestina-manuscript-external-snapshot", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId,
+      snapshotId, rawCandidateId: `mat_${"0".repeat(32)}`, fileFormat: v.format, name: v.name, createdAt: new Date().toISOString(), rawDigest,
+      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks,
+      unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings,
+    };
+    if (Buffer.byteLength(JSON.stringify(previewSnapshot), "utf8") > 2 * 1024 * 1024)
+      throw new ManuscriptExternalFormatError("external_manuscript_limit", "external manuscript snapshot exceeds the managed output limit");
+    const externalIntake = async (materialInput: unknown, bytes?: Uint8Array) => {
+      try { return await this.materials.intake(materialInput, bytes); }
+      catch (error) {
+        if (error instanceof MaterialFault && error.reasons.includes("material_output_limit"))
+          throw new ManuscriptExternalFormatError("external_manuscript_limit", "external manuscript exceeds the managed output limit");
+        throw error;
+      }
+    };
+    const rawSources = [baseline.candidate.id, ...this.externalSourceCandidateIds(baseline.document)].sort();
+    const rawCandidate = await externalIntake({ requestId: externalRawRequest(snapshotId), name: v.name, mode: "copy", derivedFromCandidateIds: rawSources }, immutableBytes);
+    if (rawCandidate.material.original.digest !== rawDigest || rawCandidate.material.original.bytes !== immutableBytes.byteLength) agentFail("source_changed");
+    const snapshot: ManuscriptExternalSnapshot = {
+      format: "sestina-manuscript-external-snapshot", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId,
+      snapshotId, rawCandidateId: rawCandidate.id, fileFormat: v.format, name: v.name, createdAt: rawCandidate.createdAt, rawDigest,
+      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks,
+      unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings,
+    };
+    const snapshotCandidate = await externalIntake({ requestId: externalSnapshotRequest(snapshotId), name: "外部稿件候选快照.json", mode: "text",
+      text: JSON.stringify(snapshot), derivedFromCandidateIds: [rawCandidate.id, baseline.candidate.id] });
+    const stored = this.externalSnapshotRecord(snapshotCandidate.id);
+    return { snapshot: this.externalSnapshotView(snapshotCandidate.id, stored.snapshot) };
+  }
+  externalList(input: unknown): { candidates: ManuscriptExternalCandidateSummary[] } {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.externalListInVerificationScope(input));
+  }
+  private externalListInVerificationScope(input: unknown): { candidates: ManuscriptExternalCandidateSummary[] } {
+    const v = kernelRecord(input, ["manuscriptId"]); kernelId(v.manuscriptId, "rman_");
+    const candidates: ManuscriptExternalCandidateSummary[] = [];
+    for (const row of this.rows()) {
+      if (!row.request_id.startsWith(externalSnapshotPrefix)) continue;
+      try {
+        const stored = this.externalSnapshotRecord(row.candidate_id), snapshot = stored.snapshot;
+        if (snapshot.manuscriptId !== v.manuscriptId) continue;
+        candidates.push({ candidateId: stored.candidate.id, available: true, name: snapshot.name, format: snapshot.fileFormat, createdAt: snapshot.createdAt,
+          rawDigest: snapshot.rawDigest, baselineDraftId: snapshot.baseline.draftId });
+      } catch {
+        candidates.push({ candidateId: row.candidate_id, available: false, reason: "candidate_or_baseline_unavailable" });
+      }
+    }
+    return { candidates };
+  }
+  externalRead(input: unknown): ManuscriptExternalSnapshotView {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.externalReadInVerificationScope(input));
+  }
+  private externalReadInVerificationScope(input: unknown): ManuscriptExternalSnapshotView {
+    const v = kernelRecord(input, ["candidateId"]), stored = this.externalSnapshotRecord(v.candidateId);
+    return this.externalSnapshotView(stored.candidate.id, stored.snapshot);
+  }
+  externalCompare(input: unknown): ManuscriptExternalComparison {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.externalCompareInVerificationScope(input));
+  }
+  private externalCompareInVerificationScope(input: unknown): ManuscriptExternalComparison {
+    const v = kernelRecord(input, ["candidateId", "mappings"]), stored = this.externalSnapshotRecord(v.candidateId), snapshot = stored.snapshot,
+      mappings = parseManuscriptExternalMappings(v.mappings), baseline = stored.baseline.document, head = this.externalFormalHead(snapshot), current = head.record.document,
+      projection = this.externalMappedBlocks(snapshot, baseline, mappings), baselineByKey = new Map(flatten(baseline).map(({ section, block }) => [`${section.id}\0${block.id}`, { section, block }])), currentById = new Map(flatten(current).map(({ section, block }) => [block.id, { section, block }])),
+      unsupported = snapshot.unsupported.map(issue => ({ code: issue.code, message: issue.message, ...(externalLocator(issue.locator) ? { locator: externalLocator(issue.locator) } : {}) })),
+      warnings = snapshot.warnings.map(issue => ({ code: issue.code, message: issue.message, ...(externalLocator(issue.locator) ? { locator: externalLocator(issue.locator) } : {}) })), blocks: ManuscriptExternalComparisonBlock[] = [];
+    for (const external of projection.blocks) {
+      const key = `${external.sectionId}\0${external.blockId}`, original = baselineByKey.get(key), local = currentById.get(external.blockId);
+      if (!original) continue;
+      const baseFigureCaption = original.block.figureCaption ?? "", baseFigureAuthorExplanation = original.block.figureAuthorExplanation ?? "",
+        externalFigureCaption = external.externalFigureCaption ?? baseFigureCaption, externalFigureAuthorExplanation = external.externalFigureAuthorExplanation ?? baseFigureAuthorExplanation,
+        currentText = local?.block.text ?? "", currentFigureCaption = local?.block.figureCaption ?? "", currentFigureAuthorExplanation = local?.block.figureAuthorExplanation ?? "",
+        baseContent = blockContent(original.block.text, baseFigureCaption, baseFigureAuthorExplanation), externalContent = blockContent(external.externalText, externalFigureCaption, externalFigureAuthorExplanation),
+        currentContent = blockContent(currentText, currentFigureCaption, currentFigureAuthorExplanation), externalChanged = kernelHash(baseContent) !== kernelHash(externalContent),
+        localContentChanged = !local || kernelHash(baseContent) !== kernelHash(currentContent), localAuthorityChanged = Boolean(local && blockAuthority(local.section.id, local.block) !== blockAuthority(original.section.id, original.block)),
+        localChanged = localContentChanged || localAuthorityChanged, converged = Boolean(local && !localAuthorityChanged && kernelHash(externalContent) === kernelHash(currentContent)),
+        status: ManuscriptExternalComparisonBlock["status"] = !externalChanged && !localChanged ? "unchanged" : externalChanged && !localChanged ? "external_only" : !externalChanged ? "local_only" : converged ? "converged" : "conflict",
+        impacts = new Set<string>();
+      if (external.nodeKind === "manual_mapping") impacts.add("manual_mapping_requires_user_review");
+      if (externalChanged) impacts.add("external_text_changed");
+      if (!local) { impacts.add("local_block_removed"); unsupported.push({ code: "local_block_removed", message: "The current adopted manuscript no longer contains this baseline block; an external edit cannot restore or replace it automatically.", locator: JSON.stringify({ sectionId: original.section.id, blockId: original.block.id }) }); }
+      else {
+        if (local.section.id !== original.section.id) impacts.add("local_block_moved");
+        if (localAuthorityChanged) impacts.add("local_source_or_binding_changed");
+        if (kernelHash(local.block.figureRef ?? null) !== kernelHash(original.block.figureRef ?? null)) impacts.add("local_figure_revision_changed");
+      }
+      if (externalChanged && original.block.kind === "figure") { impacts.add("figure_caption_or_explanation_requires_review"); impacts.add("frozen_figure_data_unchanged"); }
+      else if (externalChanged) {
+        if (original.block.bindings.length || original.block.resultRefs.length) impacts.add("result_text_needs_calibration");
+        if (kernelHash(numericTokens(original.block.text)) !== kernelHash(numericTokens(external.externalText))) impacts.add("numeric_or_unit_values_changed");
+        if (original.block.citations.length || original.block.sourceRefs.length) impacts.add("citation_or_source_context_requires_review");
+        if (original.block.citations.some(citation => citation.manuscriptLocation.offset > external.externalText.length)) impacts.add("citation_position_may_be_clamped_for_review");
+      }
+      const row: ManuscriptExternalComparisonBlock = { sectionId: original.section.id, blockId: original.block.id, kind: original.block.kind,
+        baseText: original.block.text, currentText, externalText: external.externalText, status, impacts: [...impacts],
+        ...(original.block.kind === "figure" ? { baseFigureCaption, currentFigureCaption, externalFigureCaption, baseFigureAuthorExplanation, currentFigureAuthorExplanation, externalFigureAuthorExplanation } : {}) };
+      blocks.push(row);
+    }
+    const baselineBlockIds = new Set(flatten(baseline).map(({ block }) => block.id));
+    for (const { section, block } of flatten(current)) if (!baselineBlockIds.has(block.id)) {
+      const figure = block.kind === "figure", impacts = ["local_block_added"];
+      if (figure) impacts.push("frozen_figure_data_unchanged");
+      blocks.push({ sectionId: section.id, blockId: block.id, kind: block.kind, baseText: "", currentText: block.text, externalText: "", status: "local_only", impacts,
+        ...(figure ? { baseFigureCaption: "", currentFigureCaption: block.figureCaption ?? "", externalFigureCaption: "", baseFigureAuthorExplanation: "", currentFigureAuthorExplanation: block.figureAuthorExplanation ?? "", externalFigureAuthorExplanation: "" } : {}) });
+    }
+    const unmapped = projection.unmapped.map(item => ({ id: item.id, text: item.text, reason: item.reason, ...(externalLocator(item.locator) ? { locator: externalLocator(item.locator) } : {}) })),
+      snapshotView = this.externalSnapshotView(stored.candidate.id, snapshot), previewHash = kernelHash({ candidateId: stored.candidate.id, snapshotId: snapshot.snapshotId,
+        rawDigest: snapshot.rawDigest, baseline: snapshot.baseline, head: { document: current, adoption: head.adoption }, mappings, blocks, unmapped, unsupported, warnings });
+    return { snapshot: snapshotView, head: { draftId: current.draftId, adoption: head.adoption }, previewHash, blocks, unmapped, unsupported, warnings };
+  }
+  async externalSave(input: unknown): Promise<{ changed: boolean; read: ManuscriptReadResult | null }> {
+    const v = kernelRecord(input, ["candidateId", "expectedHeadDraftId", "previewHash", "requestId", "resolutions", "mappings"]);
+    agentId(v.expectedHeadDraftId); kernelText(v.previewHash, 64); kernelText(v.requestId, 128);
+    const stored = this.externalSnapshotRecord(v.candidateId), snapshot = stored.snapshot,
+      mappings = parseManuscriptExternalMappings(v.mappings), resolutions = parseManuscriptExternalResolutions(v.resolutions),
+      saveRequestId = externalSaveRequest(snapshot.snapshotId, v.requestId), inputHash = kernelHash({ candidateId: stored.candidate.id,
+        expectedHeadDraftId: v.expectedHeadDraftId, previewHash: v.previewHash, mappings, resolutions }), savedReceiptCandidate = this.materials.byRequest(saveRequestId);
+    if (savedReceiptCandidate) {
+      let savedReceipt: Record<string, unknown>;
+      try { savedReceipt = JSON.parse(this.materials.blob(savedReceiptCandidate.material.parsed.digest, savedReceiptCandidate.material.parsed.bytes).toString("utf8")) as Record<string, unknown>; }
+      catch { return agentFail("corrupt_state"); }
+      if (savedReceipt.format !== "sestina-manuscript-external-save" || savedReceipt.schemaVersion !== "1.0.0" || savedReceipt.snapshotCandidateId !== stored.candidate.id || savedReceipt.inputHash !== inputHash)
+        agentFail("idempotency_conflict");
+      if (savedReceipt.changed !== true) return { changed: false, read: null };
+      if (typeof savedReceipt.manuscriptId !== "string" || typeof savedReceipt.draftId !== "string" || !savedReceiptCandidate.material.derivedFromCandidateIds?.includes(stored.candidate.id)) agentFail("corrupt_state");
+      const previous = this.doc(savedReceipt.manuscriptId, savedReceipt.draftId);
+      if (previous.document.manuscriptId !== snapshot.manuscriptId) agentFail("corrupt_state");
+      return { changed: true, read: this.read({ manuscriptId: previous.document.manuscriptId, draftId: previous.document.draftId }) };
+    }
+    const preview = this.externalCompare({ candidateId: v.candidateId, mappings: v.mappings });
+    if (preview.head.draftId !== v.expectedHeadDraftId || preview.previewHash !== v.previewHash) agentFail("manuscript_binding_changed");
+    const
+      currentRecord = this.externalFormalHead(snapshot).record, current = currentRecord.document, currentById = new Map(flatten(current).map(({ section, block }) => [block.id, { section, block }])),
+      previewByKey = new Map(preview.blocks.map(block => [`${block.sectionId}\0${block.blockId}`, block])), mapped = this.externalMappedBlocks(snapshot, stored.baseline.document, mappings),
+      externalByKey = new Map(mapped.blocks.map(block => [`${block.sectionId}\0${block.blockId}`, block])), resolutionsByKey = new Map(resolutions.map(resolution => [`${resolution.sectionId}\0${resolution.blockId}`, resolution]));
+    if (resolutions.some(resolution => !previewByKey.has(`${resolution.sectionId}\0${resolution.blockId}`))) agentFail("manuscript_scope_violation");
+    const resolutionSeed = { snapshotId: snapshot.snapshotId, candidateId: stored.candidate.id, headDraftId: current.draftId,
+      mappings, resolutions };
+    const nextDraftId = id("md_", { kind: "external_manuscript_reflow", ...resolutionSeed }), draftRequest = `${requestPrefix}draft:${current.manuscriptId}:${nextDraftId}`;
+    const citationPositionAdjustments: string[] = [];
+    const persistReceipt = async (changed: boolean, draftId: string | null, draftCandidateId: string | null) => {
+      const receipt = { format: "sestina-manuscript-external-save", schemaVersion: "1.0.0", snapshotCandidateId: stored.candidate.id,
+        snapshotId: snapshot.snapshotId, manuscriptId: current.manuscriptId, headDraftId: current.draftId, previewHash: preview.previewHash,
+        inputHash, mappings, resolutions, draftId, changed, rawCandidateId: stored.raw.id, citationPositionAdjustments };
+      await this.materials.intake({ requestId: saveRequestId, name: "外部稿件采纳选择.json", mode: "text", text: JSON.stringify(receipt),
+        derivedFromCandidateIds: uniq([stored.candidate.id, ...(draftCandidateId ? [draftCandidateId] : [])], candidateId => candidateId) });
+    };
+    const existing = this.rows().find(row => row.request_id === draftRequest);
+    if (existing) {
+      const read = this.read({ manuscriptId: current.manuscriptId, draftId: nextDraftId });
+      const prior = this.doc(current.manuscriptId, nextDraftId);
+      if (prior.document.parentDraftId !== current.draftId || prior.document.previousDraftId !== current.draftId) agentFail("corrupt_state");
+      await persistReceipt(true, nextDraftId, prior.candidate.id);
+      return { changed: true, read };
+    }
+    const nextById = new Map<string, Partial<ManuscriptBlock>>();
+    for (const [key, resolution] of resolutionsByKey) {
+      if (resolution.choice === "local") continue;
+      const previewBlock = previewByKey.get(key) ?? agentFail("manuscript_scope_violation"), external = externalByKey.get(key) ?? agentFail("manuscript_scope_violation"),
+        local = currentById.get(resolution.blockId), baselineEntry = flatten(stored.baseline.document).find(entry => entry.section.id === resolution.sectionId && entry.block.id === resolution.blockId);
+      if (!local || !baselineEntry) agentFail("manuscript_scope_violation");
+      let text = local.block.text, figureCaption = local.block.figureCaption, figureAuthorExplanation = local.block.figureAuthorExplanation;
+      if (resolution.choice === "external") {
+        text = external.externalText;
+        if (external.externalFigureCaption !== undefined) figureCaption = external.externalFigureCaption;
+        if (external.externalFigureAuthorExplanation !== undefined) figureAuthorExplanation = external.externalFigureAuthorExplanation;
+      } else {
+        if (resolution.mergedText !== undefined) text = resolution.mergedText;
+        if (resolution.mergedFigureCaption !== undefined) figureCaption = resolution.mergedFigureCaption;
+        if (resolution.mergedFigureAuthorExplanation !== undefined) figureAuthorExplanation = resolution.mergedFigureAuthorExplanation;
+      }
+      if (previewBlock.status === "unchanged" && kernelHash(blockContent(text, figureCaption, figureAuthorExplanation)) !== kernelHash(blockContent(local.block.text, local.block.figureCaption, local.block.figureAuthorExplanation))) agentFail("manuscript_scope_violation");
+      const textChanged = text !== local.block.text, figureTextChanged = figureCaption !== local.block.figureCaption || figureAuthorExplanation !== local.block.figureAuthorExplanation;
+      if (!textChanged && !figureTextChanged) continue;
+      const priorProjection = this.projectBlock(current, local.block.id) ?? agentFail("manuscript_binding_changed"), citationOffsetClamped = local.block.citations.some(citation => citation.manuscriptLocation.offset > text.length),
+        citations = local.block.citations.map(citation => citation.manuscriptLocation.offset > text.length ? { ...citation, manuscriptLocation: { ...citation.manuscriptLocation, offset: text.length } } : citation),
+        numericChanged = textChanged && kernelHash(numericTokens(local.block.text)) !== kernelHash(numericTokens(text)), hasBoundResults = local.block.kind !== "figure" && (local.block.bindings.length > 0 || local.block.resultRefs.length > 0),
+        needsCalibration = local.block.kind !== "figure" && (hasBoundResults && textChanged || numericChanged), basis = local.block.basis === "missing" && textChanged ? "author_claim" as const : local.block.basis,
+        updateStatus: ManuscriptBlock["updateStatus"] = needsCalibration || local.block.updateStatus === "needs_calibration" ? "needs_calibration" : textChanged || figureTextChanged ? "review_required" : local.block.updateStatus,
+        bindingStatus: ManuscriptBlock["bindingStatus"] = needsCalibration && local.block.bindings.length > 0 ? "needs_calibration" : local.block.bindingStatus;
+      if (citationOffsetClamped) citationPositionAdjustments.push(local.block.id);
+      nextById.set(local.block.id, { text, citations, basis, ...(local.block.kind === "figure" ? { figureCaption, figureAuthorExplanation } : {}),
+        ...(textChanged || figureTextChanged ? { editKind: "restructure" as const, editOrigin: { kind: "author" as const, runId: null, candidateId: null, baseDraftId: current.draftId, baseBlockDigest: priorProjection.blockDigest } } : {}),
+        updateStatus, bindingStatus });
+    }
+    if (!nextById.size) { await persistReceipt(false, null, null); return { changed: false, read: null }; }
+    const sections = current.sections.map(section => ({ ...section, blocks: section.blocks.map(block => {
+      const update = nextById.get(block.id); return update ? { ...block, ...update } : block;
+    }) })), document = parseManuscriptDocument({ ...current, sections, draftId: nextDraftId, parentDraftId: current.draftId,
+      previousDraftId: current.draftId, version: current.version + 1 }, this.projectId);
+    this.validateDocumentEvidence(document);
+    const draftCandidate = await this.materials.intake({ requestId: draftRequest, name: "研究稿件.json", mode: "text", text: JSON.stringify(document),
+      derivedFromCandidateIds: uniq([currentRecord.candidate.id, stored.candidate.id, stored.raw.id, stored.baseline.candidate.id], candidateId => candidateId) });
+    await persistReceipt(true, document.draftId, draftCandidate.id);
+    return { changed: true, read: this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId }) };
+  }
   list() {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.listInVerificationScope());
+  }
+  private listInVerificationScope() {
     const groups = new Map<string, ReturnType<KernelManuscripts["docs"]>>();
     for (const row of this.docs()) { const list = groups.get(row.document.manuscriptId) ?? []; list.push(row); groups.set(row.document.manuscriptId, list); }
     const manuscripts = [...groups.values()].map((items) => { const current = items.at(-1) ?? agentFail("relation_mismatch"); return { manuscriptId: current.document.manuscriptId, title: current.document.title, language: current.document.language, draftId: current.document.draftId, version: current.document.version, draftIds: items.map((item) => item.document.draftId), adoption: this.adoptionFor(current.document.manuscriptId, current.document.draftId), pendingReview: this.pendingFor(current.document.manuscriptId, current.document.draftId), updatedAt: current.candidate.createdAt }; });
@@ -785,11 +1236,13 @@ export class KernelManuscripts {
   private readRunConfig(runId: string) { const runs = new KernelResults(this.db, this.projectId).runs, run = runs.read(runId); if (run.forgotten || run.status !== "completed" || run.scope.workflow?.kind !== "manuscript_draft") agentFail("illegal_transition"); return parseManuscriptDraftConfig(run.scope.workflow.config); }
   prepare(input: unknown) {
     const v = kernelRecord(input, ["manuscriptId", "draftId"]), record = this.doc(String(v.manuscriptId), String(v.draftId)), doc = record.document;
-    const tip = this.docs(doc.manuscriptId).at(-1);
-    if (tip?.document.draftId !== doc.draftId) agentFail("manuscript_binding_changed");
+    const externalReflow = this.validateExternalReflowDraft(record);
+    if (!externalReflow) {
+      const tip = this.docs(doc.manuscriptId).at(-1);
+      if (tip?.document.draftId !== doc.draftId) agentFail("manuscript_binding_changed");
+    }
     this.validateDocumentEvidence(doc);
-    const markdown = renderManuscriptMarkdown(doc), bad = flatten(doc).some(({ block }) => block.bindingStatus === "needs_calibration" || block.updateStatus === "needs_calibration");
-    if (bad) agentFail("result_unproven");
+    const markdown = renderManuscriptMarkdown(doc);
     return { document: doc, markdown, previewHash: kernelHash({ document: doc, markdown }), candidate: record.candidate, adoption: this.adoptionFor(doc.manuscriptId, doc.draftId) };
   }
   validateMaterial(material: import("@sestina/research").ManagedMaterial) {

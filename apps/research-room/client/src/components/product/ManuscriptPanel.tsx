@@ -15,6 +15,7 @@ import { manuscriptExportErrorMessage } from "../../api/safe-errors.js";
 import { ManuscriptExportContentPreview } from "./ManuscriptExportContentPreview.js";
 import { ManuscriptPdfPreview } from "./ManuscriptPdfPreview.js";
 import { manuscriptExportStatusText, type ManuscriptExportStatus } from "./manuscript-export-status.js";
+import { ManuscriptExternalPanel } from "./ManuscriptExternalPanel.js";
 
 const sectionKinds = [
   ["abstract", "摘要", "Abstract"],
@@ -356,6 +357,11 @@ export function ManuscriptPanel({
     return saved;
   };
   const saveNow = () => perform(async () => { await save(); });
+  const continueFromVersion = () => perform(async () => {
+    await save();
+    setCompareDraft(undefined);
+    setNotice(say("已从所选版本创建独立草稿。正式版本将在 Review 采纳后更新。", "Created a separate draft from the selected version. The formal revision changes only after Review adoption."));
+  });
   const loadDraft = (draftId: string) => perform(async () => {
     if (!activeSummary) throw Error("manuscript_missing");
     if (dirtyRef.current) throw Error("save_or_discard_edits_first");
@@ -722,7 +728,9 @@ export function ManuscriptPanel({
           <Button variant="quiet" disabled={busy || readOnly} onClick={() => void startAnother()}>{say("新建另一份稿件", "Create another manuscript")}</Button>
           <Button disabled={busy || readOnly || isHistorical || !dirty} onClick={() => void saveNow()}>{say("保存稿件草稿", "Save manuscript draft")}</Button>
         </div></div>
-        {isHistorical && <p role="status">{say("这是稿件的历史草稿，当前稿件保持不变。", "This is a historical manuscript draft; the current draft remains unchanged.")} <Button variant="quiet" onClick={() => void openRevision()}>{say("返回当前草稿", "Return to current draft")}</Button></p>}
+        {isHistorical && <p role="status">{say("正在查看所选版本。你可以从它创建独立草稿继续写作，原有版本和其他候选仍会保留。", "Viewing the selected version. You can create a separate draft to continue writing; existing versions and other candidates remain available.")} <Button disabled={busy || readOnly || dirty} onClick={() => void continueFromVersion()}>{say("从此版本继续写作", "Continue writing from this version")}</Button> <Button variant="quiet" disabled={busy || dirty} onClick={() => void openRevision()}>{say("返回当前草稿", "Return to current draft")}</Button></p>}
+        <ManuscriptExternalPanel key={`${projectId}:${document.manuscriptId}`} projectId={projectId} manuscriptId={document.manuscriptId} en={en} readOnly={readOnly || busy} editorDirty={dirty}
+          onOpen={read => { if (!dirtyRef.current) { receive(read); void refreshCatalogAfterDraft(read); } }} onReview={onReview} onPendingAdoption={onPendingAdoption} />
         <fieldset disabled={busy || readOnly || isHistorical} className="manuscript-metadata">
           <legend>{say("稿件元数据", "Manuscript metadata")}</legend>
           <label>{say("标题", "Title")}<input value={document.title} onChange={(event) => { mark(); setDocument((current) => current ? { ...current, title: event.target.value } : current); }} /></label>

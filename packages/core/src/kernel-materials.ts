@@ -43,6 +43,37 @@ import type { ParsedMaterial, StructuredMaterialValidation } from "./material-pa
 const FILE_LIMIT = 32 * 1024 * 1024,
   OUTPUT_LIMIT = 2 * 1024 * 1024;
 const intakeQueues = new Map<string, Promise<unknown>>();
+interface MaterialVerificationScope {
+  readonly projectId: string;
+  readonly candidates: Map<string, MaterialCandidate>;
+  readonly blobs: Map<string, Buffer>;
+  blobBytes: number;
+}
+const verificationScopes = new WeakMap<StorageDatabase, MaterialVerificationScope>();
+
+/** Reuse exact-byte integrity checks only inside one synchronous Kernel read operation. */
+export function withMaterialVerificationScope<T>(db: StorageDatabase, projectId: string, read: () => T): T {
+  const existing = verificationScopes.get(db);
+  if (existing) {
+    if (existing.projectId !== projectId) throw new KernelFault("relation_mismatch");
+    const value = read();
+    if (value !== null && typeof value === "object" && "then" in value)
+      throw new KernelFault("invalid_record");
+    return value;
+  }
+  const scope: MaterialVerificationScope = { projectId, candidates: new Map(), blobs: new Map(), blobBytes: 0 };
+  verificationScopes.set(db, scope);
+  try {
+    const value = read();
+    if (value !== null && typeof value === "object" && "then" in value)
+      throw new KernelFault("invalid_record");
+    return value;
+  } finally {
+    verificationScopes.delete(db);
+    scope.blobs.clear();
+    scope.candidates.clear();
+  }
+}
 export class MaterialFault extends KernelFault {
   constructor(readonly reasons: readonly string[]) {
     super("invalid_record");
@@ -276,6 +307,11 @@ export class KernelMaterials {
       size > FILE_LIMIT
     )
       fault("material_path_invalid");
+    const scope = verificationScopes.get(this.db), key = `${this.projectId}:${digest}:${size}`;
+    if (scope?.projectId === this.projectId) {
+      const cached = scope.blobs.get(key);
+      if (cached) return Buffer.from(cached);
+    }
     const path = safeChild(this.root, "materials", "blobs", digest);
     if (
       !existsSync(path) ||
@@ -285,6 +321,10 @@ export class KernelMaterials {
       fault("material_blob_missing");
     const bytes = readFileSync(path);
     if (digestBytes(bytes) !== digest) fault("material_blob_changed");
+    if (scope?.projectId === this.projectId && bytes.byteLength <= 64 * 1024 * 1024 - scope.blobBytes) {
+      scope.blobs.set(key, Buffer.from(bytes));
+      scope.blobBytes += bytes.byteLength;
+    }
     return bytes;
   }
   private publish(bytes: Uint8Array) {
@@ -545,13 +585,33 @@ export class KernelMaterials {
     return row ? this.candidate(row.candidate_id) : null;
   }
   candidate(id: string, requirePending = false): MaterialCandidate {
-    return this.candidateWithSources(id, requirePending, new Set(), new Map());
+    const scope = verificationScopes.get(this.db);
+    if (scope?.projectId === this.projectId)
+      return this.candidateWithSources(id, requirePending, new Set(), scope.candidates, new Set());
+    return this.candidateWithSources(id, requirePending, new Set(), new Map(), new Set());
   }
-  private candidateWithSources(id: string, requirePending: boolean, visiting: Set<string>, checked: Map<string, MaterialCandidate>): MaterialCandidate {
-    if (visiting.has(id) || visiting.size >= 32 || visiting.size + checked.size >= 4096)
+  candidates(ids: readonly string[]): MaterialCandidate[] {
+    const scope = verificationScopes.get(this.db),
+      checked = scope?.projectId === this.projectId ? scope.candidates : new Map<string, MaterialCandidate>();
+    return ids.map(id => this.candidateWithSources(id, false, new Set(), checked, new Set()));
+  }
+  private candidateWithSources(id: string, requirePending: boolean, visiting: Set<string>, checked: Map<string, MaterialCandidate>, accounted: Set<string>): MaterialCandidate {
+    if (visiting.has(id))
       throw new KernelFault("corrupt_state");
     const cached = checked.get(id);
-    if (cached && !requirePending) return cached;
+    if (cached && !requirePending) {
+      if (visiting.size >= 32 || (!accounted.has(id) && accounted.size >= 4096)) throw new KernelFault("corrupt_state");
+      if (accounted.has(id)) return cached;
+      visiting.add(id);
+      accounted.add(id);
+      try {
+        for (const sourceId of cached.material.derivedFromCandidateIds ?? [])
+          this.candidateWithSources(sourceId, false, visiting, checked, accounted);
+      } finally { visiting.delete(id); }
+      return cached;
+    }
+    if (visiting.size >= 32 || (!accounted.has(id) && accounted.size >= 4096))
+      throw new KernelFault("corrupt_state");
     if (!/^mat_[a-f0-9]{32}$/.test(id)) fault("material_path_invalid");
     const row = this.db.get<{ data: string; status: string }>(
       "SELECT data,status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
@@ -566,9 +626,10 @@ export class KernelMaterials {
       throw new KernelFault("corrupt_state");
     const m = parseManagedMaterial(c.material);
     visiting.add(id);
+    accounted.add(id);
     try {
       for (const sourceId of m.derivedFromCandidateIds ?? [])
-        this.candidateWithSources(sourceId, false, visiting, checked);
+        this.candidateWithSources(sourceId, false, visiting, checked, accounted);
     } finally { visiting.delete(id); }
     for (const ref of [m.original, m.parsed, m.index])
       this.blob(ref.digest, ref.bytes);

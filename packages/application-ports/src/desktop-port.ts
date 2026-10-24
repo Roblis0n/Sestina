@@ -15,6 +15,7 @@ export const DESKTOP_METHODS = [
   "integration",
   "pickDirectory",
   "pickMaterial",
+  "importManuscriptExternal",
   "exportMaterial",
   "exportAgentCandidate",
   "exportManuscriptHandoff",

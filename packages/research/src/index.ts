@@ -551,6 +551,7 @@ export * from "./kernel/opinions.js";
 export * from "./kernel/pi-analysis.js";
 export * from "./kernel/bibliography.js";
 export * from "./kernel/manuscript.js";
+export * from "./kernel/manuscript-reflow.js";
 export * from "./artifact/managed-material.js";
 export type { KernelPageRequest, KernelPage, KernelReader, KernelRepository, KernelRepositories, KernelCanonicalCommand, KernelWritePoint, KernelUnitOfWorkOptions, KernelUnitOfWork } from "./kernel/ports.js";
 

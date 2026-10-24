@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   AlignmentType,
+  Bookmark,
   BorderStyle,
   Document,
-  ExternalHyperlink,
   Footer,
   HeadingLevel,
   ImageRun,
@@ -12,6 +12,7 @@ import {
   LevelFormat,
   PageNumber,
   Packer,
+  type ParagraphChild,
   Paragraph,
   Table,
   TableCell,
@@ -43,7 +44,9 @@ import {
 } from "@sestina/research";
 
 export const MANUSCRIPT_EXPORT_SCHEMA = "1.0.0" as const;
-export const MANUSCRIPT_DOCX_GENERATOR_VERSION = "1.0.0" as const;
+export const MANUSCRIPT_DOCX_GENERATOR_VERSION = "1.0.1" as const;
+export type ManuscriptDocxGeneratorVersion = "1.0.0" | typeof MANUSCRIPT_DOCX_GENERATOR_VERSION;
+const SUPPORTED_MANUSCRIPT_DOCX_GENERATOR_VERSIONS: readonly ManuscriptDocxGeneratorVersion[] = Object.freeze(["1.0.0", MANUSCRIPT_DOCX_GENERATOR_VERSION]);
 export const MANUSCRIPT_EXPORT_LIMITS = Object.freeze({
   projectionBytes: 32 * 1024 * 1024,
   blockTextBytes: 2 * 1024 * 1024,
@@ -162,6 +165,26 @@ export interface ManuscriptExportProjection {
   readonly sourceAppendix: readonly ManuscriptExportSourceAppendixEntry[];
   readonly warnings: readonly ManuscriptExportWarning[];
   readonly content: readonly ManuscriptExportContentNode[];
+}
+
+export type ManuscriptReflowAnchorRole = "author" | "figure_caption" | "figure_author_explanation" | "figure_image" | "generated";
+export interface ManuscriptDocxReflowAnchor {
+  readonly sectionId: string | null;
+  readonly blockId: string | null;
+  readonly nodeId: string;
+  readonly nodeKind: "paragraph" | "heading" | "list_item" | "table_cell" | "code" | "unsupported" | "figure_caption" | "figure_author_explanation" | "figure_image" | "generated";
+  readonly role: ManuscriptReflowAnchorRole;
+  readonly bookmark: string;
+  readonly textDigest: string;
+}
+export interface ManuscriptDocxReflowManifest {
+  readonly format: "sestina-manuscript-docx-reflow";
+  readonly schemaVersion: "1.0.0";
+  readonly generatorVersion: ManuscriptDocxGeneratorVersion;
+  readonly projectionHash: string;
+  readonly identity: ManuscriptExportIdentity;
+  readonly blocks: readonly { readonly sectionId: string; readonly blockId: string; readonly kind: ManuscriptBlockKind; readonly baseTextDigest: string; readonly anchors: readonly string[] }[];
+  readonly anchors: readonly ManuscriptDocxReflowAnchor[];
 }
 
 export interface ParsedManuscriptMarkdown {
@@ -791,7 +814,92 @@ function inlineRuns(nodes: readonly ManuscriptExportInlineNode[], style: { bold?
   return result;
 }
 
-function paragraph(children: readonly (TextRun | ImageRun | ExternalHyperlink)[], options: IParagraphOptions = {}) {
+function inlineVisibleText(nodes: readonly ManuscriptExportInlineNode[]): string {
+  return nodes.map(node => {
+    if (node.type === "text" || node.type === "code") return node.text;
+    if (node.type === "emphasis" || node.type === "strong") return inlineVisibleText(node.children);
+    if (node.type === "link") return node.displayText;
+    if (node.type === "unsupported") return node.raw;
+    if (node.type === "break") return "\n";
+    return "";
+  }).join("");
+}
+
+function markdownNodeAnchors(
+  sectionId: string,
+  blockId: string,
+  nodes: readonly ManuscriptExportMarkdownNode[],
+  generatorVersion: ManuscriptDocxGeneratorVersion,
+): ManuscriptDocxReflowAnchor[] {
+  const anchors: ManuscriptDocxReflowAnchor[] = [];
+  const add = (nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], text: string) => anchors.push({
+    sectionId, blockId, nodeId, nodeKind, role: "author",
+    bookmark: docxReflowBookmarkName(sectionId, blockId, nodeId, generatorVersion), textDigest: hashBytes(encoder.encode(text)),
+  });
+  const visit = (node: ManuscriptExportMarkdownNode, nodeId: string, listItem = false) => {
+    if (node.type === "paragraph" || node.type === "heading") {
+      add(nodeId, listItem ? "list_item" : node.type, inlineVisibleText(node.children));
+    } else if (node.type === "code_block") add(nodeId, "code", node.text);
+    else if (node.type === "unsupported") add(nodeId, "unsupported", node.raw);
+    else if (node.type === "blockquote") {
+      node.nodes.forEach((child, index) => { visit(child, `${nodeId}.q${index}`); });
+    } else if (node.type === "list") {
+      node.items.forEach((item, itemIndex) => {
+        item.nodes.forEach((child, childIndex) => { visit(child, `${nodeId}.i${itemIndex}.n${childIndex}`, childIndex === 0 && child.type === "paragraph"); });
+      });
+    } else {
+      node.header.forEach((cell, column) => { add(`${nodeId}.h${column}`, "table_cell", inlineVisibleText(cell)); });
+      node.rows.forEach((row, rowIndex) => { row.forEach((cell, column) => { add(`${nodeId}.r${rowIndex}.c${column}`, "table_cell", inlineVisibleText(cell)); }); });
+    }
+  };
+  nodes.forEach((node, index) => { visit(node, `n${index}`); });
+  return anchors;
+}
+
+function docxReflowBookmarkName(sectionId: string | null, blockId: string | null, nodeId: string, generatorVersion: ManuscriptDocxGeneratorVersion) {
+  const hashLength = generatorVersion === "1.0.0" ? 32 : 30;
+  return `sestina_n_${hashBytes(encoder.encode(`${sectionId ?? ""}\0${blockId ?? ""}\0${nodeId}`)).slice(0, hashLength)}`;
+}
+
+/** Exact, non-authoritative locator manifest embedded as a standard Word custom property. */
+export function createManuscriptDocxReflowManifest(input: unknown, generatorVersion: ManuscriptDocxGeneratorVersion = MANUSCRIPT_DOCX_GENERATOR_VERSION): ManuscriptDocxReflowManifest {
+  if (!SUPPORTED_MANUSCRIPT_DOCX_GENERATOR_VERSIONS.includes(generatorVersion)) agentFail("invalid_record");
+  const projection = assertManuscriptExportProjection(input), blockAnchors = new Map<string, ManuscriptDocxReflowAnchor[]>();
+  const make = (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string): ManuscriptDocxReflowAnchor => ({
+    sectionId, blockId, nodeId, nodeKind, role, bookmark: docxReflowBookmarkName(sectionId, blockId, nodeId, generatorVersion), textDigest: hashBytes(encoder.encode(text)),
+  });
+  const blocks = projection.sections.flatMap(section => section.blocks.map(block => {
+    const entries = block.figure ? [
+      make(section.sectionId, block.blockId, "figure-image", "figure_image", "figure_image", block.figure.png.digest),
+      make(section.sectionId, block.blockId, "figure-caption", "figure_caption", "figure_caption", block.figure.captionText),
+      ...(block.figure.explanationText ? [make(section.sectionId, block.blockId, "figure-explanation", "figure_author_explanation", "figure_author_explanation", block.figure.explanationText)] : []),
+    ] : markdownNodeAnchors(section.sectionId, block.blockId, block.nodes, generatorVersion);
+    blockAnchors.set(`${section.sectionId}\0${block.blockId}`, entries);
+    return { sectionId: section.sectionId, blockId: block.blockId, kind: block.kind, baseTextDigest: hashBytes(encoder.encode(block.originalText)), anchors: entries.map(anchor => anchor.bookmark) };
+  }));
+  const ordered: ManuscriptDocxReflowAnchor[] = [];
+  for (const [contentIndex, node] of projection.content.entries()) {
+    if (node.type === "document_title") ordered.push(make(null, null, "document-title", "generated", "generated", node.text));
+    else if (node.type === "section_heading") ordered.push(make(node.sectionId, null, "section-heading", "generated", "generated", node.text));
+    else if (node.type === "markdown_block") ordered.push(...(blockAnchors.get(`${node.sectionId}\0${node.blockId}`) ?? agentFail("manuscript_binding_changed")));
+    else if (node.type === "status_note") { const text = `${node.label}：${node.message}`; ordered.push(make(node.sectionId, node.blockId, `status:${node.code}`, "generated", "generated", text)); }
+    else if (node.type === "figure") ordered.push(...(blockAnchors.get(`${node.sectionId}\0${node.blockId}`) ?? agentFail("manuscript_binding_changed")));
+    else if (node.type === "bibliography_heading") ordered.push(make(null, null, "bibliography-heading", "generated", "generated", node.text));
+    else if (node.type === "reference") node.lines.forEach((line, index) => ordered.push(make(null, null, `reference:${node.referenceId}:${index}`, "generated", "generated", line)));
+    else if (node.type === "source_appendix_heading") ordered.push(make(null, null, "source-appendix-heading", "generated", "generated", node.text));
+    else if (node.type === "source_appendix_entry") {
+      ordered.push(make(null, null, `appendix:${node.id}:title`, "generated", "generated", node.title));
+      node.lines.forEach((line, index) => ordered.push(make(null, null, `appendix:${node.id}:${index}`, "generated", "generated", line)));
+    } else ordered.push(make(node.sectionId ?? null, node.blockId ?? null, `export-warning:${contentIndex}`, "generated", "generated", node.message));
+  }
+  if (new Set(ordered.map(anchor => anchor.bookmark)).size !== ordered.length) agentFail("invalid_record");
+  const manifest = { format: "sestina-manuscript-docx-reflow" as const, schemaVersion: "1.0.0" as const,
+    generatorVersion, projectionHash: projection.projectionHash, identity: projection.identity, blocks, anchors: ordered };
+  if (utf8Bytes(JSON.stringify(manifest)) > MANUSCRIPT_EXPORT_LIMITS.projectionBytes) agentFail("invalid_record");
+  return manifest;
+}
+
+function paragraph(children: readonly ParagraphChild[], options: IParagraphOptions = {}) {
   return new Paragraph({
     ...options,
     children,
@@ -814,12 +922,23 @@ function mapInline(
   node: ManuscriptExportMarkdownNode,
   inherited: { blockquote?: boolean } = {},
   numbering: { counter: number; config: INumberingOptions["config"][number][] },
+  anchor: { sectionId: string; blockId: string; nodeId: string; nodeKind?: ManuscriptDocxReflowAnchor["nodeKind"] } | null = null,
+  register: (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => string = () => "",
 ): (Paragraph | Table)[] {
-  if (node.type === "paragraph") return [paragraph(inlineRuns(node.children), inherited.blockquote ? { indent: { left: 360 }, border: { left: { style: BorderStyle.SINGLE, size: 8, color: "000000", space: 8 } } } : {})];
-  if (node.type === "heading") return [paragraph(inlineRuns(node.children, { bold: true, size: Math.max(22, 32 - node.level * 2) }), { heading: headingLevels[node.level - 1], keepNext: true, keepLines: true })];
-  if (node.type === "code_block") return [paragraph(literalRuns(node.text, CODE_FONT, 20), { indent: { left: 360 }, spacing: { before: 80, after: 180, line: 280 } })];
-  if (node.type === "unsupported") return [paragraph(literalRuns(node.raw, CODE_FONT, 20), { indent: { left: 240 } })];
-  if (node.type === "blockquote") return node.nodes.flatMap(child => mapInline(child, { blockquote: true }, numbering));
+  const bookmarkFor = (target: typeof anchor, kind: ManuscriptDocxReflowAnchor["nodeKind"], text: string, children: readonly ParagraphChild[]) => {
+    if (!target) return [...children];
+    return [new Bookmark({ id: register(target.sectionId, target.blockId, target.nodeId, target.nodeKind ?? kind, "author", text), children })];
+  };
+  const bookmark = (kind: ManuscriptDocxReflowAnchor["nodeKind"], text: string, children: readonly ParagraphChild[]) => bookmarkFor(anchor, kind, text, children);
+  if (node.type === "paragraph") {
+    const authored = node.children.filter(child => child.type !== "citation_marker"), citations = node.children.filter(child => child.type === "citation_marker");
+    return [paragraph([...bookmark(anchor?.nodeKind ?? (inherited.blockquote ? "paragraph" : "paragraph"), inlineVisibleText(authored), inlineRuns(authored)), ...inlineRuns(citations)], inherited.blockquote ? { indent: { left: 360 }, border: { left: { style: BorderStyle.SINGLE, size: 8, color: "000000", space: 8 } } } : {})];
+  }
+  if (node.type === "heading") return [paragraph(bookmark("heading", inlineVisibleText(node.children), inlineRuns(node.children, { bold: true, size: Math.max(22, 32 - node.level * 2) })), { heading: headingLevels[node.level - 1], keepNext: true, keepLines: true })];
+  if (node.type === "code_block") return [paragraph(bookmark("code", node.text, literalRuns(node.text, CODE_FONT, 20)), { indent: { left: 360 }, spacing: { before: 80, after: 180, line: 280 } })];
+  if (node.type === "unsupported") return [paragraph(bookmark("unsupported", node.raw, literalRuns(node.raw, CODE_FONT, 20)), { indent: { left: 240 } })];
+  if (node.type === "blockquote") return node.nodes.flatMap((child, index) => mapInline(child, { blockquote: true }, numbering,
+    anchor ? { ...anchor, nodeId: `${anchor.nodeId}.q${index}`, nodeKind: undefined } : null, register));
   if (node.type === "list") {
     const reference = `sestinaList${++numbering.counter}`;
     numbering.config.push({
@@ -834,40 +953,49 @@ function mapInline(
       }],
     });
     const result: (Paragraph | Table)[] = [];
-    for (const item of node.items) {
+    for (const [itemIndex, item] of node.items.entries()) {
       const itemNodes = item.nodes.length ? item.nodes : [{ type: "paragraph", children: [] } as const];
       let numbered = false;
-      for (const itemNode of itemNodes) {
+      for (const [childIndex, itemNode] of itemNodes.entries()) {
+        const childAnchor = anchor ? { ...anchor, nodeId: `${anchor.nodeId}.i${itemIndex}.n${childIndex}`, nodeKind: itemNode.type === "paragraph" && !numbered ? "list_item" as const : undefined } : null;
         if (itemNode.type === "paragraph" && !numbered) {
-          result.push(paragraph(inlineRuns(itemNode.children), { numbering: { reference, level: 0 }, indent: { left: 720, hanging: 360 } })); numbered = true;
-        } else result.push(...mapInline(itemNode, {}, numbering));
+          const authored = itemNode.children.filter(child => child.type !== "citation_marker"), citations = itemNode.children.filter(child => child.type === "citation_marker");
+          result.push(paragraph([...bookmarkFor(childAnchor, "list_item", inlineVisibleText(authored), inlineRuns(authored)), ...inlineRuns(citations)], { numbering: { reference, level: 0 }, indent: { left: 720, hanging: 360 } })); numbered = true;
+        } else result.push(...mapInline(itemNode, {}, numbering, childAnchor, register));
       }
     }
     return result;
   }
-  return [toWordTable(node)];
+  return [toWordTable(node, anchor, register)];
 }
 
-function textCell(children: readonly ManuscriptExportInlineNode[], width: number, header = false) {
+function textCell(children: readonly ManuscriptExportInlineNode[], width: number, header = false, bookmark?: { id: string; text: string }) {
   const runs = inlineRuns(children, { bold: header });
   return new TableCell({
     width: { size: width, type: WidthType.DXA },
     margins: { top: 80, bottom: 80, left: 100, right: 100 },
-    children: [paragraph(runs, { spacing: { after: 0, line: 260 } })],
+    children: [paragraph([...(bookmark ? [new Bookmark({ id: bookmark.id, children: runs })] : runs)], { spacing: { after: 0, line: 260 } })],
   });
 }
-function toWordTable(node: ManuscriptExportTableNode): Table {
+function toWordTable(
+  node: ManuscriptExportTableNode,
+  anchor: { sectionId: string; blockId: string; nodeId: string } | null = null,
+  register: (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => string = () => "",
+): Table {
   const columns = node.header.length, width = Math.floor(TABLE_WIDTH_TWIPS / columns), widths = node.header.map((_cell, index) => index === columns - 1 ? TABLE_WIDTH_TWIPS - width * (columns - 1) : width);
   const rows = [
-    new TableRow({ tableHeader: true, children: node.header.map((cell, index) => textCell(cell, widths[index] ?? width, true)) }),
-    ...node.rows.map(row => new TableRow({ children: row.map((cell, index) => textCell(cell, widths[index] ?? width)) })),
+    new TableRow({ tableHeader: true, children: node.header.map((cell, index) => textCell(cell, widths[index] ?? width, true, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.h${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined)) }),
+    ...node.rows.map((row, rowIndex) => new TableRow({ children: row.map((cell, index) => textCell(cell, widths[index] ?? width, false, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.r${rowIndex}.c${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined)) })),
   ];
   const border = { style: BorderStyle.SINGLE, size: 4, color: "000000" } as const;
   return new Table({ rows, columnWidths: widths, width: { size: 100, type: WidthType.PERCENTAGE }, layout: "fixed", alignment: AlignmentType.CENTER,
     margins: { top: 60, bottom: 60, left: 80, right: 80 }, borders: { top: border, bottom: border, left: border, right: border, insideHorizontal: border, insideVertical: border } });
 }
 
-function figureChildren(node: Extract<ManuscriptExportContentNode, { type: "figure" }>): (Paragraph | Table)[] {
+function figureChildren(
+  node: Extract<ManuscriptExportContentNode, { type: "figure" }>,
+  register: (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => string,
+): (Paragraph | Table)[] {
   const { figure } = node, bytes = Buffer.from(figure.png.base64, "base64");
   const maxWidth = 600, maxHeight = 600, ratio = figure.png.width / figure.png.height;
   const width = Math.max(1, Math.min(maxWidth, maxHeight * ratio));
@@ -876,10 +1004,44 @@ function figureChildren(node: Extract<ManuscriptExportContentNode, { type: "figu
     type: "png", data: bytes, transformation: { width, height },
     altText: { name: figure.figureId, title: figure.captionText, description: figure.altText },
   });
-  const result: (Paragraph | Table)[] = [paragraph([image], { alignment: AlignmentType.CENTER, keepNext: true, keepLines: true, spacing: { before: 160, after: 60 } })];
-  result.push(paragraph([new TextRun({ text: figure.captionText, font: FONT, bold: true, color: "000000" })], { alignment: AlignmentType.CENTER, keepLines: true, spacing: { after: 100 } }));
-  if (figure.explanationText) result.push(paragraph([new TextRun({ text: figure.explanationText, font: FONT, italics: true, size: 20, color: "000000" })], { indent: { left: 360, right: 360 }, spacing: { after: 180 } }));
+  const result: (Paragraph | Table)[] = [paragraph([new Bookmark({ id: register(node.sectionId, node.blockId, "figure-image", "figure_image", "figure_image", figure.png.digest), children: [image] })], { alignment: AlignmentType.CENTER, keepNext: true, keepLines: true, spacing: { before: 160, after: 60 } })];
+  result.push(paragraph([new Bookmark({ id: register(node.sectionId, node.blockId, "figure-caption", "figure_caption", "figure_caption", figure.captionText), children: [new TextRun({ text: figure.captionText, font: FONT, bold: true, color: "000000" })] })], { alignment: AlignmentType.CENTER, keepLines: true, spacing: { after: 100 } }));
+  if (figure.explanationText) result.push(paragraph([new Bookmark({ id: register(node.sectionId, node.blockId, "figure-explanation", "figure_author_explanation", "figure_author_explanation", figure.explanationText), children: [new TextRun({ text: figure.explanationText, font: FONT, italics: true, size: 20, color: "000000" })] })], { indent: { left: 360, right: 360 }, spacing: { after: 180 } }));
   return result;
+}
+
+function addDocxReflowManifest(bytes: Uint8Array, manifest: ManuscriptDocxReflowManifest): Uint8Array {
+  const unpacked = unzipSync(bytes), files: Record<string, Uint8Array> = {};
+  for (const [name, content] of Object.entries(unpacked)) files[name] = content;
+  const documentXml = Buffer.from(files["word/document.xml"] ?? []).toString("utf8"), bookmarkIds: number[] = [];
+  let nextBookmarkId = 0;
+  files["word/document.xml"] = Buffer.from(documentXml.replace(/<w:bookmark(?:Start|End)\b[^>]*\/>/g, tag => {
+    if (tag.startsWith("<w:bookmarkStart")) {
+      const id = ++nextBookmarkId; bookmarkIds.push(id);
+      return tag.replace(/w:id="[^"]*"/, `w:id="${id}"`);
+    }
+    const id = bookmarkIds.pop();
+    if (id === undefined) agentFail("source_changed");
+    return tag.replace(/w:id="[^"]*"/, `w:id="${id}"`);
+  }), "utf8");
+  const xmlEscape = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const relationshipPath = "_rels/.rels", typesPath = "[Content_Types].xml", customPath = "docProps/custom.xml";
+  let relationships = Buffer.from(files[relationshipPath] ?? []).toString("utf8");
+  let contentTypes = Buffer.from(files[typesPath] ?? []).toString("utf8");
+  if (!relationships.includes("officeDocument/2006/relationships/custom-properties") || !relationships.includes("docProps/custom.xml")) {
+    if (!relationships.includes("</Relationships>")) agentFail("source_changed");
+    relationships = relationships.replace("</Relationships>", '<Relationship Id="rIdSestinaCustom" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>');
+  }
+  if (!contentTypes.includes('PartName="/docProps/custom.xml"')) {
+    if (!contentTypes.includes("</Types>")) agentFail("source_changed");
+    contentTypes = contentTypes.replace("</Types>", '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>');
+  }
+  const manifestText = xmlEscape(JSON.stringify(manifest));
+  const custom = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="SestinaReflowManifest"><vt:lpwstr>${manifestText}</vt:lpwstr></property></Properties>`;
+  files[relationshipPath] = Buffer.from(relationships, "utf8");
+  files[typesPath] = Buffer.from(contentTypes, "utf8");
+  files[customPath] = Buffer.from(custom, "utf8");
+  return normalizeDocx(zipSync(files, { level: 6 }));
 }
 
 function coreTimestamp(xml: string, name: "created" | "modified") {
@@ -905,22 +1067,44 @@ function normalizeDocx(bytes: Uint8Array): Uint8Array {
 
 /** Create a native, editable DOCX using only the frozen export projection. */
 export async function createManuscriptDocx(input: unknown): Promise<Uint8Array> {
-  const projection = assertManuscriptExportProjection(input), content = manuscriptExportContent(projection), children: (Paragraph | Table)[] = [], numbering: { counter: number; config: INumberingOptions["config"][number][] } = { counter: 0, config: [] };
-  for (const node of content) {
-    if (node.type === "document_title") children.push(paragraph([new TextRun({ text: node.text, font: FONT, bold: true, size: 36, color: "000000" })], { heading: HeadingLevel.TITLE, keepNext: true, spacing: { after: 300 } }));
-    else if (node.type === "section_heading") children.push(paragraph([new TextRun({ text: node.text, font: FONT, bold: true, size: 30, color: "000000" })], { heading: HeadingLevel.HEADING_1, keepNext: true, keepLines: true, spacing: { before: 300, after: 180 } }));
-    else if (node.type === "markdown_block") for (const markdownNode of node.nodes) children.push(...mapInline(markdownNode, {}, numbering));
-    else if (node.type === "status_note") children.push(paragraph([new TextRun({ text: `${node.label}：${node.message}`, font: FONT, size: 20, color: "000000" })], { indent: { left: 240 }, spacing: { before: 40, after: 140 } }));
-    else if (node.type === "figure") children.push(...figureChildren(node));
-    else if (node.type === "bibliography_heading") children.push(paragraph([new TextRun({ text: node.text, font: FONT, bold: true, color: "000000" })], { heading: HeadingLevel.HEADING_2, keepNext: true }));
+  const projection = assertManuscriptExportProjection(input), content = manuscriptExportContent(projection), manifest = createManuscriptDocxReflowManifest(projection),
+    children: (Paragraph | Table)[] = [], numbering: { counter: number; config: INumberingOptions["config"][number][] } = { counter: 0, config: [] },
+    anchors = new Map(manifest.anchors.map(anchor => [`${anchor.sectionId ?? ""}\0${anchor.blockId ?? ""}\0${anchor.nodeId}`, anchor]));
+  const register = (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => {
+    const anchor = anchors.get(`${sectionId ?? ""}\0${blockId ?? ""}\0${nodeId}`), digest = hashBytes(encoder.encode(text));
+    if (anchor?.nodeKind !== nodeKind || anchor.role !== role || anchor.textDigest !== digest) agentFail("manuscript_binding_changed");
+    return anchor.bookmark;
+  };
+  const generated = (text: string, nodeId: string, sectionId: string | null = null, blockId: string | null = null, options: IParagraphOptions = {}, runs: readonly ParagraphChild[] = [new TextRun({ text, font: FONT, color: "000000" })]) => {
+    const bookmark = register(sectionId, blockId, nodeId, "generated", "generated", text);
+    return paragraph([new Bookmark({ id: bookmark, children: runs })], options);
+  };
+  for (const [contentIndex, node] of content.entries()) {
+    if (node.type === "document_title") children.push(generated(node.text, "document-title", null, null, { heading: HeadingLevel.TITLE, keepNext: true, spacing: { after: 300 } }, [new TextRun({ text: node.text, font: FONT, bold: true, size: 36, color: "000000" })]));
+    else if (node.type === "section_heading") children.push(generated(node.text, "section-heading", node.sectionId, null, { heading: HeadingLevel.HEADING_1, keepNext: true, keepLines: true, spacing: { before: 300, after: 180 } }, [new TextRun({ text: node.text, font: FONT, bold: true, size: 30, color: "000000" })]));
+    else if (node.type === "markdown_block") {
+      const sourceBlock = projection.sections.find(section => section.sectionId === node.sectionId)?.blocks.find(block => block.blockId === node.blockId) ?? agentFail("manuscript_binding_changed");
+      for (const [nodeIndex, markdownNode] of node.nodes.entries()) children.push(...mapInline(markdownNode, {}, numbering,
+        nodeIndex < sourceBlock.nodes.length ? { sectionId: node.sectionId, blockId: node.blockId, nodeId: `n${nodeIndex}` } : null, register));
+    }
+    else if (node.type === "status_note") {
+      const text = `${node.label}：${node.message}`;
+      children.push(generated(text, `status:${node.code}`, node.sectionId, node.blockId, { indent: { left: 240 }, spacing: { before: 40, after: 140 } }, [new TextRun({ text, font: FONT, size: 20, color: "000000" })]));
+    }
+    else if (node.type === "figure") children.push(...figureChildren(node, register));
+    else if (node.type === "bibliography_heading") children.push(generated(node.text, "bibliography-heading", null, null, { heading: HeadingLevel.HEADING_2, keepNext: true }, [new TextRun({ text: node.text, font: FONT, bold: true, color: "000000" })]));
     else if (node.type === "reference") {
-      children.push(paragraph([new TextRun({ text: node.lines[0] ?? node.label, font: FONT, bold: true, color: "000000" })], { indent: { left: 360, hanging: 360 }, keepNext: node.lines.length > 1, spacing: { after: 50 } }));
-      for (const line of node.lines.slice(1)) children.push(paragraph([new TextRun({ text: line, font: FONT, size: 20, color: "000000" })], { indent: { left: 360 }, spacing: { after: 50 } }));
-    } else if (node.type === "source_appendix_heading") children.push(paragraph([new TextRun({ text: node.text, font: FONT, bold: true, color: "000000" })], { heading: HeadingLevel.HEADING_1, keepNext: true, spacing: { before: 300, after: 180 } }));
+      node.lines.forEach((line, index) => children.push(generated(line, `reference:${node.referenceId}:${index}`, null, null,
+        index === 0 ? { indent: { left: 360, hanging: 360 }, keepNext: node.lines.length > 1, spacing: { after: 50 } } : { indent: { left: 360 }, spacing: { after: 50 } },
+        [new TextRun({ text: line, font: FONT, ...(index === 0 ? { bold: true } : { size: 20 }), color: "000000" })])));
+    } else if (node.type === "source_appendix_heading") children.push(generated(node.text, "source-appendix-heading", null, null, { heading: HeadingLevel.HEADING_1, keepNext: true, spacing: { before: 300, after: 180 } }, [new TextRun({ text: node.text, font: FONT, bold: true, color: "000000" })]));
     else if (node.type === "source_appendix_entry") {
-      children.push(paragraph([new TextRun({ text: node.title, font: FONT, bold: true, color: "000000" })], { heading: HeadingLevel.HEADING_3, keepNext: node.lines.length > 0, spacing: { before: 120, after: 60 } }));
-      for (const line of node.lines) children.push(paragraph([new TextRun({ text: line, font: FONT, size: 19, color: "000000" })], { spacing: { after: 50, line: 260 } }));
-    } else children.push(paragraph([new TextRun({ text: `导出提示 / Export note: ${node.message}`, font: FONT, size: 20, color: "000000" })], { indent: { left: 240 }, spacing: { after: 100 } }));
+      children.push(generated(node.title, `appendix:${node.id}:title`, null, null, { heading: HeadingLevel.HEADING_3, keepNext: node.lines.length > 0, spacing: { before: 120, after: 60 } }, [new TextRun({ text: node.title, font: FONT, bold: true, color: "000000" })]));
+      node.lines.forEach((line, index) => children.push(generated(line, `appendix:${node.id}:${index}`, null, null, { spacing: { after: 50, line: 260 } }, [new TextRun({ text: line, font: FONT, size: 19, color: "000000" })])));
+    } else {
+      const text = `导出提示 / Export note: ${node.message}`;
+      children.push(generated(node.message, `export-warning:${contentIndex}`, node.sectionId ?? null, node.blockId ?? null, { indent: { left: 240 }, spacing: { after: 100 } }, [new TextRun({ text, font: FONT, size: 20, color: "000000" })]));
+    }
   }
   const footer = new Footer({ children: [paragraph([new TextRun({ children: ["— ", PageNumber.CURRENT, " —"], font: FONT, size: 18, color: "000000" })], { alignment: AlignmentType.CENTER, spacing: { before: 80, after: 0 } })] });
   const document = new Document({
@@ -943,5 +1127,5 @@ export async function createManuscriptDocx(input: unknown): Promise<Uint8Array> 
       children,
     }],
   });
-  return normalizeDocx(await Packer.toBuffer(document));
+  return addDocxReflowManifest(await Packer.toBuffer(document), manifest);
 }

@@ -378,6 +378,17 @@ export class ResearchDeliberationKernel {
     return { ...service.read({ figureId: document.figureId, draftId: document.draftId }), review };
   }
   manuscriptRead(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).read(input); }
+  manuscriptExternalList(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).externalList(input); }
+  manuscriptExternalRead(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).externalRead(input); }
+  manuscriptExternalCompare(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).externalCompare(input); }
+  async manuscriptExternalImport(input: unknown, bytes: Uint8Array, capability: unknown) {
+    this.user(capability); if (this.options.readOnly) throw new KernelFault("authority_required");
+    await this.agentRuns(capability); return new KernelManuscripts(this.database, this.projectId).externalImport(input, bytes);
+  }
+  async manuscriptExternalSave(input: unknown, capability: unknown) {
+    this.user(capability); if (this.options.readOnly) throw new KernelFault("authority_required");
+    await this.agentRuns(capability); return new KernelManuscripts(this.database, this.projectId).externalSave(input);
+  }
   manuscriptExportProjection(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).exportProjection(input); }
   manuscriptDraftInput(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).draftInput(input); }
   manuscriptCheckUpdates(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).checkUpdates(input); }

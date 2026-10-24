@@ -162,6 +162,14 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if (kernel !== this.#kernel || expectedSession !== this.#epoch) throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
     return result;
   }
+  /** Freeze only bytes selected by the native file picker; no renderer paths. */
+  async intakeSelectedManuscriptExternal(input: unknown, bytes: Uint8Array, expectedSession: number): Promise<Awaited<ReturnType<ResearchDeliberationKernel["manuscriptExternalImport"]>>> {
+    const kernel = this.#kernel;
+    if (!kernel || this.#readOnly || this.#maintaining || expectedSession !== this.#epoch) throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    const result = await kernel.manuscriptExternalImport(input, bytes, this.#capability);
+    if (kernel !== this.#kernel || expectedSession !== this.#epoch) throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    return result;
+  }
   async maintenance(input: unknown) {
     const body = kernelRecord(input, [
       "projectPath",
@@ -422,6 +430,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       backup_project:[],
       figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
       manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
+      manuscript_external_list:["input"], manuscript_external_read:["input"], manuscript_external_compare:["input"], manuscript_external_save:["input"],
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
@@ -537,6 +546,10 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action.startsWith("reproduction_"))return k.paperReproduction(action.slice("reproduction_".length),body.input??{},cap);
     if(action.startsWith("figures_")) return k.figures(action.slice("figures_".length), body.input ?? {}, cap);
     if(action === "manuscripts") { kernelRecord(body.input ?? {}, []); return k.manuscripts(cap); }
+    if(action === "manuscript_external_list") return k.manuscriptExternalList(body.input, cap);
+    if(action === "manuscript_external_read") return k.manuscriptExternalRead(body.input, cap);
+    if(action === "manuscript_external_compare") return k.manuscriptExternalCompare(body.input, cap);
+    if(action === "manuscript_external_save") return k.manuscriptExternalSave(body.input, cap);
     if(action === "manuscript_read") return k.manuscriptRead(body.input, cap);
     if(action === "manuscript_create") return k.manuscriptCreate(body.input, cap);
     if(action === "manuscript_save") return k.manuscriptSave(body.input, cap);

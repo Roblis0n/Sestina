@@ -200,7 +200,7 @@ export class ResearchRoomApi {
       projectId,
       ...body,
       sessionGeneration: this.#kernelSessionGeneration,
-    }) as unknown as KernelCommandRequest;
+    }, 0, action === "manuscript_external_save" ? 2_097_152 : 1_048_576) as unknown as KernelCommandRequest;
     const transport: KernelTransport = {
       invoke: (request, signal) =>
         this.request("/api/kernel/reviews", (value) => value, {

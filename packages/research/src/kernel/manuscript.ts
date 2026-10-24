@@ -525,7 +525,12 @@ function escapeMarkdownInline(value: string) {
   return escaped.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function renderManuscriptMarkdown(documentInput: unknown): string {
+export interface ManuscriptMarkdownRenderOptions {
+  /** Wrap a user-authored field at its stable source identity, leaving generated notes outside. */
+  wrapBlock?: (input: { sectionId: string; blockId: string; kind: ManuscriptBlock["kind"]; part: "text" | "figure_caption" | "figure_author_explanation"; body: string }) => string;
+}
+
+export function renderManuscriptMarkdown(documentInput: unknown, options: ManuscriptMarkdownRenderOptions = {}): string {
   const document = parseManuscriptDocument(documentInput);
   const bibliographyNumber = new Map(document.references.map((reference, index) => [reference.id, index + 1]));
   const figureNumbers = new Map<string, number>();
@@ -545,8 +550,11 @@ export function renderManuscriptMarkdown(documentInput: unknown): string {
     const body = section.blocks.map((block) => {
       if (block.kind === "figure") {
         const ref = block.figureRef ?? agentFail("relation_mismatch"), paths = manuscriptFigureAssetPaths(ref), number = figureNumbers.get(block.id) ?? 0,
-          alt = (block.figureAltText ?? "").replaceAll("\\", "\\\\").replaceAll("\n", " ").replaceAll("]", "\\]"), caption = escapeMarkdownInline(block.figureCaption ?? ""), label = document.language.toLocaleLowerCase("en-US").startsWith("zh") ? `图 ${number}` : `Figure ${number}`,
-          authorNote = block.figureAuthorExplanation ? `\n\n> 作者解释 / Author explanation (not independently verified): ${block.figureAuthorExplanation.split("\n").map(escapeMarkdownInline).join("\n> ")}` : "",
+          alt = (block.figureAltText ?? "").replaceAll("\\", "\\\\").replaceAll("\n", " ").replaceAll("]", "\\]"), label = document.language.toLocaleLowerCase("en-US").startsWith("zh") ? `图 ${number}` : `Figure ${number}`,
+          captionBody = escapeMarkdownInline(block.figureCaption ?? ""), caption = options.wrapBlock ? options.wrapBlock({ sectionId: section.id, blockId: block.id, kind: block.kind, part: "figure_caption", body: captionBody }) : captionBody,
+          explanationBody = block.figureAuthorExplanation?.split("\n").map(escapeMarkdownInline).join("\n") ?? "",
+          wrappedExplanation = block.figureAuthorExplanation && options.wrapBlock ? options.wrapBlock({ sectionId: section.id, blockId: block.id, kind: block.kind, part: "figure_author_explanation", body: explanationBody }) : explanationBody,
+          authorNote = block.figureAuthorExplanation ? `\n\n> 作者解释 / Author explanation (not independently verified): ${wrappedExplanation.split("\n").map((line) => line).join("\n> ")}` : "",
           statusNote = block.updateStatus === "review_required" ? "\n\n> 此图形依赖有新版本或需要人工复核；当前图形仍保持原历史版本。 / This figure has a newer dependency or requires review; the historical figure remains attached." : "",
           resultEntry = block.resultRefs.map((result) => `${result.sourceKind}/${result.runId}/${result.jobAttemptId} · ${result.output.name} (${result.output.digest.slice(0, 12)})`).join("；");
         return `![${alt}](${paths.svg})\n\n**${label}. ${caption}**\n\n> 图形版本 / Exact figure revision: ${ref.artifactId}@${ref.revisionId}\n>\n> 已核验数值来源 / Verified result source: ${resultEntry}${authorNote}${statusNote}`;
@@ -554,7 +562,8 @@ export function renderManuscriptMarkdown(documentInput: unknown): string {
       const status = block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration" ? "\n\n> [!CAUTION] 数值或来源语境待校准；作者文字已保留。" : block.updateStatus === "missing" || block.basis === "missing" ? "\n\n> [!NOTE] 待补：此处没有可用的已选来源或已执行结果。" : block.basis === "adopted_plan" ? "\n\n> 研究计划（已采纳设计；不代表已执行）。" : block.basis === "reproduction_report" ? "\n\n> 复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。" : block.basis === "hypothesis" || block.basis === "model_candidate" || block.basis === "author_claim" ? `\n\n> ${block.basis === "hypothesis" ? "待检验假设" : block.basis === "model_candidate" ? "模型候选，待作者采纳" : "作者主张"}。` : "";
       const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(manuscriptReferenceId(citation.sourceRef)) ?? "?"}]`).join("");
       const sourceMarks = block.resultRefs.length ? `\n\n> 结果来源：${block.resultRefs.map((ref) => `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} (${ref.output.digest.slice(0, 12)})`).join("；")}` : "";
-      return `${block.text}${citationMarks}${status}${sourceMarks}`;
+      const body = options.wrapBlock ? options.wrapBlock({ sectionId: section.id, blockId: block.id, kind: block.kind, part: "text", body: block.text }) : block.text;
+      return `${body}${citationMarks}${status}${sourceMarks}`;
     }).filter(Boolean);
     if (section.kind === "references" && document.references.length > 0) body.push(references);
     return `${heading}${body.length ? `\n\n${body.join("\n\n")}` : ""}`;

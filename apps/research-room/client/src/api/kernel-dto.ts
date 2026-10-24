@@ -140,7 +140,7 @@ function localObject(value: unknown): Record<string, LocalJson> {
     throw new Error("invalid_payload");
   return parsed;
 }
-export function decodeLocalJson(value: unknown, depth = 0): LocalJson {
+export function decodeLocalJson(value: unknown, depth = 0, stringLimit = 1048576): LocalJson {
   if (depth > 48) throw new Error("invalid_payload");
   if (
     value === null ||
@@ -148,12 +148,12 @@ export function decodeLocalJson(value: unknown, depth = 0): LocalJson {
     (typeof value === "number" && Number.isFinite(value))
   )
     return value;
-  if (typeof value === "string" && value.length <= 1048576) return value;
+  if (typeof value === "string" && value.length <= stringLimit) return value;
   if (Array.isArray(value) && value.length <= 10000)
-    return value.map((v) => decodeLocalJson(v, depth + 1));
+    return value.map((v) => decodeLocalJson(v, depth + 1, stringLimit));
   if (value && typeof value === "object" && Object.keys(value).length <= 10000)
     return Object.fromEntries(
-      Object.entries(value).map(([k, v]) => [k, decodeLocalJson(v, depth + 1)]),
+      Object.entries(value).map(([k, v]) => [k, decodeLocalJson(v, depth + 1, stringLimit)]),
     );
   throw new Error("invalid_payload");
 }

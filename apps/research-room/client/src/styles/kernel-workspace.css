@@ -472,6 +472,17 @@
 .manuscript-block > label { display: grid; gap: .35rem; }
 .manuscript-block textarea, .manuscript-panel textarea, .manuscript-panel input:not([type="checkbox"]):not([type="radio"]), .manuscript-panel select { width: 100%; min-width: 0; }
 .manuscript-block textarea { resize: vertical; }
+.manuscript-external-panel { margin-block: 1rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
+.manuscript-external-panel > label, .manuscript-external-panel section > label, .manuscript-external-block > label { display: grid; gap: .35rem; margin-block: .7rem; }
+.manuscript-external-panel .button { margin-block: .35rem; }
+.manuscript-external-panel :is(summary, li) { overflow-wrap: anywhere; }
+.manuscript-external-block { padding-block: .8rem; border-block-start: 1px solid var(--border-subtle); }
+.manuscript-external-block summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.manuscript-external-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: .75rem; }
+.manuscript-external-columns > section { min-width: 0; padding: .65rem; border: 1px solid var(--border-subtle); }
+.manuscript-external-columns h5 { margin-block: .35rem; font-size: 1em; }
+.manuscript-external-columns pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.manuscript-external-provenance { overflow-wrap: anywhere; }
 .results-figure-panel, .manuscript-figure-insert, .results-figure-preview, .results-figure-library { display: grid; gap: .8rem; min-width: 0; }
 .results-figure-panel { margin-block: 1.25rem; padding: 1rem; border: 1px solid var(--border-subtle); border-radius: .75rem; }
 .results-figure-group { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }

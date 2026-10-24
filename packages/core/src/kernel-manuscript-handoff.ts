@@ -1,14 +1,15 @@
 import { createHash } from "node:crypto";
 import {
-  agentFail, agentId, buildResultsBindings, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths,
+  agentFail, agentId, buildResultsBindings, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths, renderManuscriptMarkdown,
   manuscriptBlockDigest, type ManuscriptBlock, type MaterialSourceRef, type ResultsSourceRef,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
-import { KernelMaterials } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationScope } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { resolveResultsSource } from "./kernel-results.js";
 import { createManuscriptArchive, type ManuscriptHandoffFile } from "./manuscript-archive.js";
+import { createManuscriptMarkdownReflowManifest, decorateManuscriptHandoffMarkdown, wrapManuscriptHandoffBlock } from "./manuscript-external-format.js";
 
 export type ManuscriptHandoffAttachment =
   | { kind: "run_candidate"; runId: string; candidateId: string }
@@ -75,6 +76,9 @@ export class KernelManuscriptHandoff {
     this.runs = new KernelRuns(db, projectId);
   }
   preview(input: unknown): ManuscriptHandoffPreview {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.previewInVerificationScope(input));
+  }
+  private previewInVerificationScope(input: unknown): ManuscriptHandoffPreview {
     const v = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId", "attachments"]);
     for (const key of ["manuscriptId", "draftId", "artifactId", "revisionId"]) agentId(v[key]);
     if (!Array.isArray(v.attachments) || v.attachments.length > 128) agentFail("invalid_record");
@@ -87,7 +91,14 @@ export class KernelManuscriptHandoff {
     const adopted = this.materials.read({ artifactId: adoption.artifactId, revisionId: adoption.revisionId });
     if (adopted.text !== read.markdown) agentFail("result_unproven");
     this.manuscripts.validateMaterial(adopted.material);
-    const document = read.manuscript, blocks = document.sections.flatMap(section => section.blocks);
+    const exportProjection = this.manuscripts.exportProjection({ manuscriptId: v.manuscriptId, draftId: v.draftId,
+      artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    const document = read.manuscript, canonicalMarkdown = renderManuscriptMarkdown(document);
+    if (canonicalMarkdown !== read.markdown) agentFail("result_unproven");
+    const anchoredMarkdown = renderManuscriptMarkdown(document, { wrapBlock: block => wrapManuscriptHandoffBlock(block, exportProjection) });
+    const handoffMarkdown = decorateManuscriptHandoffMarkdown(anchoredMarkdown, exportProjection);
+    const reflowManifest = createManuscriptMarkdownReflowManifest(exportProjection);
+    const blocks = document.sections.flatMap(section => section.blocks);
     const derivedBlocks = new Map<string, { draftId: string; sectionId: string; block: ManuscriptBlock; blockDigest: string }>();
     const collectDependencies = (block: ManuscriptBlock) => {
       for (const dependency of block.derivedFromBlocks ?? []) {
@@ -129,7 +140,6 @@ export class KernelManuscriptHandoff {
         omittedEnvironmentFields: Object.keys(manifest.identity.environment).filter(key => !environmentKeys.has(key)),
         environmentCompleteness: "Only existing allowlisted runtime facts are included; independent execution conditions remain unestablished." };
     });
-    if (blocks.some(block => block.bindingStatus === "needs_calibration" || block.updateStatus === "needs_calibration")) agentFail("result_unproven");
     for (const block of evidenceBlocks) {
       for (const citation of [...block.citations, ...(block.citationRemaps ?? []).flatMap(remap => [remap.from, remap.to])]) {
         const source = this.materials.read({ artifactId: citation.sourceRef.artifactId, revisionId: citation.sourceRef.revisionId, fragmentId: citation.sourceRef.fragmentId });
@@ -228,13 +238,11 @@ export class KernelManuscriptHandoff {
       issues.push(`部分执行结果 / Partial execution: ${projection.ref.runId}:${projection.ref.jobAttemptId}`);
     const excluded = ["未选中的原始文件 / Unselected originals", "其他项目 / Other projects", "聊天、凭证及隐藏推理 / Chats, credentials and hidden reasoning"];
     const notes = file("交接说明.md", `# 研究稿件交接说明\n\n稿件：${document.title}\n\n冻结版本：${adoption.artifactId} / ${adoption.revisionId}\n\n采纳回执：${adoption.receiptId}\n\n这是本地可编辑交接；不授予接收方新的研究权威。\n\n## 阅读与修改\n\n打开「研究稿件.md」；「来源与运行索引.json」记录稿件块、来源版本、定位、数值绑定与真实运行身份。Markdown 中的作者候选、缺证与待补仍保留原身份。引用关系为必需记录；原始文件仅按本次选择包含。\n\n## 图形及其冻结资产\n\n每幅图形按确切已采纳版本打包：SVG 和 PNG 图像、规格数据及绘图数据均有独立相对路径、字节数与摘要。「来源与运行索引.json」将图形版本与数据来源、方法、准备记录和稿件块关联起来。作者解释与程序核验的数据分开保存。\n\n${figureAssets.length ? figureAssets.flatMap(asset => [`- ${asset.title}：${asset.figureRef.artifactId}@${asset.figureRef.revisionId}`, ...asset.files.map(item => `  - ${item.path}（${item.mimeType}，${item.bytes} 字节，SHA-256 ${item.digest}）`)]).join("\n") : "本稿没有图形块。"}\n\n## 执行与复现边界\n\n包不能独立重跑：运行环境、依赖、授权与原始数据是否完整尚未确立。已有运行成功不证明研究解释成立；未选附件和未知条件不能当作已提供。若明确选择 reproduction.json，它保留原输入快照、代码和结果；其中未执行的 Notebook 仍未执行。\n\n## 所选附件\n\n${attachments.length ? attachments.map(a => `- ${a.file.name}：${a.relation}`).join("\n") : "无。"}\n\n## 缺失、未知与限制\n\n${issues.length ? issues.map(issue => `- ${issue}`).join("\n") : "本次确定性关系检查未发现缺失；科研解释、使用许可和独立可复现性仍未确立。"}\n\n## 未包含\n\n${excluded.map(item => `- ${item}`).join("\n")}\n`);
-    const manuscriptFile = file("研究稿件.md", read.markdown);
-    let cursor = 0;
+    const manuscriptFile = file("研究稿件.md", handoffMarkdown);
     const blockIndex = document.sections.flatMap((section, sectionOrder) => section.blocks.map((block, blockOrder) => {
-      const start = read.markdown.indexOf(block.text, cursor);
-      if (start >= 0) cursor = start + block.text.length;
       return { sectionId: section.id, sectionKind: section.kind, sectionOrder, blockId: block.id, blockOrder,
-        manuscriptPosition: block.kind === "figure" ? null : start >= 0 ? { start, end: start + block.text.length, convention: "utf-16-code-units-end-exclusive" } : null,
+        locator: block.kind === "figure" ? null : `sestina:block:${section.id}:${block.id}`,
+        manuscriptPosition: null,
         textDigest: kernelBytesHash(block.text), basis: block.basis, editKind: block.editKind ?? null, editOrigin: block.editOrigin ?? null,
         sourceRefs: block.sourceRefs, citations: block.citations, resultRefs: block.resultRefs, bindings: block.bindings, updateStatus: block.updateStatus,
         ...(block.kind === "figure" ? { figureRef: block.figureRef, figureCaption: block.figureCaption, figureAltText: block.figureAltText, figureAuthorExplanation: block.figureAuthorExplanation } : {}),
@@ -243,6 +251,7 @@ export class KernelManuscriptHandoff {
     const index = file("来源与运行索引.json", JSON.stringify({ format: "sestina-manuscript-handoff", schemaVersion: "1.0.0",
       manuscript: { manuscriptId: v.manuscriptId, draftId: v.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId,
         receiptId: adoption.receiptId, reviewId: adoption.reviewId, digest: manuscriptFile.digest, path: manuscriptFile.name, language: document.language },
+      reflow: reflowManifest,
       selection: document.selection, terminology: document.terminology, references: document.references,
       blocks: blockIndex, sources: sourceIndex, sourceStates: read.sourceStates, results: projections, executions: executionRecords,
       figures: figureIndex,

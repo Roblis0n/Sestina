@@ -1,0 +1,1073 @@
+import { createHash } from "node:crypto";
+import { posix as path } from "node:path";
+import { unzipSync } from "fflate";
+import { SaxesParser } from "saxes";
+import {
+  createManuscriptDocxReflowManifest,
+  type ManuscriptDocxReflowAnchor,
+  type ManuscriptDocxReflowManifest,
+  type ManuscriptExportBlock,
+  type ManuscriptExportInlineNode,
+  type ManuscriptExportMarkdownNode,
+  type ManuscriptExportProjection,
+  parseManuscriptMarkdown,
+} from "./manuscript-document-export.js";
+
+export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.5" as const;
+export const MANUSCRIPT_EXTERNAL_LIMITS = Object.freeze({
+  sourceBytes: 32 * 1024 * 1024,
+  zipEntries: 4096,
+  expandedBytes: 64 * 1024 * 1024,
+  zipEntryBytes: 32 * 1024 * 1024,
+  compressionRatio: 2000,
+  xmlPartBytes: 16 * 1024 * 1024,
+  xmlTotalBytes: 64 * 1024 * 1024,
+  xmlNodes: 500_000,
+  textBytes: 32 * 1024 * 1024,
+  blockTextBytes: 2 * 1024 * 1024,
+  unmappedItems: 20_000,
+});
+
+export type ManuscriptExternalFormatErrorCode = "external_manuscript_encoding_invalid" | "external_manuscript_limit" | "external_manuscript_invalid";
+export class ManuscriptExternalFormatError extends Error {
+  constructor(readonly code: ManuscriptExternalFormatErrorCode, message: string) { super(message); this.name = "ManuscriptExternalFormatError"; }
+}
+
+export interface ManuscriptExternalFormatBlock {
+  readonly sectionId: string;
+  readonly blockId: string;
+  readonly kind: string;
+  readonly baseText: string;
+  readonly externalText: string;
+  readonly locator: ManuscriptExternalLocator;
+  readonly anchorStatus: "verified" | "missing" | "duplicate" | "moved" | "invalid" | "manual" | "unmapped" | "legacy_unmapped";
+  readonly nodeKind: string;
+  readonly sourceShapeDigest?: string;
+  readonly baseFigureCaption?: string;
+  readonly externalFigureCaption?: string;
+  readonly baseFigureAuthorExplanation?: string;
+  readonly externalFigureAuthorExplanation?: string;
+}
+export type ManuscriptExternalLocator = string | Readonly<Record<string, string | number | boolean | null>>;
+export interface ManuscriptExternalUnmapped { readonly id: string; readonly text: string; readonly reason: string; readonly locator?: ManuscriptExternalLocator }
+export interface ManuscriptExternalIssue { readonly code: string; readonly message: string; readonly locator?: string }
+export interface ManuscriptExternalFormatResult {
+  readonly format: "markdown" | "docx";
+  readonly parserVersion: typeof MANUSCRIPT_EXTERNAL_PARSER_VERSION;
+  readonly rawDigest: string;
+  readonly rawBytes: number;
+  readonly blocks: readonly ManuscriptExternalFormatBlock[];
+  readonly unmapped: readonly ManuscriptExternalUnmapped[];
+  readonly unsupported: readonly ManuscriptExternalIssue[];
+  readonly warnings: readonly ManuscriptExternalIssue[];
+  readonly authorMetadata: { readonly kind: "external_editor" | "unknown"; readonly fileAuthor?: string | null; readonly revisionAuthors?: readonly string[] };
+}
+
+export interface ParseExternalManuscriptSnapshotInput {
+  readonly bytes: Uint8Array;
+  readonly format: "markdown" | "docx";
+  readonly projection: ManuscriptExportProjection;
+  readonly handoffManifest?: unknown;
+  /** Exact, locally retrieved Markdown for the selected adopted baseline; never supplied by the external file. */
+  readonly baseMarkdown?: string;
+}
+
+const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+const enc = new TextEncoder();
+const b64u = (text: string) => Buffer.from(text, "utf8").toString("base64url");
+const fromB64u = (text: string, limit = 2048) => {
+  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length > limit) throw new Error("invalid locator encoding");
+  const value = Buffer.from(text, "base64url");
+  if (value.toString("base64url") !== text) throw new Error("non-canonical locator encoding");
+  return utf8.decode(value);
+};
+const bookmarkId = (sectionId: string, blockId: string) => `mb_${sha(`${sectionId}\0${blockId}`).slice(0, 24)}`;
+
+export interface ManuscriptMarkdownReflowManifest {
+  readonly format: "sestina-manuscript-markdown-reflow";
+  readonly schemaVersion: "1.0.0";
+  readonly generatorVersion: string;
+  readonly projectionHash: string;
+  readonly identity: ManuscriptExportProjection["identity"];
+  readonly blocks: readonly { readonly sectionId: string; readonly blockId: string; readonly kind: string; readonly baseTextDigest: string; readonly baseFigureCaptionDigest?: string; readonly baseFigureAuthorExplanationDigest?: string }[];
+}
+
+function requireProjection(input: unknown): ManuscriptExportProjection {
+  if (typeof input !== "object" || input === null) throw new Error("invalid manuscript projection");
+  const candidate = input as { kind?: unknown; sections?: unknown };
+  if (candidate.kind !== "sestina-manuscript-export" || !Array.isArray(candidate.sections)) throw new Error("invalid manuscript projection");
+  return input as ManuscriptExportProjection;
+}
+
+export function createManuscriptMarkdownReflowManifest(input: unknown): ManuscriptMarkdownReflowManifest {
+  const projection = requireProjection(input);
+  return {
+    format: "sestina-manuscript-markdown-reflow", schemaVersion: "1.0.0", generatorVersion: "markdown-export/1",
+    projectionHash: projection.projectionHash, identity: projection.identity,
+    blocks: projection.sections.flatMap((section: ManuscriptExportProjection["sections"][number]) => section.blocks.map((block: ManuscriptExportBlock) => ({ sectionId: section.sectionId, blockId: block.blockId,
+      kind: block.kind, baseTextDigest: sha(enc.encode(block.originalText)), ...(block.figure ? { baseFigureCaptionDigest: sha(enc.encode(block.figure.caption)), ...(block.figure.authorExplanation ? { baseFigureAuthorExplanationDigest: sha(enc.encode(block.figure.authorExplanation)) } : {}) } : {}) }))),
+  };
+}
+
+/** Embed readable, non-authoritative locators around the exact stored block text. */
+export function decorateManuscriptHandoffMarkdown(markdown: string, input: unknown): string {
+  const projection = requireProjection(input);
+  const manifest = createManuscriptMarkdownReflowManifest(projection);
+  for (const section of projection.sections) for (const block of section.blocks) {
+    const expected = block.figure
+      ? [["figure-caption", markdownFigureAnchorId(section.sectionId, block.blockId, "figure-caption")], ...(block.figure.authorExplanation ? [["figure-explanation", markdownFigureAnchorId(section.sectionId, block.blockId, "figure-explanation")]] : [])] as const
+      : [["block", bookmarkId(section.sectionId, block.blockId)]] as const;
+    for (const [part, anchor] of expected) {
+      const escaped = anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), count = [...markdown.matchAll(new RegExp(`<!-- sestina:${part}:start:${escaped}:`, "g"))].length;
+      if (count !== 1) throw new Error(`the local Markdown renderer did not emit exactly one ${part} locator for ${section.sectionId}/${block.blockId}`);
+    }
+  }
+  const manifestMarker = `<!-- sestina:manuscript-reflow/1:${b64u(JSON.stringify(manifest))} -->`;
+  return `${manifestMarker}\n\n${markdown}`;
+}
+
+export function wrapManuscriptHandoffBlock(input: { sectionId: string; blockId: string; kind: string; part: "text" | "figure_caption" | "figure_author_explanation"; body: string }, projectionInput: unknown): string {
+  const projection = requireProjection(projectionInput), block = projection.sections.find(section => section.sectionId === input.sectionId)?.blocks.find(item => item.blockId === input.blockId);
+  if (block?.kind !== input.kind) throw new Error("the Markdown renderer block does not match the exact export projection");
+  if (input.part === "text") {
+    if (block.figure || block.originalText !== input.body) throw new Error("the Markdown renderer author text does not match the exact export projection");
+    const anchor = bookmarkId(input.sectionId, input.blockId), digest = sha(enc.encode(block.originalText));
+    return `<!-- sestina:block:start:${anchor}:${b64u(input.sectionId)}:${b64u(input.blockId)}:${digest} -->\n${input.body}\n<!-- sestina:block:end:${anchor} -->`;
+  }
+  if (!block.figure) throw new Error("a non-figure manuscript block cannot have figure text locators");
+  const isCaption = input.part === "figure_caption", part = isCaption ? "figure-caption" : "figure-explanation", base = isCaption ? block.figure.caption : block.figure.authorExplanation;
+  if (input.body !== escapeMarkdownInline(base)) throw new Error("the Markdown renderer figure text does not match the exact export projection");
+  const anchor = markdownFigureAnchorId(input.sectionId, input.blockId, part), digest = sha(enc.encode(base));
+  return `<!-- sestina:${part}:start:${anchor}:${b64u(input.sectionId)}:${b64u(input.blockId)}:${digest} -->${input.body}<!-- sestina:${part}:end:${anchor} -->`;
+}
+
+function markdownFigureAnchorId(sectionId: string, blockId: string, part: string) { return `mf_${sha(`${sectionId}\0${blockId}\0${part}`).slice(0, 24)}`; }
+function escapeMarkdownInline(value: string) {
+  let escaped = value.replaceAll("\\", "\\\\");
+  for (const character of ["`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~"])
+    escaped = escaped.replaceAll(character, `\\${character}`);
+  return escaped.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+function unescapeMarkdownInline(value: string) {
+  const escapable = new Set(["\\", "`", "*", "_", "{", "}", "[", "]", "(", ")", "#", "+", "-", ".", "!", "|", "~", ">"]);
+  return value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replace(/\\(.)/g, (match, character: string) => escapable.has(character) ? character : match);
+}
+
+function resultBase(format: "markdown" | "docx", bytes: Uint8Array) {
+  return { format, parserVersion: MANUSCRIPT_EXTERNAL_PARSER_VERSION, rawDigest: sha(bytes), rawBytes: bytes.byteLength,
+    authorMetadata: { kind: "external_editor" as const }, blocks: [] as ManuscriptExternalFormatBlock[], unmapped: [] as ManuscriptExternalUnmapped[],
+    unsupported: [] as ManuscriptExternalIssue[], warnings: [] as ManuscriptExternalIssue[] };
+}
+function addUnmapped(result: ReturnType<typeof resultBase>, text: string, reason: string, locator: ManuscriptExternalLocator) {
+  if (!text && reason === "unmarked_empty") return;
+  if (Buffer.byteLength(text, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) { addUnmappedChunks(result, text, reason, locator); return; }
+  if (result.unmapped.length >= MANUSCRIPT_EXTERNAL_LIMITS.unmappedItems) throw new Error("external manuscript contains too many unmapped items");
+  const locatorKey = typeof locator === "string" ? locator : JSON.stringify(locator);
+  const id = `unmapped_${sha(`${result.rawDigest}\0${locatorKey}\0${sha(text)}`).slice(0, 24)}`;
+  result.unmapped.push({ id, text, reason, ...(locator ? { locator } : {}) });
+}
+function addUnmappedChunks(result: ReturnType<typeof resultBase>, text: string, reason: string, locator: ManuscriptExternalLocator) {
+  const max = 256 * 1024;
+  if (text.length <= max) { addUnmapped(result, text, reason, locator); return; }
+  let offset = 0, index = 0;
+  while (offset < text.length) {
+    let end = Math.min(text.length, offset + max);
+    if (end < text.length) { const newline = text.lastIndexOf("\n", end); if (newline > offset) end = newline + 1; }
+    const chunkLocator = typeof locator === "string" ? `${locator}:${index}` : { ...locator, chunk: index };
+    index += 1; addUnmapped(result, text.slice(offset, end), reason, chunkLocator); offset = end;
+  }
+}
+
+interface MdMarker { part: "text" | "figure_caption" | "figure_author_explanation"; anchor: string; sectionId: string; blockId: string; digest: string; start: number; end: number; text: string; markerStart: number; markerEnd: number }
+const manifestPattern = /^\uFEFF?<!-- sestina:manuscript-reflow\/1:([A-Za-z0-9_-]+) -->\r?\n(?:\r?\n)?/;
+const blockStartPattern = /<!-- sestina:block:start:([A-Za-z0-9_]+):([A-Za-z0-9_-]+):([A-Za-z0-9_-]+):([a-f0-9]{64}) -->\r?\n/g;
+const figureCaptionStartPattern = /<!-- sestina:figure-caption:start:([A-Za-z0-9_]+):([A-Za-z0-9_-]+):([A-Za-z0-9_-]+):([a-f0-9]{64}) -->/g;
+const figureExplanationStartPattern = /<!-- sestina:figure-explanation:start:([A-Za-z0-9_]+):([A-Za-z0-9_-]+):([A-Za-z0-9_-]+):([a-f0-9]{64}) -->/g;
+
+function parseMarkdown(bytes: Uint8Array, projection: ManuscriptExportProjection, handoffManifest: unknown, baseMarkdown?: string): ManuscriptExternalFormatResult {
+  if (bytes.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.sourceBytes) throw new Error("Markdown snapshot exceeds the size limit");
+  let source: string;
+  try { source = utf8.decode(bytes); } catch { throw new ManuscriptExternalFormatError("external_manuscript_encoding_invalid", "Markdown snapshot is not valid UTF-8"); }
+  const result = resultBase("markdown", bytes), manifestMatch = manifestPattern.exec(source), localManifest = createManuscriptMarkdownReflowManifest(projection);
+  if (!manifestMatch) {
+    for (const chunk of splitMarkdownCandidates(source)) addUnmapped(result, chunk.text, "legacy_markdown_requires_explicit_block_mapping", `markdown:line:${chunk.startLine}-${chunk.endLine}`);
+    return result;
+  }
+  let manifest: unknown;
+  try { manifest = JSON.parse(fromB64u(manifestMatch[1] ?? "", 4 * 1024 * 1024)) as unknown; }
+  catch { throw new Error("Markdown handoff manifest is malformed"); }
+  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest) || JSON.stringify(manifest) !== JSON.stringify(localManifest)) {
+    result.unsupported.push({ code: "handoff_baseline_mismatch", message: "The handoff locator does not match the selected local manuscript revision." });
+    addUnmappedChunks(result, source.slice(manifestMatch[0].length), "handoff_manifest_does_not_match_selected_local_baseline", "markdown:document");
+    return result;
+  }
+  if (handoffManifest !== undefined && JSON.stringify(handoffManifest) !== JSON.stringify(localManifest))
+    result.warnings.push({ code: "external_manifest_ignored", message: "A separately supplied external manifest did not replace the local projection used for identity and baseline verification." });
+
+  const starts: { part: MdMarker["part"]; anchor: string; sectionId: string; blockId: string; digest: string; markerStart: number; bodyStart: number; markerText: string }[] = [];
+  const collectStarts = (pattern: RegExp, part: MdMarker["part"]) => {
+    pattern.lastIndex = manifestMatch[0].length; let match: RegExpExecArray | null;
+    while ((match = pattern.exec(source))) {
+      let sectionId: string, blockId: string;
+      try { sectionId = fromB64u(match[2] ?? ""); blockId = fromB64u(match[3] ?? ""); }
+      catch { result.unsupported.push({ code: "malformed_anchor", message: "A Markdown block locator is malformed.", locator: `markdown:${match.index}` }); continue; }
+      if (sectionId.length > 128 || blockId.length > 128 || !sectionId || !blockId) { result.unsupported.push({ code: "malformed_anchor", message: "A Markdown block locator contains an invalid identity.", locator: `markdown:${match.index}` }); continue; }
+      starts.push({ part, anchor: match[1] ?? "", sectionId, blockId, digest: match[4] ?? "", markerStart: match.index, bodyStart: match.index + match[0].length, markerText: match[0] });
+    }
+  };
+  collectStarts(blockStartPattern, "text"); collectStarts(figureCaptionStartPattern, "figure_caption"); collectStarts(figureExplanationStartPattern, "figure_author_explanation");
+  // The collectors use part-specific regular expressions. Reorder their results by
+  // the source offsets before pairing so rendered body/figure/body order is retained.
+  // RegExp indices are UTF-16 offsets, matching String.slice below.
+  starts.sort((left, right) => left.markerStart - right.markerStart);
+  const rows: MdMarker[] = [];
+  const pairEnd = (marker: (typeof starts)[number]) => {
+    const partName = marker.part === "text" ? "block" : marker.part === "figure_caption" ? "figure-caption" : "figure-explanation", escaped = marker.anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const endPattern = marker.part === "text" ? new RegExp(`\\r?\\n<!-- sestina:${partName}:end:${escaped} -->`, "g") : new RegExp(`<!-- sestina:${partName}:end:${escaped} -->`, "g");
+    endPattern.lastIndex = marker.bodyStart; const end = endPattern.exec(source); if (!end) return null;
+    const bodyEnd = marker.part === "text" ? end.index : end.index;
+    return { bodyEnd, markerEnd: end.index + end[0].length };
+  };
+  const keyFor = (marker: { part: string; anchor: string }) => `${marker.part}\0${marker.anchor}`;
+  const startCounts = new Map<string, number>(), endCounts = new Map<string, number>();
+  for (const marker of starts) startCounts.set(keyFor(marker), (startCounts.get(keyFor(marker)) ?? 0) + 1);
+  for (const marker of starts) {
+    const partName = marker.part === "text" ? "block" : marker.part === "figure_caption" ? "figure-caption" : "figure-explanation", escaped = marker.anchor.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      endPattern = marker.part === "text" ? new RegExp(`\\r?\\n<!-- sestina:${partName}:end:${escaped} -->`, "g") : new RegExp(`<!-- sestina:${partName}:end:${escaped} -->`, "g");
+    endCounts.set(keyFor(marker), [...source.matchAll(endPattern)].length);
+  }
+  for (const marker of starts) {
+    const end = pairEnd(marker);
+    const section = projection.sections.find(item => item.sectionId === marker.sectionId), block = section?.blocks.find(item => item.blockId === marker.blockId);
+    if (!block) {
+      if (end) addUnmappedChunks(result, source.slice(marker.bodyStart, end.bodyEnd), "locator_does_not_match_local_block", `markdown:${marker.markerStart}`);
+      result.unsupported.push({ code: "unknown_anchor", message: "A Markdown locator does not identify a block in the selected local baseline.", locator: `markdown:${marker.markerStart}` }); continue;
+    }
+    const expectedAnchor = marker.part === "text" ? bookmarkId(marker.sectionId, marker.blockId) : markdownFigureAnchorId(marker.sectionId, marker.blockId, marker.part === "figure_caption" ? "figure-caption" : "figure-explanation"),
+      base = marker.part === "text" ? block.originalText : marker.part === "figure_caption" ? block.figure?.caption : block.figure?.authorExplanation,
+      expectedDigest = sha(enc.encode(base ?? ""));
+    if (marker.anchor !== expectedAnchor || marker.digest !== expectedDigest || (marker.part !== "text" && !block.figure)) {
+      result.unsupported.push({ code: "anchor_baseline_mismatch", message: "A Markdown locator or its base-text digest does not match the selected local block.", locator: `markdown:${marker.markerStart}` }); continue;
+    }
+    if (!end || end.markerEnd < marker.bodyStart) { result.unsupported.push({ code: "missing_anchor_end", message: "A Markdown block locator has no matching end marker.", locator: `markdown:${marker.markerStart}` }); continue; }
+    const sameKeyStarts = starts.filter(other => keyFor(other) === keyFor(marker));
+    if (sameKeyStarts.length > 1 || (startCounts.get(keyFor(marker)) ?? 0) !== 1) {
+      result.unsupported.push({ code: "duplicate_anchor", message: "A Markdown locator is duplicated; neither copy is selected automatically.", locator: `markdown:${marker.markerStart}` });
+    }
+    const markerEndText = marker.part === "text" ? end.markerEnd : end.markerEnd;
+    const captured = source.slice(marker.bodyStart, end.bodyEnd), baseForEol = marker.part === "text" ? block.originalText : marker.part === "figure_caption" ? block.figure?.caption ?? "" : block.figure?.authorExplanation ?? "";
+    rows.push({ ...marker, start: marker.bodyStart, end: end.bodyEnd, text: normalizeCandidateEol(captured, baseForEol), markerEnd: markerEndText });
+  }
+  for (const marker of starts) if ((endCounts.get(keyFor(marker)) ?? 0) > 1)
+    result.unsupported.push({ code: "duplicate_anchor_end", message: "A Markdown locator has multiple closing markers.", locator: `markdown:${marker.markerStart}` });
+  const overlappingAnchors = new Set<string>();
+  let furthestMarker: MdMarker | undefined;
+  for (const marker of [...rows].sort((left, right) => left.markerStart - right.markerStart)) {
+    if (furthestMarker && marker.markerStart < furthestMarker.markerEnd) {
+      overlappingAnchors.add(keyFor(marker));
+      overlappingAnchors.add(keyFor(furthestMarker));
+    }
+    if (!furthestMarker || marker.markerEnd > furthestMarker.markerEnd) furthestMarker = marker;
+  }
+  for (const anchor of overlappingAnchors) result.unsupported.push({ code: "overlapping_anchor", message: "Markdown author locators overlap; their text remains outside selectable manuscript content.", locator: `markdown:${anchor.replace("\0", "/")}` });
+  const orderedAnchors = projection.sections.flatMap(section => section.blocks.flatMap(block => block.figure
+    ? [markdownFigureAnchorId(section.sectionId, block.blockId, "figure-caption"), ...(block.figure.authorExplanation ? [markdownFigureAnchorId(section.sectionId, block.blockId, "figure-explanation")] : [])]
+    : [bookmarkId(section.sectionId, block.blockId)]));
+  const markerOrder = rows.map(marker => orderedAnchors.indexOf(marker.anchor)).filter(index => index >= 0), moved = markerOrder.some((value, index) => index > 0 && value < (markerOrder[index - 1] ?? -1));
+  const rowMap = new Map(rows.map(marker => [`${marker.sectionId}\0${marker.blockId}\0${marker.part}`, marker]));
+  const replacements: { start: number; end: number; text: string }[] = [];
+  for (const section of projection.sections) for (const block of section.blocks) {
+    const textMarker = rowMap.get(`${section.sectionId}\0${block.blockId}\0text`), capMarker = rowMap.get(`${section.sectionId}\0${block.blockId}\0figure_caption`), expMarker = rowMap.get(`${section.sectionId}\0${block.blockId}\0figure_author_explanation`), expectedMarkers = block.figure ? [capMarker, ...(block.figure.authorExplanation ? [expMarker] : [])] : [textMarker],
+      anchors = expectedMarkers.filter(Boolean) as MdMarker[], duplicate = anchors.some(marker => (startCounts.get(keyFor(marker)) ?? 0) !== 1 || (endCounts.get(keyFor(marker)) ?? 0) !== 1), missing = expectedMarkers.some(marker => !marker), overlap = anchors.some(marker => overlappingAnchors.has(keyFor(marker))), status: ManuscriptExternalFormatBlock["anchorStatus"] = duplicate ? "duplicate" : missing ? "missing" : overlap ? "invalid" : moved ? "moved" : "verified";
+    if (status !== "verified") result.unsupported.push({ code: `${status}_anchor`, message: `The ${status} Markdown locator needs explicit review; missing blocks are not treated as deletions.`, locator: `markdown:${section.sectionId}/${block.blockId}` });
+    let externalText = block.originalText, externalCaption: string | undefined, externalExplanation: string | undefined, finalStatus: ManuscriptExternalFormatBlock["anchorStatus"] = status;
+    if (status === "verified" && !block.figure && textMarker) {
+      if (Buffer.byteLength(textMarker.text, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) {
+        finalStatus = "invalid";
+        result.unsupported.push({ code: "block_text_limit", message: "The edited block exceeds the supported text size and remains a complete unmapped candidate.", locator: `markdown:${textMarker.anchor}` });
+        addUnmappedChunks(result, textMarker.text, "block_text_limit_requires_manual_review", `markdown:${textMarker.anchor}`);
+      } else if (!sameMarkdownShape(block.originalText, textMarker.text)) {
+        finalStatus = "invalid";
+        result.unsupported.push({ code: "markdown_structure_changed", message: "Paragraph, list, table, or citation structure changed inside an author block; only supported text edits can be returned.", locator: `markdown:${textMarker.anchor}` });
+        addUnmappedChunks(result, textMarker.text, "markdown_structure_changed_requires_manual_review", `markdown:${textMarker.anchor}`);
+      } else externalText = textMarker.text;
+    }
+    if (status === "verified" && block.figure) {
+      if (capMarker) {
+        const text = unescapeMarkdownInline(capMarker.text);
+        if (Buffer.byteLength(text, "utf8") <= MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) externalCaption = text;
+        else { finalStatus = "invalid"; result.unsupported.push({ code: "block_text_limit", message: "The edited figure caption exceeds the supported text size and remains unmapped.", locator: `markdown:${capMarker.anchor}` }); addUnmappedChunks(result, text, "block_text_limit_requires_manual_review", `markdown:${capMarker.anchor}`); }
+      }
+      if (expMarker) {
+        const text = unescapeMarkdownInline(expMarker.text.replaceAll("\n> ", "\n"));
+        if (Buffer.byteLength(text, "utf8") <= MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) externalExplanation = text;
+        else { finalStatus = "invalid"; result.unsupported.push({ code: "block_text_limit", message: "The edited figure explanation exceeds the supported text size and remains unmapped.", locator: `markdown:${expMarker.anchor}` }); addUnmappedChunks(result, text, "block_text_limit_requires_manual_review", `markdown:${expMarker.anchor}`); }
+      }
+    }
+    for (const marker of anchors) {
+      const blockBase = marker.part === "text" ? block.originalText : marker.part === "figure_caption" ? escapeMarkdownInline(block.figure?.caption ?? "") : escapeMarkdownInline(block.figure?.authorExplanation ?? "").replaceAll("\n", "\n> ");
+      replacements.push({ start: marker.markerStart, end: marker.markerEnd, text: blockBase });
+    }
+    result.blocks.push({ sectionId: section.sectionId, blockId: block.blockId, kind: block.kind, baseText: block.originalText, externalText,
+      locator: `markdown:${bookmarkId(section.sectionId, block.blockId)}`, anchorStatus: finalStatus, nodeKind: block.figure ? "figure" : block.kind === "table" ? "table" : "markdown_block", sourceShapeDigest: sha(JSON.stringify(block.nodes)),
+      ...(block.figure ? { baseFigureCaption: block.figure.caption, ...(externalCaption !== undefined ? { externalFigureCaption: externalCaption } : {}), baseFigureAuthorExplanation: block.figure.authorExplanation, ...(externalExplanation !== undefined ? { externalFigureAuthorExplanation: externalExplanation } : {}) } : {}) });
+  }
+  if (baseMarkdown !== undefined) {
+    if (Buffer.byteLength(baseMarkdown) > MANUSCRIPT_EXTERNAL_LIMITS.sourceBytes) throw new Error("trusted Markdown baseline exceeds the parser limit");
+    let normalized = source.slice(manifestMatch[0].length);
+    for (const replacement of replacements.sort((a, b) => b.start - a.start)) normalized = `${normalized.slice(0, replacement.start - manifestMatch[0].length)}${replacement.text}${normalized.slice(replacement.end - manifestMatch[0].length)}`;
+    const expectedBase = normalizeMarkdownEol(baseMarkdown), actualStructure = normalizeMarkdownEol(normalized);
+    if (actualStructure !== expectedBase) {
+      result.unsupported.push({ code: "unmapped_unanchored_structure", message: "Text or generated material outside verified author locators changed; it remains outside research content mapping." });
+      const difference = changedWindow(expectedBase, actualStructure);
+      if (difference.text) addUnmappedChunks(result, difference.text, "unmapped_external_structure_or_generated_text", "markdown:unmapped");
+    }
+  }
+  return result;
+}
+function normalizeMarkdownEol(text: string) { return text.replace(/\r\n?/g, "\n"); }
+function normalizeCandidateEol(candidate: string, baseline: string) {
+  const normalized = normalizeMarkdownEol(candidate);
+  return baseline.includes("\r\n") ? normalized.replaceAll("\n", "\r\n") : normalized;
+}
+function splitMarkdownCandidates(markdown: string) {
+  const lines = normalizeMarkdownEol(markdown).split("\n"), chunks: { text: string; startLine: number; endLine: number }[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    while (index < lines.length && !(lines[index] ?? "").trim()) index += 1;
+    if (index >= lines.length) break;
+    const start = index, first = lines[index] ?? "";
+    if (/^\s*```/.test(first)) {
+      const fence = /^\s*(`{3,}|~{3,})/.exec(first)?.[1] ?? "```"; index += 1;
+      while (index < lines.length) { const line = lines[index++] ?? ""; if (line.trim().startsWith(fence)) break; }
+    } else if (index + 1 < lines.length && first.includes("|") && /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(lines[index + 1] ?? "")) {
+      index += 2; while (index < lines.length && (lines[index] ?? "").trim() && (lines[index] ?? "").includes("|")) index += 1;
+    } else if (/^(?:[-+*]|\d+[.)])\s/.test(first)) {
+      index += 1; while (index < lines.length && ((/^(?:[-+*]|\d+[.)])\s/.test(lines[index] ?? "")) || /^\s{2,}\S/.test(lines[index] ?? ""))) index += 1;
+    } else if (/^\s*>/.test(first)) {
+      index += 1; while (index < lines.length && /^\s*>/.test(lines[index] ?? "")) index += 1;
+    } else if (/^#{1,6}\s/.test(first)) index += 1;
+    else {
+      index += 1;
+      while (index < lines.length && (lines[index] ?? "").trim() && !/^#{1,6}\s/.test(lines[index] ?? "") && !/^(?:[-+*]|\d+[.)])\s/.test(lines[index] ?? "") && !/^\s*>/.test(lines[index] ?? "")) index += 1;
+    }
+    const text = lines.slice(start, index).join("\n");
+    if (text) chunks.push({ text, startLine: start + 1, endLine: index });
+    if (chunks.length > MANUSCRIPT_EXTERNAL_LIMITS.unmappedItems) throw new Error("legacy Markdown contains too many candidate blocks");
+  }
+  return chunks;
+}
+function changedWindow(before: string, after: string) {
+  let prefix = 0; while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0; while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix += 1;
+  return { text: after.slice(prefix, after.length - suffix) };
+}
+
+function markdownShapeNode(node: ManuscriptExportMarkdownNode): unknown {
+  const inline = (items: readonly ManuscriptExportInlineNode[]): unknown[] => items.map(item => {
+    if (item.type === "text") return { type: item.type };
+    if (item.type === "code") return { type: item.type };
+    if (item.type === "emphasis" || item.type === "strong") return { type: item.type, children: inline(item.children) };
+    if (item.type === "link") return { type: item.type, href: item.href, children: inline(item.children) };
+    if (item.type === "unsupported") return { type: item.type, digest: sha(item.raw) };
+    if (item.type === "citation_marker") return { type: item.type, referenceId: item.referenceId };
+    return { type: item.type };
+  });
+  if (node.type === "paragraph" || node.type === "heading") return { type: node.type, ...(node.type === "heading" ? { level: node.level } : {}), children: inline(node.children) };
+  if (node.type === "code_block" || node.type === "unsupported") return { type: node.type, digest: sha(node.type === "code_block" ? node.text : node.raw) };
+  if (node.type === "blockquote") return { type: node.type, nodes: node.nodes.map(markdownShapeNode) };
+  if (node.type === "list") return { type: node.type, ordered: node.ordered, start: node.start, items: node.items.map(item => item.nodes.map(markdownShapeNode)) };
+  return { type: "table", columns: node.header.length, rows: node.rows.map(row => row.length), header: node.header.map(inline), cells: node.rows.map(row => row.map(inline)) };
+}
+function sameMarkdownShape(baseline: string, external: string) {
+  try {
+    // Balanced brackets without a following destination are literal Markdown text
+    // (for example, [n] or [MD_EXTERNAL_*]). Escape them only for this structural
+    // comparison. Reference links, footnotes, and definitions remain structural
+    // and require review even though the general parser does not support them.
+    const escapeLiteralBrackets = (source: string) => source.replace(/(?<![\\!])\[([^\]\r\n]*)\](?!\()/g, "\\[$1\\]");
+    const preserveUnsupportedReferences = (source: string) => /(?<!\\)\[[^\]\r\n]*\]\s*\[[^\]\r\n]*\]/.test(source)
+      || /(?<!\\)\[\^[^\]\r\n]+\]/.test(source)
+      || /^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:<[^>\r\n]+>|[^ \t\r\n]+)/m.test(source);
+    const comparisonSource = (source: string) => preserveUnsupportedReferences(source) ? source : escapeLiteralBrackets(source);
+    return JSON.stringify(parseManuscriptMarkdown(comparisonSource(baseline)).nodes.map(markdownShapeNode)) === JSON.stringify(parseManuscriptMarkdown(comparisonSource(external)).nodes.map(markdownShapeNode));
+  } catch { return false; }
+}
+
+interface ZipMeta { readonly name: string; readonly compressed: number; readonly expanded: number; readonly method: number; readonly crc: number }
+const crcTable = Uint32Array.from({ length: 256 }, (_, index) => {
+  let value = index;
+  for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ ((value & 1) ? 0xedb88320 : 0);
+  return value >>> 0;
+});
+function crc32(bytes: Uint8Array) {
+  let value = 0xffffffff;
+  for (const byte of bytes) value = (value >>> 8) ^ (crcTable[(value ^ byte) & 255] ?? 0);
+  return (value ^ 0xffffffff) >>> 0;
+}
+function inspectZip(bytes: Uint8Array): ZipMeta[] {
+  if (bytes.byteLength < 22) throw new Error("DOCX package is truncated");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), lower = Math.max(0, bytes.byteLength - 65_557);
+  let eocd = -1;
+  for (let offset = bytes.byteLength - 22; offset >= lower; offset -= 1) if (view.getUint32(offset, true) === 0x06054b50) { eocd = offset; break; }
+  if (eocd < 0) throw new Error("DOCX zip directory is missing");
+  if (eocd + 22 + view.getUint16(eocd + 20, true) !== bytes.byteLength) throw new Error("DOCX zip comment length is inconsistent");
+  if (view.getUint16(eocd + 4, true) !== 0 || view.getUint16(eocd + 6, true) !== 0 || view.getUint16(eocd + 8, true) !== view.getUint16(eocd + 10, true)) throw new Error("DOCX multi-disk archives or conflicting entry counts are unsupported");
+  if (eocd >= 20 && view.getUint32(eocd - 20, true) === 0x07064b50) throw new Error("DOCX ZIP64 archives are unsupported");
+  const count = view.getUint16(eocd + 10, true), directorySize = view.getUint32(eocd + 12, true), directoryOffset = view.getUint32(eocd + 16, true);
+  if (count === 0xffff || directorySize === 0xffffffff || directoryOffset === 0xffffffff || count > MANUSCRIPT_EXTERNAL_LIMITS.zipEntries || directoryOffset + directorySize > eocd) throw new Error("DOCX archive directory exceeds supported limits");
+  const rows: ZipMeta[] = [], seen = new Set<string>(), spans: { start: number; end: number }[] = []; let cursor = directoryOffset, expandedTotal = 0, xmlTotal = 0;
+  for (let index = 0; index < count; index += 1) {
+    if (cursor + 46 > directoryOffset + directorySize || view.getUint32(cursor, true) !== 0x02014b50) throw new Error("DOCX archive directory is damaged");
+    const flags = view.getUint16(cursor + 8, true), method = view.getUint16(cursor + 10, true), compressed = view.getUint32(cursor + 20, true), expanded = view.getUint32(cursor + 24, true), nameLength = view.getUint16(cursor + 28, true), extraLength = view.getUint16(cursor + 30, true), commentLength = view.getUint16(cursor + 32, true), localOffset = view.getUint32(cursor + 42, true);
+    const crc = view.getUint32(cursor + 16, true);
+    if (flags & 0x2041 || (method !== 0 && method !== 8) || compressed === 0xffffffff || expanded === 0xffffffff || localOffset >= directoryOffset || view.getUint16(cursor + 34, true) !== 0) throw new Error("DOCX uses an unsupported zip feature");
+    if (cursor + 46 + nameLength + extraLength + commentLength > directoryOffset + directorySize) throw new Error("DOCX archive directory entry is truncated");
+    const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLength);
+    let name: string;
+    try { name = utf8.decode(nameBytes); } catch { throw new ManuscriptExternalFormatError("external_manuscript_encoding_invalid", "DOCX archive path is not UTF-8"); }
+    if (!name || name.includes("\\") || name.includes("\0") || name.startsWith("/") || /^[A-Za-z]:/.test(name) || name.split("/").some(part => part === "..") || path.normalize(name) !== name) throw new Error("DOCX contains an unsafe archive path");
+    if (seen.has(name)) throw new Error("DOCX contains duplicate archive paths");
+    seen.add(name);
+    if (expanded > MANUSCRIPT_EXTERNAL_LIMITS.zipEntryBytes || (compressed === 0 ? expanded > 0 : expanded / compressed > MANUSCRIPT_EXTERNAL_LIMITS.compressionRatio)) throw new Error("DOCX archive entry exceeds expansion limits");
+    expandedTotal += expanded;
+    if (name.toLowerCase().endsWith(".xml")) xmlTotal += expanded;
+    if (expandedTotal > MANUSCRIPT_EXTERNAL_LIMITS.expandedBytes || xmlTotal > MANUSCRIPT_EXTERNAL_LIMITS.xmlTotalBytes) throw new Error("DOCX archive exceeds expanded size limits");
+    if (localOffset + 30 > directoryOffset || view.getUint32(localOffset, true) !== 0x04034b50) throw new Error("DOCX local archive entry is damaged");
+    if (view.getUint16(localOffset + 6, true) !== flags || view.getUint16(localOffset + 8, true) !== method) throw new Error("DOCX local and central archive flags or methods differ");
+    if (!(flags & 8) && (view.getUint32(localOffset + 14, true) !== crc || view.getUint32(localOffset + 18, true) !== compressed || view.getUint32(localOffset + 22, true) !== expanded)) throw new Error("DOCX local and central archive sizes or CRC differ");
+    const localNameLength = view.getUint16(localOffset + 26, true), localExtraLength = view.getUint16(localOffset + 28, true);
+    if (localOffset + 30 + localNameLength + localExtraLength + compressed > directoryOffset) throw new Error("DOCX local archive entry is truncated");
+    let localName: string;
+    try { localName = utf8.decode(bytes.subarray(localOffset + 30, localOffset + 30 + localNameLength)); } catch { throw new ManuscriptExternalFormatError("external_manuscript_encoding_invalid", "DOCX local archive path is not valid UTF-8"); }
+    if (localName !== name) throw new Error("DOCX local and central archive paths differ");
+    spans.push({ start: localOffset, end: localOffset + 30 + localNameLength + localExtraLength + compressed });
+    rows.push({ name, compressed, expanded, method, crc });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  if (cursor !== directoryOffset + directorySize) throw new Error("DOCX archive directory size is inconsistent");
+  spans.sort((a, b) => a.start - b.start);
+  if (spans.some((span, index) => index > 0 && span.start < (spans[index - 1]?.end ?? 0))) throw new Error("DOCX local archive entries overlap");
+  return rows;
+}
+
+interface XmlRelationship { id: string; target: string; external: boolean }
+function parseXml(xmlBytes: Uint8Array, locator: string, budget: { nodes: number; bytes: number }, onOpen: (tag: { local: string; uri: string; attributes: Record<string, { value: string; local: string; uri: string }> }) => void, onClose: (tag: { local: string; uri: string }) => void, onText: (text: string) => void = () => undefined) {
+  if (xmlBytes.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.xmlPartBytes) throw new Error(`${locator} exceeds the XML part limit`);
+  budget.bytes += xmlBytes.byteLength;
+  if (budget.bytes > MANUSCRIPT_EXTERNAL_LIMITS.xmlTotalBytes) throw new Error("DOCX XML total exceeds the parser limit");
+  let xml: string;
+  try { xml = utf8.decode(xmlBytes); } catch { throw new ManuscriptExternalFormatError("external_manuscript_encoding_invalid", `${locator} is not valid UTF-8`); }
+  if (/<!\s*(?:DOCTYPE|ENTITY)/i.test(xml)) throw new Error(`${locator} contains a forbidden XML declaration`);
+  const parser = new SaxesParser({ xmlns: true });
+  parser.on("doctype", () => { throw new Error(`${locator} contains a forbidden DTD`); });
+  parser.on("opentag", tag => {
+    budget.nodes += 1; if (budget.nodes > MANUSCRIPT_EXTERNAL_LIMITS.xmlNodes) throw new Error("DOCX XML node count exceeds the parser limit");
+    onOpen(tag);
+  });
+  parser.on("closetag", tag => { onClose(tag); });
+  parser.on("text", onText);
+  parser.on("cdata", onText);
+  parser.on("error", error => { throw error; });
+  parser.write(xml).close();
+}
+function xmlAttribute(tag: { attributes: Record<string, { value: string; local: string; uri: string }> }, name: string) {
+  return Object.values(tag.attributes).find(attr => attr.local === name)?.value ?? "";
+}
+
+function parseRelationships(xml: Uint8Array, part: string, files: Record<string, Uint8Array>, budget: { nodes: number; bytes: number }, result: ReturnType<typeof resultBase>): XmlRelationship[] {
+  const relationships: XmlRelationship[] = [];
+  parseXml(xml, part, budget, tag => {
+    if (tag.local !== "Relationship") return;
+    const id = xmlAttribute(tag, "Id"), target = xmlAttribute(tag, "Target"), external = xmlAttribute(tag, "TargetMode").toLowerCase() === "external";
+    if (!id || !target) throw new Error(`${part} contains an incomplete relationship`);
+    relationships.push({ id, target, external });
+    if (external) result.unsupported.push({ code: "external_relationship", message: "An external DOCX relationship was not fetched or executed.", locator: `${part}:${id}` });
+    else {
+      const sourcePart = part === "_rels/.rels" ? "" : part.replace(/\/_rels\//, "/").replace(/\.rels$/, "");
+      const normalized = path.normalize(path.join(sourcePart ? path.dirname(sourcePart) : "", target));
+      if (normalized.startsWith("../") || normalized.startsWith("/") || !files[normalized]) throw new Error(`${part} contains a damaged internal relationship`);
+    }
+  }, () => undefined);
+  if (new Set(relationships.map(item => item.id)).size !== relationships.length) throw new Error(`${part} contains duplicate relationship ids`);
+  return relationships;
+}
+
+interface DocxAnchorText { readonly name: string; readonly id: string; readonly text: string; readonly startOrder: number; readonly endOrder: number; readonly tableDepth: number; readonly paragraphDepth: number; readonly cellDepth: number }
+interface DocxManualTextNode { readonly text: string; readonly nodeKind: "paragraph" | "table_cell"; readonly locator: ManuscriptExternalLocator }
+interface DocxDocumentScan { readonly anchors: DocxAnchorText[]; readonly allText: string[]; readonly unanchoredText: string[]; readonly manualNodes: DocxManualTextNode[]; readonly duplicateAnchorNames: ReadonlySet<string>; readonly imageRelIds: string[]; readonly usedRelationshipIds: string[]; readonly issues: ManuscriptExternalIssue[]; readonly tableCells: number }
+function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number }): DocxDocumentScan {
+  const anchors: { name: string; id: string; text: string; startOrder: number; endOrder: number; tableDepth: number; paragraphDepth: number; cellDepth: number }[] = [];
+  const active = new Map<string, number[]>(), idToName = new Map<string, string>(), allText: string[] = [], unanchoredText: string[] = [], manualNodes: DocxManualTextNode[] = [], duplicateAnchorNames = new Set<string>(), imageRelIds: string[] = [], usedRelationshipIds: string[] = [], issues: ManuscriptExternalIssue[] = [];
+  const stack: string[] = []; let order = 0, tableDepth = 0, paragraphDepth = 0, cellDepth = 0, tableCells = 0, paragraphOrdinal = 0, cellOrdinal = 0, paragraphText = "", cellText = "", tDepth = 0, textLength = 0;
+  const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const drawing = "http://schemas.openxmlformats.org/drawingml/2006/main", math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+  const appendText = (value: string) => {
+    if (!value) return;
+    textLength += value.length;
+    if (textLength > MANUSCRIPT_EXTERNAL_LIMITS.textBytes) throw new Error("DOCX body text exceeds the parser limit");
+    allText.push(value);
+    const destinations = [...active.values()].flat();
+    if (!destinations.length) unanchoredText.push(value);
+    for (const index of destinations) {
+      const anchor = anchors[index]; if (!anchor) throw new Error("DOCX text locator refers to a missing anchor row");
+      anchor.text += value;
+    }
+    if (cellDepth) cellText += value;
+    else if (paragraphDepth) paragraphText += value;
+  };
+  parseXml(xml, "word/document.xml", budget, tag => {
+    stack.push(tag.local); order += 1;
+    for (const key of ["id", "embed", "link"]) {
+      const value = Object.values(tag.attributes).find(attr => attr.local === key && attr.uri === rel)?.value;
+      if (value) usedRelationshipIds.push(value);
+    }
+    if (tag.uri === word) {
+      if (tag.local === "tbl") { tableDepth += 1; if (tableDepth > 1) issues.push({ code: "nested_table", message: "Nested DOCX tables are outside the supported return format.", locator: `word/document.xml:${order}` }); }
+      if (tag.local === "tr") { /* row structure is inspected below */ }
+      if (tag.local === "tc") { cellDepth += 1; tableCells += 1; if (cellDepth === 1) { cellOrdinal += 1; cellText = ""; } }
+      if (tag.local === "p") { if (!paragraphDepth && !cellDepth) { paragraphOrdinal += 1; paragraphText = ""; } paragraphDepth += 1; }
+      if (["ins", "del", "moveFrom", "moveTo"].includes(tag.local)) issues.push({ code: "tracked_changes", message: "Unaccepted or tracked Word revisions are not interpreted.", locator: `word/document.xml:${order}` });
+      if (["commentRangeStart", "commentRangeEnd", "commentReference"].includes(tag.local)) issues.push({ code: "comments", message: "Word comments are not merged into manuscript text.", locator: `word/document.xml:${order}` });
+      if (["fldChar", "instrText", "fldSimple"].includes(tag.local)) issues.push({ code: "field_code", message: "Word field codes are not executed or imported.", locator: `word/document.xml:${order}` });
+      if (["gridSpan", "vMerge", "hMerge"].includes(tag.local)) issues.push({ code: "complex_table", message: "Merged or span-based DOCX table cells are outside the supported return format.", locator: `word/document.xml:${order}` });
+      if (["object", "altChunk", "subDoc"].includes(tag.local)) issues.push({ code: "unsupported_embedded_content", message: "Embedded objects, linked content, or subdocuments are not interpreted.", locator: `word/document.xml:${order}` });
+      if (tag.local === "bookmarkStart") {
+        const name = xmlAttribute(tag, "name"), id = xmlAttribute(tag, "id");
+        if (name.startsWith("sestina_n_")) {
+          const priorName = idToName.get(id);
+          if (!id || active.has(name) || priorName) { duplicateAnchorNames.add(name); if (priorName) duplicateAnchorNames.add(priorName); issues.push({ code: "duplicate_anchor", message: "A DOCX bookmark is duplicated or malformed.", locator: `word/document.xml:${name || order}` }); }
+          else {
+            const index = anchors.push({ name, id, text: "", startOrder: order, endOrder: -1, tableDepth, paragraphDepth, cellDepth }) - 1;
+            active.set(name, [index]); idToName.set(id, name);
+          }
+        }
+      }
+      if (tag.local === "bookmarkEnd") {
+        const id = xmlAttribute(tag, "id"), name = idToName.get(id), index = name ? active.get(name)?.pop() : undefined;
+        if (index !== undefined && name !== undefined) {
+          const anchor = anchors[index]; if (!anchor) throw new Error("DOCX bookmark end refers to a missing anchor row");
+          anchor.endOrder = order;
+          if (!active.get(name)?.length) active.delete(name);
+          idToName.delete(id);
+        }
+      }
+      if (tag.local === "t" && paragraphDepth) tDepth += 1;
+      if (tag.local === "tab" && paragraphDepth) appendText("\t");
+      if ((tag.local === "cr" || tag.local === "br" && !["page", "column"].includes(xmlAttribute(tag, "type"))) && paragraphDepth) appendText("\n");
+    }
+    if (tag.uri === drawing && tag.local === "blip") {
+      const embed = Object.values(tag.attributes).find(attr => attr.local === "embed" && attr.uri === rel)?.value;
+      const link = Object.values(tag.attributes).find(attr => attr.local === "link" && attr.uri === rel)?.value;
+      if (embed) imageRelIds.push(embed);
+      if (link) issues.push({ code: "linked_image", message: "Linked images are not fetched or imported.", locator: `word/document.xml:${order}` });
+    }
+    if (tag.uri === math && ["oMath", "oMathPara"].includes(tag.local)) issues.push({ code: "unsupported_formula", message: "Word equations are not imported as manuscript text.", locator: `word/document.xml:${order}` });
+  }, tag => {
+    if (tag.uri === word) {
+      if (tag.local === "t" && tDepth) tDepth -= 1;
+      if (tag.local === "p" && paragraphDepth) {
+        if (paragraphDepth === 1 && !cellDepth && paragraphText.trim()) manualNodes.push({ text: paragraphText, nodeKind: "paragraph", locator: { nodeKind: "paragraph", location: paragraphOrdinal } });
+        paragraphDepth -= 1;
+      }
+      if (tag.local === "tc" && cellDepth) {
+        if (cellDepth === 1 && cellText.trim()) manualNodes.push({ text: cellText, nodeKind: "table_cell", locator: { nodeKind: "table_cell", location: cellOrdinal } });
+        cellDepth -= 1;
+      }
+      if (tag.local === "tbl" && tableDepth) tableDepth -= 1;
+    }
+    stack.pop();
+  }, text => {
+    if (!tDepth) return;
+    appendText(text);
+  });
+  if (active.size || idToName.size || anchors.some(anchor => anchor.endOrder < anchor.startOrder)) issues.push({ code: "unclosed_anchor", message: "One or more DOCX bookmarks have no matching end locator." });
+  if (unanchoredText.length) issues.push({ code: "unanchored_docx_text", message: "Visible DOCX text outside Sestina locators remains unmapped and is not imported." });
+  return { anchors: anchors.map(({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth }) => ({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth })), allText, unanchoredText, manualNodes, duplicateAnchorNames, imageRelIds, usedRelationshipIds, issues, tableCells };
+}
+
+function readCustomManifest(bytes: Uint8Array, budget: { nodes: number; bytes: number }): ManuscriptDocxReflowManifest | null {
+  if (!bytes.byteLength) return null;
+  const stack: string[] = []; let propertyName = "", value = "", selected = false;
+  parseXml(bytes, "docProps/custom.xml", budget, tag => { stack.push(tag.local); if (tag.local === "property") propertyName = xmlAttribute(tag, "name"); if (propertyName === "SestinaReflowManifest" && tag.local === "lpwstr") selected = true; }, tag => { if (tag.local === "lpwstr") selected = false; stack.pop(); }, text => { if (selected) value += text; });
+  if (!value) return null;
+  try { return JSON.parse(value) as ManuscriptDocxReflowManifest; } catch { throw new Error("DOCX reflow custom property is malformed"); }
+}
+
+function addManualDocxCandidates(result: ReturnType<typeof resultBase>, scan: DocxDocumentScan, projection: ManuscriptExportProjection, reason: string) {
+  const unsafe = scan.imageRelIds.length > 0 || scan.issues.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "comments"].includes(issue.code)) ||
+    result.unsupported.some(issue => ["embedded_content", "comments"].includes(issue.code));
+  if (unsafe) {
+    for (const node of scan.manualNodes) addUnmapped(result, node.text, "unsupported_docx_structure", node.locator);
+    return;
+  }
+  const generatedHeading = /^(?:引用记录\s*\/\s*Citation records|来源与版本索引\s*\/\s*Source and version index|References|参考文献|Bibliography|Works Cited)$/i;
+  const generatedText = new Set<string>();
+  for (const node of projection.content) {
+    if (node.type === "document_title" || node.type === "section_heading" || node.type === "bibliography_heading" || node.type === "source_appendix_heading") generatedText.add(node.text);
+    else if (node.type === "status_note") generatedText.add(`${node.label}：${node.message}`);
+    else if (node.type === "figure") { generatedText.add(node.figure.captionText); if (node.figure.explanationText) generatedText.add(node.figure.explanationText); }
+    else if (node.type === "reference") for (const line of node.lines) generatedText.add(line);
+    else if (node.type === "source_appendix_entry") { generatedText.add(node.title); for (const line of node.lines) generatedText.add(line); }
+    else if (node.type === "export_warning") generatedText.add(`导出提示 / Export note: ${node.message}`);
+  }
+  let generatedSection = false;
+  for (const node of scan.manualNodes) {
+    const normalized = node.text.trim();
+    if (generatedHeading.test(normalized)) generatedSection = true;
+    const generated = generatedText.has(normalized) || generatedSection || /^(?:Figure\s+\d+|图\s*\d+)\s*[.:：]|^作者解释\s*\/\s*Author explanation\b|^(?:导出提示\s*\/\s*Export note:|Export note:)/i.test(normalized);
+    const tooLarge = Buffer.byteLength(node.text, "utf8") > 1024 * 1024;
+    addUnmapped(result, node.text, generated ? "unsupported_docx_generated_content" : tooLarge ? "unsupported_docx_node_too_large" : reason,
+      node.locator);
+  }
+  if (!scan.manualNodes.length && scan.allText.length) addUnmappedChunks(result, scan.allText.join(""), "unsupported_docx_unstructured_text", "docx:word/document.xml");
+}
+
+function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, handoffManifest: unknown): ManuscriptExternalFormatResult {
+  if (bytes.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.sourceBytes) throw new Error("DOCX snapshot exceeds the size limit");
+  const result = resultBase("docx", bytes), metadata = inspectZip(bytes);
+  let archive: Record<string, Uint8Array>;
+  try { archive = unzipSync(bytes); } catch { throw new Error("DOCX archive could not be safely decoded"); }
+  if (Object.keys(archive).length !== metadata.length) throw new Error("DOCX archive entry count changed during extraction");
+  for (const entry of metadata) {
+    const actual = archive[entry.name];
+    if (actual?.byteLength !== entry.expanded) throw new Error("DOCX extracted entry size differs from its bounded directory");
+    if (crc32(actual) !== entry.crc) throw new Error("DOCX extracted entry CRC does not match its directory");
+  }
+  const get = (name: string) => archive[name] ?? new Uint8Array();
+  if (!get("[Content_Types].xml").byteLength || !get("_rels/.rels").byteLength || !get("word/document.xml").byteLength) throw new Error("DOCX package is missing required OOXML parts");
+  const budget = { nodes: 0, bytes: 0 };
+  const rootRelationships = parseRelationships(get("_rels/.rels"), "_rels/.rels", archive, budget, result);
+  if (!rootRelationships.some(rel => !rel.external && rel.target.replace(/^\//, "") === "word/document.xml")) throw new Error("DOCX office-document relationship is missing");
+  const relPath = "word/_rels/document.xml.rels", documentRels = get(relPath).byteLength ? parseRelationships(get(relPath), relPath, archive, budget, result) : [];
+  const manifest = readCustomManifest(get("docProps/custom.xml"), budget),
+    knownGenerator = manifest?.generatorVersion === "1.0.0" || manifest?.generatorVersion === "1.0.1",
+    expected = createManuscriptDocxReflowManifest(projection, manifest?.generatorVersion === "1.0.0" ? "1.0.0" : "1.0.1");
+  const scan = scanDocumentXml(get("word/document.xml"), budget);
+  result.unsupported.push(...scan.issues);
+  for (const id of scan.usedRelationshipIds) if (!documentRels.some(relationship => relationship.id === id)) throw new Error(`word/document.xml references missing relationship ${id}`);
+  for (const part of Object.keys(archive).filter(name => /^word\/comments\d*\.xml$/i.test(name))) {
+    let actualComments = 0;
+    parseXml(get(part), part, budget, tag => { if (tag.uri === "http://schemas.openxmlformats.org/wordprocessingml/2006/main" && tag.local === "comment") actualComments += 1; }, () => undefined);
+    if (actualComments) result.unsupported.push({ code: "comments", message: "Word comments are retained in the original file and are not imported.", locator: part });
+  }
+  for (const part of Object.keys(archive)) {
+    if (/^word\/vbaProject\.bin$/i.test(part) || /^word\/embeddings\//i.test(part) || /^word\/activeX\//i.test(part) || /^word\/externalLinks\//i.test(part))
+      result.unsupported.push({ code: "embedded_content", message: "Macros, embedded objects, ActiveX controls, and external linked packages are not imported.", locator: part });
+    if (/^word\/comments/i.test(part)) continue;
+    if (/\.rels$/i.test(part) && part !== "_rels/.rels" && part !== relPath)
+      parseRelationships(get(part), part, archive, budget, result);
+    if (/\.xml$/i.test(part) && part !== "word/document.xml" && part !== "word/_rels/document.xml.rels" && part !== "_rels/.rels" && part !== "docProps/custom.xml") {
+      const xml = get(part);
+      if (xml.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.xmlPartBytes) throw new Error(`${part} exceeds the XML part limit`);
+      // Validate all package XML for well-formedness, bounded nodes, and DTD/entity rejection.
+      parseXml(xml, part, budget, () => undefined, () => undefined);
+    }
+  }
+  const anchorRows = new Map<string, DocxAnchorText[]>();
+  for (const anchor of scan.anchors) anchorRows.set(anchor.name, [...(anchorRows.get(anchor.name) ?? []), anchor]);
+  const expectedByBookmark = new Map(expected.anchors.map(anchor => [anchor.bookmark, anchor]));
+  const manifestMatches = Boolean(manifest && knownGenerator && JSON.stringify(manifest) === JSON.stringify(expected));
+  if (manifest && !manifestMatches) result.unsupported.push({ code: "handoff_baseline_mismatch", message: "The DOCX custom property does not match the selected local manuscript revision." });
+  if (manifest && handoffManifest !== undefined && JSON.stringify(handoffManifest) !== JSON.stringify(expected)) result.warnings.push({ code: "external_manifest_ignored", message: "A separately supplied external manifest did not replace the local projection used for identity and baseline verification." });
+  if (!manifestMatches) {
+    addManualDocxCandidates(result, scan, projection, "legacy_docx_candidate_requires_manual_mapping");
+    return result;
+  }
+  if (scan.tableCells !== expected.anchors.filter(anchor => anchor.nodeKind === "table_cell").length)
+    result.unsupported.push({ code: "table_structure_changed", message: "DOCX table cell count differs from the selected baseline; table structure is not mapped." });
+  if (scan.unanchoredText.length) addUnmappedChunks(result, scan.unanchoredText.join(""), "unanchored_docx_text", "docx:unanchored");
+  const expectedSequence = expected.anchors.map(anchor => anchor.bookmark), externalSequence = scan.anchors.map(anchor => anchor.name);
+  const knownExternal = externalSequence.filter(name => expectedByBookmark.has(name));
+  const sequenceMismatch = knownExternal.some((name, index) => name !== expectedSequence.filter(candidate => anchorRows.has(candidate))[index]);
+  for (const name of anchorRows.keys()) if (!expectedByBookmark.has(name)) result.unsupported.push({ code: "unknown_anchor", message: "The DOCX contains an unrecognized Sestina bookmark.", locator: `word/document.xml:${name}` });
+  const externalImages = scan.imageRelIds.map(id => documentRels.find(rel => rel.id === id)).filter((rel): rel is XmlRelationship => Boolean(rel));
+  const embeddedImageParts = externalImages.filter(rel => !rel.external).map(rel => path.normalize(path.join("word", rel.target)));
+  const expectedImageDigests = new Set(projection.sections.flatMap(section => section.blocks.flatMap(block => block.figure ? [block.figure.png.digest] : [])));
+  for (const part of embeddedImageParts) if (!expectedImageDigests.has(sha(get(part)))) result.unsupported.push({ code: "image_changed", message: "An embedded image differs from the frozen exported figure; image pixels are not imported.", locator: part });
+  if (embeddedImageParts.length !== expectedImageDigests.size) result.unsupported.push({ code: "image_changed", message: "The DOCX image set differs from the frozen exported figures; image changes are not imported." });
+
+  const localOrder = new Map(expectedSequence.map((name, index) => [name, index]));
+  const inDocument = scan.anchors.filter(anchor => expectedByBookmark.has(anchor.name));
+  const movedNames = new Set<string>(); let previous = -1;
+  for (const anchor of inDocument) {
+    const expectedIndex = localOrder.get(anchor.name) ?? -1;
+    if (expectedIndex < previous) movedNames.add(anchor.name);
+    previous = Math.max(previous, expectedIndex);
+  }
+  const globalUnsafe = result.unsupported.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "comments", "unclosed_anchor", "table_structure_changed"].includes(issue.code));
+  const externalText = new Map<string, string>();
+  const status = new Map<string, ManuscriptExternalFormatBlock["anchorStatus"]>();
+  for (const anchor of expected.anchors) {
+    const rows = anchorRows.get(anchor.bookmark) ?? [];
+    const row = rows[0];
+    let state: ManuscriptExternalFormatBlock["anchorStatus"] = rows.length > 1 || scan.duplicateAnchorNames.has(anchor.bookmark) ? "duplicate" : !row ? "missing" : movedNames.has(anchor.bookmark) || sequenceMismatch ? "moved" : "verified";
+    const malformed = Boolean(row && ((anchor.nodeKind === "table_cell" && row.cellDepth < 1) || (anchor.nodeKind !== "table_cell" && row.paragraphDepth < 1) || row.endOrder < row.startOrder));
+    if (state === "verified" && malformed) state = "invalid";
+    if (globalUnsafe && state === "verified") state = "invalid";
+    status.set(anchor.bookmark, state);
+    if (state === "duplicate") result.unsupported.push({ code: "duplicate_anchor", message: "A DOCX locator appears more than once; neither copy is selected automatically.", locator: `docx:${anchor.bookmark}` });
+    else if (state === "missing") result.unsupported.push({ code: "missing_anchor", message: "A DOCX locator is missing; the block is not treated as deleted.", locator: `docx:${anchor.bookmark}` });
+    else if (state === "moved") result.unsupported.push({ code: "moved_anchor", message: "A DOCX locator moved relative to the exported structure and requires manual review.", locator: `docx:${anchor.bookmark}` });
+    else if (state === "invalid" && malformed) result.unsupported.push({ code: "anchor_structure_mismatch", message: "A DOCX locator does not match its expected paragraph or table-cell structure.", locator: `docx:${anchor.bookmark}` });
+    if (row && state === "verified") externalText.set(anchor.bookmark, row.text);
+  }
+  for (const [name, rows] of anchorRows) if (!expectedByBookmark.has(name)) for (const row of rows) addUnmapped(result, row.text, "unknown_docx_bookmark_content", `docx:${name}`);
+
+  const blockAnchorMap = new Map<string, ManuscriptDocxReflowAnchor[]>();
+  for (const anchor of expected.anchors) if (anchor.sectionId && anchor.blockId) {
+    const key = `${anchor.sectionId}\0${anchor.blockId}`;
+    blockAnchorMap.set(key, [...(blockAnchorMap.get(key) ?? []), anchor]);
+  }
+  const pendingPatches = new Map<string, MarkdownNodePatch[]>();
+  for (const section of projection.sections) for (const block of section.blocks) {
+    const key = `${section.sectionId}\0${block.blockId}`, anchors = blockAnchorMap.get(key) ?? [], allVerified = anchors.every(anchor => status.get(anchor.bookmark) === "verified");
+    let candidateText = block.originalText, caption: string | undefined, explanation: string | undefined, changed = false, contentInvalid = false;
+    if (block.figure) {
+      const cap = anchors.find(anchor => anchor.role === "figure_caption"), exp = anchors.find(anchor => anchor.role === "figure_author_explanation");
+      if (cap && status.get(cap.bookmark) === "verified") {
+        const raw = externalText.get(cap.bookmark) ?? "", expectedPrefix = `${block.figure.label}. `;
+        if (raw.startsWith(expectedPrefix)) {
+          const value = raw.slice(expectedPrefix.length);
+          if (Buffer.byteLength(value, "utf8") <= MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) { caption = value; changed ||= caption !== block.figure.caption; }
+          else { contentInvalid = true; result.unsupported.push({ code: "block_text_limit", message: "The edited figure caption exceeds the supported text size and remains unmapped.", locator: `docx:${cap.bookmark}` }); addUnmappedChunks(result, value, "block_text_limit_requires_manual_review", `docx:${cap.bookmark}`); }
+        } else { contentInvalid = true; result.unsupported.push({ code: "figure_caption_structure", message: "The figure caption locator no longer has its exported caption label; the caption remains unmapped.", locator: `docx:${cap.bookmark}` }); addUnmappedChunks(result, raw, "figure_caption_structure_requires_manual_review", `docx:${cap.bookmark}`); }
+      }
+      if (exp && status.get(exp.bookmark) === "verified") {
+        const prefix = "作者解释 / Author explanation (not independently verified): ", raw = externalText.get(exp.bookmark) ?? "";
+        if (raw.startsWith(prefix)) {
+          const value = raw.slice(prefix.length);
+          if (Buffer.byteLength(value, "utf8") <= MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) { explanation = value; changed ||= explanation !== block.figure.authorExplanation; }
+          else { contentInvalid = true; result.unsupported.push({ code: "block_text_limit", message: "The edited figure explanation exceeds the supported text size and remains unmapped.", locator: `docx:${exp.bookmark}` }); addUnmappedChunks(result, value, "block_text_limit_requires_manual_review", `docx:${exp.bookmark}`); }
+        } else { contentInvalid = true; result.unsupported.push({ code: "figure_explanation_structure", message: "The figure explanation locator no longer has its exported explanatory label.", locator: `docx:${exp.bookmark}` }); addUnmappedChunks(result, raw, "figure_explanation_structure_requires_manual_review", `docx:${exp.bookmark}`); }
+      }
+    } else {
+      const edits = anchors.filter(anchor => anchor.role === "author" && status.get(anchor.bookmark) === "verified").map(anchor => ({ anchor, external: externalText.get(anchor.bookmark) ?? "" }));
+      for (const edit of edits) {
+        if (Buffer.byteLength(edit.external, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) { contentInvalid = true; result.unsupported.push({ code: "block_text_limit", message: "The edited Word text exceeds the supported text size and remains unmapped.", locator: `docx:${edit.anchor.bookmark}` }); addUnmappedChunks(result, edit.external, "block_text_limit_requires_manual_review", `docx:${edit.anchor.bookmark}`); continue; }
+        const baselineVisible = anchorBaseText(block, edit.anchor.nodeId);
+        if (baselineVisible === null) { contentInvalid = true; result.unsupported.push({ code: "unmapped_docx_node", message: "The Word locator does not correspond to a supported node in the exact local block structure.", locator: `docx:${edit.anchor.bookmark}` }); addUnmappedChunks(result, edit.external, "unmapped_docx_node_requires_manual_review", `docx:${edit.anchor.bookmark}`); continue; }
+        if (edit.external === baselineVisible) continue;
+        const updated = patchMarkdownNode(block, block.originalText, edit.anchor.nodeId, baselineVisible, edit.external);
+        if (updated === null) { contentInvalid = true; result.unsupported.push({ code: "unsupported_text_mapping", message: "The changed Word text cannot be safely mapped back to the original Markdown formatting and structure.", locator: `docx:${edit.anchor.bookmark}` }); addUnmappedChunks(result, edit.external, "unsupported_text_mapping_requires_manual_review", `docx:${edit.anchor.bookmark}`); continue; }
+        const patches = pendingPatches.get(key) ?? [];
+        if (patches.some(existing => updated.range.start < existing.range.end && existing.range.start < updated.range.end)) {
+          contentInvalid = true;
+          result.unsupported.push({ code: "overlapping_docx_edits", message: "Two Word locators overlap the same Markdown source range and cannot be applied safely.", locator: `docx:${edit.anchor.bookmark}` });
+          addUnmappedChunks(result, edit.external, "overlapping_docx_edits_requires_manual_review", `docx:${edit.anchor.bookmark}`);
+          continue;
+        }
+        // Source edits are independently anchored in the exact original Markdown block.
+        patches.push(updated); pendingPatches.set(key, patches);
+      }
+      const patches = pendingPatches.get(key) ?? [];
+      for (const patch of [...patches].sort((a, b) => b.range.start - a.range.start)) candidateText = `${candidateText.slice(0, patch.range.start)}${patch.text}${candidateText.slice(patch.range.end)}`;
+      changed = candidateText !== block.originalText;
+      if (changed && Buffer.byteLength(candidateText, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) { contentInvalid = true; result.unsupported.push({ code: "block_text_limit", message: "The combined edited Word block exceeds the supported text size and remains unmapped.", locator: `docx:word/document.xml#${section.sectionId}/${block.blockId}` }); addUnmappedChunks(result, candidateText, "block_text_limit_requires_manual_review", `docx:word/document.xml#${section.sectionId}/${block.blockId}`); candidateText = block.originalText; changed = false; }
+    }
+    const anchorState: ManuscriptExternalFormatBlock["anchorStatus"] = anchors.some(anchor => status.get(anchor.bookmark) === "duplicate") ? "duplicate"
+      : anchors.some(anchor => status.get(anchor.bookmark) === "moved") ? "moved"
+      : anchors.some(anchor => status.get(anchor.bookmark) === "missing") ? "missing" : allVerified ? contentInvalid ? "invalid" : "verified" : "invalid";
+    result.blocks.push({ sectionId: section.sectionId, blockId: block.blockId, kind: block.kind, baseText: block.originalText,
+      externalText: changed ? candidateText : block.originalText, locator: `docx:word/document.xml#${section.sectionId}/${block.blockId}`,
+      anchorStatus: anchorState, nodeKind: block.figure ? "figure" : block.kind === "table" ? "table" : "markdown_block",
+      sourceShapeDigest: sha(JSON.stringify(block.nodes)),
+      ...(block.figure ? { baseFigureCaption: block.figure.caption, ...(caption !== undefined ? { externalFigureCaption: caption } : {}),
+        baseFigureAuthorExplanation: block.figure.authorExplanation, ...(explanation !== undefined ? { externalFigureAuthorExplanation: explanation } : {}) } : {}) });
+  }
+  return result;
+}
+
+function anchorBaseText(block: ManuscriptExportBlock, nodeId: string): string | null {
+  const parts = nodeId.split("."); const top = /^n(\d+)$/.exec(parts.shift() ?? "");
+  if (!top) return null;
+  let node: ManuscriptExportMarkdownNode | undefined = block.nodes[Number(top[1])];
+  while (parts.length) {
+    const part = parts.shift() ?? "";
+    if (/^q\d+$/.test(part) && node?.type === "blockquote") node = node.nodes[Number(part.slice(1))];
+    else if (/^h\d+$/.test(part) && node?.type === "table") return visibleInline(node.header[Number(part.slice(1))] ?? []);
+    else if (/^r\d+$/.test(part) && node?.type === "table") {
+      const row = node.rows[Number(part.slice(1))], column = parts.shift() ?? "";
+      const cell = /^c\d+$/.test(column) ? row?.[Number(column.slice(1))] : undefined;
+      return cell ? visibleInline(cell) : null;
+    }
+    else if (/^i\d+$/.test(part) && node?.type === "list") {
+      const item = node.items[Number(part.slice(1))], next = parts.shift() ?? "";
+      if (!/^n\d+$/.test(next)) return null;
+      node = item?.nodes[Number(next.slice(1))];
+    } else return null;
+  }
+  if (!node) return null;
+  if (node.type === "paragraph" || node.type === "heading") return visibleInline(node.children);
+  if (node.type === "code_block") return node.text;
+  if (node.type === "unsupported") return node.raw;
+  return null;
+}
+function visibleInline(nodes: readonly ManuscriptExportInlineNode[]): string {
+  return nodes.map(node => node.type === "text" || node.type === "code" ? node.text : node.type === "emphasis" || node.type === "strong" ? visibleInline(node.children)
+    : node.type === "link" ? node.displayText : node.type === "unsupported" ? node.raw : node.type === "break" ? "\n" : "").join("");
+}
+
+interface MarkdownNodePatch { readonly range: SourceRange; readonly text: string }
+function patchMarkdownNode(block: ManuscriptExportBlock, markdown: string, nodeId: string, baseline: string, external: string): MarkdownNodePatch | null {
+  const tableMatch = /^(n\d+)\.(h\d+|r\d+\.c\d+)$/.exec(nodeId);
+  if (tableMatch) {
+    const topIndex = Number((tableMatch[1] ?? "n0").slice(1)), node = block.nodes[topIndex]; if (node?.type !== "table") return null;
+    const cellMatch = /^(?:h(\d+)|r(\d+)\.c(\d+))$/.exec(tableMatch[2] ?? ""); if (!cellMatch) return null;
+    const rowIndex = cellMatch[2] === undefined ? -1 : Number(cellMatch[2]), col = Number(cellMatch[1] ?? cellMatch[3]);
+    const expectedCell = rowIndex < 0 ? node.header[col] : node.rows[rowIndex]?.[col]; if (!expectedCell || visibleInline(expectedCell) !== baseline) return null;
+    const range = locateNodeSource(block, markdown, nodeId); if (!range) return null;
+    const lines = markdown.slice(range.start, range.end).split("\n"), actualRow = rowIndex < 0 ? 0 : rowIndex + 2, line = lines[actualRow];
+    if (line === undefined) return null;
+    const cellRanges = markdownCellRanges(line); if (cellRanges.length !== node.header.length) return null;
+    const cellRange = cellRanges[col]; if (!cellRange) return null;
+    const patchedCell = patchInlineSource(line.slice(cellRange.start, cellRange.end), baseline, external);
+    if (patchedCell === null) return null;
+    lines[actualRow] = `${line.slice(0, cellRange.start)}${patchedCell}${line.slice(cellRange.end)}`;
+    return { range, text: lines.join("\n") };
+  }
+  const range = locateNodeSource(block, markdown, nodeId);
+  if (!range) return null;
+  const raw = markdown.slice(range.start, range.end), patched = patchInlineSource(raw, baseline, external);
+  return patched === null ? null : { range, text: patched };
+}
+
+interface SourceRange { readonly start: number; readonly end: number }
+function locateNodeSource(block: ManuscriptExportBlock, markdown: string, nodeId: string): SourceRange | null {
+  const tableCell = /^(n\d+)\.(?:h\d+|r\d+\.c\d+)$/.exec(nodeId);
+  const listItem = /^(n\d+)\.i(\d+)\.n(\d+)$/.exec(nodeId);
+  const top = /^n(\d+)(.*)$/.exec(nodeId); if (!top) return null;
+  const index = Number(top[1]), target = block.nodes[index]; if (!target) return null;
+  if (tableCell) return findRawNode(markdown, 0, target);
+  if (listItem && target.type === "list") return locateListItemNode(markdown, target, Number(listItem[2]), Number(listItem[3]));
+  if (top[2]) return null;
+  let cursor = 0;
+  for (let i = 0; i < index; i += 1) {
+    const previous = block.nodes[i]; if (!previous) return null;
+    const span = findRawNode(markdown, cursor, previous, block.nodes[i + 1]); if (!span) return null;
+    cursor = span.end;
+  }
+  return findRawNode(markdown, cursor, target, block.nodes[index + 1]);
+}
+function locateListItemNode(source: string, node: Extract<ManuscriptExportMarkdownNode, { type: "list" }>, itemIndex: number, childIndex: number): SourceRange | null {
+  const list = findRawNode(source, 0, node); if (!list) return null;
+  const lines = source.slice(list.start, list.end).split("\n"); let current = -1, offset = list.start;
+  for (const line of lines) {
+    const marker = /^(?:[-+*]|\d+[.)])\s/.exec(line);
+    if (marker) current += 1;
+    if (current === itemIndex) {
+      if (childIndex !== 0 || !marker) return null;
+      return { start: offset + marker[0].length, end: offset + line.length };
+    }
+    offset += line.length + 1;
+  }
+  return null;
+}
+function findRawNode(source: string, from: number, node: ManuscriptExportMarkdownNode, next?: ManuscriptExportMarkdownNode): SourceRange | null {
+  while (/\s/.test(source[from] ?? "")) from += 1;
+  let end = from;
+  const lines = source.slice(from).split("\n"), line = lines[0] ?? "";
+  if (node.type === "heading") {
+    const m = new RegExp(`^#{${node.level}}\\s`).exec(line); if (!m) return null;
+    end = from + line.length;
+  } else if (node.type === "list") {
+    let count = 0; for (const item of lines) { if (count >= node.items.length) break; if (/^(?:[-+*]|\d+[.)])\s/.test(item)) count += 1; end += item.length + 1; }
+    if (count !== node.items.length) return null; end -= 1;
+  } else if (node.type === "blockquote") {
+    let count = 0; for (const item of lines) { if (!/^\s*>/.test(item)) break; count += 1; end += item.length + 1; }
+    if (!count) return null; end -= 1;
+  } else if (node.type === "table") {
+    let count = 0; for (const item of lines) { if (!item.includes("|")) break; count += 1; end += item.length + 1; }
+    if (count < 2) return null; end -= 1;
+  } else if (node.type === "code_block") {
+    if (!/^\s*```/.test(line)) return null;
+    let count = 0; for (const item of lines) { end += item.length + 1; if (count++ > 0 && /^\s*```\s*$/.test(item)) break; }
+    if (count < 3) return null; end -= 1;
+  } else {
+    let count = 0;
+    for (const item of lines) {
+      if (count > 0 && (!item.trim() || isNextNodeStart(item, next))) break;
+      end += item.length + 1; count += 1;
+    }
+    if (!count) return null; end -= 1;
+  }
+  return { start: from, end };
+}
+function isNextNodeStart(line: string, next?: ManuscriptExportMarkdownNode) {
+  if (!next) return false;
+  if (next.type === "heading") return new RegExp(`^#{${next.level}}\\s`).test(line);
+  if (next.type === "list") return /^(?:[-+*]|\d+[.)])\s/.test(line);
+  if (next.type === "blockquote") return /^\s*>/.test(line);
+  if (next.type === "table") return line.includes("|");
+  if (next.type === "code_block") return /^\s*```/.test(line);
+  return true;
+}
+function markdownCellRanges(line: string): SourceRange[] {
+  const left = line.startsWith("|") ? 1 : 0, right = line.endsWith("|") ? line.length - 1 : line.length, ranges: SourceRange[] = [];
+  let start = left, escaped = false, code = false;
+  for (let i = left; i < right; i += 1) {
+    const char = line[i] ?? "";
+    if (char === "\\" && !escaped) { escaped = true; continue; }
+    if (char === "`" && !escaped) code = !code;
+    if (char === "|" && !escaped && !code) { ranges.push(trimRange(line, start, i)); start = i + 1; }
+    escaped = false;
+  }
+  ranges.push(trimRange(line, start, right)); return ranges;
+}
+function trimRange(line: string, start: number, end: number): SourceRange { while (start < end && /\s/.test(line[start] ?? "")) start += 1; while (end > start && /\s/.test(line[end - 1] ?? "")) end -= 1; return { start, end }; }
+
+function patchInlineSource(raw: string, baseline: string, external: string): string | null {
+  const mapped = raw === baseline ? plainVisibleMap(raw) : markdownVisibleMap(raw); if (mapped?.text !== baseline) return null;
+  if (baseline === external) return raw;
+  if (containsUnsupportedInlineStructure(raw)) return null;
+  const before = graphemes(baseline), after = graphemes(external);
+  let prefix = 0; while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0; while (suffix < before.length - prefix && suffix < after.length - prefix && before[before.length - suffix - 1] === after[after.length - suffix - 1]) suffix += 1;
+  const beforeEnd = before.length - suffix, afterEnd = after.length - suffix, beforeWindow = before.slice(prefix, beforeEnd), afterWindow = after.slice(prefix, afterEnd), windowSpans = mapped.spans.slice(prefix, beforeEnd);
+  const insertionOffset = (index: number) => index < mapped.spans.length ? mapped.spans[index]?.start ?? raw.length : mapped.spans[index - 1]?.end ?? raw.length;
+  const contiguousWindow = windowSpans.every((span, index) => index === 0 || span.start === windowSpans[index - 1]?.end);
+  // A common character inside bold/italic markup is not a safe edit boundary:
+  // preserving it can strand half of the delimiter around a changed word.
+  if (mapped.hasFormatting) {
+    if (!contiguousWindow) return null;
+    const start = windowSpans[0]?.start ?? insertionOffset(prefix), end = windowSpans.at(-1)?.end ?? start;
+    return `${raw.slice(0, start)}${escapeMarkdownText(afterWindow.join(""))}${raw.slice(end)}`;
+  }
+  if (beforeWindow.length * afterWindow.length > 1_000_000) {
+    if (!contiguousWindow) return null;
+    const start = windowSpans[0]?.start ?? insertionOffset(prefix), end = windowSpans.at(-1)?.end ?? start;
+    return `${raw.slice(0, start)}${escapeMarkdownText(afterWindow.join(""))}${raw.slice(end)}`;
+  }
+  // LCS keeps Markdown delimiters and unaffected text at their exact source offsets.
+  const width = afterWindow.length + 1, table = new Uint32Array((beforeWindow.length + 1) * width);
+  for (let i = beforeWindow.length - 1; i >= 0; i -= 1) for (let j = afterWindow.length - 1; j >= 0; j -= 1) {
+    const offset = i * width + j;
+    const diagonal = table[(i + 1) * width + j + 1] ?? 0, remove = table[(i + 1) * width + j] ?? 0, insert = table[i * width + j + 1] ?? 0;
+    table[offset] = beforeWindow[i] === afterWindow[j] ? 1 + diagonal : Math.max(remove, insert);
+  }
+  const edits: { start: number; end: number; text: string }[] = []; let i = 0, j = 0, editStart: number | null = null, deleteEnd = 0, added = "";
+  const flush = () => { if (editStart !== null) edits.push({ start: editStart, end: deleteEnd, text: escapeMarkdownText(added) }); editStart = null; added = ""; };
+  while (i < beforeWindow.length || j < afterWindow.length) {
+    if (i < beforeWindow.length && j < afterWindow.length && beforeWindow[i] === afterWindow[j]) { flush(); i += 1; j += 1; continue; }
+    if (editStart === null) { editStart = i < windowSpans.length ? windowSpans[i]?.start ?? insertionOffset(prefix + i) : insertionOffset(prefix + i); deleteEnd = editStart; }
+    if (j < afterWindow.length && (i >= beforeWindow.length || (table[i * width + j + 1] ?? 0) >= (table[(i + 1) * width + j] ?? 0))) { added += afterWindow[j] ?? ""; j += 1; }
+    else { const span = windowSpans[i]; if (!span || (deleteEnd !== editStart && span.start > deleteEnd)) return null; deleteEnd = span.end; i += 1; }
+  }
+  flush();
+  for (const edit of [...edits].reverse()) raw = `${raw.slice(0, edit.start)}${edit.text}${raw.slice(edit.end)}`;
+  return raw;
+}
+function containsUnsupportedInlineStructure(raw: string): boolean {
+  return /!?\[[^\]\r\n]*\]\([^)]*\)/.test(raw)
+    || /!?\[[^\]\r\n]*\]\s*\[[^\]\r\n]*\]/.test(raw)
+    || /\[\^[^\]\r\n]+\]/.test(raw)
+    || /<[^>]+>/.test(raw);
+}
+interface VisibleSourceMap { readonly text: string; readonly spans: SourceRange[]; readonly sourceEnd: number; readonly hasFormatting: boolean }
+function graphemes(text: string): string[] {
+  return Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text), segment => segment.segment);
+}
+function plainVisibleMap(raw: string): VisibleSourceMap {
+  const spans: SourceRange[] = []; let offset = 0;
+  for (const segment of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(raw)) {
+    spans.push({ start: segment.index, end: segment.index + segment.segment.length }); offset = segment.index + segment.segment.length;
+  }
+  return { text: raw, spans, sourceEnd: Math.max(offset, raw.length), hasFormatting: false };
+}
+function mergeVisibleGraphemes(visible: readonly string[], spans: readonly SourceRange[], sourceEnd: number): VisibleSourceMap {
+  const text = visible.join(""), merged: SourceRange[] = []; let index = 0;
+  for (const segment of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text)) {
+    const count = Array.from(segment.segment).length, members = spans.slice(index, index + count), first = members[0], last = members.at(-1);
+    if (first && last) merged.push({ start: first.start, end: last.end });
+    index += count;
+  }
+  return { text, spans: merged, sourceEnd, hasFormatting: false };
+}
+function escapeMarkdownText(value: string) {
+  const escapablePunctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+  return Array.from(value, character => escapablePunctuation.includes(character) ? `\\${character}` : character).join("");
+}
+function markdownFormattingDelimiters(chars: readonly string[]): Map<number, number> | null {
+  const ranges = new Map<number, number>(), isWord = (character: string | undefined) => Boolean(character && /[\p{L}\p{N}]/u.test(character));
+  for (let index = 0; index < chars.length;) {
+    const character = chars[index] ?? "";
+    if (character === "\\" && index + 1 < chars.length) { index += 2; continue; }
+    if (character === "`") {
+      let length = 1; while (chars[index + length] === "`") length += 1;
+      let close = index + length;
+      while (close < chars.length) {
+        if (chars[close] === "`") {
+          let closeLength = 1; while (chars[close + closeLength] === "`") closeLength += 1;
+          if (closeLength === length) { ranges.set(index, length); ranges.set(close, length); index = close + length; break; }
+          close += closeLength;
+        } else close += 1;
+      }
+      if (index <= close && ranges.get(index) === undefined) return null;
+      continue;
+    }
+    if (character !== "*" && character !== "_") { index += 1; continue; }
+    const length = chars[index + 1] === character ? 2 : 1;
+    if (character === "_" && isWord(chars[index - 1]) && isWord(chars[index + length])) { index += length; continue; }
+    if (/\s/.test(chars[index + length] ?? "")) { index += length; continue; }
+    let close = index + length, matched = -1;
+    while (close < chars.length) {
+      if (chars[close] === "\\") { close += 2; continue; }
+      if (chars[close] !== character) { close += 1; continue; }
+      let closeLength = 1; while (chars[close + closeLength] === character) closeLength += 1;
+      const closingWord = character === "_" && isWord(chars[close - 1]) && isWord(chars[close + closeLength]);
+      if (closeLength === length && !closingWord && !/\s/.test(chars[close - 1] ?? "")) { matched = close; break; }
+      close += closeLength;
+    }
+    if (matched >= 0) { ranges.set(index, length); ranges.set(matched, length); index = matched + length; }
+    else index += length;
+  }
+  return ranges;
+}
+function markdownVisibleMap(raw: string): VisibleSourceMap | null {
+  const chars = Array.from(raw), offsets: number[] = []; let utf16 = 0;
+  for (const char of chars) { offsets.push(utf16); utf16 += char.length; }
+  offsets.push(utf16);
+  const formattingDelimiters = markdownFormattingDelimiters(chars); if (!formattingDelimiters) return null;
+  const visible: string[] = [], spans: SourceRange[] = []; let i = 0;
+  const isWord = (character: string | undefined) => Boolean(character && /[\p{L}\p{N}]/u.test(character));
+  const escapablePunctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+  while (i < chars.length) {
+    const char = chars[i] ?? "";
+    if (char === "\\" && i + 1 < chars.length && escapablePunctuation.includes(chars[i + 1] ?? "")) { visible.push(chars[i + 1] ?? ""); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 2] ?? raw.length }); i += 2; continue; }
+    const formattingLength = formattingDelimiters.get(i);
+    if (formattingLength) { i += formattingLength; continue; }
+    if (char === "_" && isWord(chars[i - 1]) && isWord(chars[i + (chars[i + 1] === "_" ? 2 : 1)])) {
+      const count = chars[i + 1] === "_" ? 2 : 1; visible.push("_".repeat(count));
+      for (let offset = 0; offset < count; offset += 1) spans.push({ start: offsets[i + offset] ?? 0, end: offsets[i + offset + 1] ?? raw.length });
+      i += count; continue;
+    }
+    if (char === "[" && !visible.length) return null;
+    if (char === "\n") { visible.push("\n"); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 1] ?? raw.length }); i += 1; continue; }
+    visible.push(char); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 1] ?? raw.length }); i += 1;
+  }
+  return { ...mergeVisibleGraphemes(visible, spans, raw.length), hasFormatting: formattingDelimiters.size > 0 };
+}
+
+export function parseExternalManuscriptSnapshot(input: ParseExternalManuscriptSnapshotInput): ManuscriptExternalFormatResult {
+  const value: unknown = input;
+  if (typeof value !== "object" || value === null)
+    throw new ManuscriptExternalFormatError("external_manuscript_invalid", "invalid external manuscript snapshot request");
+  const request = value as Record<string, unknown>, bytes = request.bytes;
+  const baseMarkdown = request.baseMarkdown;
+  if (!(bytes instanceof Uint8Array) || (request.format !== "markdown" && request.format !== "docx") || typeof request.projection !== "object" || request.projection === null ||
+    (baseMarkdown !== undefined && typeof baseMarkdown !== "string"))
+    throw new ManuscriptExternalFormatError("external_manuscript_invalid", "invalid external manuscript snapshot request");
+  const projection = requireProjection(request.projection);
+  if (bytes.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.sourceBytes)
+    throw new ManuscriptExternalFormatError("external_manuscript_limit", "external manuscript snapshot exceeds the size limit");
+  try {
+    return request.format === "markdown" ? parseMarkdown(bytes, projection, request.handoffManifest, baseMarkdown)
+      : parseDocx(bytes, projection, request.handoffManifest);
+  } catch (error) {
+    if (error instanceof ManuscriptExternalFormatError) throw error;
+    const message = error instanceof Error ? error.message : "external manuscript snapshot is invalid";
+    const code = /limit|exceeds|too many|expansion|size limit/i.test(message) ? "external_manuscript_limit" : "external_manuscript_invalid";
+    throw new ManuscriptExternalFormatError(code, message);
+  }
+}

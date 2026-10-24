@@ -1,0 +1,45 @@
+import { expect, it } from "vitest";
+import { DESKTOP_METHODS, KERNEL_COMMANDS, KERNEL_READ_ONLY_COMMANDS } from "@sestina/application-ports";
+import { decodeExternalComparison, decodeExternalSave, decodeExternalSnapshot } from "../../apps/research-room/client/src/api/manuscript-external-dto.js";
+import { decodeLocalJson } from "../../apps/research-room/client/src/api/kernel-dto.js";
+import { safeApplicationError } from "../../packages/application/src/safe-errors.js";
+
+it("exposes file intake only through native selection and keeps external candidate saving out of read-only commands", () => {
+  expect(DESKTOP_METHODS).toContain("importManuscriptExternal");
+  for (const command of ["manuscript_external_list", "manuscript_external_read", "manuscript_external_compare"]) {
+    expect(KERNEL_COMMANDS).toContain(command);
+    expect(KERNEL_READ_ONLY_COMMANDS).toContain(command);
+  }
+  expect(KERNEL_COMMANDS).toContain("manuscript_external_save");
+  expect(KERNEL_READ_ONLY_COMMANDS).not.toContain("manuscript_external_save");
+  expect(KERNEL_COMMANDS).not.toContain("manuscript_external_import");
+});
+
+const snapshot = () => ({ candidateId: "candidate", format: "markdown", name: "合成外改.md", createdAt: "2026-10-23T00:00:00Z", rawDigest: "a".repeat(64), parserVersion: "test/1",
+  baseline: { manuscriptId: "manuscript", draftId: "draft", artifactId: "artifact", revisionId: "revision", receiptId: "receipt", revisionDigest: "b".repeat(64) },
+  authorMetadata: { kind: "external_editor" }, unmapped: [], unsupported: [], warnings: [] });
+it("requires a frozen snapshot, exact local receipt and valid complete three-way text in UI projections", () => {
+  expect(decodeExternalSnapshot(snapshot()).baseline.receiptId).toBe("receipt");
+  expect(() => decodeExternalSnapshot({ ...snapshot(), rawDigest: "claimed-digest" })).toThrow();
+  expect(() => decodeExternalSnapshot({ ...snapshot(), baseline: { manuscriptId: "same-title" } })).toThrow();
+  const value = { snapshot: snapshot(), head: { draftId: "head", adoption: { artifactId: "artifact", revisionId: "head-revision", receiptId: "head-receipt", reviewId: "review", revisionDigest: "c".repeat(64) } }, previewHash: "d".repeat(64),
+    blocks: [{ sectionId: "s", blockId: "b", kind: "prose", baseText: "old", currentText: "local", externalText: "long external text\n".repeat(10000), status: "conflict", impacts: ["review_required"] }], unmapped: [], unsupported: [], warnings: [] };
+  expect(decodeExternalComparison(value).blocks[0]?.externalText).toHaveLength(190000);
+  expect(() => decodeExternalComparison({ ...value, blocks: [...value.blocks, ...value.blocks] })).toThrow();
+  expect(() => decodeExternalComparison({ ...value, blocks: [{ ...value.blocks[0], externalText: null }] })).toThrow();
+  expect(() => decodeExternalSave({ changed: true, read: null })).toThrow();
+  expect(decodeExternalSave({ changed: false, read: null })).toEqual({ changed: false, read: null });
+});
+it("retains a long explicitly merged block with a bounded manuscript-specific string allowance", () => {
+  const text = "A".repeat(1_100_000);
+  expect(() => decodeLocalJson({ mergedText: text })).toThrow();
+  expect(decodeLocalJson({ mergedText: text }, 0, 2_097_152)).toEqual({ mergedText: text });
+  expect(() => decodeLocalJson({ mergedText: "A".repeat(2_097_153) }, 0, 2_097_152)).toThrow();
+});
+it("exposes bounded import failure categories without transporting raw file or XML details", () => {
+  for (const code of ["external_manuscript_encoding_invalid", "external_manuscript_limit", "external_manuscript_invalid"]) {
+    const result = safeApplicationError(Object.assign(new Error("private file content and XML details"), { code }));
+    expect(result.code).toBe(code);
+    expect(JSON.stringify(result)).not.toContain("private file");
+  }
+});
