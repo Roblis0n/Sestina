@@ -1,6 +1,6 @@
 import { KernelLiterature } from "./kernel-literature.js";
 import { channel } from "node:diagnostics_channel";
-import { KernelMaterials } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationScope } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelBranches } from "./kernel-branches.js";
 import { KernelImpact } from "./kernel-impact.js";
@@ -9,6 +9,7 @@ import { KernelResults } from "./kernel-results.js";
 import { KernelFigures } from "./kernel-figures.js";
 import { previewAnalysisPreparationSource } from "./kernel-analysis-preparation.js";
 import { KernelOpinions } from "./kernel-opinions.js";
+import { KernelOpinionDocx } from "./kernel-opinion-docx.js";
 import { KernelDesigns } from "./kernel-designs.js";
 import { KernelReproduction } from "./kernel-reproduction.js";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
@@ -443,9 +444,11 @@ export class ResearchDeliberationKernel {
     const marker = { kind: "manuscript_draft" as const, manuscriptId: document.manuscriptId, draftId: document.draftId,
       draftVersion: document.version, documentDigest: kernelHash(document), markdownDigest: kernelHash(prepared.markdown),
       sourceRefs, resultRefs, revisionEvidence: document.selection.revisionEvidence, ...(target ? { target } : {}) };
+    const opinions = new KernelOpinions(this.database, this.projectId).manuscriptRevisionProvenance({ manuscriptId: document.manuscriptId, draftId: document.draftId });
+    const opinionParents = opinions?.structuredDraft ? [opinions.roundCandidateId, opinions.draftCandidateId, opinions.structuredDraft.revisionDraftCandidateId] : [];
     const candidate = await service.materials.intake({ requestId: `manuscript:prepared:${document.draftId}:${kernelHash(target).slice(0, 16)}`,
-      name: "研究稿件.md", mode: "text", text: prepared.markdown, derivedFromCandidateIds: [prepared.candidate.id] },
-      undefined, undefined, undefined, undefined, undefined, marker);
+      name: "研究稿件.md", mode: "text", text: prepared.markdown, derivedFromCandidateIds: [...new Set([prepared.candidate.id, ...opinionParents])] },
+      undefined, undefined, undefined, undefined, opinions ?? undefined, marker);
     const invocationId = `adoption:${document.draftId}`, prior = this.hostDraftStatus("manuscript", invocationId);
     const envelope = { schemaVersion: "1.0.0", projectId: this.projectId,
       suggestion: JSON.stringify({ kind: "manuscript_adoption", manuscriptId: document.manuscriptId, draftId: document.draftId,
@@ -533,19 +536,31 @@ export class ResearchDeliberationKernel {
   researchDesignStepReadiness(input:unknown,capability:unknown){this.user(capability);return new KernelDesigns(this.database,this.projectId).readiness(input);}
   researchDesignPrepareStep(input:unknown,capability:unknown){this.user(capability);return new KernelDesigns(this.database,this.projectId).stepPrefill(input);}
   researchDesignLinkRun(input:unknown,capability:unknown){this.user(capability);return new KernelDesigns(this.database,this.projectId).linkRun(input);}
-  opinionList(capability:unknown){this.user(capability);return new KernelOpinions(this.database,this.projectId).listRounds().map((view)=>({candidateId:view.candidateId,title:`${view.round.manuscript.artifactId} · ${view.round.version}`,manuscript:view.round.manuscript,version:view.round.version,draftId:view.draftId,roundCandidateId:view.roundCandidateId,previewHash:view.previewHash}));}
-  opinionRead(input:unknown,capability:unknown){this.user(capability);const service=new KernelOpinions(this.database,this.projectId),view=service.read(input);return this.opinionProjection(service,view);}
+  opinionList(capability:unknown){this.user(capability);return withMaterialVerificationScope(this.database,this.projectId,()=>new KernelOpinions(this.database,this.projectId).listRounds().map((view)=>({candidateId:view.candidateId,title:`${view.round.manuscript.artifactId} · ${view.round.version}`,manuscript:view.round.manuscript,version:view.round.version,draftId:view.draftId,roundCandidateId:view.roundCandidateId,previewHash:view.previewHash,...("status" in view ? {status:view.status,unavailableReason:view.unavailableReason}: {})})));}
+  opinionRead(input:unknown,capability:unknown){this.user(capability);return withMaterialVerificationScope(this.database,this.projectId,()=>{const service=new KernelOpinions(this.database,this.projectId),view=service.read(input);return this.opinionProjection(service,view);});}
+  opinionDocxPreview(input: unknown, capability: unknown) {
+    this.user(capability); return new KernelOpinionDocx(this.database, this.projectId).preview(input);
+  }
+  async opinionDocxImport(input: unknown, capability: unknown) {
+    this.user(capability); if (this.options.readOnly) throw new KernelFault("authority_required");
+    await this.agentRuns(capability);
+    const view = await new KernelOpinionDocx(this.database, this.projectId).import(input);
+    return this.opinionProjection(new KernelOpinions(this.database, this.projectId), view);
+  }
   async opinionOpen(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["requestId","manuscript","comments"]), comments=Array.isArray(v.comments)?v.comments.map((raw)=>{const row=kernelRecord(raw,["source","sourceRef","start","end","author","date"]);const sourceRef=row.sourceRef??this.materialStore().read(row.source).sourceRef;if(!sourceRef)throw new KernelFault("relation_mismatch");return {sourceRef,start:row.start,end:row.end,...(row.author===undefined?{}:{author:row.author}),...(row.date===undefined?{}:{date:row.date})};}):v.comments,service=new KernelOpinions(this.database,this.projectId),view=await service.open({...v,comments});return this.opinionProjection(service,view);}
   opinionSourcePreview(input:unknown,capability:unknown):unknown{this.user(capability);const v=kernelRecord(input,["candidateId","draftId","source","comments"]),service=new KernelOpinions(this.database,this.projectId);return service.previewSourceRefresh({...v,comments:this.opinionCommentSourceRefs(v.comments)});}
   async opinionSourceRefresh(input:unknown,capability:unknown):Promise<unknown>{this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","draftId","requestId","source","comments","previewHash","mappings"]),service=new KernelOpinions(this.database,this.projectId),view=await service.refreshSource({...v,comments:this.opinionCommentSourceRefs(v.comments)});return this.opinionProjection(service,view);}
   async opinionTargetReanchor(input:unknown,capability:unknown):Promise<unknown>{this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","draftId","requestId","itemId","target","reason"]),service=new KernelOpinions(this.database,this.projectId),view=await service.reanchorTarget(v);return this.opinionProjection(service,view);}
+  async opinionReviewResponseBasis(input:unknown,capability:unknown):Promise<unknown>{this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const service=new KernelOpinions(this.database,this.projectId),view=await service.reviewResponseBasis(input);return this.opinionProjection(service,view);}
   private opinionCommentSourceRefs(input:unknown){if(!Array.isArray(input))throw new AgentFault("invalid_record");return input.map((raw)=>{const row=kernelRecord(raw,["source","sourceRef","start","end","author","date"]),sourceRef=row.sourceRef??this.materialStore().read(row.source).sourceRef;if(!sourceRef)throw new KernelFault("relation_mismatch");return {sourceRef,start:row.start,end:row.end,...(row.author===undefined?{}:{author:row.author}),...(row.date===undefined?{}:{date:row.date})};});}
   async opinionSave(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const service=new KernelOpinions(this.database,this.projectId),view=await service.saveDraft(input,actor.actorId);return this.opinionProjection(service,view);}
-  opinionPreview(input:unknown,capability:unknown){this.user(capability);const service=new KernelOpinions(this.database,this.projectId),preview=service.preview(input);return {...preview,...this.opinionProjection(service,preview)};}
+  opinionPreview(input:unknown,capability:unknown){this.user(capability);return withMaterialVerificationScope(this.database,this.projectId,()=>{const service=new KernelOpinions(this.database,this.projectId),preview=service.preview(input);return {...preview,...this.opinionProjection(service,preview)};});}
   private opinionProjection(service:KernelOpinions,view:ReturnType<KernelOpinions["read"]>){
-    const itemIds=view.round.items.map((item)=>item.id),availableAdoptions=itemIds.length?service.listAdoptableRevisions({candidateId:view.roundCandidateId,draftId:view.draftId,itemIds}):[];
-    const pendingRevisionLinks=this.pendingOpinionRevisionLinks(view);
-    return {...view,availableAdoptions,pendingRevisionLinks};
+    return withMaterialVerificationScope(this.database,this.projectId,()=>{
+      const itemIds=view.round.items.map((item)=>item.id),availableAdoptions=itemIds.length?service.listAdoptableRevisions({candidateId:view.roundCandidateId,draftId:view.draftId,itemIds}):[];
+      const pendingRevisionLinks=this.pendingOpinionRevisionLinks(view);
+      return {...view,availableAdoptions,pendingRevisionLinks};
+    });
   }
   private pendingOpinionRevisionLinks(view:ReturnType<KernelOpinions["read"]>){
     const artifacts=this.materialStore().list().artifacts,rows=this.database.all<{receipt_id:string;data:string}>("SELECT receipt_id,data FROM research_transition_receipts WHERE project_id=?",this.projectId),linked=new Set(view.round.items.flatMap((item)=>item.changes.map((change)=>`${change.artifactId}:${change.newRevisionId}:${change.receiptId}`)));
@@ -578,8 +593,21 @@ export class ResearchDeliberationKernel {
   }
   opinionAdoptions(input:unknown,capability:unknown){this.user(capability);const v=kernelRecord(input,["candidateId","opinionDraftId","draftId","itemIds"]),service=new KernelOpinions(this.database,this.projectId),draftId=v.opinionDraftId??v.draftId;return {adoptions:service.listAdoptableRevisions({candidateId:v.candidateId,draftId,itemIds:v.itemIds})};}
   async linkOpinionAdoption(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","opinionDraftId","draftId","itemIds","adoption"]),adoption=kernelRecord(v.adoption,["artifactId","revisionId","receiptId"]),service=new KernelOpinions(this.database,this.projectId),draftId=v.opinionDraftId??v.draftId,choices=service.listAdoptableRevisions({candidateId:v.candidateId,draftId,itemIds:v.itemIds}),choice=choices.find((row)=>row.artifactId===adoption.artifactId&&row.revisionId===adoption.revisionId&&row.receiptId===adoption.receiptId);if(!choice)throw new AgentFault("receipt_mismatch");const view=await service.linkAdoptedRevision({candidateId:v.candidateId,draftId,itemIds:v.itemIds,artifactId:choice.artifactId,revisionId:choice.revisionId,receiptId:choice.receiptId,afterRefs:choice.afterRefs});return this.opinionProjection(service,view);}
-  async saveOpinionRevision(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","opinionDraftId","expectedRevisionDraftId","revisionDraftId","draftId","requestId","itemIds","edits"]),service=new KernelOpinions(this.database,this.projectId),opinionDraftId=v.opinionDraftId??v.draftId,expectedRevisionDraftId=v.expectedRevisionDraftId??v.revisionDraftId??null;const edits=Array.isArray(v.edits)?v.edits.map((raw)=>{const edit=kernelRecord(raw,["id","itemIds","start","end","original","replacement","selected","reason","byteStart","byteEnd"]);return {...edit,reason:edit.reason??""};}):v.edits;return service.saveRevision({candidateId:v.candidateId,opinionDraftId,expectedRevisionDraftId,requestId:v.requestId,itemIds:v.itemIds,edits},actor.actorId);}
-  async prepareOpinionRevision(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","opinionDraftId","revisionDraftId","draftId","itemIds","previewHash","reason","requestId"]);agentId(v.requestId);const service=new KernelOpinions(this.database,this.projectId),opinionDraftId=v.opinionDraftId??v.draftId,preview=service.readRevision({candidateId:v.candidateId,opinionDraftId,revisionDraftId:v.revisionDraftId,itemIds:v.itemIds});if(preview.previewHash!==v.previewHash)throw new AgentFault("revision_preview_changed");const candidate=await service.prepareRevision({candidateId:v.candidateId,opinionDraftId,revisionDraftId:v.revisionDraftId,itemIds:v.itemIds,reason:v.reason});return this.prepareOpinionMaterialReview(candidate,v.reason,`revision:${v.requestId}`,capability);}
+  async saveOpinionRevision(input:unknown,capability:unknown){const actor=this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");await this.agentRuns(capability);const v=kernelRecord(input,["candidateId","opinionDraftId","expectedRevisionDraftId","revisionDraftId","draftId","requestId","itemIds","edits"]),service=new KernelOpinions(this.database,this.projectId),opinionDraftId=v.opinionDraftId??v.draftId,expectedRevisionDraftId=v.expectedRevisionDraftId??v.revisionDraftId??null;const edits=Array.isArray(v.edits)?v.edits.map((raw)=>{const edit=kernelRecord(raw,["id","itemIds","start","end","original","replacement","selected","reason","byteStart","byteEnd","structured"]);return {...edit,reason:edit.reason??""};}):v.edits;return service.saveRevision({candidateId:v.candidateId,opinionDraftId,expectedRevisionDraftId,requestId:v.requestId,itemIds:v.itemIds,edits},actor.actorId);}
+  async prepareOpinionRevision(input: unknown, capability: unknown) {
+    this.user(capability); if (this.options.readOnly) throw new KernelFault("authority_required"); await this.agentRuns(capability);
+    const v = kernelRecord(input, ["candidateId", "opinionDraftId", "revisionDraftId", "draftId", "itemIds", "previewHash", "reason", "requestId"]); agentId(v.requestId);
+    const service = new KernelOpinions(this.database, this.projectId), opinionDraftId = v.opinionDraftId ?? v.draftId;
+    const preview = service.readRevision({ candidateId: v.candidateId, opinionDraftId, revisionDraftId: v.revisionDraftId, itemIds: v.itemIds });
+    if (preview.previewHash !== v.previewHash) throw new AgentFault("revision_preview_changed");
+    const candidate = await service.prepareRevision({ candidateId: v.candidateId, opinionDraftId, revisionDraftId: v.revisionDraftId, itemIds: v.itemIds, reason: v.reason });
+    if ("manuscriptDraft" in candidate) {
+      const { manuscriptId, draftId, previewHash } = candidate.manuscriptDraft;
+      const prepared = await this.manuscriptPrepareAdoption({ manuscriptId, draftId, previewHash, requestId: v.requestId, reason: v.reason }, capability);
+      return prepared.review;
+    }
+    return this.prepareOpinionMaterialReview(candidate, v.reason, `revision:${v.requestId}`, capability);
+  }
   async recordOpinionRevisionAdoption(receipt:KernelReceipt,capability:unknown){
     this.user(capability);
     if(this.options.readOnly||receipt.projectId!==this.projectId||receipt.effectKind!=="append_revision")return null;

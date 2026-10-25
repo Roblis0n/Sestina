@@ -184,7 +184,7 @@ it("keeps Markdown body and figure locators in their actual rendered order", () 
     ["figure", "verified"],
     ["after-figure", "verified"],
   ]);
-  expect(parsed.parserVersion).toBe("1.0.5");
+  expect(parsed.parserVersion).toBe("1.0.7");
   expect(parsed.unsupported).toEqual([]);
 });
 
@@ -262,7 +262,7 @@ it("keeps a 60-row DOCX table locator inside the research format contract", asyn
     projection = createManuscriptExportProjection(longDocument, identity, new Map()),
     bytes = await createManuscriptDocx(projection), parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }),
     result = parseManuscriptExternalFormatResult(parsed), table = result.blocks[0];
-  expect(parsed.parserVersion).toBe("1.0.5");
+  expect(parsed.parserVersion).toBe("1.0.7");
   expect(createManuscriptDocxReflowManifest(projection).anchors.filter(anchor => anchor.nodeKind === "table_cell")).toHaveLength(244);
   expect(table).toEqual(expect.objectContaining({
     blockId: "block-60-row-table",
@@ -386,6 +386,141 @@ it("maps DOCX edits to literal scientific underscores and Windows paths as text"
     children: [expect.objectContaining({ type: "text", text: editedText })],
   }));
   expect(parsed.unsupported).toEqual([]);
+});
+
+it("imports distinct ordinary Word comments with complete quoted ranges and stable paragraph and table-cell targets", async () => {
+  const { projection } = fixture(), original = await createManuscriptDocx(projection), archive = unzipSync(original),
+    documentXml = Buffer.from(archive["word/document.xml"] ?? []).toString("utf8"),
+    cellAnchor = createManuscriptDocxReflowManifest(projection).anchors.find(anchor => anchor.sectionId === "section-results" && anchor.blockId === "block-table" && anchor.nodeId === "n0.r0.c1"),
+    startTag = cellAnchor ? new RegExp(`<w:bookmarkStart(?=[^>]*w:name="${cellAnchor.bookmark}")[^>]*/>`).exec(documentXml)?.[0] : undefined;
+  if (!cellAnchor || !startTag) throw new Error("expected the exported rule-table cell bookmark");
+  const bookmarkId = /w:id="([^"]+)"/.exec(startTag)?.[1], bookmarkEnd = bookmarkId ? documentXml.indexOf(`<w:bookmarkEnd w:id="${bookmarkId}"/>`) : -1,
+    anchorEnd = documentXml.indexOf(startTag) + startTag.length, cellText = /<w:t(?: [^>]*)?>2\.0<\/w:t>/.exec(documentXml.slice(anchorEnd, bookmarkEnd));
+  if (!cellText || bookmarkEnd < 0) throw new Error("expected the exported rule-table cell value");
+  const textStart = anchorEnd + cellText.index, runStart = documentXml.lastIndexOf("<w:r>", textStart), runEnd = documentXml.indexOf("</w:r>", textStart) + "</w:r>".length,
+    valueRun = documentXml.slice(runStart, runEnd), annotated = documentXml.replace(valueRun, '<w:commentRangeStart w:id="7"/><w:commentRangeStart w:id="8"/>' + valueRun + '<w:commentRangeEnd w:id="8"/><w:commentRangeEnd w:id="7"/><w:r><w:commentReference w:id="7"/></w:r><w:r><w:commentReference w:id="8"/></w:r>');
+  const files: Record<string, Uint8Array> = Object.fromEntries(Object.entries(archive));
+  files["word/document.xml"] = Buffer.from(annotated);
+  files["word/_rels/document.xml.rels"] = Buffer.from(Buffer.from(files["word/_rels/document.xml.rels"] ?? []).toString("utf8")
+    .replace("</Relationships>", '<Relationship Id="rIdCommentsExtended" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/></Relationships>'));
+  files["[Content_Types].xml"] = Buffer.from(Buffer.from(files["[Content_Types].xml"] ?? []).toString("utf8")
+    .replace("</Types>", '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/><Override PartName="/word/commentsExtended.xml" ContentType="application/vnd.ms-word.commentsExtended+xml"/></Types>'));
+  files["word/comments.xml"] = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml"><w:comment w:id="7" w:author="Reviewer A" w:initials="RA" w:date="2026-10-25T09:00:00Z"><w:p w14:paraId="11111111"><w:r><w:t>Could the table value be verified against the approved run?</w:t></w:r></w:p></w:comment><w:comment w:id="8" w:author="Reviewer A" w:initials="RA" w:date="2026-10-25T09:05:00Z"><w:p w14:paraId="22222222"><w:r><w:t>Please retain this separate note.</w:t></w:r></w:p></w:comment><w:comment w:id="9" w:author="Reviewer B" w:initials="RB" w:date="2026-10-25T09:06:00Z"><w:p w14:paraId="33333333"><w:r><w:t>Here is a reply that shares its parent range.</w:t></w:r></w:p></w:comment></w:comments>');
+  files["word/commentsExtended.xml"] = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml"><w15:commentEx w15:paraId="11111111"/><w15:commentEx w15:paraId="22222222" w15:done="off"/><w15:commentEx w15:paraId="33333333" w15:paraIdParent="11111111" w15:done="1"/></w15:commentsEx>');
+  const parsed = parseExternalManuscriptSnapshot({ bytes: zipSync(files), format: "docx", projection });
+  expect(parsed.comments).toHaveLength(3);
+  const comments = parsed.comments, primary = comments[0], secondary = comments[1], reply = comments[2];
+  if (!primary || !secondary || !reply) throw new Error("expected parsed comments");
+  expect(primary.commentId).toBe("7");
+  expect(primary.text).toBe("Could the table value be verified against the approved run?");
+  expect(primary.externalQuote).toBe("2.0");
+  expect(primary.reportedAuthor).toEqual({ author: "Reviewer A", initials: "RA" });
+  expect(primary.reportedDate).toBe("2026-10-25T09:00:00Z");
+  expect(primary.mapping).toEqual({ status: "confirmed_candidate", sectionId: "section-results", blockId: "block-table", nodeId: "n0.r0.c1", field: "tableCell", cell: { row: 1, column: 1 }, start: 0, end: 3, quote: "2.0", reasonCodes: [] });
+  expect(primary.externalState.resolved).toBe(false);
+  expect(primary.externalState.threaded).toBe(true);
+  expect(primary.externalState.replies[0]).toEqual({ commentId: "9", parentCommentId: "7", text: "Here is a reply that shares its parent range.", reportedAuthor: { author: "Reviewer B", initials: "RB" }, reportedDate: "2026-10-25T09:06:00Z" });
+  expect(secondary.commentId).toBe("8");
+  expect(secondary.text).toBe("Please retain this separate note.");
+  expect(secondary.externalQuote).toBe("2.0");
+  expect(secondary.mapping.status).toBe("confirmed_candidate");
+  expect(secondary.mapping.quote).toBe("2.0");
+  expect(secondary.externalState).toEqual({ resolved: false, threaded: false, replies: [], unsupportedParts: [] });
+  expect(reply.commentId).toBe("9");
+  expect(reply.text).toBe("Here is a reply that shares its parent range.");
+  expect(reply.externalQuote).toBe("");
+  expect(reply.mapping.status).toBe("orphaned");
+  expect(reply.mapping.reasonCodes).toEqual(expect.arrayContaining(["comment_range_missing", "comment_reference_missing"]));
+  expect(reply.externalState).toMatchObject({ resolved: true, threaded: true, parentCommentId: "7" });
+  expect(parsed.unsupported.some(issue => issue.code === "comments")).toBe(false);
+  const strict = parseManuscriptExternalFormatResult({ format: parsed.format, parserVersion: parsed.parserVersion, rawDigest: parsed.rawDigest, rawBytes: parsed.rawBytes,
+    authorMetadata: parsed.authorMetadata, blocks: parsed.blocks, comments: parsed.comments, unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings });
+  expect(strict.comments).toEqual(parsed.comments);
+  const tamperedComments = [{ ...primary, mapping: { ...primary.mapping, quote: "wrong" } }, secondary, reply];
+  expect(() => parseManuscriptExternalFormatResult({ format: parsed.format, parserVersion: parsed.parserVersion, rawDigest: parsed.rawDigest, rawBytes: parsed.rawBytes,
+    authorMetadata: parsed.authorMetadata, blocks: parsed.blocks, comments: tamperedComments, unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings })).toThrow();
+  const bodyAndComments: Record<string, Uint8Array> = { ...files };
+  bodyAndComments["word/document.xml"] = Buffer.from(annotated.replace("The result is", "The observation is"));
+  const mixedChanges = parseExternalManuscriptSnapshot({ bytes: zipSync(bodyAndComments), format: "docx", projection });
+  expect(mixedChanges.blocks.find(block => block.blockId === "block-prose")?.externalText).toContain("The observation is");
+  expect(mixedChanges.comments[0]?.mapping.status).toBe("confirmed_candidate");
+  const changedFiles: Record<string, Uint8Array> = { ...files };
+  changedFiles["word/document.xml"] = Buffer.from(annotated.replace(">2.0</w:t>", ">2.1</w:t>"));
+  const changedBody = parseExternalManuscriptSnapshot({ bytes: zipSync(changedFiles), format: "docx", projection });
+  expect(changedBody.comments[0]?.mapping.status).toBe("requires_confirmation");
+  expect(changedBody.comments[0]?.mapping.reasonCodes).toContain("external_target_text_changed_or_range_invalid");
+  const duplicatedFiles: Record<string, Uint8Array> = { ...files };
+  duplicatedFiles["word/document.xml"] = Buffer.from(annotated.replace(startTag, `${startTag}${startTag}`));
+  const duplicateAnchor = parseExternalManuscriptSnapshot({ bytes: zipSync(duplicatedFiles), format: "docx", projection });
+  expect(duplicateAnchor.comments[0]?.mapping.status).toBe("requires_confirmation");
+  expect(duplicateAnchor.comments[0]?.mapping.reasonCodes).toContain("target_anchor_duplicated");
+  const crossedRanges: Record<string, Uint8Array> = { ...files };
+  crossedRanges["word/document.xml"] = Buffer.from(annotated.replace('<w:commentRangeEnd w:id="8"/><w:commentRangeEnd w:id="7"/>', '<w:commentRangeEnd w:id="7"/><w:commentRangeEnd w:id="8"/>'));
+  const crossed = parseExternalManuscriptSnapshot({ bytes: zipSync(crossedRanges), format: "docx", projection });
+  expect(crossed.comments[0]?.mapping.status).toBe("unsupported");
+  expect(crossed.comments[1]?.mapping.status).toBe("unsupported");
+  expect(crossed.unsupported.some(issue => issue.code === "comment_range_overlap_crossed")).toBe(true);
+  const spoofedIds: Record<string, Uint8Array> = { ...files };
+  spoofedIds["word/document.xml"] = Buffer.from(annotated.replace('<w:commentRangeStart w:id="7"/>', '<w:commentRangeStart xmlns:x="urn:untrusted" x:id="7"/>'));
+  const spoofed = parseExternalManuscriptSnapshot({ bytes: zipSync(spoofedIds), format: "docx", projection });
+  expect(spoofed.comments[0]?.mapping.status).toBe("orphaned");
+  expect(spoofed.comments[0]?.mapping.reasonCodes).toContain("comment_range_missing");
+  const duplicateThreadIds: Record<string, Uint8Array> = { ...files };
+  duplicateThreadIds["word/commentsExtended.xml"] = Buffer.from(Buffer.from(files["word/commentsExtended.xml"] ?? []).toString("utf8")
+    .replace("</w15:commentsEx>", '<w15:commentEx w15:paraId="11111111" w15:done="1"/></w15:commentsEx>'));
+  const duplicateThread = parseExternalManuscriptSnapshot({ bytes: zipSync(duplicateThreadIds), format: "docx", projection });
+  expect(duplicateThread.comments[0]?.mapping.status).toBe("confirmed_candidate");
+  expect(duplicateThread.comments[0]?.externalState.resolved).toBe(null);
+  expect(duplicateThread.comments[0]?.externalState.unsupportedParts).toContain("ambiguous_thread_identity");
+  const durableIds: Record<string, Uint8Array> = { ...files,
+    "word/commentsIds.xml": Buffer.from('<?xml version="1.0" encoding="UTF-8"?><w16cid:commentsIds xmlns:w16cid="http://schemas.microsoft.com/office/word/2016/wordml/cid"><w16cid:commentId w16cid:paraId="11111111" w16cid:durableId="12345678"/></w16cid:commentsIds>') };
+  const untrustedDurableId = parseExternalManuscriptSnapshot({ bytes: zipSync(durableIds), format: "docx", projection });
+  expect(untrustedDurableId.comments[0]?.mapping.status).toBe("confirmed_candidate");
+  expect(untrustedDurableId.comments[0]?.externalState.unsupportedParts).toContain("comment_identity_extension_uninterpreted");
+  expect(untrustedDurableId.unsupported.some(issue => issue.code === "comments_extension_uninterpreted" && issue.locator === "word/commentsIds.xml")).toBe(true);
+});
+
+it("maps Word comments on figure captions and author explanations to their structured fields", async () => {
+  const base = fixture().document, section = base.sections[0];
+  if (!section) throw new Error("expected a synthetic figure section");
+  const caption = "A clearly labeled synthetic figure.", explanation = "This interpretation remains unverified.", figureRef = { artifactId: "rart_00000000000000000000000000", revisionId: "rrev_00000000000000000000000000" },
+    figureBlock = { ...block("block-figure", "custom", ""), kind: "figure", figureRef, figureCaption: caption, figureAltText: "Synthetic figure with one line.", figureAuthorExplanation: explanation },
+    document = { ...base, sections: [{ ...section, blocks: [figureBlock] }] } as unknown as ManuscriptDocument,
+    png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bZcAAAAASUVORK5CYII=", "base64"),
+    projection = createManuscriptExportProjection(document, identity, new Map([["block-figure", { figureId: "rfig_00000000000000000000000000000000", figureRef,
+      caption, altText: "Synthetic figure with one line.", authorExplanation: explanation, png: { base64: png.toString("base64"), digest: sha(png), bytes: png.byteLength, width: 1, height: 1 },
+      specDigest: "a".repeat(64), plotDataDigest: "b".repeat(64) }]])), archive = unzipSync(await createManuscriptDocx(projection)),
+    captionText = `Figure 1. ${caption}`, explanationText = `作者解释 / Author explanation (not independently verified): ${explanation}`;
+  const markRange = (xml: string, fullText: string, quote: string, id: string) => {
+    const textTag = [...xml.matchAll(/(<w:t(?:\s[^>]*)?>)([\s\S]*?)<\/w:t>/g)].find(match => match[2] === fullText);
+    if (!textTag) throw new Error("figure comment text tag missing");
+    const openTag = textTag[1];
+    if (openTag === undefined) throw new Error("figure comment opening tag missing");
+    const tagStart = textTag.index, textOpenEnd = tagStart + openTag.length,
+      textEnd = tagStart + textTag[0].length - "</w:t>".length,
+      textRun = tagStart < 0 ? [] : [...xml.slice(0, tagStart).matchAll(/<w:r(?:\s[^>]*)?>/g)],
+      runStart = textRun.at(-1)?.index ?? -1, runEnd = textEnd < 0 ? -1 : xml.indexOf("</w:r>", textEnd) + "</w:r>".length;
+    if (tagStart < 0 || textOpenEnd < 0 || textEnd < 0 || xml.slice(textOpenEnd, textEnd) !== fullText || runStart < 0 || runEnd < "</w:r>".length || !fullText.includes(quote)) throw new Error("figure comment target run missing");
+    const prefix = fullText.slice(0, fullText.indexOf(quote)), suffix = fullText.slice(fullText.indexOf(quote) + quote.length);
+    return `${xml.slice(0, runStart)}<w:r><w:t>${prefix}</w:t></w:r><w:commentRangeStart w:id="${id}"/><w:r><w:t>${quote}</w:t></w:r><w:commentRangeEnd w:id="${id}"/><w:r><w:t>${suffix}</w:t></w:r><w:r><w:commentReference w:id="${id}"/></w:r>${xml.slice(runEnd)}`;
+  };
+  let documentXml = Buffer.from(archive["word/document.xml"] ?? []).toString("utf8");
+  documentXml = markRange(documentXml, captionText, "synthetic figure", "31");
+  documentXml = markRange(documentXml, explanationText, "interpretation", "32");
+  const files: Record<string, Uint8Array> = Object.fromEntries(Object.entries(archive));
+  files["word/document.xml"] = Buffer.from(documentXml);
+  const rels = Buffer.from(files["word/_rels/document.xml.rels"] ?? []).toString("utf8");
+  if (!rels.includes("/relationships/comments\"")) files["word/_rels/document.xml.rels"] = Buffer.from(rels
+    .replace("</Relationships>", '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/></Relationships>'));
+  const types = Buffer.from(files["[Content_Types].xml"] ?? []).toString("utf8");
+  if (!types.includes("/word/comments.xml")) files["[Content_Types].xml"] = Buffer.from(types
+    .replace("</Types>", '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>'));
+  files["word/comments.xml"] = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="31"><w:p><w:r><w:t>Can the caption be more specific?</w:t></w:r></w:p></w:comment><w:comment w:id="32"><w:p><w:r><w:t>Could this explanation be separated from the observed result?</w:t></w:r></w:p></w:comment></w:comments>');
+  const parsed = parseExternalManuscriptSnapshot({ bytes: zipSync(files), format: "docx", projection });
+  expect(parsed.comments.map(comment => comment.mapping)).toEqual([
+    expect.objectContaining({ status: "confirmed_candidate", sectionId: "section-results", blockId: "block-figure", nodeId: "figure-caption", field: "figureCaption", start: caption.indexOf("synthetic figure"), end: caption.indexOf("synthetic figure") + "synthetic figure".length, quote: "synthetic figure" }),
+    expect.objectContaining({ status: "confirmed_candidate", sectionId: "section-results", blockId: "block-figure", nodeId: "figure-explanation", field: "figureAuthorExplanation", start: explanation.indexOf("interpretation"), end: explanation.indexOf("interpretation") + "interpretation".length, quote: "interpretation" }),
+  ]);
 });
 
 it("reflows bracketed literal prose through an exported DOCX after a Word-like edit", async () => {

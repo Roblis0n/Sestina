@@ -673,8 +673,11 @@ function workflowWithinMaterialScope(
     return collaboration === undefined || collaboration.mode === "single";
   }
   if (workflow?.kind === "opinion_decompose") {
-    const config = workflow.config as { manuscript: { artifactId: string; revisionId: string }; comments: { sourceKey: string }[] };
-    return materials.some((material) => material.artifactId === config.manuscript.artifactId && material.revisionId === config.manuscript.revisionId) && config.comments.every((comment) => {
+    const config = workflow.config as { manuscript: { artifactId: string; revisionId: string }; comments: { sourceKey?: string; docxOrigin?: { kind?: string; snapshotCandidateId?: string; snapshotId?: string } }[] };
+    const manuscriptScoped = materials.some((material) => material.artifactId === config.manuscript.artifactId && material.revisionId === config.manuscript.revisionId);
+    return manuscriptScoped && config.comments.every((comment) => {
+      if (comment.docxOrigin !== undefined) return comment.sourceKey === undefined && comment.docxOrigin.kind === "docx_comment" && Boolean(comment.docxOrigin.snapshotCandidateId && comment.docxOrigin.snapshotId);
+      if (typeof comment.sourceKey !== "string") return false;
       const [artifactId, revisionId, fragmentId] = comment.sourceKey.split(":");
       return materials.some((material) => material.artifactId === artifactId && material.revisionId === revisionId && fragmentId !== undefined && material.fragmentIds.includes(fragmentId));
     });

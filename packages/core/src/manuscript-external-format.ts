@@ -13,7 +13,7 @@ import {
   parseManuscriptMarkdown,
 } from "./manuscript-document-export.js";
 
-export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.5" as const;
+export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.7" as const;
 export const MANUSCRIPT_EXTERNAL_LIMITS = Object.freeze({
   sourceBytes: 32 * 1024 * 1024,
   zipEntries: 4096,
@@ -51,12 +51,41 @@ export interface ManuscriptExternalFormatBlock {
 export type ManuscriptExternalLocator = string | Readonly<Record<string, string | number | boolean | null>>;
 export interface ManuscriptExternalUnmapped { readonly id: string; readonly text: string; readonly reason: string; readonly locator?: ManuscriptExternalLocator }
 export interface ManuscriptExternalIssue { readonly code: string; readonly message: string; readonly locator?: string }
+export interface ManuscriptExternalComment {
+  readonly commentId: string;
+  readonly text: string;
+  readonly externalQuote: string;
+  readonly locator: ManuscriptExternalLocator;
+  readonly sourceRange: { readonly start: number | null; readonly end: number | null; readonly coordinateSpace: "document_visible_text" | "anchored_node"; readonly bookmark?: string };
+  readonly mapping: {
+    readonly status: "confirmed_candidate" | "requires_confirmation" | "unsupported" | "orphaned";
+    readonly sectionId?: string;
+    readonly blockId?: string;
+    readonly nodeId?: string;
+    readonly field: "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell" | null;
+    readonly cell?: { readonly row: number; readonly column: number };
+    readonly start?: number;
+    readonly end?: number;
+    readonly quote?: string;
+    readonly reasonCodes: readonly string[];
+  };
+  readonly reportedAuthor?: { readonly author: string | null; readonly initials: string | null };
+  readonly reportedDate?: string;
+  readonly externalState: {
+    readonly resolved: boolean | null;
+    readonly threaded: boolean;
+    readonly parentCommentId?: string;
+    readonly replies: readonly { readonly commentId: string; readonly parentCommentId: string; readonly text: string; readonly reportedAuthor?: { readonly author: string | null; readonly initials: string | null }; readonly reportedDate?: string }[];
+    readonly unsupportedParts: readonly string[];
+  };
+}
 export interface ManuscriptExternalFormatResult {
   readonly format: "markdown" | "docx";
   readonly parserVersion: typeof MANUSCRIPT_EXTERNAL_PARSER_VERSION;
   readonly rawDigest: string;
   readonly rawBytes: number;
   readonly blocks: readonly ManuscriptExternalFormatBlock[];
+  readonly comments: readonly ManuscriptExternalComment[];
   readonly unmapped: readonly ManuscriptExternalUnmapped[];
   readonly unsupported: readonly ManuscriptExternalIssue[];
   readonly warnings: readonly ManuscriptExternalIssue[];
@@ -157,7 +186,7 @@ function unescapeMarkdownInline(value: string) {
 function resultBase(format: "markdown" | "docx", bytes: Uint8Array) {
   return { format, parserVersion: MANUSCRIPT_EXTERNAL_PARSER_VERSION, rawDigest: sha(bytes), rawBytes: bytes.byteLength,
     authorMetadata: { kind: "external_editor" as const }, blocks: [] as ManuscriptExternalFormatBlock[], unmapped: [] as ManuscriptExternalUnmapped[],
-    unsupported: [] as ManuscriptExternalIssue[], warnings: [] as ManuscriptExternalIssue[] };
+    comments: [] as ManuscriptExternalComment[], unsupported: [] as ManuscriptExternalIssue[], warnings: [] as ManuscriptExternalIssue[] };
 }
 function addUnmapped(result: ReturnType<typeof resultBase>, text: string, reason: string, locator: ManuscriptExternalLocator) {
   if (!text && reason === "unmarked_empty") return;
@@ -452,7 +481,7 @@ function inspectZip(bytes: Uint8Array): ZipMeta[] {
   return rows;
 }
 
-interface XmlRelationship { id: string; target: string; external: boolean }
+interface XmlRelationship { id: string; type: string; target: string; external: boolean }
 function parseXml(xmlBytes: Uint8Array, locator: string, budget: { nodes: number; bytes: number }, onOpen: (tag: { local: string; uri: string; attributes: Record<string, { value: string; local: string; uri: string }> }) => void, onClose: (tag: { local: string; uri: string }) => void, onText: (text: string) => void = () => undefined) {
   if (xmlBytes.byteLength > MANUSCRIPT_EXTERNAL_LIMITS.xmlPartBytes) throw new Error(`${locator} exceeds the XML part limit`);
   budget.bytes += xmlBytes.byteLength;
@@ -475,18 +504,22 @@ function parseXml(xmlBytes: Uint8Array, locator: string, budget: { nodes: number
 function xmlAttribute(tag: { attributes: Record<string, { value: string; local: string; uri: string }> }, name: string) {
   return Object.values(tag.attributes).find(attr => attr.local === name)?.value ?? "";
 }
+function xmlAttributeNS(tag: { attributes: Record<string, { value: string; local: string; uri: string }> }, uri: string, name: string) {
+  return Object.values(tag.attributes).find(attr => attr.local === name && attr.uri === uri)?.value ?? "";
+}
 
 function parseRelationships(xml: Uint8Array, part: string, files: Record<string, Uint8Array>, budget: { nodes: number; bytes: number }, result: ReturnType<typeof resultBase>): XmlRelationship[] {
-  const relationships: XmlRelationship[] = [];
+  const relationships: XmlRelationship[] = [], packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
   parseXml(xml, part, budget, tag => {
-    if (tag.local !== "Relationship") return;
-    const id = xmlAttribute(tag, "Id"), target = xmlAttribute(tag, "Target"), external = xmlAttribute(tag, "TargetMode").toLowerCase() === "external";
-    if (!id || !target) throw new Error(`${part} contains an incomplete relationship`);
-    relationships.push({ id, target, external });
+    if (tag.uri !== packageRelationships || tag.local !== "Relationship") return;
+    // Relationship attributes are intentionally unqualified in OPC XML; the element namespace is verified above.
+    const id = xmlAttribute(tag, "Id"), type = xmlAttribute(tag, "Type"), target = xmlAttribute(tag, "Target"), external = xmlAttribute(tag, "TargetMode").toLowerCase() === "external";
+    if (!id || !type || !target) throw new Error(`${part} contains an incomplete relationship`);
+    relationships.push({ id, type, target, external });
     if (external) result.unsupported.push({ code: "external_relationship", message: "An external DOCX relationship was not fetched or executed.", locator: `${part}:${id}` });
     else {
       const sourcePart = part === "_rels/.rels" ? "" : part.replace(/\/_rels\//, "/").replace(/\.rels$/, "");
-      const normalized = path.normalize(path.join(sourcePart ? path.dirname(sourcePart) : "", target));
+      const normalized = target.startsWith("/") ? target.slice(1) : path.normalize(path.join(sourcePart ? path.dirname(sourcePart) : "", target));
       if (normalized.startsWith("../") || normalized.startsWith("/") || !files[normalized]) throw new Error(`${part} contains a damaged internal relationship`);
     }
   }, () => undefined);
@@ -494,13 +527,103 @@ function parseRelationships(xml: Uint8Array, part: string, files: Record<string,
   return relationships;
 }
 
+interface ParsedDocxComment {
+  readonly part: string;
+  readonly id: string;
+  readonly text: string;
+  readonly author: string | null;
+  readonly initials: string | null;
+  readonly date?: string;
+  readonly resolvedAttribute: boolean | null;
+  readonly paraId?: string;
+  readonly unsupportedParts: readonly string[];
+}
+interface ParsedDocxCommentExtension { readonly paraId: string; readonly parentParaId?: string; readonly resolved: boolean | null; readonly unsupportedParts: readonly string[] }
+function parseCommentPart(xml: Uint8Array, part: string, budget: { nodes: number; bytes: number }): ParsedDocxComment[] {
+  const comments: { id: string; author: string | null; initials: string | null; date?: string; resolvedAttribute: boolean | null; paraId?: string; paragraphs: string[]; paragraphText: string; unsupportedParts: string[] }[] = [];
+  let current: (typeof comments)[number] | undefined, textDepth = 0, totalTextBytes = 0;
+  const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+  parseXml(xml, part, budget, tag => {
+    if (tag.uri === word && tag.local === "comment") {
+      if (comments.length >= MANUSCRIPT_EXTERNAL_LIMITS.unmappedItems) throw new Error("DOCX contains too many comments");
+      const id = xmlAttributeNS(tag, word, "id"), author = xmlAttributeNS(tag, word, "author"), initials = xmlAttributeNS(tag, word, "initials"), date = xmlAttributeNS(tag, word, "date"), resolvedValue = xmlAttributeNS(tag, word, "resolved");
+      const row = { id, author: author || null, initials: initials || null,
+        ...(date ? { date } : {}), resolvedAttribute: ["1", "true"].includes(resolvedValue.toLowerCase()) ? true : ["0", "false"].includes(resolvedValue.toLowerCase()) ? false : null,
+        paragraphs: [] as string[], paragraphText: "", unsupportedParts: [] as string[] };
+      if (resolvedValue && !["1", "true", "0", "false"].includes(resolvedValue.toLowerCase())) row.unsupportedParts.push("comment_resolution_state_unrecognized");
+      current = row;
+      comments.push(row);
+    } else if (current && tag.uri === word) {
+      if (tag.local === "p") {
+        const paraId = xmlAttributeNS(tag, "http://schemas.microsoft.com/office/word/2010/wordml", "paraId");
+        if (paraId && !current.paraId) current.paraId = paraId;
+        current.paragraphText = "";
+      }
+      if (tag.local === "t") textDepth += 1;
+      if (["drawing", "pict", "object", "altChunk", "subDoc", "sym"].includes(tag.local)) current.unsupportedParts.push(tag.local);
+      if (["commentRangeStart", "commentRangeEnd", "commentReference"].includes(tag.local)) current.unsupportedParts.push("nested_comment_markup");
+      if (["ins", "del", "moveFrom", "moveTo"].includes(tag.local)) current.unsupportedParts.push("tracked_changes_in_comment");
+      if (tag.local === "tab") current.paragraphText += "\t";
+      if (tag.local === "br" || tag.local === "cr") current.paragraphText += "\n";
+    }
+  }, tag => {
+    if (tag.uri === word && tag.local === "t" && textDepth) textDepth -= 1;
+    if (tag.uri === word && tag.local === "p" && current) { current.paragraphs.push(current.paragraphText); current.paragraphText = ""; }
+    if (tag.uri === word && tag.local === "comment" && current) { current = undefined; textDepth = 0; }
+  }, text => {
+    if (!current || !textDepth) return;
+    totalTextBytes += Buffer.byteLength(text, "utf8");
+    if (totalTextBytes > MANUSCRIPT_EXTERNAL_LIMITS.textBytes) throw new Error("DOCX comment text exceeds the parser limit");
+    current.paragraphText += text;
+  });
+  return comments.map(comment => {
+    const text = comment.paragraphs.join("\n");
+    if (!comment.id || !/^-?\d{1,10}$/.test(comment.id)) comment.unsupportedParts.push("invalid_comment_id");
+    if (comment.paraId && !/^[0-9A-Fa-f]{8}$/.test(comment.paraId)) comment.unsupportedParts.push("invalid_comment_para_id");
+    return { part, id: comment.id, text, author: comment.author, initials: comment.initials,
+      ...(comment.date ? { date: comment.date } : {}), resolvedAttribute: comment.resolvedAttribute,
+      ...(comment.paraId ? { paraId: comment.paraId } : {}), unsupportedParts: [...new Set(comment.unsupportedParts)] };
+  });
+}
+function parseCommentExtensions(xml: Uint8Array, part: string, budget: { nodes: number; bytes: number }, result: ReturnType<typeof resultBase>): ParsedDocxCommentExtension[] {
+  const extensions: ParsedDocxCommentExtension[] = [], word15 = "http://schemas.microsoft.com/office/word/2012/wordml";
+  parseXml(xml, part, budget, tag => {
+    if (tag.uri !== word15 || tag.local !== "commentEx") return;
+    const paraId = xmlAttributeNS(tag, word15, "paraId"), parent = xmlAttributeNS(tag, word15, "paraIdParent"), done = xmlAttributeNS(tag, word15, "done").toLowerCase();
+    const invalidParaId = !/^[0-9A-Fa-f]{8}$/.test(paraId), invalidParent = Boolean(parent && !/^[0-9A-Fa-f]{8}$/.test(parent)), invalidDone = Boolean(done && !["0", "1", "false", "true", "off", "on"].includes(done)), unsupportedParts = [
+      ...(invalidParent ? ["invalid_thread_parent_identity"] : []), ...(invalidDone ? ["comment_resolution_state_unrecognized"] : []),
+    ];
+    if (invalidParaId) {
+      result.unsupported.push({ code: "comment_thread_identity_invalid", message: "A Word comment thread record has no valid paragraph identity and cannot be linked to a comment.", locator: `${part}:${paraId || "missing"}` });
+      return;
+    }
+    if (invalidParent) result.unsupported.push({ code: "comment_thread_parent_identity_invalid", message: "A Word reply has an invalid parent identity; its thread relationship remains pending.", locator: `${part}:${paraId}` });
+    if (invalidDone) result.unsupported.push({ code: "comment_resolution_state_unrecognized", message: "A Word comment has an unrecognized resolution state; it is not interpreted as resolved or open.", locator: `${part}:${paraId}` });
+    extensions.push({ paraId, ...(!invalidParent && parent ? { parentParaId: parent } : {}), resolved: invalidDone ? null : done === "1" || done === "true" || done === "on", unsupportedParts });
+  }, () => undefined);
+  return extensions;
+}
+
 interface DocxAnchorText { readonly name: string; readonly id: string; readonly text: string; readonly startOrder: number; readonly endOrder: number; readonly tableDepth: number; readonly paragraphDepth: number; readonly cellDepth: number }
+interface DocxCommentRange {
+  readonly id: string;
+  readonly startOrder: number;
+  endOrder: number;
+  readonly startOffset: number;
+  endOffset: number | null;
+  readonly startBookmark?: { readonly name: string; readonly offset: number };
+  endBookmark?: { readonly name: string; readonly offset: number };
+  readonly startTableDepth: number;
+  readonly startCellDepth: number;
+  text: string;
+}
 interface DocxManualTextNode { readonly text: string; readonly nodeKind: "paragraph" | "table_cell"; readonly locator: ManuscriptExternalLocator }
-interface DocxDocumentScan { readonly anchors: DocxAnchorText[]; readonly allText: string[]; readonly unanchoredText: string[]; readonly manualNodes: DocxManualTextNode[]; readonly duplicateAnchorNames: ReadonlySet<string>; readonly imageRelIds: string[]; readonly usedRelationshipIds: string[]; readonly issues: ManuscriptExternalIssue[]; readonly tableCells: number }
+interface DocxDocumentScan { readonly anchors: DocxAnchorText[]; readonly allText: string[]; readonly unanchoredText: string[]; readonly manualNodes: DocxManualTextNode[]; readonly duplicateAnchorNames: ReadonlySet<string>; readonly imageRelIds: string[]; readonly usedRelationshipIds: string[]; readonly commentRanges: readonly DocxCommentRange[]; readonly commentReferences: ReadonlyMap<string, number>; readonly issues: ManuscriptExternalIssue[]; readonly tableCells: number }
 function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number }): DocxDocumentScan {
   const anchors: { name: string; id: string; text: string; startOrder: number; endOrder: number; tableDepth: number; paragraphDepth: number; cellDepth: number }[] = [];
-  const active = new Map<string, number[]>(), idToName = new Map<string, string>(), allText: string[] = [], unanchoredText: string[] = [], manualNodes: DocxManualTextNode[] = [], duplicateAnchorNames = new Set<string>(), imageRelIds: string[] = [], usedRelationshipIds: string[] = [], issues: ManuscriptExternalIssue[] = [];
-  const stack: string[] = []; let order = 0, tableDepth = 0, paragraphDepth = 0, cellDepth = 0, tableCells = 0, paragraphOrdinal = 0, cellOrdinal = 0, paragraphText = "", cellText = "", tDepth = 0, textLength = 0;
+  const active = new Map<string, number[]>(), idToName = new Map<string, string>(), allText: string[] = [], unanchoredText: string[] = [], manualNodes: DocxManualTextNode[] = [], duplicateAnchorNames = new Set<string>(), imageRelIds: string[] = [], usedRelationshipIds: string[] = [], issues: ManuscriptExternalIssue[] = [],
+    commentRanges: DocxCommentRange[] = [], activeCommentRanges = new Map<string, DocxCommentRange[]>(), commentReferences = new Map<string, number>();
+  const stack: string[] = []; let order = 0, tableDepth = 0, paragraphDepth = 0, cellDepth = 0, tableCells = 0, paragraphOrdinal = 0, cellOrdinal = 0, paragraphText = "", cellText = "", tDepth = 0, textLength = 0, documentOffset = 0;
   const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const drawing = "http://schemas.openxmlformats.org/drawingml/2006/main", math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
   const appendText = (value: string) => {
@@ -508,6 +631,8 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
     textLength += value.length;
     if (textLength > MANUSCRIPT_EXTERNAL_LIMITS.textBytes) throw new Error("DOCX body text exceeds the parser limit");
     allText.push(value);
+    documentOffset += value.length;
+    for (const rows of activeCommentRanges.values()) for (const range of rows) range.text += value;
     const destinations = [...active.values()].flat();
     if (!destinations.length) unanchoredText.push(value);
     for (const index of destinations) {
@@ -516,6 +641,12 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
     }
     if (cellDepth) cellText += value;
     else if (paragraphDepth) paragraphText += value;
+  };
+  const activeAnchorPosition = () => {
+    const indices = [...active.values()].flat();
+    if (indices.length !== 1) return undefined;
+    const anchor = anchors[indices[0] ?? -1];
+    return anchor ? { name: anchor.name, offset: anchor.text.length } : undefined;
   };
   parseXml(xml, "word/document.xml", budget, tag => {
     stack.push(tag.local); order += 1;
@@ -529,12 +660,35 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
       if (tag.local === "tc") { cellDepth += 1; tableCells += 1; if (cellDepth === 1) { cellOrdinal += 1; cellText = ""; } }
       if (tag.local === "p") { if (!paragraphDepth && !cellDepth) { paragraphOrdinal += 1; paragraphText = ""; } paragraphDepth += 1; }
       if (["ins", "del", "moveFrom", "moveTo"].includes(tag.local)) issues.push({ code: "tracked_changes", message: "Unaccepted or tracked Word revisions are not interpreted.", locator: `word/document.xml:${order}` });
-      if (["commentRangeStart", "commentRangeEnd", "commentReference"].includes(tag.local)) issues.push({ code: "comments", message: "Word comments are not merged into manuscript text.", locator: `word/document.xml:${order}` });
+      if (tag.local === "commentRangeStart") {
+        const id = xmlAttributeNS(tag, word, "id");
+        if (!id) issues.push({ code: "comment_range_identity_missing", message: "A Word comment range start has no comment id.", locator: `word/document.xml:${order}` });
+        else {
+          const range: DocxCommentRange = { id, startOrder: order, endOrder: -1, startOffset: documentOffset, endOffset: null,
+            ...(activeAnchorPosition() ? { startBookmark: activeAnchorPosition() } : {}), startTableDepth: tableDepth, startCellDepth: cellDepth, text: "" };
+          commentRanges.push(range); activeCommentRanges.set(id, [...(activeCommentRanges.get(id) ?? []), range]);
+        }
+      }
+      if (tag.local === "commentRangeEnd") {
+        const id = xmlAttributeNS(tag, word, "id"), ranges = activeCommentRanges.get(id), range = ranges?.pop();
+        if (!range) issues.push({ code: "comment_range_start_missing", message: "A Word comment range end has no matching open range.", locator: `word/document.xml:${order}` });
+        else {
+          range.endOrder = order;
+          range.endOffset = documentOffset;
+          range.endBookmark = activeAnchorPosition();
+          if (!ranges?.length) activeCommentRanges.delete(id);
+        }
+      }
+      if (tag.local === "commentReference") {
+        const id = xmlAttributeNS(tag, word, "id");
+        if (!id) issues.push({ code: "comment_reference_identity_missing", message: "A Word comment reference has no comment id.", locator: `word/document.xml:${order}` });
+        else commentReferences.set(id, (commentReferences.get(id) ?? 0) + 1);
+      }
       if (["fldChar", "instrText", "fldSimple"].includes(tag.local)) issues.push({ code: "field_code", message: "Word field codes are not executed or imported.", locator: `word/document.xml:${order}` });
       if (["gridSpan", "vMerge", "hMerge"].includes(tag.local)) issues.push({ code: "complex_table", message: "Merged or span-based DOCX table cells are outside the supported return format.", locator: `word/document.xml:${order}` });
       if (["object", "altChunk", "subDoc"].includes(tag.local)) issues.push({ code: "unsupported_embedded_content", message: "Embedded objects, linked content, or subdocuments are not interpreted.", locator: `word/document.xml:${order}` });
       if (tag.local === "bookmarkStart") {
-        const name = xmlAttribute(tag, "name"), id = xmlAttribute(tag, "id");
+        const name = xmlAttributeNS(tag, word, "name"), id = xmlAttributeNS(tag, word, "id");
         if (name.startsWith("sestina_n_")) {
           const priorName = idToName.get(id);
           if (!id || active.has(name) || priorName) { duplicateAnchorNames.add(name); if (priorName) duplicateAnchorNames.add(priorName); issues.push({ code: "duplicate_anchor", message: "A DOCX bookmark is duplicated or malformed.", locator: `word/document.xml:${name || order}` }); }
@@ -545,7 +699,7 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
         }
       }
       if (tag.local === "bookmarkEnd") {
-        const id = xmlAttribute(tag, "id"), name = idToName.get(id), index = name ? active.get(name)?.pop() : undefined;
+        const id = xmlAttributeNS(tag, word, "id"), name = idToName.get(id), index = name ? active.get(name)?.pop() : undefined;
         if (index !== undefined && name !== undefined) {
           const anchor = anchors[index]; if (!anchor) throw new Error("DOCX bookmark end refers to a missing anchor row");
           anchor.endOrder = order;
@@ -583,8 +737,9 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
     appendText(text);
   });
   if (active.size || idToName.size || anchors.some(anchor => anchor.endOrder < anchor.startOrder)) issues.push({ code: "unclosed_anchor", message: "One or more DOCX bookmarks have no matching end locator." });
+  for (const ranges of activeCommentRanges.values()) for (const range of ranges) issues.push({ code: "comment_range_end_missing", message: "A Word comment range has no matching end locator.", locator: `word/document.xml:${range.startOrder}` });
   if (unanchoredText.length) issues.push({ code: "unanchored_docx_text", message: "Visible DOCX text outside Sestina locators remains unmapped and is not imported." });
-  return { anchors: anchors.map(({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth }) => ({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth })), allText, unanchoredText, manualNodes, duplicateAnchorNames, imageRelIds, usedRelationshipIds, issues, tableCells };
+  return { anchors: anchors.map(({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth }) => ({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth })), allText, unanchoredText, manualNodes, duplicateAnchorNames, imageRelIds, usedRelationshipIds, commentRanges, commentReferences, issues, tableCells };
 }
 
 function readCustomManifest(bytes: Uint8Array, budget: { nodes: number; bytes: number }): ManuscriptDocxReflowManifest | null {
@@ -596,8 +751,8 @@ function readCustomManifest(bytes: Uint8Array, budget: { nodes: number; bytes: n
 }
 
 function addManualDocxCandidates(result: ReturnType<typeof resultBase>, scan: DocxDocumentScan, projection: ManuscriptExportProjection, reason: string) {
-  const unsafe = scan.imageRelIds.length > 0 || scan.issues.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "comments"].includes(issue.code)) ||
-    result.unsupported.some(issue => ["embedded_content", "comments"].includes(issue.code));
+  const unsafe = scan.imageRelIds.length > 0 || scan.issues.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula"].includes(issue.code)) ||
+    result.unsupported.some(issue => ["embedded_content"].includes(issue.code));
   if (unsafe) {
     for (const node of scan.manualNodes) addUnmapped(result, node.text, "unsupported_docx_structure", node.locator);
     return;
@@ -641,21 +796,52 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
   const rootRelationships = parseRelationships(get("_rels/.rels"), "_rels/.rels", archive, budget, result);
   if (!rootRelationships.some(rel => !rel.external && rel.target.replace(/^\//, "") === "word/document.xml")) throw new Error("DOCX office-document relationship is missing");
   const relPath = "word/_rels/document.xml.rels", documentRels = get(relPath).byteLength ? parseRelationships(get(relPath), relPath, archive, budget, result) : [];
+  const resolveDocumentPart = (target: string) => target.startsWith("/") ? target.slice(1) : path.normalize(path.join("word", target));
+  const commentParts = Object.keys(archive).filter(name => /^word\/comments\d*\.xml$/i.test(name)), commentsRelationships = documentRels.filter(rel => rel.type === "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"),
+    selectedCommentsRelationship = commentsRelationships[0], selectedCommentsPart = selectedCommentsRelationship && !selectedCommentsRelationship.external
+      ? resolveDocumentPart(selectedCommentsRelationship.target) : commentParts.includes("word/comments.xml") ? "word/comments.xml" : undefined,
+    commentsRelationshipVerified = commentsRelationships.length === 1 && !selectedCommentsRelationship?.external && Boolean(selectedCommentsPart && archive[selectedCommentsPart]);
+  let parsedComments: ParsedDocxComment[] = [];
+  if (commentsRelationships.length > 1 || (commentParts.length > 0 && commentsRelationships.length !== 1))
+    result.unsupported.push({ code: "comments_relationship_ambiguous", message: "The DOCX comment body part does not have one unique internal document relationship.", locator: "word/_rels/document.xml.rels" });
+  if (selectedCommentsPart && archive[selectedCommentsPart]) parsedComments = parseCommentPart(get(selectedCommentsPart), selectedCommentsPart, budget);
+  const extensionParts = Object.keys(archive).filter(name => /^word\/commentsExtended(?:\d*)\.xml$/i.test(name)),
+    extensionRelationships = documentRels.filter(rel => rel.type === "http://schemas.microsoft.com/office/2011/relationships/commentsExtended"), selectedExtensionRelationship = extensionRelationships[0],
+    selectedExtensionPart = selectedExtensionRelationship && !selectedExtensionRelationship.external ? resolveDocumentPart(selectedExtensionRelationship.target)
+      : extensionParts[0], extensionsRelationshipVerified = extensionParts.length === 0 && extensionRelationships.length === 0 || extensionRelationships.length === 1 && !selectedExtensionRelationship?.external && Boolean(selectedExtensionPart && archive[selectedExtensionPart]);
+  let parsedExtensions: ParsedDocxCommentExtension[] = [];
+  if (selectedExtensionPart && archive[selectedExtensionPart] && extensionsRelationshipVerified)
+    parsedExtensions = parseCommentExtensions(get(selectedExtensionPart), selectedExtensionPart, budget, result);
+  const deferredCommentParts = Object.keys(archive).filter(name => /^word\/comments(?:Ids|Extensible)(?:\d*)\.xml$/i.test(name));
+  if (deferredCommentParts.length) {
+    result.unsupported.push(...deferredCommentParts.map(part => ({ code: "comments_extension_uninterpreted", message: "This Word comment identity extension is preserved in the frozen source but is not interpreted as local identity or completion evidence.", locator: part })));
+    parsedComments = parsedComments.map(comment => ({ ...comment, unsupportedParts: [...new Set([...comment.unsupportedParts, "comment_identity_extension_uninterpreted"])] }));
+  }
+  const knownCommentParts = new Set([selectedCommentsPart, selectedExtensionPart, ...deferredCommentParts]);
+  const unrecognizedCommentParts = Object.keys(archive).filter(name => /^word\/comments[^/]*\.xml$/i.test(name) && !knownCommentParts.has(name));
+  if (unrecognizedCommentParts.length) {
+    result.unsupported.push(...unrecognizedCommentParts.map(part => ({ code: "comments_extension_uninterpreted", message: "An additional Word comment part is retained in the frozen source but is not interpreted.", locator: part })));
+    parsedComments = parsedComments.map(comment => ({ ...comment, unsupportedParts: [...new Set([...comment.unsupportedParts, "additional_comment_part_uninterpreted"])] }));
+  }
+  if (extensionParts.length && !extensionsRelationshipVerified) {
+    result.unsupported.push({ code: "comments_extended_relationship_unverified", message: "The DOCX thread and resolution part is not linked by one verified document relationship.", locator: extensionParts[0] });
+    parsedComments = parsedComments.map(comment => ({ ...comment, unsupportedParts: [...new Set([...comment.unsupportedParts, "comments_extended_relationship_unverified"])] }));
+  }
+  if (commentParts.some(part => part !== selectedCommentsPart))
+    result.unsupported.push({ code: "comments_part_unrelated", message: "An additional DOCX comments part is preserved but not merged because it is not the uniquely related comments source.", locator: commentParts.find(part => part !== selectedCommentsPart) });
   const manifest = readCustomManifest(get("docProps/custom.xml"), budget),
     knownGenerator = manifest?.generatorVersion === "1.0.0" || manifest?.generatorVersion === "1.0.1",
     expected = createManuscriptDocxReflowManifest(projection, manifest?.generatorVersion === "1.0.0" ? "1.0.0" : "1.0.1");
   const scan = scanDocumentXml(get("word/document.xml"), budget);
   result.unsupported.push(...scan.issues);
   for (const id of scan.usedRelationshipIds) if (!documentRels.some(relationship => relationship.id === id)) throw new Error(`word/document.xml references missing relationship ${id}`);
-  for (const part of Object.keys(archive).filter(name => /^word\/comments\d*\.xml$/i.test(name))) {
-    let actualComments = 0;
-    parseXml(get(part), part, budget, tag => { if (tag.uri === "http://schemas.openxmlformats.org/wordprocessingml/2006/main" && tag.local === "comment") actualComments += 1; }, () => undefined);
-    if (actualComments) result.unsupported.push({ code: "comments", message: "Word comments are retained in the original file and are not imported.", locator: part });
-  }
   for (const part of Object.keys(archive)) {
     if (/^word\/vbaProject\.bin$/i.test(part) || /^word\/embeddings\//i.test(part) || /^word\/activeX\//i.test(part) || /^word\/externalLinks\//i.test(part))
       result.unsupported.push({ code: "embedded_content", message: "Macros, embedded objects, ActiveX controls, and external linked packages are not imported.", locator: part });
-    if (/^word\/comments/i.test(part)) continue;
+    if (/^word\/comments/i.test(part)) {
+      if (!knownCommentParts.has(part)) parseXml(get(part), part, budget, () => undefined, () => undefined);
+      continue;
+    }
     if (/\.rels$/i.test(part) && part !== "_rels/.rels" && part !== relPath)
       parseRelationships(get(part), part, archive, budget, result);
     if (/\.xml$/i.test(part) && part !== "word/document.xml" && part !== "word/_rels/document.xml.rels" && part !== "_rels/.rels" && part !== "docProps/custom.xml") {
@@ -673,6 +859,8 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
   if (manifest && handoffManifest !== undefined && JSON.stringify(handoffManifest) !== JSON.stringify(expected)) result.warnings.push({ code: "external_manifest_ignored", message: "A separately supplied external manifest did not replace the local projection used for identity and baseline verification." });
   if (!manifestMatches) {
     addManualDocxCandidates(result, scan, projection, "legacy_docx_candidate_requires_manual_mapping");
+    result.comments = parseDocxComments({ comments: parsedComments, extensions: parsedExtensions, scan, expected, projection, anchorRows,
+      anchorStatus: new Map(), commentsRelationshipVerified, extensionsRelationshipVerified, mappingAllowed: false, result });
     return result;
   }
   if (scan.tableCells !== expected.anchors.filter(anchor => anchor.nodeKind === "table_cell").length)
@@ -696,7 +884,7 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
     if (expectedIndex < previous) movedNames.add(anchor.name);
     previous = Math.max(previous, expectedIndex);
   }
-  const globalUnsafe = result.unsupported.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "comments", "unclosed_anchor", "table_structure_changed"].includes(issue.code));
+  const globalUnsafe = result.unsupported.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "unclosed_anchor", "table_structure_changed"].includes(issue.code));
   const externalText = new Map<string, string>();
   const status = new Map<string, ManuscriptExternalFormatBlock["anchorStatus"]>();
   for (const anchor of expected.anchors) {
@@ -713,6 +901,8 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
     else if (state === "invalid" && malformed) result.unsupported.push({ code: "anchor_structure_mismatch", message: "A DOCX locator does not match its expected paragraph or table-cell structure.", locator: `docx:${anchor.bookmark}` });
     if (row && state === "verified") externalText.set(anchor.bookmark, row.text);
   }
+  result.comments = parseDocxComments({ comments: parsedComments, extensions: parsedExtensions, scan, expected, projection, anchorRows, anchorStatus: status,
+    commentsRelationshipVerified, extensionsRelationshipVerified, mappingAllowed: !globalUnsafe, result });
   for (const [name, rows] of anchorRows) if (!expectedByBookmark.has(name)) for (const row of rows) addUnmapped(result, row.text, "unknown_docx_bookmark_content", `docx:${name}`);
 
   const blockAnchorMap = new Map<string, ManuscriptDocxReflowAnchor[]>();
@@ -803,6 +993,176 @@ function anchorBaseText(block: ManuscriptExportBlock, nodeId: string): string | 
   if (node.type === "code_block") return node.text;
   if (node.type === "unsupported") return node.raw;
   return null;
+}
+function wellFormedOffset(text: string, offset: number) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > text.length) return false;
+  if (offset > 0 && offset < text.length) {
+    const left = text.charCodeAt(offset - 1), right = text.charCodeAt(offset);
+    if (left >= 0xd800 && left <= 0xdbff && right >= 0xdc00 && right <= 0xdfff) return false;
+  }
+  return true;
+}
+function tableCellFromNodeId(nodeId: string) {
+  const header = /^(?:n\d+(?:\.[A-Za-z0-9]+)*)\.h(\d+)$/.exec(nodeId);
+  if (header) return { row: 0, column: Number(header[1]) };
+  const cell = /^(?:n\d+(?:\.[A-Za-z0-9]+)*)\.r(\d+)\.c(\d+)$/.exec(nodeId);
+  return cell ? { row: Number(cell[1]) + 1, column: Number(cell[2]) } : undefined;
+}
+function parseDocxComments(input: {
+  readonly comments: readonly ParsedDocxComment[];
+  readonly extensions: readonly ParsedDocxCommentExtension[];
+  readonly scan: DocxDocumentScan;
+  readonly expected: ManuscriptDocxReflowManifest;
+  readonly projection: ManuscriptExportProjection;
+  readonly anchorRows: ReadonlyMap<string, readonly DocxAnchorText[]>;
+  readonly anchorStatus: ReadonlyMap<string, ManuscriptExternalFormatBlock["anchorStatus"]>;
+  readonly commentsRelationshipVerified: boolean;
+  readonly extensionsRelationshipVerified: boolean;
+  readonly mappingAllowed: boolean;
+  readonly result: ReturnType<typeof resultBase>;
+}): ManuscriptExternalComment[] {
+  const byCommentId = new Map<string, ParsedDocxComment[]>(), byParaId = new Map<string, ParsedDocxComment[]>(), rangesById = new Map<string, DocxCommentRange[]>();
+  for (const comment of input.comments) {
+    byCommentId.set(comment.id, [...(byCommentId.get(comment.id) ?? []), comment]);
+    if (comment.paraId) byParaId.set(comment.paraId.toLowerCase(), [...(byParaId.get(comment.paraId.toLowerCase()) ?? []), comment]);
+  }
+  for (const range of input.scan.commentRanges) rangesById.set(range.id, [...(rangesById.get(range.id) ?? []), range]);
+  const crossedRangeIds = new Set<string>();
+  for (let leftIndex = 0; leftIndex < input.scan.commentRanges.length; leftIndex += 1) for (let rightIndex = leftIndex + 1; rightIndex < input.scan.commentRanges.length; rightIndex += 1) {
+    const left = input.scan.commentRanges[leftIndex], right = input.scan.commentRanges[rightIndex];
+    if (!left || !right || left.endOrder < 0 || right.endOrder < 0) continue;
+    if (left.startOrder < right.startOrder && right.startOrder < left.endOrder && left.endOrder < right.endOrder ||
+        right.startOrder < left.startOrder && left.startOrder < right.endOrder && right.endOrder < left.endOrder) {
+      crossedRangeIds.add(left.id); crossedRangeIds.add(right.id);
+      input.result.unsupported.push({ code: "comment_range_overlap_crossed", message: "Overlapping Word comment ranges cross instead of forming separate or nested ranges; neither mapping is accepted automatically.", locator: "word/document.xml:comments" });
+    }
+  }
+  const extensionsByPara = new Map<string, ParsedDocxCommentExtension[]>();
+  for (const extension of input.extensions) extensionsByPara.set(extension.paraId.toLowerCase(), [...(extensionsByPara.get(extension.paraId.toLowerCase()) ?? []), extension]);
+  const parentByCommentId = new Map<string, string>(), childrenByCommentId = new Map<string, string[]>(), threadUnsupported = new Map<string, string[]>();
+  for (const [paraId, extensionRows] of extensionsByPara) {
+    const comment = byParaId.get(paraId);
+    if (comment?.length !== 1) {
+      input.result.unsupported.push({ code: "comment_thread_orphaned", message: "A Word comment thread record cannot be tied to one comment paragraph in this frozen file.", locator: `word/commentsExtended.xml:${paraId}` });
+      continue;
+    }
+    if (extensionRows.length !== 1) {
+      const commentId = comment[0]?.id ?? "";
+      threadUnsupported.set(commentId, [...(threadUnsupported.get(commentId) ?? []), "ambiguous_thread_identity"]);
+      input.result.unsupported.push({ code: "comment_thread_identity_ambiguous", message: "Duplicate Word comment thread identities cannot be used to establish a unique reply or resolution state.", locator: `word/commentsExtended.xml:${paraId}` });
+      continue;
+    }
+    const extension = extensionRows[0]; if (!extension) continue;
+    const row = comment[0]; if (!row) continue;
+    if (extension.unsupportedParts.length) threadUnsupported.set(row.id, [...(threadUnsupported.get(row.id) ?? []), ...extension.unsupportedParts]);
+    if (extension.parentParaId) {
+      const parentRows = byParaId.get(extension.parentParaId.toLowerCase());
+      const parent = parentRows?.length === 1 ? parentRows[0] : undefined;
+      if (parent) {
+        parentByCommentId.set(row.id, parent.id);
+        childrenByCommentId.set(parent.id, [...(childrenByCommentId.get(parent.id) ?? []), row.id]);
+      } else {
+        threadUnsupported.set(row.id, [...(threadUnsupported.get(row.id) ?? []), "unresolved_thread_parent"]);
+        input.result.unsupported.push({ code: "comment_thread_parent_missing", message: "A Word comment reply points to a missing or ambiguous parent in this frozen file.", locator: `word/commentsExtended.xml:${paraId}` });
+      }
+    }
+  }
+  for (const id of input.scan.commentRanges.map(range => range.id)) if (!byCommentId.has(id))
+    input.result.unsupported.push({ code: "comment_range_without_body", message: "A Word comment range points to an absent comment body in the related comments part.", locator: `word/document.xml:comment:${id}` });
+  for (const id of input.scan.commentReferences.keys()) if (!byCommentId.has(id))
+    input.result.unsupported.push({ code: "comment_reference_without_body", message: "A Word comment reference points to an absent comment body in the related comments part.", locator: `word/document.xml:comment:${id}` });
+  const mappings: ManuscriptExternalComment[] = [];
+  for (const [index, comment] of input.comments.entries()) {
+    const reasons = [...comment.unsupportedParts];
+    if (!input.commentsRelationshipVerified) reasons.push("comments_relationship_unverified");
+    if (!input.extensionsRelationshipVerified && input.extensions.length) reasons.push("comments_extended_relationship_unverified");
+    if (!input.mappingAllowed) reasons.push("selected_local_baseline_not_verified");
+    reasons.push(...(threadUnsupported.get(comment.id) ?? []));
+    const duplicateId = (byCommentId.get(comment.id)?.length ?? 0) !== 1;
+    if (duplicateId) reasons.push("duplicate_comment_id");
+    const sourceRanges = rangesById.get(comment.id) ?? [];
+    const referenceCount = input.scan.commentReferences.get(comment.id) ?? 0;
+    if (crossedRangeIds.has(comment.id)) reasons.push("comment_range_overlap_crossed");
+    if (sourceRanges.length === 0) reasons.push("comment_range_missing");
+    if (sourceRanges.length > 1) reasons.push("comment_range_duplicate");
+    if (referenceCount === 0) reasons.push("comment_reference_missing");
+    if (referenceCount > 1) reasons.push("comment_reference_duplicate");
+    const sourceRange = sourceRanges[0];
+    let mappingStatus: ManuscriptExternalComment["mapping"]["status"], sectionId: string | undefined, blockId: string | undefined, nodeId: string | undefined,
+      field: ManuscriptExternalComment["mapping"]["field"] = null, cell: { row: number; column: number } | undefined, start: number | undefined, end: number | undefined, quote: string | undefined;
+    if (duplicateId || sourceRanges.length > 1 || referenceCount > 1 || reasons.some(reason => reason === "comments_relationship_unverified" || reason === "comments_extended_relationship_unverified" || reason === "comment_range_overlap_crossed" || reason.startsWith("nested_comment"))) {
+      mappingStatus = "unsupported";
+    } else if (!input.mappingAllowed) {
+      mappingStatus = "requires_confirmation";
+    } else if (!sourceRange || sourceRange.endOrder < sourceRange.startOrder || sourceRange.endOffset === null || referenceCount === 0) {
+      mappingStatus = "orphaned";
+    } else if (sourceRange.startOffset === sourceRange.endOffset || sourceRange.text.length === 0) {
+      mappingStatus = "requires_confirmation"; reasons.push("point_comment_has_no_text_range");
+    } else if (!sourceRange.startBookmark || sourceRange.startBookmark.name !== sourceRange.endBookmark?.name) {
+      mappingStatus = "requires_confirmation"; reasons.push("comment_range_crosses_or_lacks_one_anchor");
+    } else {
+      const bookmark = sourceRange.startBookmark.name, anchor = input.expected.anchors.find(item => item.bookmark === bookmark), rows = input.anchorRows.get(bookmark) ?? [], row = rows[0];
+      const section = anchor?.sectionId ? input.projection.sections.find(item => item.sectionId === anchor.sectionId) : undefined,
+        block = anchor?.sectionId && anchor.blockId ? section?.blocks.find(item => item.blockId === anchor.blockId) : undefined;
+      if (!anchor || !section || !block || !["author", "figure_caption", "figure_author_explanation"].includes(anchor.role)) {
+        mappingStatus = "unsupported"; reasons.push("comment_targets_generated_or_unrepresented_content");
+      } else {
+        sectionId = anchor.sectionId ?? undefined; blockId = anchor.blockId ?? undefined; nodeId = anchor.nodeId;
+        const role = anchor.role,
+          fieldForAnchor: ManuscriptExternalComment["mapping"]["field"] = role === "figure_caption" ? "figureCaption" : role === "figure_author_explanation" ? "figureAuthorExplanation" : anchor.nodeKind === "table_cell" ? "tableCell" : "text",
+          prefix = role === "figure_caption" && block.figure ? `${block.figure.label}. `
+            : role === "figure_author_explanation" && block.figure ? "作者解释 / Author explanation (not independently verified): " : "",
+          baseline = role === "figure_caption" ? block.figure?.caption ?? null : role === "figure_author_explanation" ? block.figure?.authorExplanation ?? null : anchorBaseText(block, anchor.nodeId),
+          renderedBaseline = baseline === null ? null : `${prefix}${baseline}`,
+          offsetStart = sourceRange.startBookmark.offset, offsetEnd = sourceRange.endBookmark.offset,
+          targetStart = offsetStart - prefix.length, targetEnd = offsetEnd - prefix.length, state = input.anchorStatus.get(bookmark);
+        if (state !== "verified" || rows.length !== 1) {
+          mappingStatus = "requires_confirmation"; reasons.push(state === "duplicate" ? "target_anchor_duplicated" : "target_anchor_not_verified");
+        } else if (baseline === null || renderedBaseline === null || row?.text !== renderedBaseline || !wellFormedOffset(renderedBaseline, offsetStart) || !wellFormedOffset(renderedBaseline, offsetEnd) || offsetEnd <= offsetStart) {
+          mappingStatus = "requires_confirmation"; reasons.push("external_target_text_changed_or_range_invalid");
+        } else if (offsetStart < prefix.length || offsetEnd > prefix.length + baseline.length) {
+          mappingStatus = "requires_confirmation"; reasons.push("comment_range_in_export_label_or_trailing_content");
+        } else {
+          const exactQuote = baseline.slice(targetStart, targetEnd), structuralQuote = sourceRange.text;
+          if (structuralQuote !== exactQuote || !exactQuote) {
+            mappingStatus = "requires_confirmation"; reasons.push("comment_range_quote_mismatch");
+          } else if (fieldForAnchor === "tableCell") {
+            cell = tableCellFromNodeId(anchor.nodeId);
+            if (!cell || sourceRange.startTableDepth !== 1 || sourceRange.startCellDepth !== 1 || sourceRange.startTableDepth !== input.scan.anchors.find(item => item.name === bookmark)?.tableDepth) {
+              mappingStatus = "requires_confirmation"; reasons.push("table_cell_position_unverified");
+            } else { mappingStatus = "confirmed_candidate"; field = fieldForAnchor; start = targetStart; end = targetEnd; quote = exactQuote; }
+          } else if (sourceRange.startTableDepth !== 0 || sourceRange.startCellDepth !== 0) {
+            mappingStatus = "requires_confirmation"; reasons.push("paragraph_range_in_table_or_nested_cell");
+          } else {
+            mappingStatus = "confirmed_candidate"; field = fieldForAnchor; start = targetStart; end = targetEnd; quote = exactQuote;
+          }
+        }
+      }
+    }
+    const paraExtensionRows = comment.paraId ? extensionsByPara.get(comment.paraId.toLowerCase()) ?? [] : [],
+      paraExtensions = paraExtensionRows.length === 1 ? paraExtensionRows[0] : undefined,
+      childIds = childrenByCommentId.get(comment.id) ?? [], replies = childIds.flatMap(childId => (byCommentId.get(childId) ?? []).map(child => ({ commentId: child.id,
+        parentCommentId: comment.id, text: child.text, ...(child.author !== null || child.initials !== null ? { reportedAuthor: { author: child.author, initials: child.initials } } : {}), ...(child.date ? { reportedDate: child.date } : {}) }))),
+      parentCommentId = parentByCommentId.get(comment.id),
+      resolvedByThread = paraExtensions?.resolved ?? null,
+      resolutionConflict = comment.resolvedAttribute !== null && resolvedByThread !== null && comment.resolvedAttribute !== resolvedByThread,
+      resolved = resolutionConflict ? null : resolvedByThread ?? comment.resolvedAttribute,
+      unsupportedParts = [...new Set([...reasons, ...(paraExtensionRows.length > 1 ? ["ambiguous_thread_identity"] : []),
+        ...(paraExtensions?.unsupportedParts ?? []), ...(resolutionConflict ? ["comment_resolution_state_conflict"] : []),
+        ...(paraExtensions?.resolved === null ? ["comment_resolution_state_unrecognized"] : [])])];
+    mappings.push({ commentId: comment.id || `invalid_${index}`, text: comment.text, externalQuote: sourceRange?.text ?? "",
+      locator: { part: comment.part, documentPart: "word/document.xml", startOrder: sourceRange?.startOrder ?? null, endOrder: sourceRange?.endOrder ?? null, commentId: comment.id,
+        ...(sourceRange?.startBookmark ? { bookmark: sourceRange.startBookmark.name } : {}), ...(sectionId ? { sectionId } : {}), ...(blockId ? { blockId } : {}) },
+      sourceRange: { start: sourceRange?.startBookmark?.offset ?? sourceRange?.startOffset ?? null, end: sourceRange?.endBookmark?.offset ?? sourceRange?.endOffset ?? null,
+        coordinateSpace: sourceRange?.startBookmark && sourceRange.endBookmark?.name === sourceRange.startBookmark.name ? "anchored_node" : "document_visible_text",
+        ...(sourceRange?.startBookmark ? { bookmark: sourceRange.startBookmark.name } : {}) },
+      mapping: { status: mappingStatus, ...(sectionId ? { sectionId } : {}), ...(blockId ? { blockId } : {}), ...(nodeId ? { nodeId } : {}), field,
+        ...(cell ? { cell } : {}), ...(start !== undefined ? { start } : {}), ...(end !== undefined ? { end } : {}), ...(quote !== undefined ? { quote } : {}), reasonCodes: [...new Set(reasons)] },
+      ...(comment.author !== null || comment.initials !== null ? { reportedAuthor: { author: comment.author, initials: comment.initials } } : {}),
+      ...(comment.date ? { reportedDate: comment.date } : {}), externalState: { resolved, threaded: parentCommentId !== undefined || childIds.length > 0 || paraExtensions?.parentParaId !== undefined || reasons.includes("unresolved_thread_parent"), ...(parentCommentId ? { parentCommentId } : {}), replies,
+        unsupportedParts } });
+  }
+  return mappings;
 }
 function visibleInline(nodes: readonly ManuscriptExportInlineNode[]): string {
   return nodes.map(node => node.type === "text" || node.type === "code" ? node.text : node.type === "emphasis" || node.type === "strong" ? visibleInline(node.children)

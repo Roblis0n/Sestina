@@ -1,4 +1,23 @@
-# 2026-10-24 A02／A10／ST-035 Markdown 与自有 DOCX 外改回流：当前唯一接续入口
+# 2026-10-25 W06 结构化稿件意见与自有 DOCX 普通批注：当前唯一接续入口
+
+**本轮 A→B 两个局部增量已连续实现，Windows 本机真实桌面闭环验收通过。** 从实际 HEAD `9d82ea4c798636d71747518510aeaa2f9cf2f5a4`、最高格式48接续。本轮只关闭用户授权的结构化稿件意见接线与自有 DOCX 普通批注导入范围，不将整个 W06／ST-031／ST-035 或规划包标为完成；最高项目格式仍为48。
+
+- 意见轮次绑定确切已采纳 manuscript／artifact／revision／receipt；正文、图注／作者说明及规则表格单元格保留 sectionId／blockId、原文和精确范围。生成的附录、引用元数据与图形资产不能作为普通作者正文修改。多意见／多修改关系由作者显式选择，普通 TXT／Markdown 路径继续可用。
+- 修改沿 KernelManuscripts 的不可变草稿、保存、Review、可信确认、append_revision 与真实 receipt 进入同一稿件。逐项记录目标与前后内容、旧／新版本和真实回执；稿件提交后关联中断可只恢复关系，不重复追加版本。当前正式头通过 artifact.activeRevision 与真实回执解析，不把较新的未采纳草稿当作正式头。未选块、并行文字、其他草稿、页面未保存编辑、引用／Results 来源与冻结图形保持。
+- 自有 DOCX 解析器1.0.7在冻结材料内保留批注全文、外部原文、部件／ID／范围、作者日期与可识别线程状态。正文外改与批注分别选择。单一可靠块／普通表格单元格内的精确范围可预填供作者确认；失锚、重复锚、跨范围、点批注、未接受修订及不支持对象明确待处理。作者、日期和外部“已解决”只是文件自报信息，不授予本地权限或完成状态。相同冻结来源／解析版本／选择幂等，来源遗忘及跨项目边界保持。
+- 回复区分真实已采纳文字、已有结果但未改稿、候选／待校准文字及未执行／暂缓事项。作者处置或所选依据变化后，须逐条说明理由并明确复核；Kernel 记录确切依据摘要，仅解除对应过期依据阻断，旧快照与其他失效原因保留，后续变化重新失效。复核后仍为 needs_calibration，不把文字采纳或“数字未变”当作科学验证。接口与持久化边界见 `docs/migrations/SCHEMA-046-MANUSCRIPT-WRITING-WORKFLOWS.md`。
+- 实际 Word16.0在独立合成副本新增正文、普通表格单元格及暂缓证据请求共3条批注，保存／关闭／重开后批注与494个原书签保持。原 DOCX SHA256仍为 `b6daf700e841a49cbcc0f7c69cf67e1b88a450fda10ea46062d67e32c5b169cb`；带批注副本为 `4f79696a9f7c1da29e7571134916b56fde44e1dcd31d9e09510988b630151f9b`。文件位于 `.tmp/agent-cycle/manuscript-opinions-20261025/交付样例`；Word检查点为该任务目录的 `word-comments-report.json`。Word仅用于开发验收。
+- 真实桌面在独立 `合成研究项目` 中导入3条批注、确认定位／处置；正式头推进后实际阻断旧位置，保留本地并行修改；只选正文两处修改，表格候选未采纳、表值仍3.5，证据事项保持 defer。最终仍为稿件 `rman_0NK32N9FFYK7GS8GN4CKNK8SBF`，新正式 revision `rrev_6MVCA8SCDXNGZK117W26A00EBG`、receipt `rrcp_2C3YAPYJTWMTHADQP0WEQWE1BH`、draft `md_d96c43fffab5d110db1e1317ad15221c`。已实际重开并通过既有界面恢复逐项回执关联，不重提已提交 Review。
+- 意见矩阵经真实 Review 采纳，receipt 为 `rrcp_2G45DZTQQDRTAPT4N4CVAPXW9M`。两条受影响回复分别由作者复核依据，第三条暂缓事项的回复仍纳入回复集；三条回复保持 needs_calibration。正式回复 Review `rrvw_6WYPMWA8S677JWKJDC2YBEEKTV` 已 committed，回复 artifact／revision 为 `rart_3XNNT2FASZGJVPYF6VECQFZGD1`／`rrev_64A226CS703E8BTHHA3ECEN3DD`，receipt `rrcp_4NDEF7EZ0NRX6KJJNDHCYPSCD4`。再次关闭／重开后文字、处置、逐项关系与正式稿保持。
+- 主桌面证据在 `.tmp/agent-cycle/manuscript-opinions-20261025/desktop-opinions-2026-10-25T07-57-20-760Z/report.json`：最终 `passed=true`，重开及外观矩阵通过，最后完整会话 Renderer／Electron错误0、外部请求0、cleanupErrors 0。批注预览、精确稿件定位／范围输入、多修改、冲突、回复依据／复核与上下文覆盖中英文、现有主题、1100／1440宽度、长内容、键盘与200%文字；历史失败保留在 previousFailures，仅将完成的最终会话作为通过依据。
+- 同目录 `artifacts` 内真实导出：`采用后结构化稿件.docx` 221,402字节（SHA256 `1fee683125112c860b3bead6e94cd8a7761cb53659c0fb46eb1e688f3858fe38`）、`意见处置矩阵.md` 4,389字节、`正式采纳的逐条回复.md` 4,558字节。独立读回核对499个导出锚点与确切版本／回执，两处修改及并行文字存在，两个PNG资产名称／摘要与原基线完全相同。回复明确表格未采纳、证据请求暂缓、未跑分析且未验证新科学解释；矩阵逐项状态一致。复用既有真实 Results／图形，没有重新执行分析。
+- 有效定向验证涵盖结构化修改／真实回执／中断恢复、版本影响／精确范围／表格与引文、DOCX解析与导入／幂等／遗忘／跨项目、严格DTO和真实固定 Pi 工具链。最终客户端29项通过；回复依据复核的新增核心综合用例与命令契约通过；同步读取隔离的4文件28项通过（`.tmp/opinions-final-memo-regression.log`）。其余有效格式／外改39项、意见Kernel／导入／回复23项、直接应用12项、表格1项与Research契约4项存在重叠，不重复累计。固定 Pi 的结构化 DOCX意见读取／保存／真实修改依据回复用例通过，不调用真实外部模型。受影响 Research、Core、Application／ports、Research Room server／client、Desktop 和 agent-cycle 类型及修改文件严格lint通过。额外整套 Research Room 测试目录类型配置仍有既有DOM／JSX及其他图形夹具问题；本轮客户端包及意见测试的定向类型检查通过。
+- 最终可运行桌面构建为 `apps/desktop/dist`，可运行 `apps/desktop/dist/启动Sestina.cmd`。构建日志 `.tmp/opinions-desktop-reply-review-final-build.log`，exit 0，既有chunk体积与CJS import.meta告警保留。未运行已停止的全仓 verify／verify:public／verify:platform，未制作安装器、调用真实外部模型、推送或发布；不声称多平台验收、Word修订跟踪解释、批注回写或任意DOCX往返。
+- 受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，未修改／暂存／提交；其他原有改动和未跟踪资料保持。只暂存本轮明确源码、测试和这两份现有文档，构建、合成项目、导出与证据留在本机。主闭环最终 PID 32136 正常退出，所有已记录任务桌面会话均已结束；独立只读补图未制造新冲突或写入研究状态，旧 R5→R6 的真实冲突阻断证据保留。最终按命令行／专用路径核对任务进程0，4043／2859／5236／8819端口无监听；本轮主验收和补图profile及无用临时脚本已清理，构建、独立项目、样例与必要诊断保留。未影响共享MCP、其他会话或用户应用。
+
+---
+
+# 2026-10-24 A02／A10／ST-035 Markdown 与自有 DOCX 外改回流：历史记录
 
 **两阶段连续完成，Windows 本机定向验收通过。** 从实际 HEAD `a98d2f7032eac6333b5b94f7dc427b8c5e97a309`、最高格式48接续。本轮仅关闭用户授权的稿件外改回流范围，不将整个 ST-035、A02/A10 或规划包标为完成，不恢复历史 S10、全仓公共门或发布验收。
 

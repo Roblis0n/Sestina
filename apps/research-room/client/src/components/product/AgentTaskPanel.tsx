@@ -23,6 +23,7 @@ import {
   type ResearchDesignStepPrefillDto,
 } from "../../api/research-design-dto.js";
 import type { ManuscriptDraftInputDto } from "../../api/manuscript-dto.js";
+import type { OpinionManuscriptBindingDto } from "../../api/opinions-dto.js";
 import {
   decodeAgentRun,
   decodeAgentRuns,
@@ -107,6 +108,9 @@ export function AgentTaskPanel({
   designBase,
   designStepPrefill,
   manuscriptDraftInput,
+  opinionManuscript,
+  initialOpinionCandidateId,
+  onOpinionRoundOpened,
   onDesignCandidateSaved,
   onDesignStepRun,
   onManuscriptCandidateSaved,
@@ -121,6 +125,9 @@ export function AgentTaskPanel({
   designBase?: { candidateId: string; draftId: string };
   designStepPrefill?: ResearchDesignStepPrefillDto;
   manuscriptDraftInput?: ManuscriptDraftInputDto;
+  opinionManuscript?: OpinionManuscriptBindingDto;
+  initialOpinionCandidateId?: string;
+  onOpinionRoundOpened?: () => void;
   onDesignCandidateSaved?: () => void;
   onDesignStepRun?: (run: AgentRunDto) => void;
   onManuscriptCandidateSaved?: (manuscriptId: string) => void;
@@ -741,6 +748,9 @@ export function AgentTaskPanel({
         activeTask={detail}
         onCreated={(run) => { selectReadTarget(run.id); setCandidate(""); void perform(); }}
         onReview={onReview}
+        initialManuscript={opinionManuscript}
+        initialCandidateId={initialOpinionCandidateId}
+        onRoundOpened={onOpinionRoundOpened}
       />}
       {!manuscriptDraftInput && <ResearchWorkflowPanel
         key={projectId}

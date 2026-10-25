@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { OpinionWorkflowPanel } from "../client/src/components/product/OpinionWorkflowPanel.js";
+import { opinionTargetSelectionFromOffsets } from "../client/src/components/product/opinion-target-selection.js";
+import { opinionDocxCellLocation, opinionDocxMappingStatusLabel, opinionStructuredFieldForBlock } from "../client/src/components/product/opinion-docx-labels.js";
+import { externalDetailLabel } from "../client/src/components/product/manuscript-external-labels.js";
 import { renewedAgentScope } from "../client/src/api/agent-scope-renewal.js";
 import type { AgentBudgetDto, AgentScopeDto } from "../client/src/api/agent-dto.js";
-import { buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionSourceRefreshPreview, decodeOpinionWorkspace } from "../client/src/api/opinions-dto.js";
+import { buildOpinionDocxImportInput, buildOpinionResponseBasisReviewInput, buildOpinionRevisionRecoveryInput, buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionDocxImportPreview, decodeOpinionRevisionPreview, decodeOpinionRoundList, decodeOpinionSourceRefreshPreview, decodeOpinionWorkspace, sameOpinionManuscriptBinding, type OpinionWorkspaceDto } from "../client/src/api/opinions-dto.js";
+import type { MaterialListDto, MaterialSourceRefDto } from "../client/src/api/material-dto.js";
+import { activeStructuredManuscriptHeads, matchesFormalManuscriptRead } from "../client/src/components/product/opinion-manuscript-head.js";
 
 const appRequire = createRequire(
   new URL("../package.json", import.meta.url),
@@ -15,7 +20,7 @@ const { renderToStaticMarkup } = appRequire("react-dom/server") as {
   renderToStaticMarkup: (element: unknown) => string;
 };
 
-const sourceRef = {
+const sourceRef: MaterialSourceRefDto = {
   schemaVersion: "1.0.0",
   projectId: "rprj_123456789ABCDEFGHJKMNPQRS",
   artifactId: "rart_123456789ABCDEFGHJKMNPQRS",
@@ -28,7 +33,7 @@ const sourceRef = {
   permissionVersion: 1,
 };
 const commentText = "Please clarify the method and its limits.";
-const workspace = () => ({
+const workspace = (): OpinionWorkspaceDto => ({
   candidateId: "candidate-1",
   roundCandidateId: "candidate-1",
   draftId: "draft-1",
@@ -44,6 +49,8 @@ const workspace = () => ({
     roundId: "round-1",
     version: 1,
     previousDraftId: null,
+    sourceUpdates: [],
+    targetReviews: [],
     manuscript: {
       artifactId: sourceRef.artifactId,
       revisionId: sourceRef.revisionId,
@@ -55,6 +62,8 @@ const workspace = () => ({
       text: commentText,
       author: null,
       date: null,
+      sourceStatus: "current",
+      supersededBy: null,
       sourceRef,
       start: 0,
       end: commentText.length,
@@ -89,6 +98,112 @@ const workspace = () => ({
 });
 
 describe("W06 opinion client projection", () => {
+  it("keeps the active adopted manuscript current when a newer saved draft is not adopted", () => {
+    const manuscriptId = "rman_123456789ABCDEFGHJKMNPQRS";
+    const material = (draftId: string) => ({
+      candidateId: `candidate-${draftId}`,
+      name: "研究稿件.md",
+      mode: "text" as const,
+      original: { digest: "a".repeat(64), bytes: 10 },
+      parsed: { digest: "a".repeat(64), bytes: 10 },
+      index: { digest: "b".repeat(64), bytes: 0 },
+      parser: "utf8",
+      availability: "parsed",
+      gaps: [],
+      encoding: "utf-8",
+      offsetConvention: "utf-16-code-units-end-exclusive",
+      privacyVersion: 1,
+      manuscript: {
+        kind: "manuscript_draft" as const,
+        manuscriptId,
+        draftId,
+        draftVersion: draftId === "md_r6" ? 6 : 5,
+        documentDigest: "c".repeat(64),
+        markdownDigest: "a".repeat(64),
+        sourceRefs: [],
+        resultRefs: [],
+      },
+    });
+    const catalog: MaterialListDto = {
+      artifacts: [{
+        id: "rart_123456789ABCDEFGHJKMNPQRS",
+        title: "研究稿件",
+        version: 6,
+        activeRevisionId: "rrev_r6",
+        revisions: [
+          { id: "rrev_r5", content: { contentHash: "b".repeat(64) }, managedMaterial: material("md_r5") },
+          { id: "rrev_r6", content: { contentHash: "a".repeat(64) }, managedMaterial: material("md_r6") },
+        ],
+      }],
+      candidates: [],
+    };
+    const heads = activeStructuredManuscriptHeads(catalog);
+    const head = heads.get(manuscriptId);
+    expect(head).toEqual({ manuscriptId, draftId: "md_r6", artifactId: "rart_123456789ABCDEFGHJKMNPQRS", revisionId: "rrev_r6" });
+    const adoptedRead = { manuscript: { manuscriptId, draftId: "md_r6" }, adoption: { artifactId: "rart_123456789ABCDEFGHJKMNPQRS", revisionId: "rrev_r6", receiptId: "receipt-r6" } };
+    const newerUnadoptedRead = { manuscript: { manuscriptId, draftId: "md_candidate" }, adoption: null };
+    expect(matchesFormalManuscriptRead(adoptedRead, head)).toBe(true);
+    expect(matchesFormalManuscriptRead(newerUnadoptedRead, head)).toBe(false);
+  });
+
+  it("accepts only nonempty bounded UTF-16 ranges that do not split surrogate pairs", () => {
+    expect(opinionTargetSelectionFromOffsets("a😀b", "1", "3")).toEqual({ start: 1, end: 3, quote: "😀" });
+    expect(opinionTargetSelectionFromOffsets("a😀b", "2", "3")).toBeUndefined();
+    expect(opinionTargetSelectionFromOffsets("a😀b", "1", "2")).toBeUndefined();
+    expect(opinionTargetSelectionFromOffsets("a😀b", "1", "1")).toBeUndefined();
+    expect(opinionTargetSelectionFromOffsets("a😀b", "3", "5")).toBeUndefined();
+    expect(opinionTargetSelectionFromOffsets("a😀b", "1.5", "3")).toBeUndefined();
+  });
+
+  it("shows readable DOCX mapping and parser details while presenting one-based table coordinates", () => {
+    expect(opinionDocxMappingStatusLabel("confirmed_candidate", false)).toBe("原文与结构匹配，待作者确认");
+    expect(opinionDocxMappingStatusLabel("confirmed_candidate", true)).toContain("author confirmation");
+    expect(externalDetailLabel("comment_identity_extension_uninterpreted", false)).toContain("保留在原文件中");
+    expect(opinionDocxCellLocation({ row: 1, column: 2 }, false)).toBe("第 2 行，第 3 列（表头计入行号）");
+    expect(opinionDocxCellLocation({ row: 1, column: 2 }, true)).toBe("Row 2, column 3 (the header is row 1)");
+    expect(opinionStructuredFieldForBlock("table", "text")).toBe("tableCell");
+    expect(opinionStructuredFieldForBlock("figure", "figureAuthorExplanation")).toBe("figureAuthorExplanation");
+  });
+
+  it("accepts complete DOCX comment text, quoted ranges and replies up to the per-field limit", () => {
+    const value = structuredClone(workspace()) as unknown as Record<string, unknown>, round = value.round as Record<string, unknown>;
+    const body = "c".repeat(1_048_577), origin = {
+      kind: "docx_comment", snapshotCandidateId: "snapshot-candidate", snapshotId: "snapshot-1", commentId: "24",
+      fileDigest: "f".repeat(64), parserVersion: "docx-comments-v1", externalQuote: body, locator: { part: "word/comments.xml", startOrder: 1 },
+      sourceRange: { start: null, end: null, coordinateSpace: "anchored_node" },
+      mapping: { status: "confirmed_candidate", field: null, reasonCodes: [] },
+      externalState: { resolved: null, threaded: false, replies: [{ commentId: "25", text: body }], unsupportedParts: [] },
+    };
+    const comment = { id: "comment-docx-24", text: body, author: null, date: null, sourceStatus: "current", supersededBy: null, sourceRef: null, docxOrigin: origin, start: 0, end: body.length };
+    round.comments = [comment];
+    const item = (round.items as Record<string, unknown>[])[0];
+    if (!item) throw Error("test_fixture_item_missing");
+    item.commentId = comment.id;
+    item.sourceSpan = { start: 0, end: 64, text: body.slice(0, 64) };
+    const decoded = decodeOpinionWorkspace(value);
+    expect(decoded.round.comments[0]?.text).toBe(body);
+    expect(decoded.round.comments[0]?.origin?.externalState.replies[0]?.text).toBe(body);
+  });
+
+  it("rejects DOCX comment bodies, quotes and replies whose round aggregate exceeds eight MiB", () => {
+    const value = structuredClone(workspace()) as unknown as Record<string, unknown>, round = value.round as Record<string, unknown>;
+    const body = "c".repeat(1_500_000);
+    const makeComment = (id: string) => ({
+      id, text: body, author: null, date: null, sourceStatus: "current", supersededBy: null, sourceRef: null, start: 0, end: body.length,
+      docxOrigin: { kind: "docx_comment", snapshotCandidateId: "snapshot-candidate", snapshotId: "snapshot-1", commentId: id,
+        fileDigest: "f".repeat(64), parserVersion: "docx-comments-v1", externalQuote: body, locator: "word/comments.xml",
+        sourceRange: { start: null, end: null, coordinateSpace: "document_visible_text" }, mapping: { status: "confirmed_candidate", field: null, reasonCodes: [] },
+        externalState: { resolved: null, threaded: false, replies: [{ commentId: `reply-${id}`, text: body }], unsupportedParts: [] } },
+    });
+    const first = makeComment("comment-docx-24"), second = makeComment("comment-docx-45");
+    round.comments = [first, second];
+    const item = (round.items as Record<string, unknown>[])[0];
+    if (!item) throw Error("test_fixture_item_missing");
+    item.commentId = first.id;
+    item.sourceSpan = { start: 0, end: 64, text: body.slice(0, 64) };
+    expect(() => decodeOpinionWorkspace(value)).toThrow("invalid_opinions_projection");
+  });
+
   it("renews managed Pi limits only for runs that already have the managed Pi scope", () => {
     const budget: AgentBudgetDto = { requests: 24, tools: 60, outputTokens: 4096, candidateBytes: 2_097_152, concurrency: 1 };
     const originalBudget: AgentBudgetDto = { requests: 12, tools: 40, outputTokens: 1024, candidateBytes: 2_097_152, concurrency: 1 };
@@ -123,7 +238,10 @@ describe("W06 opinion client projection", () => {
     recovery.pendingRevisionLinks = [{ artifactId: "manuscript-1", revisionId: "revision-2", receiptId: "receipt-1", itemIds: ["item-1"], title: "Updated manuscript", reason: "revision_committed_link_repair_required" }];
     expect(decodeOpinionWorkspace(recovery).pendingRevisionLinks[0]?.receiptId).toBe("receipt-1");
     const invalidRecovery = workspace();
-    invalidRecovery.pendingRevisionLinks = [{ artifactId: "manuscript-1", revisionId: "revision-2", receiptId: "receipt-1", itemIds: ["item-1"], title: "Updated manuscript", reason: "candidate_is_not_receipt" }];
+    invalidRecovery.pendingRevisionLinks = [{ artifactId: "manuscript-1", revisionId: "revision-2", receiptId: "receipt-1", itemIds: ["item-1"], title: "Updated manuscript", reason: "revision_committed_link_repair_required" }];
+    const invalidLink = invalidRecovery.pendingRevisionLinks[0];
+    if (!invalidLink) throw Error("test_fixture_revision_link_missing");
+    Object.assign(invalidLink, { reason: "candidate_is_not_receipt" });
     expect(() => decodeOpinionWorkspace(invalidRecovery)).toThrow();
     const wrongSpan = workspace();
     const wrongItem = wrongSpan.round.items[0];
@@ -140,6 +258,189 @@ describe("W06 opinion client projection", () => {
     if (!wrongResponseBinding) throw Error("test_fixture_response_missing");
     wrongResponseBinding.claimBindings = [{ id: "binding-1", kind: "revision", referenceId: "receipt-1", start: 0, end: 4, text: "bad" }];
     expect(() => decodeOpinionWorkspace(wrongBinding)).toThrow();
+  });
+
+  it("preserves historical reply-basis scopes but rejects a missing reviewed item", () => {
+    const value = structuredClone(workspace()) as unknown as Record<string, unknown>;
+    const round = value.round as Record<string, unknown>;
+    const responses = round.responses as Record<string, unknown>[];
+    const response = responses[0];
+    if (!response) throw Error("test_fixture_response_missing");
+    const items = round.items as Record<string, unknown>[];
+    const originalItem = items[0];
+    if (!originalItem) throw Error("test_fixture_item_missing");
+    items.push({ ...originalItem, id: "item-2" });
+    response.basisReview = {
+      id: "opn_basis_review_123",
+      itemIds: ["item-2"],
+      basisDigest: "f".repeat(64),
+      reason: "I reviewed the current reply basis.",
+    };
+    expect(decodeOpinionWorkspace(value).round.responses[0]?.basisReview?.itemIds).toEqual(["item-2"]);
+
+    const wrongScope = structuredClone(value);
+    const wrongResponse = ((wrongScope.round as Record<string, unknown>).responses as Record<string, unknown>[])[0];
+    if (!wrongResponse?.basisReview) throw Error("test_fixture_basis_review_missing");
+    (wrongResponse.basisReview as Record<string, unknown>).itemIds = ["missing-item"];
+    expect(() => decodeOpinionWorkspace(wrongScope)).toThrow("invalid_opinions_projection");
+  });
+
+  it("sends only the five fields accepted by committed revision recovery", () => {
+    const input = buildOpinionRevisionRecoveryInput({
+      candidateId: "candidate-1",
+      opinionDraftId: "draft-1",
+      link: { artifactId: "artifact-1", revisionId: "revision-2", receiptId: "receipt-1" },
+    });
+    expect(input).toEqual({ candidateId: "candidate-1", opinionDraftId: "draft-1", artifactId: "artifact-1", revisionId: "revision-2", receiptId: "receipt-1" });
+    expect(Object.keys(input).sort()).toEqual(["artifactId", "candidateId", "opinionDraftId", "receiptId", "revisionId"]);
+  });
+
+  it("builds an explicit reply-basis review request without claiming scientific verification", () => {
+    const input = buildOpinionResponseBasisReviewInput({
+      candidateId: "candidate-1",
+      draftId: "draft-2",
+      responseId: "response-1",
+      reason: " I checked the current opinion disposition and adopted manuscript receipt. ",
+      requestId: "request-1",
+    });
+    expect(input).toEqual({
+      candidateId: "candidate-1",
+      draftId: "draft-2",
+      responseId: "response-1",
+      requestId: "request-1",
+      reason: "I checked the current opinion disposition and adopted manuscript receipt.",
+    });
+    expect(() => buildOpinionResponseBasisReviewInput({ candidateId: "candidate-1", draftId: "draft-2", responseId: "response-1", reason: "  ", requestId: "request-1" })).toThrow("invalid_opinion_response_basis_review");
+  });
+
+  it("decodes structured manuscript identity and rejects a target bound to another accepted draft", () => {
+    const snapshot = workspace();
+    const binding = { manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS", draftId: "mdraft_123456789ABCDEFGHJKMNPQRS", artifactId: snapshot.round.manuscript.artifactId, revisionId: snapshot.round.manuscript.revisionId, receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS" };
+    snapshot.round.manuscript.structured = { ...binding, documentDigest: "f".repeat(64) };
+    const item = snapshot.round.items[0];
+    if (!item) throw Error("test_fixture_item_missing");
+    item.target = { status: "confirmed", artifactId: binding.artifactId, revisionId: binding.revisionId, start: 0, end: 1, quote: "A", structured: { ...binding, sectionId: "section-methods", blockId: "block-method", field: "tableCell", cell: { row: 0, column: 1 }, blockDigest: "a".repeat(64) } };
+    expect(decodeOpinionWorkspace(snapshot).round.items[0]?.target.structured?.cell).toEqual({ row: 0, column: 1 });
+    const wrongDraft = workspace();
+    wrongDraft.round.manuscript.structured = { ...binding, documentDigest: "f".repeat(64) };
+    const wrongDraftItem = wrongDraft.round.items[0];
+    if (!wrongDraftItem) throw Error("test_fixture_item_missing");
+    wrongDraftItem.target = {
+      status: "confirmed", artifactId: binding.artifactId, revisionId: binding.revisionId, start: 0, end: 1, quote: "A",
+      structured: { ...binding, draftId: "other-draft", sectionId: "section-methods", blockId: "block-method", field: "tableCell" as const, cell: { row: 0, column: 1 }, blockDigest: "a".repeat(64) },
+    };
+    expect(() => decodeOpinionWorkspace(wrongDraft)).toThrow();
+  });
+
+  it("normalizes the server round manuscript binding onto its outer adopted artifact revision", () => {
+    const snapshot = workspace();
+    const serverManuscript = snapshot.round.manuscript as Record<string, unknown>;
+    serverManuscript.structured = {
+      manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS",
+      draftId: "mdraft_123456789ABCDEFGHJKMNPQRS",
+      receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS",
+      documentDigest: "f".repeat(64),
+    };
+
+    const decoded = decodeOpinionWorkspace(snapshot);
+
+    expect(decoded.round.manuscript.structured).toEqual({
+      manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS",
+      draftId: "mdraft_123456789ABCDEFGHJKMNPQRS",
+      artifactId: snapshot.round.manuscript.artifactId,
+      revisionId: snapshot.round.manuscript.revisionId,
+      receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS",
+      documentDigest: "f".repeat(64),
+    });
+
+    const mismatched = workspace();
+    const mismatchedManuscript = mismatched.round.manuscript as Record<string, unknown>;
+    mismatchedManuscript.structured = {
+      manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS",
+      draftId: "mdraft_123456789ABCDEFGHJKMNPQRS",
+      artifactId: "wrong-artifact",
+      revisionId: snapshot.round.manuscript.revisionId,
+      receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS",
+      documentDigest: "f".repeat(64),
+    };
+    expect(() => decodeOpinionWorkspace(mismatched)).toThrow();
+  });
+
+  it("keeps added structured edits on the exact adopted version explicitly confirmed for their issue", () => {
+    const original = { manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS", draftId: "mdraft_original", artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1" };
+    const reanchored = { ...original, draftId: "mdraft_current", revisionId: "revision-2", receiptId: "receipt-2" };
+
+    expect(sameOpinionManuscriptBinding(original, reanchored)).toBe(false);
+    expect(sameOpinionManuscriptBinding(reanchored, { ...reanchored })).toBe(true);
+    expect(sameOpinionManuscriptBinding(reanchored, { ...reanchored, receiptId: "other-receipt" })).toBe(false);
+  });
+
+  it("keeps a source-forgotten round visible but marked unavailable without blocking other rounds", () => {
+    const values = decodeOpinionRoundList([
+      { candidateId: "candidate-available", title: "Available round", manuscript: { artifactId: "artifact-1", revisionId: "revision-1" }, version: 1, draftId: "draft-1" },
+      { candidateId: "candidate-unavailable", title: "Unavailable round", manuscript: { artifactId: "artifact-2", revisionId: "revision-2" }, version: 2, draftId: null, status: "unavailable", unavailableReason: "bound_source_forgotten" },
+    ]);
+    expect(values.map((row) => row.status)).toEqual(["available", "unavailable"]);
+    expect(values[1]?.unavailableReason).toBe("bound_source_forgotten");
+    expect(() => decodeOpinionRoundList([{ ...values[1], unavailableReason: "unknown" }])).toThrow();
+  });
+
+  it("validates complete Word comment provenance while retaining its external quote and thread", () => {
+    const snapshot = workspace(), comment = snapshot.round.comments[0];
+    if (!comment) throw Error("test_fixture_comment_missing");
+    comment.sourceRef = null;
+    comment.text = "Please clarify the wording.";
+    comment.start = 0;
+    comment.end = comment.text.length;
+    const item = snapshot.round.items[0];
+    if (!item) throw Error("test_fixture_item_missing");
+    item.sourceSpan = { start: 0, end: comment.text.length, text: comment.text };
+    const wireComment = comment as unknown as Record<string, unknown>;
+    wireComment.docxOrigin = {
+      kind: "docx_comment", snapshotCandidateId: "candidate-docx", snapshotId: "snapshot-1", commentId: "2", fileDigest: "a".repeat(64), parserVersion: "1.0.0", externalQuote: "the original wording", locator: { part: "word/document.xml", order: 14, table: { row: 2, cell: 1 } }, sourceRange: { start: 12, end: 32, coordinateSpace: "anchored_node", bookmark: "sestina-sec-intro" },
+      mapping: { status: "confirmed_candidate", sectionId: "section-intro", blockId: "block-intro", field: "text", start: 3, end: 15, quote: "the wording", reasonCodes: [] },
+      reportedAuthor: { author: "Reviewer" }, reportedDate: "2026-10-24T12:00:00Z", externalState: { resolved: false, threaded: true, replies: [{ commentId: "3", parentCommentId: "2", text: "Please also check the scope." }], unsupportedParts: [] },
+    };
+    delete wireComment.origin;
+    const decoded = decodeOpinionWorkspace(snapshot).round.comments[0];
+    expect(decoded?.sourceRef).toBeNull();
+    expect(decoded?.origin?.externalQuote).toBe("the original wording");
+    expect(decoded?.origin?.locator).toEqual({ part: "word/document.xml", order: 14, table: { row: 2, cell: 1 } });
+    expect(decoded?.origin?.externalState.replies[0]?.parentCommentId).toBe("2");
+    const lostSource = workspace();
+    const lostSourceComment = lostSource.round.comments[0];
+    if (!lostSourceComment) throw Error("test_fixture_comment_missing");
+    lostSourceComment.sourceRef = null;
+    expect(() => decodeOpinionWorkspace(lostSource)).toThrow();
+  });
+
+  it("binds a selected DOCX comment preview to the frozen file and exact local manuscript receipt", () => {
+    const preview = decodeOpinionDocxImportPreview({
+      candidateId: "candidate-docx", previewHash: "a".repeat(64), snapshotId: "snapshot-1", fileDigest: "b".repeat(64), parserVersion: "docx-comments/1",
+      manuscript: { manuscriptId: "manuscript-1", draftId: "draft-1", artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1" },
+      comments: [{
+        commentId: "7", text: "Please clarify the estimate.", externalQuote: "the estimate", locator: { part: "word/document.xml", order: 22, range: { start: 40, end: 52 } },
+        sourceRange: { start: 10, end: 23, coordinateSpace: "anchored_node" },
+        mapping: { status: "confirmed_candidate", sectionId: "section-results", blockId: "block-result", field: "text", start: 5, end: 18, quote: "the estimate", reasonCodes: [] },
+        externalState: { resolved: null, threaded: false, replies: [], unsupportedParts: [] },
+      }],
+    });
+    expect(preview.comments[0]?.text).toBe("Please clarify the estimate.");
+    expect(preview.comments[0]?.locator).toEqual({ part: "word/document.xml", order: 22, range: { start: 40, end: 52 } });
+    expect(buildOpinionDocxImportInput(preview.candidateId, preview.previewHash, ["7"])).toEqual({ candidateId: "candidate-docx", previewHash: "a".repeat(64), commentIds: ["7"] });
+    expect(() => buildOpinionDocxImportInput(preview.candidateId, preview.previewHash, ["7", "7"])).toThrow();
+  });
+
+  it("retains complete DOCX comment fields above one MiB within the supported field and round limits", () => {
+    const long = "x".repeat(1_048_577);
+    const preview = decodeOpinionDocxImportPreview({
+      candidateId: "candidate-docx", previewHash: "a".repeat(64), snapshotId: "snapshot-1", fileDigest: "b".repeat(64), parserVersion: "docx-comments/1",
+      manuscript: { manuscriptId: "manuscript-1", draftId: "draft-1", artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1" },
+      comments: [{ commentId: "7", text: long, externalQuote: long, locator: "word/comments.xml", sourceRange: { start: null, end: null, coordinateSpace: "anchored_node" },
+        mapping: { status: "confirmed_candidate", field: null, reasonCodes: [] }, externalState: { resolved: null, threaded: false, replies: [{ commentId: "8", text: long }], unsupportedParts: [] } }],
+    });
+    expect(preview.comments[0]?.text).toBe(long);
+    expect(preview.comments[0]?.externalState.replies[0]?.text).toBe(long);
   });
 
   it("decodes exact, ambiguous, added and removed source-version comparisons with visible source text", () => {
@@ -181,7 +482,7 @@ describe("W06 opinion client projection", () => {
     const newRevisionComment = {
       ...oldComment,
       id: "comment-v2",
-      sourceStatus: "current",
+      sourceStatus: "current" as const,
       supersededBy: null,
       sourceRef: { ...sourceRef, revisionId: "rrev_new", digest: "c".repeat(64), originalDigest: "d".repeat(64) },
     };
@@ -216,7 +517,7 @@ describe("W06 opinion client projection", () => {
     const snapshot = workspace();
     const item = snapshot.round.items[0];
     if (!item) throw Error("test_fixture_item_missing");
-    const previousTarget = { status: "confirmed", artifactId: sourceRef.artifactId, revisionId: sourceRef.revisionId, fragmentId: "old-paragraph", start: 0, end: 12, quote: "Old passage" };
+    const previousTarget = { status: "confirmed" as const, artifactId: sourceRef.artifactId, revisionId: sourceRef.revisionId, fragmentId: "old-paragraph", start: 0, end: 12, quote: "Old passage" };
     const newTarget = { ...previousTarget, revisionId: "rrev_current", fragmentId: "new-paragraph", quote: "New passage" };
     item.target = newTarget;
     Object.assign(item, { changes: [{ id: "change-1", itemIds: [item.id], artifactId: sourceRef.artifactId, baseRevisionId: sourceRef.revisionId, newRevisionId: "rrev_current", receiptId: "receipt-1", editIds: ["edit-1"], afterRefs: [] }] });
@@ -227,7 +528,9 @@ describe("W06 opinion client projection", () => {
     const laterTargetChange = workspace();
     const adoptedChanges = decoded.round.items[0]?.changes;
     if (!adoptedChanges) throw Error("test_fixture_change_missing");
-    Object.assign(laterTargetChange.round.items[0], { target: { status: "needs_confirmation" }, changes: adoptedChanges });
+    const laterTargetItem = laterTargetChange.round.items[0];
+    if (!laterTargetItem) throw Error("test_fixture_item_missing");
+    Object.assign(laterTargetItem, { target: { status: "needs_confirmation" }, changes: adoptedChanges });
     Object.assign(laterTargetChange.round, { targetReviews: decoded.round.targetReviews });
     expect(decodeOpinionWorkspace(laterTargetChange).round.targetReviews[0]?.newTarget).toEqual(newTarget);
     const malformed = workspace();
@@ -244,6 +547,38 @@ describe("W06 opinion client projection", () => {
     expect(body.edits[0]?.reason).toBe("Clarify wording only.");
   });
 
+  it("keeps separately authored edits and explicit multi-opinion links in the saved revision request", () => {
+    const added = {
+      id: "opn_edit_0123456789abcdef",
+      itemIds: ["item-1", "item-2"],
+      selected: true,
+      replacement: "3.6",
+      original: "3.5",
+      start: 0,
+      end: 3,
+      reason: "Author-approved unit clarification.",
+      structured: {
+        manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS",
+        draftId: "mdraft_123456789ABCDEFGHJKMNPQRS",
+        artifactId: sourceRef.artifactId,
+        revisionId: sourceRef.revisionId,
+        receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS",
+        sectionId: "section-results",
+        blockId: "block-table",
+        field: "tableCell" as const,
+        cell: { row: 2, column: 1 },
+      },
+    };
+    const body = buildOpinionRevisionSaveInput("candidate-1", "opinion-draft-1", "revision-draft-1", [{
+      id: "edit-1", itemIds: ["item-1"], selected: true, replacement: "clearer wording", original: "old wording", start: 0, end: 12, reason: "Clarify one phrase.",
+    }], {}, [added]);
+
+    expect(body.itemIds).toEqual(["item-1", "item-2"]);
+    expect(body.edits).toHaveLength(2);
+    expect(body.edits[1]).toEqual(added);
+    expect(body.edits[1]?.structured).not.toHaveProperty("blockDigest");
+  });
+
   it("builds target reanchor requests with the exact server input shape", () => {
     const target = {
       artifactId: "artifact-1", revisionId: "revision-2", fragmentId: "fragment-3",
@@ -257,6 +592,83 @@ describe("W06 opinion client projection", () => {
     expect(body.target).not.toHaveProperty("status");
   });
 
+  it("builds structured reanchor requests without a material fragment or client-computed block digest", () => {
+    const body = buildOpinionTargetReanchorInput("candidate-1", "draft-1", "item-1", {
+      artifactId: "artifact-1", revisionId: "revision-2", start: 2, end: 9, quote: "new text",
+      structured: { manuscriptId: "manuscript-1", draftId: "manuscript-draft-2", artifactId: "artifact-1", revisionId: "revision-2", receiptId: "receipt-2", sectionId: "section-methods", blockId: "block-table", field: "tableCell", cell: { row: 1, column: 2 } },
+    }, "Reviewed the newly adopted table cell.");
+    expect(body.target).toEqual({
+      artifactId: "artifact-1", revisionId: "revision-2", start: 2, end: 9, quote: "new text",
+      structured: { manuscriptId: "manuscript-1", draftId: "manuscript-draft-2", artifactId: "artifact-1", revisionId: "revision-2", receiptId: "receipt-2", sectionId: "section-methods", blockId: "block-table", field: "tableCell", cell: { row: 1, column: 2 } },
+    });
+  });
+
+  it("retains the original round baseline when a structured target is explicitly reanchored to a later receipt", () => {
+    const snapshot = workspace();
+    const original = { manuscriptId: "rman_123456789ABCDEFGHJKMNPQRS", draftId: "mdraft_123456789ABCDEFGHJKMNPQRS", artifactId: sourceRef.artifactId, revisionId: sourceRef.revisionId, receiptId: "rrcp_123456789ABCDEFGHJKMNPQRS" };
+    snapshot.round.manuscript.structured = { ...original, documentDigest: "f".repeat(64) };
+    const item = snapshot.round.items[0];
+    if (!item) throw Error("test_fixture_item_missing");
+    const priorChange = { id: "change-1", itemIds: [item.id], artifactId: original.artifactId, baseRevisionId: original.revisionId, newRevisionId: "rrev_current", receiptId: "receipt-current", editIds: ["edit-1"], afterRefs: [], structuredTargets: [{ editId: "edit-1", itemIds: [item.id], manuscriptId: original.manuscriptId, sectionId: "section-methods", blockId: "block-methods", field: "tableCell", cell: { row: 1, column: 2 }, start: 0, end: 3, afterStart: 0, afterEnd: 3, before: "old", after: "new", baseBlockDigest: "b".repeat(64), afterBlockDigest: "c".repeat(64) }] };
+    const currentTarget = {
+      status: "confirmed" as const, artifactId: original.artifactId, revisionId: "rrev_current", start: 0, end: 7, quote: "updated",
+      structured: { ...original, draftId: "mdraft_current", revisionId: "rrev_current", receiptId: "receipt-current", sectionId: "section-methods", blockId: "block-methods", field: "tableCell" as const, cell: { row: 1, column: 2 }, blockDigest: "a".repeat(64) },
+    };
+    item.target = currentTarget;
+    Object.assign(item, { changes: [priorChange] });
+    Object.assign(snapshot.round, { targetReviews: [{ id: "target-review-current", itemId: item.id, previousTarget: { status: "confirmed", artifactId: original.artifactId, revisionId: original.revisionId, start: 0, end: 3, quote: "old", structured: { ...original, sectionId: "section-methods", blockId: "block-methods", field: "tableCell", cell: { row: 1, column: 2 } } }, newTarget: currentTarget, reviewedChangeIds: ["change-1"], reason: "Reviewed the current adopted table cell." }] });
+    const decoded = decodeOpinionWorkspace(snapshot);
+    expect(decoded.round.manuscript.structured?.draftId).toBe(original.draftId);
+    expect(decoded.round.items[0]?.target.structured?.draftId).toBe("mdraft_current");
+    expect(decoded.round.items[0]?.changes[0]?.structuredTargets?.[0]?.after).toBe("new");
+  });
+
+  it("decodes structured target conflicts with a full block-sized current value", () => {
+    const current = "x".repeat(20_000);
+    const decoded = decodeOpinionRevisionPreview({
+      candidateId: "candidate-1", draftId: "revision-draft-1", previewHash: "c".repeat(64), before: "before", after: "after", conflict: true,
+      artifactId: "artifact-1", revisionId: "revision-1", currentRevisionId: "revision-2", selectedCount: 1,
+      edits: [{ id: "edit-1", itemIds: ["item-1"], selected: true, replacement: "new", original: "old", start: 0, end: 3, reason: "Clarify." }],
+      structuredPreview: {
+        manuscriptId: "manuscript-1", baseDraftId: "draft-1", currentDraftId: "draft-2", baseReceiptId: "receipt-1", currentReceiptId: "receipt-2",
+        document: {
+          format: "sestina-manuscript-draft", schemaVersion: "1.0.0", projectId: "project-1", manuscriptId: "manuscript-1", draftId: "draft-2", parentDraftId: "draft-1", title: "Study", language: "en",
+          selection: { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null, revisionEvidence: [] },
+          sections: [], references: [], terminology: [], version: 2, previousDraftId: "draft-1",
+        },
+        conflicts: [{ editId: "edit-1", base: "old", current, proposed: "new", status: "conflict", sectionId: "section-1", blockId: "block-1", field: "text" }],
+      },
+    });
+    expect(decoded.structuredPreview?.conflicts[0]?.current).toBe(current);
+  });
+
+  it("accepts a saved manuscript draft only when it is bound to its structured revision preview", () => {
+    const document = {
+      format: "sestina-manuscript-draft", schemaVersion: "1.0.0", projectId: "project-1", manuscriptId: "manuscript-1", draftId: "current-draft", parentDraftId: "base-draft", title: "Study", language: "en",
+      selection: { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null, revisionEvidence: [] },
+      sections: [], references: [], terminology: [], version: 2, previousDraftId: "base-draft",
+    };
+    const preview = {
+      candidateId: "candidate-1", draftId: "revision-draft-1", previewHash: "a".repeat(64), before: "before", after: "after", conflict: false,
+      artifactId: "artifact-1", revisionId: "revision-1", currentRevisionId: "revision-1", selectedCount: 1, edits: [],
+      structuredPreview: {
+        manuscriptId: "manuscript-1", baseDraftId: "base-draft", currentDraftId: "current-draft", baseReceiptId: "receipt-1", currentReceiptId: "receipt-1",
+        document, conflicts: [],
+      },
+      manuscriptDraft: { manuscriptId: "manuscript-1", draftId: "saved-draft", previewHash: "b".repeat(64) },
+    };
+    const decoded = decodeOpinionRevisionPreview(preview);
+    expect(decoded.manuscriptDraft?.draftId).toBe("saved-draft");
+
+    const withoutStructuredPreview = structuredClone(preview) as Record<string, unknown>;
+    delete withoutStructuredPreview.structuredPreview;
+    expect(() => decodeOpinionRevisionPreview(withoutStructuredPreview)).toThrow();
+
+    const wrongManuscript = structuredClone(preview) as unknown as Record<string, unknown>;
+    wrongManuscript.manuscriptDraft = { manuscriptId: "another-manuscript", draftId: "saved-draft", previewHash: "b".repeat(64) };
+    expect(() => decodeOpinionRevisionPreview(wrongManuscript)).toThrow();
+  });
+
   it("decodes the current server adoption projection used when reopening a saved opinion draft", () => {
     const response = workspace();
     const adoption = {
@@ -264,10 +676,12 @@ describe("W06 opinion client projection", () => {
       revisionId: "revision-results-2",
       baseRevisionId: "revision-results-1",
       receiptId: "receipt-results-2",
-      kind: "results",
+      kind: "results" as const,
       active: true,
       fragments: [{ sourceRef: { ...sourceRef, artifactId: "artifact-results", revisionId: "revision-results-2" }, excerpt: "# Results\n", truncated: false }],
       afterRefs: [{ ...sourceRef, artifactId: "artifact-results", revisionId: "revision-results-2" }],
+      sourceRefs: [{ ...sourceRef, artifactId: "artifact-results", revisionId: "revision-results-2" }],
+      resultRefs: [],
     };
     response.availableAdoptions = [adoption];
     const decoded = decodeOpinionWorkspace(response);

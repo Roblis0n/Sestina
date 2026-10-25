@@ -1,6 +1,12 @@
 import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
 import type { ResultsSourceRefDto } from "./results-dto.js";
+import { decodeManuscriptDocument, type ManuscriptDocumentDto } from "./manuscript-dto.js";
+import { decodeExternalComments, decodeExternalLocator, type ExternalCommentDto, type ExternalLocatorDto } from "./manuscript-external-dto.js";
+
+const DOCX_COMMENT_TEXT_LIMIT = 2_097_152;
+const DOCX_COMMENT_ROUND_TEXT_BYTES_LIMIT = 8_388_608;
+const STRUCTURED_CONFLICT_TEXT_LIMIT = 2_097_152;
 
 export type OpinionCategoryDto =
   | "clarification"
@@ -25,9 +31,79 @@ export interface OpinionCommentDto {
   date: string | null;
   sourceStatus: "current" | "superseded";
   supersededBy: string | null;
-  sourceRef: MaterialSourceRefDto;
+  sourceRef: MaterialSourceRefDto | null;
+  origin?: OpinionDocxCommentOriginDto;
   start: number;
   end: number;
+}
+export interface OpinionDocxCommentOriginDto {
+  kind: "docx_comment";
+  snapshotCandidateId: string;
+  snapshotId: string;
+  commentId: string;
+  fileDigest: string;
+  parserVersion: string;
+  externalQuote: string;
+  locator: ExternalLocatorDto;
+  sourceRange: { start: number | null; end: number | null; coordinateSpace: "document_visible_text" | "anchored_node"; bookmark?: string };
+  mapping: {
+    status: "confirmed_candidate" | "requires_confirmation" | "unsupported" | "orphaned";
+    sectionId?: string;
+    blockId?: string;
+    nodeId?: string;
+    field?: OpinionStructuredTargetDto["field"] | null;
+    cell?: { row: number; column: number };
+    start?: number;
+    end?: number;
+    quote?: string;
+    reasonCodes: string[];
+  };
+  reportedAuthor?: { author?: string | null; initials?: string | null };
+  reportedDate?: string;
+  externalState: {
+    resolved: boolean | null;
+    threaded: boolean;
+    parentCommentId?: string;
+    replies: { commentId: string; parentCommentId?: string; text: string; reportedAuthor?: { author?: string | null; initials?: string | null }; reportedDate?: string }[];
+    unsupportedParts: string[];
+  };
+}
+export interface OpinionManuscriptBindingDto {
+  manuscriptId: string;
+  draftId: string;
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+}
+export function sameOpinionManuscriptBinding(left: OpinionManuscriptBindingDto, right: OpinionManuscriptBindingDto): boolean {
+  return left.manuscriptId === right.manuscriptId && left.draftId === right.draftId &&
+    left.artifactId === right.artifactId && left.revisionId === right.revisionId && left.receiptId === right.receiptId;
+}
+export interface OpinionStructuredTargetDto {
+  manuscriptId: string;
+  draftId: string;
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+  sectionId: string;
+  blockId: string;
+  field: "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell";
+  cell?: { row: number; column: number };
+  blockDigest?: string;
+}
+export interface OpinionStructuredManuscriptChoiceDto extends OpinionManuscriptBindingDto {
+  title: string;
+  version: number;
+  current: boolean;
+}
+export interface OpinionDocxImportPreviewDto {
+  candidateId: string;
+  previewHash: string;
+  snapshotId: string;
+  fileDigest: string;
+  parserVersion: string;
+  manuscript: OpinionManuscriptBindingDto;
+  comments: ExternalCommentDto[];
 }
 export interface OpinionTargetDto {
   status: "unlocated" | "needs_confirmation" | "confirmed";
@@ -37,22 +113,24 @@ export interface OpinionTargetDto {
   start?: number;
   end?: number;
   quote?: string;
+  structured?: OpinionStructuredTargetDto;
 }
 export interface OpinionTargetReviewDto {
   id: string;
   itemId: string;
   previousTarget: OpinionTargetDto;
-  newTarget: OpinionTargetDto & { status: "confirmed"; artifactId: string; revisionId: string; fragmentId: string; start: number; end: number; quote: string };
+  newTarget: OpinionTargetDto & { status: "confirmed"; artifactId: string; revisionId: string; start: number; end: number; quote: string };
   reviewedChangeIds: string[];
   reason: string;
 }
 export interface OpinionTargetReanchorPositionDto {
   artifactId: string;
   revisionId: string;
-  fragmentId: string;
+  fragmentId?: string;
   start: number;
   end: number;
   quote: string;
+  structured?: Omit<OpinionStructuredTargetDto, "blockDigest">;
 }
 export type OpinionSourceUpdateStatusDto =
   | "exact_preserved"
@@ -84,6 +162,24 @@ export interface OpinionChangeDto {
   receiptId: string | null;
   editIds: string[];
   afterRefs?: MaterialSourceRefDto[];
+  structuredTargets?: OpinionStructuredChangeTargetDto[];
+}
+export interface OpinionStructuredChangeTargetDto {
+  editId: string;
+  itemIds: string[];
+  manuscriptId: string;
+  sectionId: string;
+  blockId: string;
+  field: OpinionStructuredTargetDto["field"];
+  cell?: { row: number; column: number };
+  start: number;
+  end: number;
+  afterStart: number;
+  afterEnd: number;
+  before: string;
+  after: string;
+  baseBlockDigest: string;
+  afterBlockDigest: string;
 }
 export interface OpinionItemDto {
   id: string;
@@ -112,6 +208,7 @@ export interface OpinionResponseDto {
   text: string;
   status: "draft" | "needs_calibration" | "verified";
   staleReasons: string[];
+  basisReview?: { id: string; itemIds: string[]; basisDigest: string; reason: string };
   claimBindings: { id: string; kind: "revision" | "result" | "evidence"; referenceId: string; start: number; end: number; text: string }[];
   unverifiedClaims: string[];
 }
@@ -128,6 +225,7 @@ export interface OpinionRoundDto {
     revisionId: string;
     originalDigest: string;
     parsedDigest: string;
+    structured?: OpinionManuscriptBindingDto & { documentDigest: string };
   };
   comments: OpinionCommentDto[];
   sourceUpdates: OpinionSourceUpdateDto[];
@@ -197,6 +295,68 @@ export interface OpinionWorkspaceDto {
   availableAdoptions: OpinionAdoptionDto[];
   pendingRevisionLinks: OpinionPendingRevisionLinkDto[];
 }
+export interface OpinionRoundListRowDto {
+  candidateId: string;
+  roundCandidateId?: string;
+  title: string;
+  manuscript: { artifactId: string; revisionId: string };
+  version: number;
+  draftId: string | null;
+  previewHash?: string | null;
+  status?: "available" | "unavailable";
+  unavailableReason?: "bound_source_forgotten";
+}
+
+export function decodeOpinionRoundList(input: unknown): OpinionRoundListRowDto[] {
+  const values = array(decodeLocalJson(input));
+  return values.map((raw) => {
+    const row = record(raw), manuscript = record(row.manuscript);
+    const status = row.status ?? "available";
+    if (
+      !identity(row.candidateId) || !(row.roundCandidateId === undefined || identity(row.roundCandidateId)) ||
+      !text(row.title, 1024) || !identity(manuscript.artifactId) || !identity(manuscript.revisionId) ||
+      !int(row.version) || !(row.draftId === null || identity(row.draftId)) ||
+      (row.previewHash !== undefined && row.previewHash !== null && !digest(row.previewHash)) ||
+      !oneOf(status, ["available", "unavailable"] as const) ||
+      (status === "unavailable" && (row.draftId !== null || row.unavailableReason !== "bound_source_forgotten")) ||
+      (status === "available" && row.unavailableReason !== undefined)
+    ) throw Error("invalid_opinions_projection");
+    return { ...row, status } as unknown as OpinionRoundListRowDto;
+  });
+}
+
+export function decodeOpinionDocxImportPreview(input: unknown): OpinionDocxImportPreviewDto {
+  decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
+  const value = record(input), manuscript = parseManuscriptBinding(value.manuscript), comments = decodeExternalComments(array(value.comments, 10000));
+  if (!identity(value.candidateId) || !digest(value.previewHash) || !identity(value.snapshotId) || !digest(value.fileDigest) || !identity(value.parserVersion) || manuscript.manuscriptId.length === 0) throw Error("invalid_opinion_docx_preview");
+  return { candidateId: value.candidateId, previewHash: value.previewHash, snapshotId: value.snapshotId, fileDigest: value.fileDigest, parserVersion: value.parserVersion, manuscript, comments };
+}
+
+export function buildOpinionDocxImportInput(candidateId: string, previewHash: string, commentIds: string[]) {
+  if (!identity(candidateId) || !digest(previewHash) || !commentIds.length || commentIds.some((id) => !identity(id)) || new Set(commentIds).size !== commentIds.length) throw Error("invalid_opinion_docx_selection");
+  return { candidateId, previewHash, commentIds: [...commentIds] };
+}
+export function buildOpinionRevisionRecoveryInput(input: {
+  candidateId: string;
+  opinionDraftId: string;
+  link: Pick<OpinionPendingRevisionLinkDto, "artifactId" | "revisionId" | "receiptId">;
+}) {
+  const { candidateId, opinionDraftId, link } = input;
+  if (![candidateId, opinionDraftId, link.artifactId, link.revisionId, link.receiptId].every(identity)) throw Error("invalid_opinion_revision_recovery");
+  return { candidateId, opinionDraftId, artifactId: link.artifactId, revisionId: link.revisionId, receiptId: link.receiptId };
+}
+export function buildOpinionResponseBasisReviewInput(input: {
+  candidateId: string;
+  draftId: string;
+  responseId: string;
+  reason: string;
+  requestId: string;
+}) {
+  const { candidateId, draftId, responseId, requestId } = input;
+  const reason = input.reason.trim();
+  if (![candidateId, draftId, responseId, requestId].every(identity) || !reason || !text(reason, 4096)) throw Error("invalid_opinion_response_basis_review");
+  return { candidateId, draftId, responseId, requestId, reason };
+}
 export interface OpinionPreviewDto {
   candidateId: string;
   roundCandidateId: string;
@@ -220,6 +380,7 @@ export interface OpinionRevisionEditDto {
   start: number;
   end: number;
   reason: string;
+  structured?: OpinionStructuredTargetDto;
 }
 export interface OpinionRevisionPreviewDto {
   candidateId: string;
@@ -231,6 +392,12 @@ export interface OpinionRevisionPreviewDto {
   artifactId: string;
   revisionId: string;
   currentRevisionId: string;
+  structuredPreview?: {
+    manuscriptId: string; baseDraftId: string; currentDraftId: string; baseReceiptId: string; currentReceiptId: string;
+    document: ManuscriptDocumentDto;
+    conflicts: { editId: string; base: string; current: string; proposed: string; status: "unchanged" | "converged" | "conflict" | "ambiguous"; sectionId?: string; blockId?: string; field?: OpinionStructuredTargetDto["field"]; cell?: { row: number; column: number }; baseBlockDigest?: string; currentBlockDigest?: string }[];
+  };
+  manuscriptDraft?: { manuscriptId: string; draftId: string; previewHash: string };
   edits: OpinionRevisionEditDto[];
   selectedCount: number;
 }
@@ -240,9 +407,10 @@ export function buildOpinionRevisionSaveInput(
   expectedRevisionDraftId: string | null,
   sourceEdits: OpinionRevisionPreviewDto["edits"],
   replacements: Record<string, string>,
+  additionalEdits: OpinionRevisionEditDto[] = [],
 ) {
   if (!candidateId || !opinionDraftId) throw Error("revision_preview_missing");
-  const edits = sourceEdits.map((edit) => ({
+  const edits = [...sourceEdits, ...additionalEdits].map((edit) => ({
     id: edit.id,
     itemIds: edit.itemIds,
     start: edit.start,
@@ -251,6 +419,7 @@ export function buildOpinionRevisionSaveInput(
     replacement: replacements[edit.id] ?? edit.replacement,
     selected: edit.selected,
     reason: edit.reason,
+    ...(edit.structured ? { structured: edit.structured } : {}),
   }));
   return {
     candidateId,
@@ -275,10 +444,11 @@ export function buildOpinionTargetReanchorInput(
     target: {
       artifactId: target.artifactId,
       revisionId: target.revisionId,
-      fragmentId: target.fragmentId,
       start: target.start,
       end: target.end,
       quote: target.quote,
+      ...(target.fragmentId ? { fragmentId: target.fragmentId } : {}),
+      ...(target.structured ? { structured: target.structured } : {}),
     },
     reason,
   };
@@ -326,12 +496,44 @@ function parseSourceRef(input: unknown): MaterialSourceRefDto {
     throw Error("invalid_opinions_projection");
   return value as unknown as MaterialSourceRefDto;
 }
+function parseReportedAuthor(input: unknown) {
+  const author = record(input);
+  if (author.author !== undefined && !(author.author === null || text(author.author, 256)) || author.initials !== undefined && !(author.initials === null || text(author.initials, 64))) throw Error("invalid_opinions_projection");
+  return author as { author?: string | null; initials?: string | null };
+}
+function parseDocxCommentOrigin(input: unknown): OpinionDocxCommentOriginDto {
+  const origin = record(input), sourceRange = record(origin.sourceRange), mapping = record(origin.mapping), externalState = record(origin.externalState);
+  const locator = decodeExternalLocator(origin.locator);
+  if (origin.kind !== "docx_comment" || !identity(origin.snapshotCandidateId) || !identity(origin.snapshotId) || !identity(origin.commentId) || !digest(origin.fileDigest) || !identity(origin.parserVersion) || !text(origin.externalQuote, DOCX_COMMENT_TEXT_LIMIT) || !(sourceRange.start === null || int(sourceRange.start)) || !(sourceRange.end === null || int(sourceRange.end)) || int(sourceRange.start) && int(sourceRange.end) && sourceRange.end < sourceRange.start || !oneOf(sourceRange.coordinateSpace, ["document_visible_text", "anchored_node"] as const) || sourceRange.bookmark !== undefined && !text(sourceRange.bookmark, 256) || !oneOf(mapping.status, ["confirmed_candidate", "requires_confirmation", "unsupported", "orphaned"] as const) || !Array.isArray(mapping.reasonCodes) || mapping.reasonCodes.some((code) => !identity(code)) || !(externalState.resolved === null || typeof externalState.resolved === "boolean") || typeof externalState.threaded !== "boolean" || externalState.parentCommentId !== undefined && !identity(externalState.parentCommentId) || !Array.isArray(externalState.replies) || !Array.isArray(externalState.unsupportedParts) || externalState.unsupportedParts.some((part) => !text(part, 2048))) throw Error("invalid_opinions_projection");
+  for (const key of ["sectionId", "blockId", "nodeId"]) if (mapping[key] !== undefined && !text(mapping[key], 16384)) throw Error("invalid_opinions_projection");
+  if (mapping.quote !== undefined && !text(mapping.quote, DOCX_COMMENT_TEXT_LIMIT)) throw Error("invalid_opinions_projection");
+  if (mapping.field !== undefined && mapping.field !== null && !oneOf(mapping.field, ["text", "figureCaption", "figureAuthorExplanation", "tableCell"] as const)) throw Error("invalid_opinions_projection");
+  if (mapping.start !== undefined && !int(mapping.start) || mapping.end !== undefined && !int(mapping.end) || int(mapping.start) && int(mapping.end) && mapping.end < mapping.start) throw Error("invalid_opinions_projection");
+  if (mapping.cell !== undefined) {
+    const cell = record(mapping.cell);
+    if (!int(cell.row) || !int(cell.column) || mapping.field !== "tableCell") throw Error("invalid_opinions_projection");
+  }
+  if (mapping.field === "tableCell" && mapping.cell === undefined) throw Error("invalid_opinions_projection");
+  const replies = array(externalState.replies, 10000).map((raw) => {
+    const reply = record(raw);
+    if (!identity(reply.commentId) || reply.parentCommentId !== undefined && !identity(reply.parentCommentId) || !text(reply.text, DOCX_COMMENT_TEXT_LIMIT) || reply.reportedDate !== undefined && !text(reply.reportedDate, 64)) throw Error("invalid_opinions_projection");
+    return { ...reply, ...(reply.reportedAuthor !== undefined ? { reportedAuthor: parseReportedAuthor(reply.reportedAuthor) } : {}) } as OpinionDocxCommentOriginDto["externalState"]["replies"][number];
+  });
+  if (origin.reportedDate !== undefined && !text(origin.reportedDate, 64)) throw Error("invalid_opinions_projection");
+  const reasonCodes = mapping.reasonCodes as string[];
+  return { ...origin, locator, sourceRange, mapping: { ...mapping, reasonCodes: [...reasonCodes] }, replies, ...(origin.reportedAuthor !== undefined ? { reportedAuthor: parseReportedAuthor(origin.reportedAuthor) } : {}) } as unknown as OpinionDocxCommentOriginDto;
+}
 function parseComment(input: unknown): OpinionCommentDto {
   const value = record(input);
-  const sourceRef = parseSourceRef(value.sourceRef);
+  const sourceRef = value.sourceRef === null ? null : parseSourceRef(value.sourceRef);
+  if (value.docxOrigin !== undefined && value.origin !== undefined) throw Error("invalid_opinions_projection");
+  const { docxOrigin, ...commentFields } = value;
+  const originInput = docxOrigin ?? value.origin;
+  const origin = originInput === undefined ? undefined : parseDocxCommentOrigin(originInput);
   const sourceStatus = value.sourceStatus ?? "current", supersededBy = value.supersededBy ?? null;
   if (
-    !identity(value.id) || !text(value.text) ||
+    !identity(value.id) || !text(value.text, origin ? DOCX_COMMENT_TEXT_LIMIT : undefined) || (sourceRef === null) !== (origin?.kind === "docx_comment") ||
+    (sourceRef === null && (value.start !== 0 || value.end !== value.text.length)) ||
     !(value.author === null || text(value.author, 256)) ||
     !(value.date === null || text(value.date, 64)) ||
     !oneOf(sourceStatus, ["current", "superseded"] as const) ||
@@ -339,22 +541,43 @@ function parseComment(input: unknown): OpinionCommentDto {
     (sourceStatus === "current" && supersededBy !== null) ||
     !int(value.start) || !int(value.end) || value.end < value.start ||
     value.end - value.start !== value.text.length ||
-    sourceRef.fragmentId.length === 0
+    (sourceRef !== null && sourceRef.fragmentId.length === 0)
   ) throw Error("invalid_opinions_projection");
-  return { ...value, sourceStatus, supersededBy } as unknown as OpinionCommentDto;
+  return { ...commentFields, sourceRef, ...(origin ? { origin } : {}), sourceStatus, supersededBy } as unknown as OpinionCommentDto;
 }
 function parseTarget(input: unknown): OpinionTargetDto {
   const target = record(input);
   if (!oneOf(target.status, ["unlocated", "needs_confirmation", "confirmed"] as const)) throw Error("invalid_opinions_projection");
   if (target.status === "confirmed") {
-    if (!identity(target.artifactId) || !identity(target.revisionId) || !identity(target.fragmentId) || !int(target.start) || !int(target.end) || target.end < target.start || !text(target.quote, 16384)) throw Error("invalid_opinions_projection");
+    if (!identity(target.artifactId) || !identity(target.revisionId) || !int(target.start) || !int(target.end) || target.end < target.start || !text(target.quote, 16384)) throw Error("invalid_opinions_projection");
+    if (target.structured !== undefined) {
+      const structured = parseStructuredTarget(target.structured);
+      if (structured.artifactId !== target.artifactId || structured.revisionId !== target.revisionId) throw Error("invalid_opinions_projection");
+    }
+    if (target.structured === undefined && !identity(target.fragmentId) || target.fragmentId !== undefined && !identity(target.fragmentId)) throw Error("invalid_opinions_projection");
     return target as unknown as OpinionTargetDto;
   }
+  if (target.structured !== undefined) parseStructuredTarget(target.structured);
   for (const key of ["artifactId", "revisionId", "fragmentId", "quote"]) if (target[key] !== undefined && !text(target[key], 16384)) throw Error("invalid_opinions_projection");
   for (const key of ["start", "end"]) if (target[key] !== undefined && !int(target[key])) throw Error("invalid_opinions_projection");
   const start = target.start, end = target.end;
   if (int(start) && int(end) && end < start) throw Error("invalid_opinions_projection");
   return target as unknown as OpinionTargetDto;
+}
+function parseStructuredTarget(input: unknown): OpinionStructuredTargetDto {
+  const target = record(input);
+  if (!identity(target.manuscriptId) || !identity(target.draftId) || !identity(target.artifactId) || !identity(target.revisionId) || !identity(target.receiptId) || !identity(target.sectionId) || !identity(target.blockId) || !oneOf(target.field, ["text", "figureCaption", "figureAuthorExplanation", "tableCell"] as const) || target.blockDigest !== undefined && !digest(target.blockDigest)) throw Error("invalid_opinions_projection");
+  if (target.cell !== undefined) {
+    const cell = record(target.cell);
+    if (!int(cell.row) || !int(cell.column) || target.field !== "tableCell") throw Error("invalid_opinions_projection");
+  }
+  if (target.field === "tableCell" && target.cell === undefined) throw Error("invalid_opinions_projection");
+  return target as unknown as OpinionStructuredTargetDto;
+}
+function parseManuscriptBinding(input: unknown, hasDigest = false): OpinionManuscriptBindingDto & { documentDigest?: string } {
+  const binding = record(input);
+  if (!identity(binding.manuscriptId) || !identity(binding.draftId) || !identity(binding.artifactId) || !identity(binding.revisionId) || !identity(binding.receiptId) || (hasDigest && !digest(binding.documentDigest))) throw Error("invalid_opinions_projection");
+  return binding as unknown as OpinionManuscriptBindingDto & { documentDigest?: string };
 }
 const SOURCE_UPDATE_STATUSES = ["exact_preserved", "exact_unconfirmed_pending", "changed_pending", "added_pending", "removed_pending", "ambiguous_pending"] as const;
 function parseSourceUpdates(input: unknown): OpinionSourceUpdateDto[] {
@@ -398,13 +621,28 @@ function parseItem(input: unknown, comments: Map<string, OpinionCommentDto>): Op
   }
   for (const raw of value.changes) {
     const change = record(raw);
-    if (!identity(change.id) || !Array.isArray(change.itemIds) || change.itemIds.some((id) => !identity(id)) || !change.itemIds.includes(value.id) || !identity(change.artifactId) || !identity(change.baseRevisionId) || !(change.newRevisionId === null || identity(change.newRevisionId)) || !(change.receiptId === null || identity(change.receiptId)) || !Array.isArray(change.editIds) || change.editIds.some((id) => !identity(id))) throw Error("invalid_opinions_projection");
+    const changeItemIds = array(change.itemIds, 128).map((id) => { if (!identity(id)) throw Error("invalid_opinions_projection"); return id; });
+    const changeEditIds = array(change.editIds, 128).map((id) => { if (!identity(id)) throw Error("invalid_opinions_projection"); return id; });
+    if (!identity(change.id) || !changeItemIds.includes(value.id) || !identity(change.artifactId) || !identity(change.baseRevisionId) || !(change.newRevisionId === null || identity(change.newRevisionId)) || !(change.receiptId === null || identity(change.receiptId))) throw Error("invalid_opinions_projection");
     if (change.afterRefs !== undefined) {
       if (!Array.isArray(change.afterRefs)) throw Error("invalid_opinions_projection");
       for (const ref of change.afterRefs) {
         const parsed = parseSourceRef(ref);
         if (change.newRevisionId !== null && (parsed.artifactId !== change.artifactId || parsed.revisionId !== change.newRevisionId)) throw Error("invalid_opinions_projection");
       }
+    }
+    if (change.structuredTargets !== undefined) {
+      const targets = array(change.structuredTargets, 128).map((rawTarget) => {
+        const target = record(rawTarget);
+        const itemIds = array(target.itemIds, 128).map((id) => { if (!identity(id) || !changeItemIds.includes(id)) throw Error("invalid_opinions_projection"); return id; });
+        if (!identity(target.editId) || !changeEditIds.includes(target.editId) || !itemIds.length || new Set(itemIds).size !== itemIds.length || !identity(target.manuscriptId) || !identity(target.sectionId) || !identity(target.blockId) || !oneOf(target.field, ["text", "figureCaption", "figureAuthorExplanation", "tableCell"] as const) || !int(target.start) || !int(target.end) || target.end <= target.start || !int(target.afterStart) || !int(target.afterEnd) || target.afterEnd < target.afterStart || !text(target.before, DOCX_COMMENT_TEXT_LIMIT) || !text(target.after, DOCX_COMMENT_TEXT_LIMIT) || !digest(target.baseBlockDigest) || !digest(target.afterBlockDigest)) throw Error("invalid_opinions_projection");
+        let cell: { row: number; column: number } | undefined;
+        if (target.cell !== undefined) { const value = record(target.cell); if (!int(value.row) || !int(value.column) || target.field !== "tableCell") throw Error("invalid_opinions_projection"); cell = { row: value.row, column: value.column }; }
+        if ((target.field === "tableCell") !== Boolean(cell)) throw Error("invalid_opinions_projection");
+        return { editId: target.editId, itemIds, manuscriptId: target.manuscriptId, sectionId: target.sectionId, blockId: target.blockId, field: target.field, ...(cell ? { cell } : {}), start: target.start, end: target.end, afterStart: target.afterStart, afterEnd: target.afterEnd, before: target.before, after: target.after, baseBlockDigest: target.baseBlockDigest, afterBlockDigest: target.afterBlockDigest };
+      });
+      if (new Set(targets.map((target) => target.editId)).size !== targets.length || change.newRevisionId === null || change.receiptId === null) throw Error("invalid_opinions_projection");
+      change.structuredTargets = targets;
     }
   }
   return value as unknown as OpinionItemDto;
@@ -418,13 +656,50 @@ function parseRound(input: unknown): OpinionRoundDto {
     !identity(manuscript.artifactId) || !identity(manuscript.revisionId) ||
     !digest(manuscript.originalDigest) || !digest(manuscript.parsedDigest)
   ) throw Error("invalid_opinions_projection");
+  let structuredManuscript: (OpinionManuscriptBindingDto & { documentDigest: string }) | undefined;
+  if (manuscript.structured !== undefined) {
+    const structured = record(manuscript.structured);
+    if (
+      (structured.artifactId !== undefined && structured.artifactId !== manuscript.artifactId) ||
+      (structured.revisionId !== undefined && structured.revisionId !== manuscript.revisionId)
+    ) throw Error("invalid_opinions_projection");
+    structuredManuscript = parseManuscriptBinding({
+      ...structured,
+      artifactId: manuscript.artifactId,
+      revisionId: manuscript.revisionId,
+    }, true) as OpinionManuscriptBindingDto & { documentDigest: string };
+  }
   const comments = array(value.comments).map(parseComment), commentMap = new Map(comments.map((item) => [item.id, item]));
   if (commentMap.size !== comments.length) throw Error("invalid_opinions_projection");
+  let docxCommentTextBytes = 0;
+  const addDocxCommentText = (value: string) => {
+    docxCommentTextBytes += new TextEncoder().encode(value).byteLength;
+    if (docxCommentTextBytes > DOCX_COMMENT_ROUND_TEXT_BYTES_LIMIT) throw Error("invalid_opinions_projection");
+  };
+  for (const comment of comments) if (comment.origin?.kind === "docx_comment") {
+    addDocxCommentText(comment.text);
+    addDocxCommentText(comment.origin.externalQuote);
+    for (const reply of comment.origin.externalState.replies) addDocxCommentText(reply.text);
+  }
   const items = array(value.items).map((item) => parseItem(item, commentMap)), itemIds = new Set(items.map((item) => item.id));
   if (itemIds.size !== items.length) throw Error("invalid_opinions_projection");
   const responses = array(value.responses).map((raw) => {
     const response = record(raw);
-    if (!identity(response.id) || !Array.isArray(response.itemIds) || response.itemIds.some((id) => !identity(id) || !itemIds.has(id)) || typeof response.selected !== "boolean" || !text(response.text, 65536) || !oneOf(response.status, ["draft", "needs_calibration", "verified"] as const) || !Array.isArray(response.staleReasons) || response.staleReasons.some((reason) => !text(reason, 2048)) || !Array.isArray(response.claimBindings) || !Array.isArray(response.unverifiedClaims)) throw Error("invalid_opinions_projection");
+    const responseItemIds = array(response.itemIds, 128).map((id) => {
+      if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
+      return id;
+    });
+    if (!identity(response.id) || typeof response.selected !== "boolean" || !text(response.text, 65536) || !oneOf(response.status, ["draft", "needs_calibration", "verified"] as const) || !Array.isArray(response.staleReasons) || response.staleReasons.some((reason) => !text(reason, 2048)) || !Array.isArray(response.claimBindings) || !Array.isArray(response.unverifiedClaims)) throw Error("invalid_opinions_projection");
+    let basisReview: OpinionResponseDto["basisReview"];
+    if (response.basisReview !== undefined) {
+      const review = record(response.basisReview), reviewItemIds = array(review.itemIds, 128).map((id) => {
+        if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
+        return id;
+      });
+      if (!identity(review.id) || !digest(review.basisDigest) || !text(review.reason, 16384) || !review.reason.trim() ||
+        new Set(reviewItemIds).size !== reviewItemIds.length || !reviewItemIds.length) throw Error("invalid_opinions_projection");
+      basisReview = { id: review.id, itemIds: reviewItemIds, basisDigest: review.basisDigest, reason: review.reason };
+    }
     const claimBindings = response.claimBindings.map((input) => {
       const binding = record(input);
       if (!identity(binding.id) || !oneOf(binding.kind, ["revision", "result", "evidence"] as const) || !identity(binding.referenceId) || !int(binding.start) || !int(binding.end) || binding.end < binding.start || !text(binding.text, 16384) || binding.text.length !== binding.end - binding.start) throw Error("invalid_opinions_projection");
@@ -432,7 +707,7 @@ function parseRound(input: unknown): OpinionRoundDto {
     });
     const unverifiedClaims = response.unverifiedClaims.map((claim) => { if (!text(claim, 4096)) throw Error("invalid_opinions_projection"); return claim; });
     if (response.status === "verified" && (response.staleReasons.length > 0 || unverifiedClaims.length > 0)) throw Error("invalid_opinions_projection");
-    return { ...response, claimBindings, unverifiedClaims } as unknown as OpinionResponseDto;
+    return { ...response, itemIds: responseItemIds, ...(basisReview ? { basisReview } : {}), claimBindings, unverifiedClaims } as unknown as OpinionResponseDto;
   });
   if (new Set(responses.map((item) => item.id)).size !== responses.length) throw Error("invalid_opinions_projection");
   const targetReviews = array(value.targetReviews ?? []).map((raw) => {
@@ -443,6 +718,13 @@ function parseRound(input: unknown): OpinionRoundDto {
     return { ...review, previousTarget, newTarget } as unknown as OpinionTargetReviewDto;
   });
   if (new Set(targetReviews.map((review) => review.id)).size !== targetReviews.length) throw Error("invalid_opinions_projection");
+  for (const item of items) {
+    const target = item.target;
+    if (!target.structured) continue;
+    const matchesRound = structuredManuscript?.manuscriptId === target.structured.manuscriptId && target.structured.draftId === structuredManuscript.draftId && target.structured.receiptId === structuredManuscript.receiptId && target.artifactId === manuscript.artifactId && target.revisionId === manuscript.revisionId;
+    const hasConfirmedReanchor = targetReviews.some((review) => review.itemId === item.id && sameTargetLocation(review.newTarget, target));
+    if (!matchesRound && !hasConfirmedReanchor) throw Error("invalid_opinions_projection");
+  }
   const unprocessed = array(value.unprocessed).map((raw) => {
     const row = record(raw), comment = identity(row.commentId) ? commentMap.get(row.commentId) : undefined;
     if (!comment || !int(row.start) || !int(row.end) || row.end < row.start || row.end > comment.text.length || !text(row.text, 16384) || row.text !== comment.text.slice(row.start, row.end) || !text(row.reason, 2048)) throw Error("invalid_opinions_projection");
@@ -452,11 +734,28 @@ function parseRound(input: unknown): OpinionRoundDto {
   const sourceUpdates = parseSourceUpdates(value.sourceUpdates ?? []);
   for (const update of sourceUpdates) for (const entry of update.entries) {
     const oldComments = entry.oldCommentIds.map((id) => commentMap.get(id)), newComments = entry.newCommentIds.map((id) => commentMap.get(id));
-    if (oldComments.some((comment) => comment?.sourceRef.artifactId !== update.artifactId || comment.sourceRef.revisionId !== update.fromRevisionId) || newComments.some((comment) => comment?.sourceRef.artifactId !== update.artifactId || comment.sourceRef.revisionId !== update.toRevisionId)) throw Error("invalid_opinions_projection");
+    const matchesSourceRevision = (comment: OpinionCommentDto | undefined, revisionId: string) => comment !== undefined && comment.sourceRef !== null && comment.sourceRef.artifactId === update.artifactId && comment.sourceRef.revisionId === revisionId;
+    if (oldComments.some((comment) => !matchesSourceRevision(comment, update.fromRevisionId)) || newComments.some((comment) => !matchesSourceRevision(comment, update.toRevisionId))) throw Error("invalid_opinions_projection");
     if (entry.status === "exact_preserved" && (entry.oldCommentIds.length !== 1 || entry.newCommentIds.length !== 1 || entry.oldCommentIds[0] === entry.newCommentIds[0])) throw Error("invalid_opinions_projection");
     if (["exact_unconfirmed_pending", "changed_pending", "ambiguous_pending"].includes(entry.status) && (!entry.oldCommentIds.length || !entry.newCommentIds.length)) throw Error("invalid_opinions_projection");
   }
-  return { ...value, comments, sourceUpdates, targetReviews, items, unprocessed, responses } as unknown as OpinionRoundDto;
+  return {
+    ...value,
+    manuscript: { ...manuscript, ...(structuredManuscript ? { structured: structuredManuscript } : {}) },
+    comments,
+    sourceUpdates,
+    targetReviews,
+    items,
+    unprocessed,
+    responses,
+  } as unknown as OpinionRoundDto;
+}
+function sameTargetLocation(left: OpinionTargetDto, right: OpinionTargetDto): boolean {
+  const a = left.structured, b = right.structured;
+  const structuredMatches = a && b
+    ? a.manuscriptId === b.manuscriptId && a.draftId === b.draftId && a.artifactId === b.artifactId && a.revisionId === b.revisionId && a.receiptId === b.receiptId && a.sectionId === b.sectionId && a.blockId === b.blockId && a.field === b.field && (a.cell?.row ?? null) === (b.cell?.row ?? null) && (a.cell?.column ?? null) === (b.cell?.column ?? null)
+    : a === undefined && b === undefined;
+  return left.status === right.status && left.artifactId === right.artifactId && left.revisionId === right.revisionId && left.fragmentId === right.fragmentId && left.start === right.start && left.end === right.end && left.quote === right.quote && structuredMatches;
 }
 function parseMatrices(input: unknown): OpinionMatrixRefDto[] {
   return array(input).map((raw) => {
@@ -498,7 +797,7 @@ function parseInvalidations(input: unknown): Record<string, unknown>[] {
   return array(input).map((row) => record(row));
 }
 export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
-  decodeLocalJson(input);
+  decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
   const value = record(input);
   if (!identity(value.candidateId) || !identity(value.roundCandidateId) || !(value.draftId === null || identity(value.draftId)) || !(value.previewHash === null || digest(value.previewHash))) throw Error("invalid_opinions_projection");
   const pendingRevisionLinks = parsePendingRevisionLinks(value.pendingRevisionLinks ?? []);
@@ -537,18 +836,44 @@ export function decodeOpinionSourceRefreshPreview(input: unknown): OpinionSource
   return { candidateId: value.candidateId, roundCandidateId: value.roundCandidateId, draftId: value.draftId, previewHash: value.previewHash, groups, exactMappings };
 }
 export function decodeOpinionPreview(input: unknown): OpinionPreviewDto {
-  decodeLocalJson(input);
+  decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
   const value = record(input), diff = record(value.diff);
   if (!identity(value.candidateId) || !identity(value.roundCandidateId) || !identity(value.draftId) || !digest(value.previewHash) || !text(value.matrixMarkdown) || !text(value.repliesMarkdown) || !text(diff.before) || !text(diff.after)) throw Error("invalid_opinions_projection");
   return { ...value, round: parseRound(value.round), invalidations: parseInvalidations(value.invalidations), availableMatrices: parseMatrices(value.availableMatrices), availableAdoptions: parseAdoptions(value.availableAdoptions ?? []), pendingRevisionLinks: parsePendingRevisionLinks(value.pendingRevisionLinks ?? []) } as unknown as OpinionPreviewDto;
 }
 export function decodeOpinionRevisionPreview(input: unknown): OpinionRevisionPreviewDto {
-  decodeLocalJson(input);
+  decodeLocalJson(input, 0, STRUCTURED_CONFLICT_TEXT_LIMIT);
   const value = record(input);
-  if (!identity(value.candidateId) || !(value.draftId === null || identity(value.draftId)) || !(value.previewHash === null || digest(value.previewHash)) || !text(value.before) || !text(value.after) || typeof value.conflict !== "boolean" || !identity(value.artifactId) || !identity(value.revisionId) || !identity(value.currentRevisionId) || !Array.isArray(value.edits) || !int(value.selectedCount)) throw Error("invalid_opinion_revision_projection");
-  for (const raw of value.edits) {
+  const editRows = array(value.edits, 1000);
+  if (!identity(value.candidateId) || !(value.draftId === null || identity(value.draftId)) || !(value.previewHash === null || digest(value.previewHash)) || !text(value.before, STRUCTURED_CONFLICT_TEXT_LIMIT) || !text(value.after, STRUCTURED_CONFLICT_TEXT_LIMIT) || typeof value.conflict !== "boolean" || !identity(value.artifactId) || !identity(value.revisionId) || !identity(value.currentRevisionId) || !int(value.selectedCount)) throw Error("invalid_opinion_revision_projection");
+  for (const raw of editRows) {
     const edit = record(raw);
     if (!identity(edit.id) || !Array.isArray(edit.itemIds) || !edit.itemIds.length || edit.itemIds.some((id) => !identity(id)) || typeof edit.selected !== "boolean" || !text(edit.replacement, 16384) || !text(edit.original, 16384) || !int(edit.start) || !int(edit.end) || edit.end < edit.start || !text(edit.reason, 16384)) throw Error("invalid_opinion_revision_projection");
+    if (edit.structured !== undefined) parseStructuredTarget(edit.structured);
   }
-  return value as unknown as OpinionRevisionPreviewDto;
+  let structuredPreview: OpinionRevisionPreviewDto["structuredPreview"];
+  if (value.structuredPreview !== undefined) {
+    const structured = record(value.structuredPreview);
+    if (!identity(structured.manuscriptId) || !identity(structured.baseDraftId) || !identity(structured.currentDraftId) || !identity(structured.baseReceiptId) || !identity(structured.currentReceiptId) || !Array.isArray(structured.conflicts)) throw Error("invalid_opinion_revision_projection");
+    const document = decodeManuscriptDocument(structured.document);
+    const conflicts = array(structured.conflicts, 1000).map((raw) => {
+      const conflict = record(raw);
+      if (!identity(conflict.editId) || !editRows.some((edit) => record(edit).id === conflict.editId) || !text(conflict.base, STRUCTURED_CONFLICT_TEXT_LIMIT) || !text(conflict.current, STRUCTURED_CONFLICT_TEXT_LIMIT) || !text(conflict.proposed, STRUCTURED_CONFLICT_TEXT_LIMIT) || !oneOf(conflict.status, ["unchanged", "converged", "conflict", "ambiguous"] as const)) throw Error("invalid_opinion_revision_projection");
+      for (const key of ["sectionId", "blockId"]) if (conflict[key] !== undefined && !identity(conflict[key])) throw Error("invalid_opinion_revision_projection");
+      if (conflict.field !== undefined && !oneOf(conflict.field, ["text", "figureCaption", "figureAuthorExplanation", "tableCell"] as const)) throw Error("invalid_opinion_revision_projection");
+      if (conflict.cell !== undefined) { const cell = record(conflict.cell); if (!int(cell.row) || !int(cell.column) || conflict.field !== "tableCell") throw Error("invalid_opinion_revision_projection"); }
+      for (const key of ["baseBlockDigest", "currentBlockDigest"]) if (conflict[key] !== undefined && !digest(conflict[key])) throw Error("invalid_opinion_revision_projection");
+      return conflict as unknown as NonNullable<OpinionRevisionPreviewDto["structuredPreview"]>["conflicts"][number];
+    });
+    if (document.manuscriptId !== structured.manuscriptId || document.draftId !== structured.currentDraftId || new Set(conflicts.map((conflict) => conflict.editId)).size !== conflicts.length) throw Error("invalid_opinion_revision_projection");
+    structuredPreview = { manuscriptId: structured.manuscriptId, baseDraftId: structured.baseDraftId, currentDraftId: structured.currentDraftId, baseReceiptId: structured.baseReceiptId, currentReceiptId: structured.currentReceiptId, document, conflicts };
+  }
+  let manuscriptDraft: OpinionRevisionPreviewDto["manuscriptDraft"];
+  if (value.manuscriptDraft !== undefined) {
+    const draft = record(value.manuscriptDraft);
+    if (!identity(draft.manuscriptId) || !identity(draft.draftId) || !digest(draft.previewHash)) throw Error("invalid_opinion_revision_projection");
+    if (structuredPreview?.manuscriptId !== draft.manuscriptId) throw Error("invalid_opinion_revision_projection");
+    manuscriptDraft = { manuscriptId: draft.manuscriptId, draftId: draft.draftId, previewHash: draft.previewHash };
+  }
+  return { ...value, ...(structuredPreview ? { structuredPreview } : {}), ...(manuscriptDraft ? { manuscriptDraft } : {}) } as unknown as OpinionRevisionPreviewDto;
 }

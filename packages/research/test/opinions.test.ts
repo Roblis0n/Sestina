@@ -177,4 +177,58 @@ describe("W06 opinion round contracts", () => {
     expect(markdown).toContain("Unverified statements");
     expect(markdown).not.toContain("verified complete");
   });
+
+  it("binds structured targets to the exact adopted manuscript and preserves a full DOCX comment origin", () => {
+    const structuredRound = {
+      ...round,
+      manuscript: { ...round.manuscript, structured: {
+        manuscriptId: "rman_00000000000000000000000001", draftId: "md_structured_01", receiptId: "rrcp_00000000000000000000000001", documentDigest: sha("e"),
+      } },
+      comments: round.comments.map((comment, index) => index ? comment : {
+        ...comment,
+        sourceRef: null,
+        start: 0,
+        end: comment.text.length,
+        docxOrigin: {
+          kind: "docx_comment",
+          snapshotCandidateId: "mc_docx_snapshot_01",
+          snapshotId: "snapshot_01",
+          commentId: "comment-7",
+          fileDigest: sha("f"),
+          parserVersion: "docx-comments-1.0.0",
+          externalQuote: "Original Word text",
+          locator: "word/document.xml/paragraph[3]",
+          sourceRange: { start: 81, end: 99, coordinateSpace: "document_visible_text", bookmark: "block-3" },
+          mapping: { status: "confirmed_candidate", sectionId: "section-1", blockId: "block-1", field: "text", start: 10, end: 28, quote: "Original Word text", reasonCodes: [] },
+          reportedAuthor: { author: "Reviewer", initials: "R" },
+          reportedDate: "2026-10-25T00:00:00Z",
+          externalState: { resolved: true, threaded: true, replies: [{ commentId: "comment-8", parentCommentId: "comment-7", text: "Reply" }], unsupportedParts: ["comment extension" ] },
+        },
+      }),
+      items: round.items.map((item, index) => index ? item : ({ ...item, target: {
+        status: "confirmed",
+        artifactId: "rart_00000000000000000000000002",
+        revisionId: "rrev_00000000000000000000000002",
+        start: 2,
+        end: 7,
+        quote: "claim",
+        structured: {
+          manuscriptId: "rman_00000000000000000000000001", draftId: "md_structured_01", artifactId: "rart_00000000000000000000000002",
+          revisionId: "rrev_00000000000000000000000002", receiptId: "rrcp_00000000000000000000000001", sectionId: "section-1",
+          blockId: "block-1", field: "text", blockDigest: sha("a"),
+        },
+      } })),
+    };
+    const parsed = parseOpinionRound(structuredRound);
+    expect(parsed.items[0]?.target).toMatchObject({ status: "confirmed", quote: "claim", structured: { sectionId: "section-1", blockId: "block-1", field: "text" } });
+    expect(parsed.comments[0]?.sourceRef).toBeNull();
+    expect(parsed.comments[0]?.docxOrigin?.externalState.resolved).toBe(true);
+    expect(parsed.comments[0]?.docxOrigin?.externalState.replies[0]?.text).toBe("Reply");
+    const wrongReceiptItems = parsed.items.map((item, index) => index !== 0 || item.target.status !== "confirmed" ? item : ({
+      ...item,
+      target: { ...item.target, structured: { ...item.target.structured, receiptId: "rrcp_wrong" } },
+    }));
+    expect(() => parseOpinionRound({ ...structuredRound, items: wrongReceiptItems })).toThrow();
+    expect(() => parseOpinionRound({ ...structuredRound, comments: structuredRound.comments.map((comment, index) => index ? comment : ({ ...comment, text: `${comment.text}!`, end: comment.text.length })) })).toThrow();
+  });
 });

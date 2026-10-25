@@ -47,6 +47,7 @@ interface MaterialVerificationScope {
   readonly projectId: string;
   readonly candidates: Map<string, MaterialCandidate>;
   readonly blobs: Map<string, Buffer>;
+  readonly projections: Map<string, unknown>;
   blobBytes: number;
 }
 const verificationScopes = new WeakMap<StorageDatabase, MaterialVerificationScope>();
@@ -61,7 +62,7 @@ export function withMaterialVerificationScope<T>(db: StorageDatabase, projectId:
       throw new KernelFault("invalid_record");
     return value;
   }
-  const scope: MaterialVerificationScope = { projectId, candidates: new Map(), blobs: new Map(), blobBytes: 0 };
+  const scope: MaterialVerificationScope = { projectId, candidates: new Map(), blobs: new Map(), projections: new Map(), blobBytes: 0 };
   verificationScopes.set(db, scope);
   try {
     const value = read();
@@ -72,7 +73,20 @@ export function withMaterialVerificationScope<T>(db: StorageDatabase, projectId:
     verificationScopes.delete(db);
     scope.blobs.clear();
     scope.candidates.clear();
+    scope.projections.clear();
   }
+}
+
+/** Reuse an exact read projection only inside the active synchronous verification scope. */
+export function withMaterialVerificationMemo<T>(db: StorageDatabase, projectId: string, key: string, derive: () => T): T {
+  const scope = verificationScopes.get(db);
+  if (!scope) return derive();
+  if (scope.projectId !== projectId) throw new KernelFault("relation_mismatch");
+  if (scope.projections.has(key)) return scope.projections.get(key) as T;
+  const value = derive();
+  if (value !== null && typeof value === "object" && "then" in value) throw new KernelFault("invalid_record");
+  scope.projections.set(key, value);
+  return value;
 }
 export class MaterialFault extends KernelFault {
   constructor(readonly reasons: readonly string[]) {

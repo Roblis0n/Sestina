@@ -26,6 +26,34 @@ export interface ManuscriptExternalFormatBlock {
   readonly baseFigureAuthorExplanation?: string;
   readonly externalFigureAuthorExplanation?: string;
 }
+export interface ManuscriptExternalComment {
+  readonly commentId: string;
+  readonly text: string;
+  readonly externalQuote: string;
+  readonly locator: ManuscriptExternalLocator;
+  readonly sourceRange: { readonly start: number | null; readonly end: number | null; readonly coordinateSpace: "document_visible_text" | "anchored_node"; readonly bookmark?: string };
+  readonly mapping: {
+    readonly status: "confirmed_candidate" | "requires_confirmation" | "unsupported" | "orphaned";
+    readonly sectionId?: string;
+    readonly blockId?: string;
+    readonly nodeId?: string;
+    readonly field: "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell" | null;
+    readonly cell?: { readonly row: number; readonly column: number };
+    readonly start?: number;
+    readonly end?: number;
+    readonly quote?: string;
+    readonly reasonCodes: readonly string[];
+  };
+  readonly reportedAuthor?: { readonly author: string | null; readonly initials: string | null };
+  readonly reportedDate?: string;
+  readonly externalState: {
+    readonly resolved: boolean | null;
+    readonly threaded: boolean;
+    readonly parentCommentId?: string;
+    readonly replies: readonly { readonly commentId: string; readonly parentCommentId: string; readonly text: string; readonly reportedAuthor?: { readonly author: string | null; readonly initials: string | null }; readonly reportedDate?: string }[];
+    readonly unsupportedParts: readonly string[];
+  };
+}
 export interface ManuscriptExternalUnmappedBlock {
   readonly id: string;
   readonly text: string;
@@ -39,6 +67,7 @@ export interface ManuscriptExternalFormatResult {
   readonly rawBytes: number;
   readonly authorMetadata: ManuscriptExternalAuthorMetadata;
   readonly blocks: readonly ManuscriptExternalFormatBlock[];
+  readonly comments: readonly ManuscriptExternalComment[];
   readonly unmapped: readonly ManuscriptExternalUnmappedBlock[];
   readonly unsupported: readonly ManuscriptExternalIssue[];
   readonly warnings: readonly ManuscriptExternalIssue[];
@@ -69,6 +98,7 @@ export interface ManuscriptExternalSnapshot {
   readonly baseline: ManuscriptExternalBaseline;
   readonly authorMetadata: ManuscriptExternalAuthorMetadata;
   readonly blocks: readonly ManuscriptExternalFormatBlock[];
+  readonly comments: readonly ManuscriptExternalComment[];
   readonly unmapped: readonly ManuscriptExternalUnmappedBlock[];
   readonly unsupported: readonly ManuscriptExternalIssue[];
   readonly warnings: readonly ManuscriptExternalIssue[];
@@ -101,6 +131,7 @@ function parseLocator(value: unknown): ManuscriptExternalLocator {
   if (typeof value === "string") { kernelText(value, 8192, true); return value; }
   return jsonObject(value);
 }
+export function parseManuscriptExternalLocator(value: unknown): ManuscriptExternalLocator { return parseLocator(value); }
 function parseIssue(value: unknown): ManuscriptExternalIssue {
   const v = kernelRecord(value, ["code", "message", "locator"]);
   kernelText(v.code, 128); kernelText(v.message, 4096, true);
@@ -142,22 +173,102 @@ function parseUnmapped(value: unknown): ManuscriptExternalUnmappedBlock {
   kernelText(u.id, 128); kernelText(u.text, 2_097_152, true); kernelText(u.reason, 2048);
   return { id: u.id, text: u.text, reason: u.reason, ...(u.locator !== undefined ? { locator: parseLocator(u.locator) } : {}) };
 }
+function nullableOffset(value: unknown) {
+  if (value === null) return null;
+  kernelInteger(value, 0);
+  if (value > 2_097_152) throw new KernelFault("invalid_record");
+  return value;
+}
+function nullableReportedText(value: unknown): string | null {
+  if (value === null) return null;
+  kernelText(value, 1024, true);
+  return value;
+}
+function optionalKernelText(value: unknown, max: number, empty = false): string | undefined {
+  if (value === undefined) return undefined;
+  kernelText(value, max, empty);
+  return value;
+}
+function parseReportedCommentAuthor(value: unknown) {
+  const author = kernelRecord(value, ["author", "initials"]);
+  return { author: nullableReportedText(author.author), initials: nullableReportedText(author.initials) };
+}
+function parseExternalCommentMappingStatus(value: unknown): ManuscriptExternalComment["mapping"]["status"] {
+  if (value === "confirmed_candidate" || value === "requires_confirmation" || value === "unsupported" || value === "orphaned") return value;
+  throw new KernelFault("invalid_record");
+}
+function parseExternalCommentField(value: unknown): ManuscriptExternalComment["mapping"]["field"] {
+  if (value === "text" || value === "figureCaption" || value === "figureAuthorExplanation" || value === "tableCell" || value === null) return value;
+  throw new KernelFault("invalid_record");
+}
+function parseExternalComment(value: unknown): ManuscriptExternalComment {
+  const c = kernelRecord(value, ["commentId", "text", "externalQuote", "locator", "sourceRange", "mapping", "reportedAuthor", "reportedDate", "externalState"]);
+  kernelText(c.commentId, 128); kernelText(c.text, 2_097_152, true); kernelText(c.externalQuote, 2_097_152, true);
+  const range = kernelRecord(c.sourceRange, ["start", "end", "coordinateSpace", "bookmark"]);
+  const rangeStart = nullableOffset(range.start), rangeEnd = nullableOffset(range.end);
+  if (!(range.coordinateSpace === "document_visible_text" || range.coordinateSpace === "anchored_node") ||
+      (rangeStart !== null && rangeEnd !== null && rangeEnd < rangeStart)) throw new KernelFault("invalid_record");
+  const bookmark = optionalKernelText(range.bookmark, 128);
+  const rawMapping = kernelRecord(c.mapping, ["status", "sectionId", "blockId", "nodeId", "field", "cell", "start", "end", "quote", "reasonCodes"]);
+  const mappingStatus = parseExternalCommentMappingStatus(rawMapping.status), field = parseExternalCommentField(rawMapping.field);
+  const sectionId = optionalKernelText(rawMapping.sectionId, 128), blockId = optionalKernelText(rawMapping.blockId, 128), nodeId = optionalKernelText(rawMapping.nodeId, 128);
+  let cell: { row: number; column: number } | undefined;
+  if (rawMapping.cell !== undefined) {
+    const position = kernelRecord(rawMapping.cell, ["row", "column"]); kernelInteger(position.row, 0); kernelInteger(position.column, 0);
+    if (position.row > 100_000 || position.column > 100_000) throw new KernelFault("invalid_record");
+    cell = { row: position.row, column: position.column };
+  }
+  const mappedStart = rawMapping.start !== undefined ? nullableOffset(rawMapping.start) : undefined,
+    mappedEnd = rawMapping.end !== undefined ? nullableOffset(rawMapping.end) : undefined;
+  if ((mappedStart === null || mappedEnd === null) || (mappedStart !== undefined && mappedEnd !== undefined && mappedEnd < mappedStart)) throw new KernelFault("invalid_record");
+  const mappedQuote = optionalKernelText(rawMapping.quote, 2_097_152, true);
+  const reasonCodes = boundedArray(rawMapping.reasonCodes, 128, reason => { kernelText(reason, 128); return reason; });
+  if (new Set(reasonCodes).size !== reasonCodes.length) throw new KernelFault("invalid_record");
+  if (mappingStatus === "confirmed_candidate" && (sectionId === undefined || blockId === undefined || field === null ||
+      typeof mappedStart !== "number" || typeof mappedEnd !== "number" || mappedStart >= mappedEnd || mappedQuote !== c.externalQuote || range.coordinateSpace !== "anchored_node" || bookmark === undefined))
+    throw new KernelFault("invalid_record");
+  const state = kernelRecord(c.externalState, ["resolved", "threaded", "parentCommentId", "replies", "unsupportedParts"]);
+  if (!(state.resolved === null || typeof state.resolved === "boolean") || typeof state.threaded !== "boolean") throw new KernelFault("invalid_record");
+  const parentCommentId = optionalKernelText(state.parentCommentId, 128);
+  const replies = boundedArray(state.replies, 4096, raw => {
+    const reply = kernelRecord(raw, ["commentId", "parentCommentId", "text", "reportedAuthor", "reportedDate"]);
+    kernelText(reply.commentId, 128); kernelText(reply.parentCommentId, 128); kernelText(reply.text, 2_097_152, true);
+    if (reply.reportedDate !== undefined) kernelText(reply.reportedDate, 128, true);
+    return { commentId: reply.commentId, parentCommentId: reply.parentCommentId, text: reply.text,
+      ...(reply.reportedAuthor !== undefined ? { reportedAuthor: parseReportedCommentAuthor(reply.reportedAuthor) } : {}), ...(reply.reportedDate !== undefined ? { reportedDate: reply.reportedDate } : {}) };
+  });
+  const unsupportedParts = boundedArray(state.unsupportedParts, 128, raw => { kernelText(raw, 128); return raw; });
+  if (!state.threaded && (parentCommentId !== undefined || replies.length)) throw new KernelFault("invalid_record");
+  if (new Set(unsupportedParts).size !== unsupportedParts.length) throw new KernelFault("invalid_record");
+  if (c.reportedAuthor !== undefined) parseReportedCommentAuthor(c.reportedAuthor);
+  const reportedDate = optionalKernelText(c.reportedDate, 128, true);
+  return {
+    commentId: c.commentId, text: c.text, externalQuote: c.externalQuote, locator: parseLocator(c.locator),
+    sourceRange: { start: rangeStart, end: rangeEnd, coordinateSpace: range.coordinateSpace, ...(bookmark !== undefined ? { bookmark } : {}) },
+    mapping: { status: mappingStatus, ...(sectionId !== undefined ? { sectionId } : {}),
+      ...(blockId !== undefined ? { blockId } : {}), ...(nodeId !== undefined ? { nodeId } : {}),
+      field, ...(cell ? { cell } : {}), ...(mappedStart !== undefined ? { start: mappedStart } : {}),
+      ...(mappedEnd !== undefined ? { end: mappedEnd } : {}), ...(mappedQuote !== undefined ? { quote: mappedQuote } : {}), reasonCodes },
+    ...(c.reportedAuthor !== undefined ? { reportedAuthor: parseReportedCommentAuthor(c.reportedAuthor) } : {}), ...(reportedDate !== undefined ? { reportedDate } : {}),
+    externalState: { resolved: state.resolved, threaded: state.threaded, ...(parentCommentId !== undefined ? { parentCommentId } : {}), replies, unsupportedParts },
+  };
+}
 function boundedArray<T>(value: unknown, limit: number, parse: (input: unknown) => T): T[] {
   if (!Array.isArray(value) || value.length > limit) throw new KernelFault("invalid_record");
   return value.map(parse);
 }
 
 export function parseManuscriptExternalFormatResult(input: unknown): ManuscriptExternalFormatResult {
-  const v = kernelRecord(input, ["format", "parserVersion", "rawDigest", "rawBytes", "authorMetadata", "blocks", "unmapped", "unsupported", "warnings"]);
+  const v = kernelRecord(input, ["format", "parserVersion", "rawDigest", "rawBytes", "authorMetadata", "blocks", "comments", "unmapped", "unsupported", "warnings"]);
   if (v.format !== "markdown" && v.format !== "docx") throw new KernelFault("invalid_record");
   kernelText(v.parserVersion, 160); kernelSha(v.rawDigest); kernelInteger(v.rawBytes, 0);
-  const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
+  const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), comments = boundedArray(v.comments ?? [], 20_000, parseExternalComment), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
   if (new Set(blocks.map(block => `${block.sectionId}\0${block.blockId}`)).size !== blocks.length || new Set(unmapped.map(block => block.id)).size !== unmapped.length) throw new KernelFault("invalid_record");
   return freezeKernel({ format: v.format, parserVersion: v.parserVersion, rawDigest: v.rawDigest, rawBytes: v.rawBytes,
-    authorMetadata: parseAuthorMetadata(v.authorMetadata), blocks, unmapped, unsupported, warnings });
+    authorMetadata: parseAuthorMetadata(v.authorMetadata), blocks, comments, unmapped, unsupported, warnings });
 }
 export function parseManuscriptExternalSnapshot(input: unknown, projectId?: string): ManuscriptExternalSnapshot {
-  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "manuscriptId", "snapshotId", "rawCandidateId", "fileFormat", "name", "createdAt", "rawDigest", "parserVersion", "baseline", "authorMetadata", "blocks", "unmapped", "unsupported", "warnings"]);
+  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "manuscriptId", "snapshotId", "rawCandidateId", "fileFormat", "name", "createdAt", "rawDigest", "parserVersion", "baseline", "authorMetadata", "blocks", "comments", "unmapped", "unsupported", "warnings"]);
   if (v.format !== MANUSCRIPT_EXTERNAL_SNAPSHOT_FORMAT || v.schemaVersion !== MANUSCRIPT_EXTERNAL_SNAPSHOT_SCHEMA || (v.fileFormat !== "markdown" && v.fileFormat !== "docx")) throw new KernelFault("invalid_record");
   kernelId(v.projectId, "rprj_"); if (projectId && projectId !== v.projectId) throw new KernelFault("relation_mismatch");
   kernelId(v.manuscriptId, "rman_");
@@ -169,13 +280,13 @@ export function parseManuscriptExternalSnapshot(input: unknown, projectId?: stri
   kernelSha(b.revisionDigest); kernelSha(b.projectionHash);
   if (typeof b.candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(b.candidateId)) throw new KernelFault("invalid_record");
   if (b.projectId !== v.projectId || b.manuscriptId !== v.manuscriptId) throw new KernelFault("relation_mismatch");
-  const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
+  const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), comments = boundedArray(v.comments ?? [], 20_000, parseExternalComment), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
   if (new Set(blocks.map(block => `${block.sectionId}\0${block.blockId}`)).size !== blocks.length || new Set(unmapped.map(block => block.id)).size !== unmapped.length) throw new KernelFault("invalid_record");
   return freezeKernel({ format: MANUSCRIPT_EXTERNAL_SNAPSHOT_FORMAT, schemaVersion: MANUSCRIPT_EXTERNAL_SNAPSHOT_SCHEMA, projectId: v.projectId, manuscriptId: v.manuscriptId,
     snapshotId: v.snapshotId, rawCandidateId: v.rawCandidateId, fileFormat: v.fileFormat, name: v.name, createdAt: v.createdAt, rawDigest: v.rawDigest, parserVersion: v.parserVersion,
     baseline: { projectId: b.projectId, manuscriptId: b.manuscriptId, draftId: b.draftId, artifactId: b.artifactId, revisionId: b.revisionId, receiptId: b.receiptId,
       revisionDigest: b.revisionDigest, candidateId: b.candidateId, projectionHash: b.projectionHash },
-    authorMetadata: parseAuthorMetadata(v.authorMetadata), blocks, unmapped, unsupported, warnings });
+    authorMetadata: parseAuthorMetadata(v.authorMetadata), blocks, comments, unmapped, unsupported, warnings });
 }
 export function parseManuscriptExternalMappings(input: unknown): readonly ManuscriptExternalMapping[] {
   const mappings = boundedArray(input ?? [], 20_000, raw => {

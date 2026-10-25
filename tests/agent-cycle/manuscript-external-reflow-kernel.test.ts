@@ -93,6 +93,47 @@ it("compares one frozen external snapshot against its adopted baseline and the c
   } finally { await f.close(); }
 });
 
+it("persists a frozen DOCX comment in the external snapshot and reuses an identical import", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({ requestId: "external-comment-seed", title: "DOCX comment import", language: "en" }),
+      introduction = created.manuscript.sections.find(section => section.kind === "introduction")?.blocks[0];
+    if (!introduction) throw Error("fixture_introduction_missing");
+    const targetText = "Persistent comment target in the introduction.",
+      baselineDraft = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+        requestId: "external-comment-baseline", edits: [{ blockId: introduction.id, text: targetText }] }),
+      baseline = await adopt(f, manuscripts, baselineDraft, "external-comment-adopt-baseline"), adoption = required(baseline.adoption, "external-comment-adoption"),
+      projection = manuscripts.exportProjection({ manuscriptId: baseline.manuscript.manuscriptId, draftId: baseline.manuscript.draftId,
+        artifactId: adoption.artifactId, revisionId: adoption.revisionId }), baseBytes = await createManuscriptDocx(projection), files = unzipSync(baseBytes),
+      manifest = createManuscriptDocxReflowManifest(projection), anchor = required(manifest.anchors.find(item => item.sectionId === sectionIdForBlock(baseline.manuscript, introduction.id) && item.blockId === introduction.id && item.nodeId === "n0"), "comment-anchor"),
+      sourceXml = Buffer.from(required(files["word/document.xml"], "docx-document")).toString("utf8"), anchorStartTag = required(new RegExp(`<w:bookmarkStart(?=[^>]*w:name="${anchor.bookmark}")[^>]*/>`).exec(sourceXml)?.[0], "comment-bookmark-start"),
+      anchorStart = sourceXml.indexOf(anchorStartTag), bookmarkId = required(/w:id="([^"]+)"/.exec(anchorStartTag)?.[1], "bookmark-id"),
+      bookmarkEnd = sourceXml.indexOf(`<w:bookmarkEnd w:id="${bookmarkId}"/>`, anchorStart), textTag = required(new RegExp(`<w:t(?: [^>]*)?>${targetText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}</w:t>`).exec(sourceXml.slice(anchorStart, bookmarkEnd))?.[0], "comment-target-text"),
+      textStart = anchorStart + sourceXml.slice(anchorStart, bookmarkEnd).indexOf(textTag), runStart = sourceXml.lastIndexOf("<w:r>", textStart), runEnd = sourceXml.indexOf("</w:r>", textStart) + "</w:r>".length;
+    if (bookmarkEnd < 0 || runStart < anchorStart || runEnd <= runStart) throw Error("comment_target_markup_missing");
+    const run = sourceXml.slice(runStart, runEnd), annotatedDocument = sourceXml.replace(run, `<w:commentRangeStart w:id="41"/>${run}<w:commentRangeEnd w:id="41"/><w:r><w:commentReference w:id="41"/></w:r>`);
+    files["word/document.xml"] = Buffer.from(annotatedDocument);
+    const documentRelsPath = "word/_rels/document.xml.rels", relationships = Buffer.from(required(files[documentRelsPath], "document-relationships")).toString("utf8"),
+      commentRel = '<Relationship Id="rIdExternalComment" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>';
+    if (!relationships.includes("/relationships/comments\"")) files[documentRelsPath] = Buffer.from(relationships.replace("</Relationships>", `${commentRel}</Relationships>`));
+    const contentTypes = Buffer.from(required(files["[Content_Types].xml"], "content-types")).toString("utf8");
+    if (!contentTypes.includes("/word/comments.xml")) files["[Content_Types].xml"] = Buffer.from(contentTypes.replace("</Types>", '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>'));
+    files["word/comments.xml"] = Buffer.from('<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="41" w:author="Synthetic reviewer" w:initials="SR" w:date="2026-10-25T09:00:00Z"><w:p><w:r><w:t>Please clarify this statement.</w:t></w:r></w:p></w:comment></w:comments>');
+    const bytes = zipSync(files), request = { manuscriptId: baseline.manuscript.manuscriptId, baselineDraftId: baseline.manuscript.draftId,
+      baselineReceiptId: adoption.receiptId, format: "docx", name: "review-comments.docx", requestId: "external-comment-import" } as const,
+      imported = await manuscripts.externalImport(request, bytes), reopened = manuscripts.externalRead({ candidateId: imported.snapshot.candidateId }),
+      repeated = await manuscripts.externalImport(request, bytes);
+    expect(imported.snapshot.comments).toHaveLength(1);
+    expect(imported.snapshot.snapshotId).toBe(reopened.snapshotId);
+    expect(imported.snapshot.comments[0]).toMatchObject({ commentId: "41", text: "Please clarify this statement.", externalQuote: targetText,
+      reportedAuthor: { author: "Synthetic reviewer", initials: "SR" }, reportedDate: "2026-10-25T09:00:00Z",
+      mapping: { status: "confirmed_candidate", sectionId: sectionIdForBlock(baseline.manuscript, introduction.id), blockId: introduction.id, quote: targetText } });
+    expect(reopened.comments).toEqual(imported.snapshot.comments);
+    expect(repeated.snapshot.candidateId).toBe(imported.snapshot.candidateId);
+    expect(repeated.snapshot.comments).toEqual(imported.snapshot.comments);
+  } finally { await f.close(); }
+});
+
 it("does not load non-draft manuscript candidates while scanning manuscript drafts", async () => {
   const f = await agentFixture();
   try {

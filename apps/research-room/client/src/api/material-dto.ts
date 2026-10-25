@@ -8,6 +8,7 @@ export interface MaterialDto {
   literature?: {kind:"evidence_matrix"|"literature_draft";draftCandidateId:string;runId:string;candidateId:string};
   results?: {draftCandidateId:string;runId:string;candidateId:string};
   opinions?: {kind:"matrix"|"replies"|"revision";draftCandidateId:string;roundCandidateId:string;roundId:string;itemIds:string[]};
+  manuscript?: {kind:"manuscript_draft";manuscriptId:string;draftId:string};
   original: { digest: string; bytes: number };
   parsed: { digest: string; bytes: number };
   index: { digest: string; bytes: number };
@@ -77,6 +78,10 @@ function material(input: unknown) {
   if (m.opinions !== undefined) {
     const opinions = record(m.opinions);
     if (!["matrix", "replies", "revision"].includes(String(opinions.kind)) || typeof opinions.draftCandidateId !== "string" || typeof opinions.roundCandidateId !== "string" || typeof opinions.roundId !== "string" || !Array.isArray(opinions.itemIds) || opinions.itemIds.some((id) => typeof id !== "string")) throw Error("invalid_material_projection");
+  }
+  if (m.manuscript !== undefined) {
+    const manuscript = record(m.manuscript);
+    if (manuscript.kind !== "manuscript_draft" || typeof manuscript.manuscriptId !== "string" || typeof manuscript.draftId !== "string") throw Error("invalid_material_projection");
   }
   for (const key of ["original", "parsed", "index"]) {
     const blob = record(m[key]);

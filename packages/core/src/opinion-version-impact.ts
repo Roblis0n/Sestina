@@ -1,4 +1,6 @@
-import { kernelHash, type MaterialSourceRef, type OpinionItem, type OpinionRound } from "@sestina/research";
+import { kernelHash, type MaterialSourceRef, type OpinionItem, type OpinionRound, type OpinionStructuredField } from "@sestina/research";
+
+export const OPINION_RESPONSE_BASIS_STALE_REASON = "author_disposition_or_selected_basis_changed";
 
 export interface OpinionVersionReader {
   read(input: { artifactId: string; revisionId: string }): {
@@ -12,12 +14,18 @@ export interface OpinionVersionInvalidation {
   itemIds: string[];
   reason: string;
 }
+export interface OpinionStructuredFieldReader {
+  read(input: { manuscriptId: string; sectionId: string; blockId: string; field: OpinionStructuredField; cell?: { row: number; column: number } }):
+    { artifactId: string; revisionId: string; receiptId: string; value: string } | null;
+}
 type Version = ReturnType<OpinionVersionReader["read"]>;
 interface OpinionCommentRecord {
   id: string;
   text: string;
-  sourceRef: MaterialSourceRef;
+  sourceRef: MaterialSourceRef | null;
   start: number;
+  sourceStatus: "current" | "superseded";
+  docxOrigin?: { snapshotCandidateId: string };
 }
 interface OpinionSourceUpdateRecord {
   artifactId: string;
@@ -60,7 +68,7 @@ function rangeUnchanged(before: string, after: string, start: number, end: numbe
 /** Reports current relevance only. Historical receipts and executions are
  * never erased, rewritten or treated as failed by this projection. Authority
  * and receipt validation remain the responsibility of KernelOpinions. */
-export function getOpinionInvalidations(round: OpinionRound, materials: OpinionVersionReader): OpinionVersionInvalidation[] {
+export function getOpinionInvalidations(round: OpinionRound, materials: OpinionVersionReader, structuredFields?: OpinionStructuredFieldReader): OpinionVersionInvalidation[] {
   const versions = new Map<string, Version>(), reasons = new Map<string, string[]>();
   const read = (artifactId: string, revisionId: string) => {
     const key = `${artifactId}:${revisionId}`;
@@ -81,16 +89,23 @@ export function getOpinionInvalidations(round: OpinionRound, materials: OpinionV
     const itemReasons: string[] = [];
     const comment = currentMappedComment(round, item);
     try {
-      if (!comment || spanChanged(comment.sourceRef.artifactId, comment.sourceRef.revisionId,
+      if (!comment || (!comment.docxOrigin && (!comment.sourceRef || spanChanged(comment.sourceRef.artifactId, comment.sourceRef.revisionId,
         comment.sourceRef.locator.start + comment.start + item.sourceSpan.start,
-        comment.sourceRef.locator.start + comment.start + item.sourceSpan.end, item.sourceSpan.text))
+        comment.sourceRef.locator.start + comment.start + item.sourceSpan.end, item.sourceSpan.text))))
         itemReasons.push("opinion_source_changed_or_correspondence_unproven");
     } catch { itemReasons.push("opinion_source_unavailable"); }
     const adopted = item.changes.filter(change => change.newRevisionId !== null && change.receiptId !== null), target = item.target;
     const latestTargetReview = round.targetReviews.filter(review => review.itemId === item.id).at(-1);
     let targetReviewCurrent = false;
     const matchingTargetReview = target.status === "confirmed" && latestTargetReview && JSON.stringify(latestTargetReview.newTarget) === JSON.stringify(target);
-    if (matchingTargetReview) {
+    if (target.status === "confirmed" && target.structured) {
+      try {
+        const current = structuredFields?.read({ manuscriptId: target.structured.manuscriptId, sectionId: target.structured.sectionId,
+          blockId: target.structured.blockId, field: target.structured.field, ...(target.structured.cell ? { cell: target.structured.cell } : {}) });
+        targetReviewCurrent = current?.value.slice(target.start, target.end) === target.quote;
+      } catch { targetReviewCurrent = false; }
+      if (!targetReviewCurrent) itemReasons.push("manuscript_target_changed_or_correspondence_unproven");
+    } else if (matchingTargetReview) {
       try {
         const version = read(target.artifactId, target.revisionId), fragment = version.fragments.find(row => row.id === target.fragmentId);
         targetReviewCurrent = !version.newerRevisionId && fragment !== undefined &&
@@ -98,7 +113,7 @@ export function getOpinionInvalidations(round: OpinionRound, materials: OpinionV
       } catch { targetReviewCurrent = false; }
       if (!targetReviewCurrent) itemReasons.push("manuscript_target_changed_or_correspondence_unproven");
     }
-    if (target.status === "confirmed" && !matchingTargetReview && !adopted.some(change => change.artifactId === target.artifactId)) {
+    if (target.status === "confirmed" && !target.structured && !matchingTargetReview && !adopted.some(change => change.artifactId === target.artifactId)) {
       try {
         const before = read(target.artifactId, target.revisionId), fragment = before.fragments.find(row => row.id === target.fragmentId);
         if (!fragment || spanChanged(target.artifactId, target.revisionId, fragment.locator.start + target.start, fragment.locator.start + target.end, target.quote))
@@ -109,6 +124,16 @@ export function getOpinionInvalidations(round: OpinionRound, materials: OpinionV
       try {
         if (targetReviewCurrent && latestTargetReview?.reviewedChangeIds.includes(change.id)) continue;
         if (change.newRevisionId === null) continue;
+        if (change.structuredTargets?.length && structuredFields) {
+          const bindings = change.structuredTargets.filter(binding => binding.itemIds.includes(item.id));
+          for (const binding of bindings) {
+            const current = structuredFields.read({ manuscriptId: binding.manuscriptId, sectionId: binding.sectionId,
+              blockId: binding.blockId, field: binding.field, ...(binding.cell ? { cell: binding.cell } : {}) });
+            if (current?.value.slice(binding.afterStart, binding.afterEnd) !== binding.after)
+              itemReasons.push("adopted_manuscript_change_requires_review");
+          }
+          continue;
+        }
         const accepted = read(change.artifactId, change.newRevisionId);
         if (!accepted.newerRevisionId) continue;
         const base = read(change.artifactId, change.baseRevisionId), window = changeWindow(base.text, accepted.text);
@@ -145,14 +170,26 @@ function replyBasis(item: OpinionItem) {
     changes: item.changes, evidenceRefs: item.evidenceRefs, resultRefs: item.resultRefs };
 }
 
+export function opinionResponseBasisDigest(round: Pick<OpinionRound, "items">, response: Pick<OpinionRound["responses"][number], "id" | "itemIds">) {
+  const items = new Map(round.items.map((item) => [item.id, item] as const));
+  const basis = response.itemIds.map((itemId) => {
+    const item = items.get(itemId);
+    if (!item) throw new Error("opinion_response_item_missing");
+    return { itemId, basis: replyBasis(item) };
+  });
+  return kernelHash({ responseId: response.id, itemIds: response.itemIds, basis });
+}
+
 function currentMappedComment(round: OpinionRound, item: OpinionItem) {
   const commentRows = round.comments as unknown as OpinionCommentRecord[];
   const comments = new Map<string, OpinionCommentRecord>(commentRows.map(comment => [comment.id, comment] as const));
   let comment: OpinionCommentRecord | undefined = comments.get(item.commentId);
   if (!comment) return undefined;
+  if (!comment.sourceRef) return comment.docxOrigin && comment.sourceStatus === "current" ? comment : undefined;
   const sourceUpdates = round.sourceUpdates as unknown as OpinionSourceUpdateRecord[];
   for (const update of sourceUpdates) {
     const current: OpinionCommentRecord = requireValue(comment);
+    if (!current.sourceRef) continue;
     if (update.artifactId !== current.sourceRef.artifactId || update.fromRevisionId !== current.sourceRef.revisionId) continue;
     const entry: OpinionSourceUpdateRecord["entries"][number] | undefined = update.entries.find(row => row.oldCommentIds.includes(current.id));
     if (!entry) continue;
@@ -160,7 +197,7 @@ function currentMappedComment(round: OpinionRound, item: OpinionItem) {
     const nextId: string | undefined = entry.newCommentIds[0];
     const next: OpinionCommentRecord | undefined = nextId === undefined ? undefined : comments.get(nextId);
     if (!next) return undefined;
-    if (next.text !== current.text || next.sourceRef.artifactId !== update.artifactId || next.sourceRef.revisionId !== update.toRevisionId)
+    if (next.text !== current.text || next.sourceRef?.artifactId !== update.artifactId || next.sourceRef.revisionId !== update.toRevisionId)
       return undefined;
     comment = next;
   }
@@ -176,6 +213,6 @@ export function getOpinionDraftInvalidations(previous: OpinionRound, next: Opini
     const previousResponse = previous.responses.find(row => row.id === response.id),
       remapped = Boolean(previousResponse && kernelHash(previousResponse.itemIds) !== kernelHash(response.itemIds)),
       itemIds = remapped ? response.itemIds : response.itemIds.filter(id => changed.has(id));
-    return itemIds.length ? [{ responseId: response.id, itemIds, reason: remapped ? "response_item_mapping_changed" : "author_disposition_or_selected_basis_changed" }] : [];
+    return itemIds.length ? [{ responseId: response.id, itemIds, reason: remapped ? "response_item_mapping_changed" : OPINION_RESPONSE_BASIS_STALE_REASON }] : [];
   });
 }

@@ -111,10 +111,22 @@ function makeDecomposition(task: WorkflowTask, sourceTexts: Map<string, string>)
   const config = task.workflow.config, comments: RecordValue[] = (Array.isArray(config.comments) ? config.comments : []).map(raw => {
     const comment = object(raw);
     if (!comment) throw Error("synthetic_opinion_comment_invalid");
-    const sourceKey = String(comment.sourceKey), fragment = sourceTexts.get(sourceKey);
-    assert.ok(fragment, "synthetic_opinion_comment_source_not_read");
     const start = Number(comment.start), end = Number(comment.end), text = String(comment.text);
-    assert.ok(Number.isSafeInteger(start) && Number.isSafeInteger(end) && fragment.slice(start, end) === text, "synthetic_opinion_comment_read_mismatch");
+    assert.ok(Number.isSafeInteger(start) && Number.isSafeInteger(end) && end > start && end - start === text.length, "synthetic_opinion_comment_span_invalid");
+    if (comment.docxOrigin !== undefined) {
+      const origin = object(comment.docxOrigin);
+      assert.ok(origin && comment.sourceKey === undefined, "synthetic_opinion_docx_source_key_fabricated");
+      assert.equal(origin.kind, "docx_comment");
+      assert.ok(typeof origin.snapshotCandidateId === "string" && typeof origin.snapshotId === "string" && typeof origin.commentId === "string", "synthetic_opinion_docx_identity_missing");
+      assert.ok(typeof origin.fileDigest === "string" && typeof origin.parserVersion === "string" && typeof origin.externalQuote === "string", "synthetic_opinion_docx_provenance_missing");
+      assert.equal(start, 0);
+      assert.equal(end, text.length);
+    } else {
+      assert.ok(typeof comment.sourceKey === "string", "synthetic_opinion_comment_source_missing");
+      const fragment = sourceTexts.get(comment.sourceKey);
+      assert.ok(fragment, "synthetic_opinion_comment_source_not_read");
+      assert.equal(fragment.slice(start, end), text, "synthetic_opinion_comment_read_mismatch");
+    }
     return { ...comment, text };
   });
   const manuscript = object(config.manuscript), manuscriptMaterial = task.materials.find(material => material.artifactId === manuscript?.artifactId && material.revisionId === manuscript?.revisionId);
@@ -129,7 +141,11 @@ function makeDecomposition(task: WorkflowTask, sourceTexts: Map<string, string>)
     return { sourceKey, quote };
   };
   for (const comment of comments) {
-    const text = String(comment.text), sourceKey = String(comment.sourceKey), clauses = splitRequirements(text);
+    const text = String(comment.text),
+      sourceKey = typeof comment.sourceKey === "string" ? comment.sourceKey : (manuscriptMaterial && Array.isArray(manuscriptMaterial.fragmentIds) && manuscriptMaterial.fragmentIds.length
+        ? `${String(manuscriptMaterial.artifactId)}:${String(manuscriptMaterial.revisionId)}:${String(manuscriptMaterial.fragmentIds[0])}`
+        : ""),
+      clauses = splitRequirements(text);
     for (const clause of clauses) {
       const commentSlice = clause.quote,
         isClarification = /澄清|措辞|表达/.test(commentSlice),

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  agentFail, agentId, kernelHash, kernelId, kernelRecord,
+  agentFail, agentId, agentInt, kernelHash, kernelId, kernelRecord, kernelSha,
   kernelText, parseKernelReceipt, parseKernelReview, parseMaterialSourceRef,
   parseResultsSourceRef,
   parseManuscriptDocument, parseManuscriptSelection, parseManuscriptDraftConfig,
@@ -15,7 +15,7 @@ import {
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { readKernelSnapshot } from "@sestina/research-store";
-import { KernelMaterials, MaterialFault, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
+import { KernelMaterials, MaterialFault, withMaterialVerificationMemo, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
 import { KernelDesigns } from "./kernel-designs.js";
 import { KernelLiterature } from "./kernel-literature.js";
 import { KernelResults, resolveResultsSource } from "./kernel-results.js";
@@ -58,6 +58,92 @@ const blockAuthority = (sectionId: string, block: ManuscriptBlock) => kernelHash
 const citationSource = (citation: ManuscriptCitation): ManuscriptCitationSource => ({ sourceKey: citation.sourceKey, start: citation.start, end: citation.end, quote: citation.quote, sourceRef: citation.sourceRef, locator: citation.locator });
 const citationSourceKey = (citation: ManuscriptCitationSource) => kernelHash(citation);
 
+type OpinionStructuredField = "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell";
+interface OpinionCellRange { start: number; end: number; text: string }
+function opinionTableCell(text: string, cell: { row: number; column: number }): OpinionCellRange {
+  if (!Number.isSafeInteger(cell.row) || cell.row < 0 || !Number.isSafeInteger(cell.column) || cell.column < 0) agentFail("invalid_record");
+  const lines: { text: string; start: number; end: number }[] = [];
+  let offset = 0;
+  for (const line of text.split(/\r\n|\n|\r/)) { lines.push({ text: line, start: offset, end: offset + line.length }); offset += line.length + (text.slice(offset + line.length, offset + line.length + 2) === "\r\n" ? 2 : 1); }
+  const rows = lines.flatMap((line) => {
+    const separators: number[] = [];
+    for (let index = 0; index < line.text.length; index += 1) if (line.text[index] === "|") {
+      let slashes = 0; for (let cursor = index - 1; cursor >= 0 && line.text[cursor] === "\\"; cursor -= 1) slashes += 1;
+      if (slashes % 2 === 0) separators.push(index);
+    }
+    const firstSeparator = separators[0], lastSeparator = separators.at(-1);
+    if (firstSeparator === undefined || lastSeparator === undefined) return [];
+    const outerStart = firstSeparator === 0, outerEnd = lastSeparator === line.text.length - 1,
+      inner = separators.slice(outerStart ? 1 : 0, outerEnd ? -1 : undefined);
+    const cells: OpinionCellRange[] = [];
+    let rawStart = outerStart ? 1 : 0;
+    for (const boundary of inner) {
+      const rawEnd = boundary;
+      let start = rawStart; while (start < rawEnd && /\s/u.test(line.text.charAt(start))) start += 1;
+      let end = rawEnd; while (end > start && /\s/u.test(line.text.charAt(end - 1))) end -= 1;
+      cells.push({ start: line.start + start, end: line.start + end, text: line.text.slice(start, end) });
+      rawStart = boundary + 1;
+    }
+    const rawEnd = outerEnd ? lastSeparator : line.text.length;
+    let start = rawStart; while (start < rawEnd && /\s/u.test(line.text.charAt(start))) start += 1;
+    let end = rawEnd; while (end > start && /\s/u.test(line.text.charAt(end - 1))) end -= 1;
+    cells.push({ start: line.start + start, end: line.start + end, text: line.text.slice(start, end) });
+    return [{ cells, separator: cells.every((value) => /^:?-{3,}:?$/u.test(value.text)) }];
+  });
+  const firstRow = rows[0];
+  if (!firstRow || rows.some((row) => row.cells.length !== firstRow.cells.length) || firstRow.cells.length < 2) agentFail("revision_location_ambiguous");
+  const separatorRows = rows.flatMap((row, index) => row.separator ? [index] : []);
+  if (separatorRows.length !== 1 || separatorRows[0] !== 1) agentFail("revision_location_ambiguous");
+  const logical = rows.filter((_, index) => index !== separatorRows[0]);
+  const selected = logical[cell.row]?.cells[cell.column];
+  if (!selected) agentFail("revision_location_ambiguous");
+  return selected;
+}
+function opinionFieldText(block: ManuscriptBlock, field: OpinionStructuredField, cell?: { row: number; column: number }): { text: string; cellRange?: OpinionCellRange } {
+  if (field === "text") {
+    if (block.kind === "figure" || block.kind === "table" || block.kind === "references" || block.basis === "reproduction_report" || block.basis === "missing") agentFail("manuscript_scope_violation");
+    return { text: block.text };
+  }
+  if (field === "tableCell") {
+    if (block.kind !== "table" || !cell) agentFail("relation_mismatch");
+    const cellRange = opinionTableCell(block.text, cell);
+    return { text: cellRange.text, cellRange };
+  }
+  if (block.kind !== "figure") agentFail("relation_mismatch");
+  if (field === "figureCaption") return { text: block.figureCaption ?? "" };
+  return { text: block.figureAuthorExplanation ?? "" };
+}
+function opinionApplyText(text: string, edits: readonly { start: number; end: number; original: string; replacement: string }[]) {
+  const sorted = [...edits].sort((a, b) => a.start - b.start || a.end - b.end);
+  for (let index = 0; index < sorted.length; index += 1) {
+    const edit = sorted[index];
+    if (!edit) agentFail("revision_original_mismatch");
+    const prior = index === 0 ? undefined : sorted[index - 1];
+    if (edit.start < 0 || edit.end < edit.start || edit.end > text.length || text.slice(edit.start, edit.end) !== edit.original ||
+      (prior !== undefined && prior.end > edit.start)) agentFail("revision_original_mismatch");
+  }
+  let value = text;
+  for (const edit of [...sorted].reverse()) value = value.slice(0, edit.start) + edit.replacement + value.slice(edit.end);
+  return value;
+}
+function opinionMapOffset(offset: number, edits: readonly { start: number; end: number; replacement: string }[]) {
+  let delta = 0;
+  for (const edit of [...edits].sort((a, b) => a.start - b.start)) {
+    if (offset < edit.start) break;
+    if (offset <= edit.end) return edit.start + delta + edit.replacement.length;
+    delta += edit.replacement.length - (edit.end - edit.start);
+  }
+  return offset + delta;
+}
+function opinionMapStart(offset: number, edits: readonly { start: number; end: number; replacement: string }[]) {
+  let delta = 0;
+  for (const edit of [...edits].sort((a, b) => a.start - b.start)) {
+    if (edit.end <= offset) delta += edit.replacement.length - (edit.end - edit.start);
+    else break;
+  }
+  return offset + delta;
+}
+
 export interface ManuscriptAdoption {
   artifactKind: "manuscript";
   manuscriptId: string;
@@ -89,6 +175,7 @@ export interface ManuscriptReadResult {
 
 export interface ManuscriptExternalSnapshotView {
   candidateId: string;
+  snapshotId: string;
   format: "markdown" | "docx";
   name: string;
   createdAt: string;
@@ -96,6 +183,7 @@ export interface ManuscriptExternalSnapshotView {
   parserVersion: string;
   baseline: Pick<ManuscriptExternalSnapshot["baseline"], "manuscriptId" | "draftId" | "artifactId" | "revisionId" | "receiptId" | "revisionDigest">;
   authorMetadata: ManuscriptExternalSnapshot["authorMetadata"];
+  comments: ManuscriptExternalSnapshot["comments"];
   unmapped: { id: string; text: string; reason: string; locator?: string }[];
   unsupported: { code: string; message: string; locator?: string }[];
   warnings: { code: string; message: string; locator?: string }[];
@@ -206,23 +294,25 @@ export class KernelManuscripts {
     if (typeof candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(candidateId)) agentFail("invalid_record");
     const row = this.rows().find((item) => item.candidate_id === candidateId);
     if (!row?.request_id.startsWith(externalSnapshotPrefix)) agentFail("relation_mismatch");
-    const candidate = this.materials.candidate(candidateId), json = this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8");
-    let snapshot: ManuscriptExternalSnapshot;
-    try { snapshot = parseManuscriptExternalSnapshot(JSON.parse(json), this.projectId); } catch { return agentFail("corrupt_state"); }
-    if (row.request_id !== externalSnapshotRequest(snapshot.snapshotId) || candidate.projectId !== this.projectId ||
-      kernelHash(candidate.material.derivedFromCandidateIds ?? []) !== kernelHash([snapshot.rawCandidateId, snapshot.baseline.candidateId])) agentFail("corrupt_state");
-    const raw = this.materials.candidate(snapshot.rawCandidateId), rawBytes = this.materials.blob(raw.material.original.digest, raw.material.original.bytes);
-    const baseline = this.doc(snapshot.manuscriptId, snapshot.baseline.draftId);
-    if (baseline.candidate.id !== snapshot.baseline.candidateId) agentFail("corrupt_state");
-    const expectedRawSources = [snapshot.baseline.candidateId, ...this.externalSourceCandidateIds(baseline.document)].sort();
-    if (raw.material.original.digest !== snapshot.rawDigest || byteDigest(rawBytes) !== snapshot.rawDigest ||
-      kernelHash(raw.material.derivedFromCandidateIds ?? []) !== kernelHash(expectedRawSources)) agentFail("source_changed");
-    const adoption = this.adoptionFor(snapshot.manuscriptId, snapshot.baseline.draftId);
-    if (adoption?.artifactId !== snapshot.baseline.artifactId || adoption.revisionId !== snapshot.baseline.revisionId ||
-      adoption.receiptId !== snapshot.baseline.receiptId || adoption.revisionDigest !== snapshot.baseline.revisionDigest) agentFail("authority_required");
-    const projection = this.exportProjection({ manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
-    if (projection.projectionHash !== snapshot.baseline.projectionHash) agentFail("manuscript_binding_changed");
-    return { candidate, snapshot, raw, rawBytes, baseline, projection };
+    return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-external-snapshot:${candidateId}`, () => {
+      const candidate = this.materials.candidate(candidateId), json = this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8");
+      let snapshot: ManuscriptExternalSnapshot;
+      try { snapshot = parseManuscriptExternalSnapshot(JSON.parse(json), this.projectId); } catch { return agentFail("corrupt_state"); }
+      if (row.request_id !== externalSnapshotRequest(snapshot.snapshotId) || candidate.projectId !== this.projectId ||
+        kernelHash(candidate.material.derivedFromCandidateIds ?? []) !== kernelHash([snapshot.rawCandidateId, snapshot.baseline.candidateId])) agentFail("corrupt_state");
+      const raw = this.materials.candidate(snapshot.rawCandidateId), rawBytes = this.materials.blob(raw.material.original.digest, raw.material.original.bytes);
+      const baseline = this.doc(snapshot.manuscriptId, snapshot.baseline.draftId);
+      if (baseline.candidate.id !== snapshot.baseline.candidateId) agentFail("corrupt_state");
+      const expectedRawSources = [snapshot.baseline.candidateId, ...this.externalSourceCandidateIds(baseline.document)].sort();
+      if (raw.material.original.digest !== snapshot.rawDigest || byteDigest(rawBytes) !== snapshot.rawDigest ||
+        kernelHash(raw.material.derivedFromCandidateIds ?? []) !== kernelHash(expectedRawSources)) agentFail("source_changed");
+      const adoption = this.adoptionFor(snapshot.manuscriptId, snapshot.baseline.draftId);
+      if (adoption?.artifactId !== snapshot.baseline.artifactId || adoption.revisionId !== snapshot.baseline.revisionId ||
+        adoption.receiptId !== snapshot.baseline.receiptId || adoption.revisionDigest !== snapshot.baseline.revisionDigest) agentFail("authority_required");
+      const projection = this.exportProjection({ manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+      if (projection.projectionHash !== snapshot.baseline.projectionHash) agentFail("manuscript_binding_changed");
+      return { candidate, snapshot, raw, rawBytes, baseline, projection };
+    });
   }
   private externalSavedDraftIds(snapshotCandidateId: string) {
     const saved = new Set<string>();
@@ -241,10 +331,10 @@ export class KernelManuscripts {
   private externalSnapshotView(candidateId: string, snapshot: ManuscriptExternalSnapshot): ManuscriptExternalSnapshotView {
     const issue = (value: ManuscriptExternalSnapshot["unsupported"][number]) => ({ code: value.code, message: value.message, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }),
       unmapped = snapshot.unmapped.map(value => ({ id: value.id, text: value.text, reason: value.reason, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }));
-    return { candidateId, format: snapshot.fileFormat, name: snapshot.name, createdAt: snapshot.createdAt, rawDigest: snapshot.rawDigest,
+    return { candidateId, snapshotId: snapshot.snapshotId, format: snapshot.fileFormat, name: snapshot.name, createdAt: snapshot.createdAt, rawDigest: snapshot.rawDigest,
       parserVersion: snapshot.parserVersion, baseline: { manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: snapshot.baseline.artifactId,
         revisionId: snapshot.baseline.revisionId, receiptId: snapshot.baseline.receiptId, revisionDigest: snapshot.baseline.revisionDigest },
-      authorMetadata: snapshot.authorMetadata, unmapped, unsupported: snapshot.unsupported.map(issue), warnings: snapshot.warnings.map(issue),
+      authorMetadata: snapshot.authorMetadata, comments: snapshot.comments, unmapped, unsupported: snapshot.unsupported.map(issue), warnings: snapshot.warnings.map(issue),
       savedDraftIds: this.externalSavedDraftIds(candidateId) };
   }
   private externalFormalHead(snapshot: ManuscriptExternalSnapshot) {
@@ -468,9 +558,12 @@ export class KernelManuscripts {
     const v = kernelRecord(input, ["manuscriptId", "draftId"]), manuscriptId = v.manuscriptId; kernelId(manuscriptId, "rman_");
     const draftId = v.draftId;
     if (draftId !== undefined) agentId(draftId);
-    const record = this.doc(manuscriptId, draftId), { document } = record,
-      markdown = renderManuscriptMarkdown(document), adoption = this.adoptionFor(document.manuscriptId, document.draftId), pendingReview = this.pendingFor(document.manuscriptId, document.draftId), sourceStates = this.sourceStates(document);
-    return { manuscript: document, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates };
+    const { document } = this.doc(manuscriptId, draftId);
+    return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-read:${manuscriptId}:${document.draftId}`, () => {
+      const markdown = renderManuscriptMarkdown(document), adoption = this.adoptionFor(document.manuscriptId, document.draftId),
+        pendingReview = this.pendingFor(document.manuscriptId, document.draftId), sourceStates = this.sourceStates(document);
+      return { manuscript: document, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates };
+    });
   }
   /**
    * Create an export only from the exact manuscript draft/revision whose Kernel
@@ -539,7 +632,7 @@ export class KernelManuscripts {
     const formatResult = parseExternalManuscriptSnapshot({ bytes: immutableBytes, format: v.format,
       projection, baseMarkdown: renderManuscriptMarkdown(baseline.document), ...(v.handoffManifest !== undefined ? { handoffManifest: v.handoffManifest } : {}) });
     const parsed = parseManuscriptExternalFormatResult({ format: formatResult.format, parserVersion: formatResult.parserVersion, rawDigest: formatResult.rawDigest,
-      rawBytes: formatResult.rawBytes, authorMetadata: formatResult.authorMetadata, blocks: formatResult.blocks, unmapped: formatResult.unmapped,
+      rawBytes: formatResult.rawBytes, authorMetadata: formatResult.authorMetadata, blocks: formatResult.blocks, comments: formatResult.comments, unmapped: formatResult.unmapped,
       unsupported: formatResult.unsupported, warnings: formatResult.warnings });
     if (parsed.format !== v.format || parsed.rawDigest !== rawDigest || parsed.rawBytes !== immutableBytes.byteLength) agentFail("source_changed");
     const snapshotId = kernelHash({ projectId: this.projectId, manuscriptId: v.manuscriptId, format: v.format, name: v.name, rawDigest,
@@ -547,7 +640,7 @@ export class KernelManuscripts {
     const previewSnapshot = {
       format: "sestina-manuscript-external-snapshot", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId,
       snapshotId, rawCandidateId: `mat_${"0".repeat(32)}`, fileFormat: v.format, name: v.name, createdAt: new Date().toISOString(), rawDigest,
-      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks,
+      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks, comments: parsed.comments,
       unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings,
     };
     if (Buffer.byteLength(JSON.stringify(previewSnapshot), "utf8") > 2 * 1024 * 1024)
@@ -566,7 +659,7 @@ export class KernelManuscripts {
     const snapshot: ManuscriptExternalSnapshot = {
       format: "sestina-manuscript-external-snapshot", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId,
       snapshotId, rawCandidateId: rawCandidate.id, fileFormat: v.format, name: v.name, createdAt: rawCandidate.createdAt, rawDigest,
-      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks,
+      parserVersion: parsed.parserVersion, baseline: baselineIdentity, authorMetadata: parsed.authorMetadata, blocks: parsed.blocks, comments: parsed.comments,
       unmapped: parsed.unmapped, unsupported: parsed.unsupported, warnings: parsed.warnings,
     };
     const snapshotCandidate = await externalIntake({ requestId: externalSnapshotRequest(snapshotId), name: "外部稿件候选快照.json", mode: "text",
@@ -1104,7 +1197,11 @@ export class KernelManuscripts {
       const citationIdentity = (citations: readonly ManuscriptCitation[]) => citations.map((citation) => ({ sourceKey: citation.sourceKey, start: citation.start, end: citation.end, quote: citation.quote, sourceRef: citation.sourceRef, locator: citation.locator }));
       if (block.kind !== previous.kind || kernelHash(block.figureRef ?? null) !== kernelHash(previous.figureRef ?? null) || kernelHash(block.sourceRefs) !== kernelHash(previous.sourceRefs) || kernelHash(citationIdentity(block.citations)) !== kernelHash(citationIdentity(previous.citations)) || kernelHash(block.resultRefs) !== kernelHash(previous.resultRefs) || kernelHash(block.resultSources) !== kernelHash(previous.resultSources) || kernelHash(block.bindings) !== kernelHash(previous.bindings) || kernelHash(block.resultMaterialRef ?? null) !== kernelHash(previous.resultMaterialRef ?? null) || kernelHash(block.literatureMaterialRef ?? null) !== kernelHash(previous.literatureMaterialRef ?? null) || kernelHash(block.citationRemaps ?? null) !== kernelHash(previous.citationRemaps ?? null) || kernelHash(block.derivedFromBlocks ?? []) !== kernelHash(previous.derivedFromBlocks ?? []) || block.reproductionReportId !== previous.reproductionReportId || block.sourceBlockId !== previous.sourceBlockId || kernelHash(block.planRef ?? null) !== kernelHash(previous.planRef ?? null) || kernelHash(block.modelText ?? null) !== kernelHash(previous.modelText ?? null)) agentFail("manuscript_binding_changed");
       const basis = previous.basis === "missing" && textChanged ? "author_claim" : previous.basis;
-      const citations = previous.citations.map((citation) => ({ ...citation, manuscriptLocation: { sectionId: section.id, blockId: block.id, offset: block.text.length } }));
+      const citations = previous.citations.map((citation, index) => {
+        const location = block.citations[index]?.manuscriptLocation;
+        if (location?.sectionId !== section.id || location.blockId !== block.id || location.offset > block.text.length) agentFail("manuscript_binding_changed");
+        return { ...citation, manuscriptLocation: { sectionId: section.id, blockId: block.id, offset: location.offset } };
+      });
       const canonical = this.canonicalResultsBlock(previous, block.text), needsCalibration = textChanged && previous.bindings.length > 0 && !canonical, needsReview = textChanged && (previous.sourceRefs.length > 0 || previous.citations.length > 0 || previous.resultRefs.length > 0);
       const previousProjection = this.projectBlock(old, previous.id) ?? agentFail("manuscript_binding_changed");
       return { ...previous, text: block.text, basis, citations,
@@ -1117,6 +1214,177 @@ export class KernelManuscripts {
     const prior = this.rows().find((row) => row.request_id === requestId); if (prior) return this.read({ manuscriptId: doc.manuscriptId, draftId: doc.draftId });
     await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: [current.candidate.id] });
     return this.read({ manuscriptId: doc.manuscriptId, draftId: doc.draftId });
+  }
+  inspectOpinionTarget(input: unknown) {
+    const v = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId", "sectionId", "blockId", "field", "cell", "start", "end", "quote", "blockDigest"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.draftId); agentId(v.artifactId); agentId(v.revisionId); agentId(v.receiptId);
+    agentId(v.sectionId); agentId(v.blockId); agentInt(v.start); agentInt(v.end); kernelText(v.quote, 8192);
+    const field = v.field as OpinionStructuredField;
+    if (!["text", "figureCaption", "figureAuthorExplanation", "tableCell"].includes(field)) agentFail("invalid_record");
+    const cell = v.cell === undefined ? undefined : (() => { const row = kernelRecord(v.cell, ["row", "column"]); agentInt(row.row); agentInt(row.column); return { row: row.row, column: row.column }; })();
+    if ((field === "tableCell") !== Boolean(cell)) agentFail("invalid_record");
+    const read = this.read({ manuscriptId: v.manuscriptId, draftId: v.draftId }), adoption = read.adoption;
+    if (adoption?.manuscriptId !== v.manuscriptId || adoption.draftId !== v.draftId || adoption.artifactId !== v.artifactId ||
+      adoption.revisionId !== v.revisionId || adoption.receiptId !== v.receiptId) agentFail("receipt_mismatch");
+    const located = this.opinionBlockField(read.manuscript, { sectionId: v.sectionId, blockId: v.blockId, field, cell });
+    if (v.blockDigest !== undefined && v.blockDigest !== located.blockDigest) agentFail("revision_baseline_changed");
+    const start = v.start, end = v.end, quote = v.quote;
+    if (end <= start || end > located.value.length || located.value.slice(start, end) !== quote) agentFail("revision_original_mismatch");
+    return { adoption, target: { manuscriptId: adoption.manuscriptId, draftId: adoption.draftId, artifactId: adoption.artifactId,
+      revisionId: adoption.revisionId, receiptId: adoption.receiptId, sectionId: v.sectionId, blockId: v.blockId, field,
+      ...(cell ? { cell } : {}), blockDigest: located.blockDigest }, current: { draftId: read.manuscript.draftId,
+      documentDigest: kernelHash(read.manuscript), blockDigest: located.blockDigest, value: located.value, quote } };
+  }
+  readOpinionField(input: unknown) {
+    const v = kernelRecord(input, ["manuscriptId", "draftId", "sectionId", "blockId", "field", "cell"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.draftId); agentId(v.sectionId); agentId(v.blockId);
+    const field = v.field as OpinionStructuredField;
+    if (!["text", "figureCaption", "figureAuthorExplanation", "tableCell"].includes(field)) agentFail("invalid_record");
+    const cell = v.cell === undefined ? undefined : (() => { const position = kernelRecord(v.cell, ["row", "column"]); agentInt(position.row); agentInt(position.column); return { row: position.row, column: position.column }; })();
+    if ((field === "tableCell") !== Boolean(cell)) agentFail("invalid_record");
+    const read = this.read({ manuscriptId: v.manuscriptId, draftId: v.draftId }), located = this.opinionBlockField(read.manuscript,
+      { sectionId: v.sectionId, blockId: v.blockId, field, cell });
+    return { manuscriptId: v.manuscriptId, draftId: v.draftId, documentDigest: kernelHash(read.manuscript), adoption: read.adoption,
+      sectionId: v.sectionId, blockId: v.blockId, field, ...(cell ? { cell } : {}), value: located.value, blockDigest: located.blockDigest };
+  }
+  private composeOpinionEdits(input: unknown, allowConflicts: boolean) {
+    const v = kernelRecord(input, ["manuscriptId", "baseDraftId", "expectedDraftId", "requestId", "edits"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.baseDraftId); agentId(v.expectedDraftId); kernelText(v.requestId, 128);
+    if (!Array.isArray(v.edits) || !v.edits.length || v.edits.length > 256) agentFail("invalid_record");
+    const baseRead = this.read({ manuscriptId: v.manuscriptId, draftId: v.baseDraftId }), adoption = baseRead.adoption;
+    if (adoption?.draftId !== v.baseDraftId) agentFail("receipt_mismatch");
+    const currentRead = this.read({ manuscriptId: v.manuscriptId, draftId: v.expectedDraftId }), activeArtifact = this.materials.list().artifacts.find((artifact) =>
+      artifact.id === adoption.artifactId && artifact.kind === "manuscript" && !artifact.tombstone), activeRevision = activeArtifact?.revisions.find((revision) =>
+        revision.id === activeArtifact.activeRevisionId), activeMarker = activeRevision?.managedMaterial?.manuscript;
+    if (!activeArtifact?.activeRevisionId || activeMarker?.manuscriptId !== v.manuscriptId || activeMarker.draftId !== currentRead.manuscript.draftId ||
+     currentRead.adoption?.artifactId !== activeArtifact.id || currentRead.adoption.revisionId !== activeArtifact.activeRevisionId) agentFail("revision_baseline_changed");
+    const conflicts: { editId: string; itemIds: string[]; sectionId: string; blockId: string; field: OpinionStructuredField; cell?: { row: number; column: number }; base: string; current: string; proposed: string; baseBlockDigest: string; currentBlockDigest: string }[] = [];
+    const parsed = (v.edits as unknown[]).map((raw) => {
+      const row = kernelRecord(raw, ["editId", "itemIds", "manuscriptId", "draftId", "artifactId", "revisionId", "receiptId", "sectionId", "blockId", "field", "cell", "blockDigest", "start", "end", "quote", "original", "replacement"]);
+      agentId(row.editId); agentId(row.manuscriptId); agentId(row.draftId); agentId(row.artifactId); agentId(row.revisionId); agentId(row.receiptId);
+      agentId(row.sectionId); agentId(row.blockId); kernelSha(row.blockDigest); agentInt(row.start); agentInt(row.end);
+      kernelText(row.original, 2_097_152, true); kernelText(row.replacement, 2_097_152, true);
+      if (row.original === row.replacement || !Array.isArray(row.itemIds) || !row.itemIds.length || row.itemIds.length > 128) agentFail("selection_empty");
+      const itemIds = row.itemIds.map((idValue: unknown) => { agentId(idValue); return idValue; });
+      const field = row.field as OpinionStructuredField;
+      if (!["text", "figureCaption", "figureAuthorExplanation", "tableCell"].includes(field)) agentFail("invalid_record");
+      const cell = row.cell === undefined ? undefined : (() => { const position = kernelRecord(row.cell, ["row", "column"]); agentInt(position.row); agentInt(position.column); return { row: position.row, column: position.column }; })();
+      if ((field === "tableCell") !== Boolean(cell) || row.manuscriptId !== adoption.manuscriptId || row.draftId !== adoption.draftId ||
+        row.artifactId !== adoption.artifactId || row.revisionId !== adoption.revisionId || row.receiptId !== adoption.receiptId) agentFail("relation_mismatch");
+      const target = { sectionId: row.sectionId, blockId: row.blockId, field, ...(cell ? { cell } : {}) };
+      const baseline = this.opinionBlockField(baseRead.manuscript, target), currentBlock = this.opinionBlock(currentRead.manuscript, target);
+      if (field === "tableCell" && /[|\r\n]/u.test(row.replacement)) agentFail("revision_location_ambiguous");
+      if (baseline.blockDigest !== row.blockDigest) agentFail("revision_baseline_changed");
+      if (row.end <= row.start || row.end > baseline.value.length || baseline.value.slice(row.start, row.end) !== row.original ||
+        (row.quote !== undefined && row.quote !== row.original)) agentFail("revision_original_mismatch");
+      const conflicted = currentBlock.blockDigest !== row.blockDigest;
+      if (conflicted) {
+        const currentValue = field === "tableCell" || currentBlock.block.kind !== baseline.block.kind ? currentBlock.block.text
+          : opinionFieldText(currentBlock.block, field, cell).text;
+        conflicts.push({ editId: row.editId, itemIds, sectionId: target.sectionId, blockId: target.blockId, field,
+          ...(cell ? { cell } : {}), base: row.original, current: currentValue,
+          proposed: row.replacement, baseBlockDigest: row.blockDigest, currentBlockDigest: currentBlock.blockDigest });
+      } else {
+        const current = opinionFieldText(currentBlock.block, field, cell);
+        if (current.text.slice(row.start, row.end) !== row.original) agentFail("revision_original_mismatch");
+      }
+      return { editId: row.editId, itemIds, target, start: row.start, end: row.end,
+        original: row.original, replacement: row.replacement, blockDigest: row.blockDigest, conflicted };
+    });
+    if (new Set(parsed.map((edit) => edit.editId)).size !== parsed.length) agentFail("invalid_record");
+    if (!allowConflicts && conflicts.length) agentFail("revision_baseline_changed");
+    const groups = new Map<string, typeof parsed>();
+    for (const edit of parsed.filter((row) => !row.conflicted)) {
+      const key = kernelHash({ ...edit.target, blockDigest: edit.blockDigest });
+      groups.set(key, [...(groups.get(key) ?? []), edit]);
+    }
+    const sectionMap = new Map(currentRead.manuscript.sections.map((section) => [section.id, { ...section, blocks: [...section.blocks] }]));
+    for (const group of groups.values()) {
+      const first = group.at(0) ?? agentFail("revision_location_ambiguous"), target = first.target, section = sectionMap.get(target.sectionId) ?? agentFail("relation_mismatch"),
+        blockIndex = section.blocks.findIndex((block) => block.id === target.blockId);
+      if (blockIndex < 0) agentFail("relation_mismatch");
+      const block = section.blocks.at(blockIndex) ?? agentFail("relation_mismatch"), field = target.field, originalField = opinionFieldText(block, field, target.cell),
+        patches = group.map((edit) => ({ ...edit, absoluteStart: (originalField.cellRange?.start ?? 0) + edit.start, absoluteEnd: (originalField.cellRange?.start ?? 0) + edit.end }));
+      const ordered = [...patches].sort((a, b) => a.start - b.start || a.end - b.end);
+      for (let index = 1; index < ordered.length; index += 1) {
+        const prior = ordered[index - 1], current = ordered[index];
+        if (prior && current && prior.end > current.start) agentFail("revision_location_ambiguous");
+      }
+      const blockTextPatches = patches.map((patch) => ({ start: patch.absoluteStart, end: patch.absoluteEnd, original: patch.original, replacement: patch.replacement }));
+      const nextText = field === "text" || field === "tableCell" ? opinionApplyText(block.text, blockTextPatches) : block.text;
+      const nextFieldValue = field !== "text" && field !== "tableCell" ? opinionApplyText(originalField.text, group) : undefined;
+      const citationEdits = field === "tableCell" ? patches.map(({ absoluteStart, absoluteEnd, replacement }) => ({ start: absoluteStart, end: absoluteEnd, replacement })) : group,
+        citations = field === "text" || field === "tableCell" ? block.citations.map((citation) => ({ ...citation,
+          manuscriptLocation: { ...citation.manuscriptLocation, offset: opinionMapOffset(citation.manuscriptLocation.offset, citationEdits) } })) : block.citations;
+      let nextBlock: ManuscriptBlock = { ...block, text: nextText, citations };
+      if (field === "figureCaption") nextBlock = { ...nextBlock, figureCaption: nextFieldValue };
+      if (field === "figureAuthorExplanation") nextBlock = { ...nextBlock, figureAuthorExplanation: nextFieldValue };
+      section.blocks[blockIndex] = nextBlock;
+    }
+    const document = { ...currentRead.manuscript, sections: currentRead.manuscript.sections.map((section) => sectionMap.get(section.id) ?? section) };
+    const editBindings = parsed.filter((edit) => !edit.conflicted).map((edit) => {
+      const beforeBlock = flatten(baseRead.manuscript).find(({ block }) => block.id === edit.target.blockId)?.block ?? agentFail("relation_mismatch"),
+        afterBlock = flatten(document).find(({ block }) => block.id === edit.target.blockId)?.block ?? agentFail("relation_mismatch"),
+        group = groups.get(kernelHash({ ...edit.target, blockDigest: edit.blockDigest })) ?? agentFail("revision_binding_mismatch"),
+        afterStart = opinionMapStart(edit.start, group);
+      return { editId: edit.editId, itemIds: edit.itemIds, manuscriptId: adoption.manuscriptId, sectionId: edit.target.sectionId, blockId: edit.target.blockId,
+        field: edit.target.field, ...(edit.target.cell ? { cell: edit.target.cell } : {}), start: edit.start, end: edit.end, afterStart, afterEnd: afterStart + edit.replacement.length,
+        before: edit.original, after: edit.replacement,
+        baseBlockDigest: this.projectBlock(baseRead.manuscript, beforeBlock.id)?.blockDigest ?? agentFail("manuscript_binding_changed"),
+        afterBlockDigest: this.projectBlock(document, afterBlock.id)?.blockDigest ?? agentFail("manuscript_binding_changed") };
+    });
+    return { baseRead, currentRead, document, editBindings, conflicts, requestId: v.requestId, parsed, adoption };
+  }
+  previewOpinionEdits(input: unknown) {
+    const value = this.composeOpinionEdits(input, true);
+    return { current: value.currentRead, document: value.document, markdown: renderManuscriptMarkdown(value.document),
+      editBindings: value.editBindings, conflicts: value.conflicts };
+  }
+  compareOpinionDraftTargets(input: unknown) {
+    const v = kernelRecord(input, ["manuscriptId", "baselineDraftId", "currentDraftId", "edits"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.baselineDraftId); agentId(v.currentDraftId);
+    if (!Array.isArray(v.edits) || !v.edits.length || v.edits.length > 256) agentFail("invalid_record");
+    const baseline = this.read({ manuscriptId: v.manuscriptId, draftId: v.baselineDraftId }), current = this.read({ manuscriptId: v.manuscriptId, draftId: v.currentDraftId });
+    const conflicts = (v.edits as unknown[]).map((raw) => {
+      const edit = kernelRecord(raw, ["editId", "itemIds", "sectionId", "blockId", "field", "cell", "start", "end", "original", "replacement"]);
+      agentId(edit.editId); agentId(edit.sectionId); agentId(edit.blockId); agentInt(edit.start); agentInt(edit.end);
+      const field = edit.field as OpinionStructuredField;
+      if (!["text", "figureCaption", "figureAuthorExplanation", "tableCell"].includes(field)) agentFail("invalid_record");
+      const cell = edit.cell === undefined ? undefined : (() => { const position = kernelRecord(edit.cell, ["row", "column"]); agentInt(position.row); agentInt(position.column); return { row: position.row, column: position.column }; })();
+      if ((field === "tableCell") !== Boolean(cell)) agentFail("invalid_record");
+      const location = { sectionId: edit.sectionId, blockId: edit.blockId, field, ...(cell ? { cell } : {}) },
+      before = this.opinionBlockField(baseline.manuscript, location), now = this.opinionBlock(current.manuscript, location);
+      if (before.blockDigest === now.blockDigest) return null;
+      const currentValue = field === "tableCell" || now.block.kind !== before.block.kind ? now.block.text : opinionFieldText(now.block, field, cell).text;
+      return { editId: edit.editId, itemIds: edit.itemIds as string[], ...location,
+        base: before.value.slice(edit.start, edit.end), current: currentValue,
+        proposed: edit.replacement as string, baseBlockDigest: before.blockDigest, currentBlockDigest: now.blockDigest };
+    }).filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+    return { baseline, current, conflicts };
+  }
+  async saveOpinionEdits(input: unknown) {
+    const v = kernelRecord(input, ["manuscriptId", "baseDraftId", "expectedDraftId", "requestId", "edits"]);
+    kernelId(v.manuscriptId, "rman_"); agentId(v.baseDraftId); agentId(v.expectedDraftId); kernelText(v.requestId, 128);
+    const requestId = `opinion-${kernelHash({ requestId: v.requestId, edits: v.edits }).slice(0, 40)}`,
+      expectedDraftId = id("md_", { manuscriptId: v.manuscriptId, requestId }), prior = this.docs(v.manuscriptId).find((row) => row.document.draftId === expectedDraftId);
+    if (prior && prior.document.parentDraftId !== v.expectedDraftId) agentFail("idempotency_conflict");
+    const value = this.composeOpinionEdits(input, false), read = await this.save({ manuscriptId: value.currentRead.manuscript.manuscriptId,
+      draftId: value.currentRead.manuscript.draftId, requestId, document: value.document });
+    const editBindings = value.editBindings.map((binding) => {
+      const afterBlock = flatten(read.manuscript).find(({ block }) => block.id === binding.blockId)?.block ?? agentFail("relation_mismatch");
+      return { ...binding, afterBlockDigest: this.projectBlock(read.manuscript, afterBlock.id)?.blockDigest ?? agentFail("manuscript_binding_changed") };
+    });
+    return { read, editBindings };
+  }
+  private opinionBlockField(document: ManuscriptDocument, input: { sectionId: string; blockId: string; field: OpinionStructuredField; cell?: { row: number; column: number } }) {
+    const { section, block, blockDigest } = this.opinionBlock(document, input), value = opinionFieldText(block, input.field, input.cell);
+    return { section, block, value: value.text, cellRange: value.cellRange, blockDigest };
+  }
+  private opinionBlock(document: ManuscriptDocument, input: { sectionId: string; blockId: string }) {
+    const section = document.sections.find((row) => row.id === input.sectionId) ?? agentFail("relation_mismatch"),
+      block = section.blocks.find((row) => row.id === input.blockId) ?? agentFail("relation_mismatch"),
+      projection = this.projectBlock(document, block.id) ?? agentFail("manuscript_binding_changed");
+    return { section, block, blockDigest: projection.blockDigest };
   }
   private projectBlock(doc: ManuscriptDocument, blockId: string): ManuscriptDraftBlockInput | null {
     const found = flatten(doc).find(({ block }) => block.id === blockId); if (!found) return null;

@@ -82,6 +82,69 @@ the renderer. The existing temporary-write, target-change check, atomic replacem
 and final read-back recovery path protects existing destinations, including changes
 made while asynchronous source revalidation is pending.
 
+## Opinion targets in structured manuscripts (2026-10-25)
+
+The existing opinion round can bind an exact adopted built-in manuscript using
+its manuscript/draft/artifact/revision/receipt identities and document digest.
+Confirmed targets retain stable section/block identities and a field-relative
+exact quote/range; rectangular-table targets also identify the row and column.
+Generated appendices, reference records, status labels and figure assets are
+excluded from author-text targets. Ordinary TXT/Markdown opinion targets retain
+their existing path.
+
+Authors explicitly associate selected edits with one or more opinion items;
+one item may have multiple edits. Identical replacement text does not establish
+that another opinion was addressed. The Kernel verifies exact original text,
+rejects overlapping ranges and binds each candidate to its adopted baseline.
+Selected changes are saved through `KernelManuscripts` as immutable drafts and
+adopted through the existing Review, trusted confirmation and `append_revision`
+receipt. No renderer writer or additional manuscript version ledger is added.
+Parallel formal changes are compared before saving; independent drafts and
+unsaved editor content do not become implicit opinion edits.
+Saved previews expose the candidate's manuscript ID, draft ID and preview hash;
+these identify a saved draft, not an adoption. The current formal manuscript is
+resolved from its artifact's active revision and verified receipt, even when a
+newer unadopted draft exists.
+
+The managed opinion provenance records each edit's item IDs, structural target,
+before/after ranges and text, baseline/new manuscript revisions and true receipt.
+If the manuscript commit succeeds before association is saved, the existing
+receipt-repair path restores the associations without appending another version.
+An unadopted candidate, empty edit, cancelled review or unrelated receipt cannot
+establish an adopted change. Historical relations and replies are preserved when
+affected target content later requires review.
+
+Source references, citations, Results bindings and frozen figure references stay
+with their blocks. Text adoption does not validate new numbers, units, scope or
+interpretations; ordinary manuscript calibration/review rules still apply.
+Reply context distinguishes adopted wording from scientific verification, result
+evidence without a manuscript edit, unadopted proposals and deferred work.
+When an author's disposition or selected reply basis changes, the affected reply
+requires an explicit author review with a reason. The Kernel records the exact
+current item-basis digest for that one reply in a new immutable opinion snapshot.
+Only a matching review releases that specific stale-basis gate; old snapshots,
+other replies, source/target invalidations and scientific calibration status are
+preserved. A later basis change requires review again. Saving replacement prose
+alone cannot clear the gate or establish a verified scientific claim.
+
+One synchronous opinion read, list or preview can reuse verified immutable
+material bytes, external-snapshot projections and exact manuscript-draft
+projections while building its adoption projection. Each comment's provenance
+and each target or receipt association are still checked separately.
+The existing verification scope is discarded when that call returns; it cannot
+cross asynchronous work, a write or a later command. Every later read checks
+sources again, including forgotten or damaged sources, and the existing ancestry
+depth, size and cycle checks remain in effect.
+
+DOCX comment preview/import are explicit typed Kernel commands. Import selects
+comment IDs within one frozen snapshot and parser version, retains the complete
+provenance in the existing opinion source, and creates unprocessed comments for
+author confirmation. Repeating the same snapshot and selection reuses the round;
+another file snapshot cannot inherit comment identity or completion. Required
+snapshot and manuscript sources are revalidated after reopen and forgetting.
+These optional opinion/provenance fields use the existing managed JSON storage;
+the highest project format remains 48 and old records are not rewritten.
+
 ## External edits as manuscript candidates (2026-10-23)
 
 Markdown and Sestina-generated DOCX share one import and adoption path. The
@@ -94,8 +157,8 @@ items are retained in existing managed candidates. No watcher, synchronization,
 remote fetch or new canonical ledger is introduced.
 
 Parser version participates in new snapshot identity. Selecting the same bytes
-again under parser `1.0.5` creates a separate candidate from stored `1.0.0`,
-`1.0.1`, `1.0.2`, `1.0.3` or `1.0.4` snapshots; reading or resuming an old candidate never reparses or replaces it.
+again under parser `1.0.7` creates a separate candidate from stored `1.0.0`,
+`1.0.1`, `1.0.2`, `1.0.3`, `1.0.4`, `1.0.5` or `1.0.6` snapshots; reading or resuming an old candidate never reparses or replaces it.
 Repeating a selection under the same parser, baseline and file identity reuses
 the frozen candidate.
 DOCX block locations use the part and stable section/block identity rather than
@@ -110,6 +173,30 @@ from the local project. File names, document properties and embedded manifests
 cannot grant identity, verified bindings or collaborator authority. Older files
 without these locators require an explicit, bounded mapping to an existing block;
 the importer does not infer identity from title, position or similar text.
+
+Parser `1.0.7` also reads ordinary DOCX comments as a separate source in the
+same frozen external snapshot. It verifies the comments relationship and the
+matching comment IDs across `comments.xml`, `commentRangeStart`,
+`commentRangeEnd` and `commentReference`. Each comment keeps its complete body,
+quoted external range, source part and range locator, file-reported author/date,
+and any identifiable reply/resolution metadata. Comment IDs are interpreted
+only within that file snapshot. Reported identity and Word's resolved flag do
+not establish a local researcher, permission, or completed action. The Word
+2012 `commentEx/@done` state defaults to open when the attribute is absent;
+recognized on/off values are retained, while unknown values remain pending.
+
+A comment is only offered as a mapping candidate when both ends of its nonempty
+range fall within one uniquely verified Sestina author bookmark and the exact
+selected baseline text matches. A changed or ambiguous anchor, unmatched range,
+point comment, cross-block/cell range, generated-content target, or unverified
+relationship remains pending for explicit mapping or whole-manuscript handling.
+The preview retains both the quoted external text and current local content.
+Ordinary DOCX body edits continue through the separate external-reflow review;
+importing a comment neither adopts nor completes those edits. Replies, durable
+IDs, and other extension records that cannot be interpreted are retained in
+the frozen file and listed as pending. The additive snapshot `comments` field
+uses the existing managed-candidate JSON storage and remains readable for older
+snapshots without that field; no project-format or database migration is added.
 
 DOCX generator `1.0.1` keeps bookmark names within
 [Word's 40-character limit](https://learn.microsoft.com/en-us/office/vba/api/word.bookmarks.add).
@@ -139,16 +226,19 @@ interpretation changes are distinct from the embedded figure bytes. External
 editor identity is unknown; the existing `author` edit category does not identify
 or authenticate a person.
 
-Supported DOCX changes are text in the product's paragraphs, headings, lists and
-rectangular tables, plus mapped caption/interpretation text. Display formatting
-is not imported as research content. Missing, duplicated or moved anchors,
-unsupported structural changes, comments, unaccepted revisions, complex tables,
-equations, embedded objects and image replacements remain explicit unresolved
-items. ZIP paths, sizes, compression, XML and relationships are bounded and
-validated. Word, macros, fields, external relationships and remote resources are
-never executed by product import. Word is used only for development acceptance;
-arbitrary Office round trips and preservation of all Word formatting or revision
-semantics are not claimed. PDF remains an export format only.
+Supported DOCX body changes are text in the product's paragraphs, headings,
+lists and rectangular tables, plus mapped caption/interpretation text. Display
+formatting is not imported as research content. Ordinary comments with a
+complete, uniquely anchored range can be separately selected as opinion sources;
+their ranges do not become manuscript edits. Missing, duplicated or moved
+anchors, unsupported structural changes, cross-block comments, unaccepted
+revisions, complex tables, equations, embedded objects and image replacements
+remain explicit unresolved items. ZIP paths, sizes, compression, XML and
+relationships are bounded and validated. Word, macros, fields, external
+relationships and remote resources are never executed by product import. Word
+is used only for development acceptance; arbitrary Office round trips and
+preservation of all Word formatting or revision semantics are not claimed. PDF
+remains an export format only.
 
 Current input limits are 32 MiB per selected file, 4,096 ZIP entries, 64 MiB
 total expansion, 32 MiB per expanded entry, a 2,000:1 maximum compression ratio,

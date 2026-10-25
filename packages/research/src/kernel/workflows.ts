@@ -18,6 +18,7 @@ import { parseResultsSourceProjection, parseResultsSourceRef, resultsSourceId, t
 import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 import { parseDesignDraftConfig, type DesignDraftConfig } from "./design.js";
 import { parseManuscriptDraftConfig, type ManuscriptDraftConfig } from "./manuscript.js";
+import { parseOpinionDocxCommentOrigin, type OpinionDocxCommentOrigin } from "./opinions.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -89,7 +90,10 @@ export interface OpinionDecomposeConfig {
   draftCandidateId: string;
   commentIds: string[];
   manuscript: { artifactId: string; revisionId: string; digest: string };
-  comments: { id: string; text: string; sourceKey: string; start: number; end: number }[];
+  comments: (
+    | { id: string; text: string; sourceKey: string; start: number; end: number; docxOrigin?: never }
+    | { id: string; text: string; sourceKey?: never; start: number; end: number; docxOrigin: OpinionDocxCommentOrigin }
+  )[];
   confirmed: true;
 }
 export interface OpinionReplyConfig {
@@ -145,6 +149,20 @@ export function workflowKey(v: unknown): asserts v is string {
   kernelText(v, 512);
   if (v.split(":").length !== 3) agentFail("invalid_record");
 }
+
+function parseOpinionDecomposeComment(input: unknown, commentIds: readonly string[]) {
+  const row = kernelRecord(input, ["id", "text", "sourceKey", "start", "end", "docxOrigin"]);
+  agentId(row.id); agentInt(row.start); agentInt(row.end);
+  kernelText(row.text, row.docxOrigin === undefined ? 16384 : 2_097_152);
+  if (row.end <= row.start || row.end - row.start !== row.text.length || !commentIds.includes(row.id)) agentFail("invalid_record");
+  if (row.docxOrigin !== undefined) {
+    if (row.sourceKey !== undefined || row.start !== 0 || row.end !== row.text.length) agentFail("invalid_record");
+    return { id: row.id, text: row.text, start: row.start, end: row.end, docxOrigin: parseOpinionDocxCommentOrigin(row.docxOrigin) };
+  }
+  workflowKey(row.sourceKey);
+  return { id: row.id, text: row.text, sourceKey: row.sourceKey, start: row.start, end: row.end };
+}
+
 export function parseClaimMapping(input: unknown): ClaimMapping {
   const v = kernelRecord(input, [
     "id",
@@ -238,12 +256,7 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     const manuscript = kernelRecord(c.manuscript, ["artifactId", "revisionId", "digest"]);
     agentId(manuscript.artifactId); agentId(manuscript.revisionId); kernelSha(manuscript.digest);
     if (c.confirmed !== true || !Array.isArray(c.comments) || !c.comments.length || c.comments.length > 128) agentFail("authority_required");
-    const comments = c.comments.map((raw) => {
-      const row = kernelRecord(raw, ["id", "text", "sourceKey", "start", "end"]);
-      agentId(row.id); kernelText(row.text, 16384); workflowKey(row.sourceKey); agentInt(row.start); agentInt(row.end);
-      if (row.end <= row.start || row.end - row.start !== row.text.length || !commentIds.includes(row.id)) agentFail("invalid_record");
-      return row;
-    });
+    const comments = c.comments.map((raw) => parseOpinionDecomposeComment(raw, commentIds));
     if (new Set(comments.map((row) => row.id)).size !== comments.length || commentIds.some((id) => !comments.some((row) => row.id === id))) agentFail("invalid_record");
     c.commentIds = commentIds; c.comments = comments;
   } else if (v.kind === "opinion_reply") {

@@ -4,8 +4,247 @@ import { openResearchDeliberationKernel, WORKFLOW_TOOL_LIMITS } from "@sestina/c
 import { ToolBroker } from "@sestina/application";
 import { KernelMaterials } from "../../packages/core/src/kernel-materials.js";
 import { KernelOpinions } from "../../packages/core/src/kernel-opinions.js";
+import { KernelManuscripts } from "../../packages/core/src/kernel-manuscripts.js";
 import { applyExactUtf8Patches, assertExpressionOnly } from "../../packages/core/src/kernel-material-revisions.js";
+import { decodeOpinionRevisionPreview, decodeOpinionWorkspace } from "../../apps/research-room/client/src/api/opinions-dto.js";
 import { agentFixture } from "./agent-fixture.js";
+
+function required<T>(value: T | null | undefined, label: string): T {
+  if (value === null || value === undefined) throw Error(`fixture_value_missing:${label}`);
+  return value;
+}
+
+it("applies an opinion edit to the exact adopted structured manuscript block through KernelManuscripts", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({
+      requestId: "structured-opinion-adoption-seed", title: "Structured opinion", language: "en",
+    });
+    const section = created.manuscript.sections.find((row) => row.kind === "abstract");
+    const block = section?.blocks[0];
+    if (!section || !block) throw Error("structured_opinion_abstract_missing");
+    const baseText = "The sample contained 10 observations.";
+    const authored = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+      requestId: "structured-opinion-seed-text", edits: [{ blockId: block.id, text: baseText }] });
+    const prepared = await f.k.manuscriptPrepareAdoption({ manuscriptId: authored.manuscript.manuscriptId, draftId: authored.manuscript.draftId,
+      previewHash: authored.previewHash, requestId: "structured-opinion-seed-review", reason: "Register synthetic manuscript baseline.", target: null }, f.cap);
+    const effect = prepared.review.effectDraft;
+    if (!effect?.authorityCommandId) throw Error("structured_opinion_seed_effect_missing");
+    const receipt = f.k.commitEffect(prepared.review.id, prepared.review.version, effect.previewHash, effect.authorityCommandId, f.cap);
+    const adopted = await f.k.manuscriptRecordAdoption({ manuscriptId: authored.manuscript.manuscriptId, draftId: authored.manuscript.draftId,
+      receiptId: receipt.id }, f.cap);
+    const target = { manuscriptId: adopted.manuscript.manuscriptId, draftId: adopted.manuscript.draftId,
+      artifactId: adopted.adoption?.artifactId, revisionId: adopted.adoption?.revisionId, receiptId: adopted.adoption?.receiptId,
+      sectionId: section.id, blockId: block.id, field: "text", start: baseText.indexOf("10"), end: baseText.indexOf("10") + 2, quote: "10" };
+    if (!target.artifactId || !target.revisionId || !target.receiptId) throw Error("structured_opinion_adoption_missing");
+    const api = manuscripts as unknown as {
+      inspectOpinionTarget(input: unknown): { target: { blockDigest: string }; current: { draftId: string; value: string } };
+      saveOpinionEdits(input: unknown): Promise<{ read: { manuscript: { draftId: string; sections: typeof authored.manuscript.sections } } }>;
+    };
+    const inspected = api.inspectOpinionTarget({ ...target, end: target.end, quote: "10" });
+    expect(inspected.current.value.slice(target.start, target.end)).toBe("10");
+    expect(inspected.target.blockDigest).toMatch(/^[a-f0-9]{64}$/);
+    const result = await api.saveOpinionEdits({ manuscriptId: adopted.manuscript.manuscriptId, baseDraftId: adopted.manuscript.draftId,
+      expectedDraftId: adopted.manuscript.draftId, requestId: "structured-opinion-selected-edit", edits: [{ ...target,
+        blockDigest: inspected.target.blockDigest, original: "10", replacement: "12", itemIds: ["opinion-1"], editId: "edit-1" }] });
+    const saved = result.read.manuscript.sections.flatMap((row) => row.blocks).find((row) => row.id === block.id);
+    expect(result.read.manuscript.draftId).not.toBe(adopted.manuscript.draftId);
+    expect(saved?.text).toBe("The sample contained 12 observations.");
+    expect(result.read.manuscript.sections.flatMap((row) => row.blocks).find((row) => row.id !== block.id)?.text)
+      .toBe(authored.manuscript.sections.flatMap((row) => row.blocks).find((row) => row.id !== block.id)?.text);
+  } finally { await f.close(); }
+});
+
+it("recompares a structured opinion against the adopted head, preserves sibling drafts, and exposes same-block conflicts", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({
+      requestId: "structured-opinion-head-seed", title: "Structured opinion head", language: "en",
+    });
+    const abstract = created.manuscript.sections.find((row) => row.kind === "abstract")?.blocks[0],
+      introduction = created.manuscript.sections.find((row) => row.kind === "introduction")?.blocks[0];
+    if (!abstract || !introduction) throw Error("structured_opinion_head_blocks_missing");
+    const baselineText = "The observed association appears in the sample.";
+    const baselineDraft = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+      requestId: "structured-opinion-head-baseline", edits: [{ blockId: abstract.id, text: baselineText }, { blockId: introduction.id, text: "Baseline introduction." }] });
+    const adopt = async (read: typeof baselineDraft, requestId: string) => {
+      const prepared = await f.k.manuscriptPrepareAdoption({ manuscriptId: read.manuscript.manuscriptId, draftId: read.manuscript.draftId,
+        previewHash: read.previewHash, requestId, reason: "Review a synthetic structured opinion head advance.", target: null }, f.cap),
+        effect = prepared.review.effectDraft;
+      if (!effect?.authorityCommandId) throw Error("structured_opinion_head_effect_missing");
+      const receipt = f.k.commitEffect(prepared.review.id, prepared.review.version, effect.previewHash, effect.authorityCommandId, f.cap);
+      return f.k.manuscriptRecordAdoption({ manuscriptId: read.manuscript.manuscriptId, draftId: read.manuscript.draftId, receiptId: receipt.id }, f.cap);
+    };
+    const baseline = await adopt(baselineDraft, "structured-opinion-head-adopt-baseline"), baselineAdoption = required(baseline.adoption, "structured-opinion-head-baseline-adoption");
+    const sibling = await manuscripts.save({ manuscriptId: baseline.manuscript.manuscriptId, draftId: baseline.manuscript.draftId,
+      requestId: "structured-opinion-head-sibling", edits: [{ blockId: introduction.id, text: "Unselected sibling exploration." }] });
+    const localHeadDraft = await manuscripts.save({ manuscriptId: baseline.manuscript.manuscriptId, draftId: baseline.manuscript.draftId,
+      requestId: "structured-opinion-head-local", edits: [{ blockId: introduction.id, text: "Separately adopted local introduction." }] });
+    const localHead = await adopt(localHeadDraft, "structured-opinion-head-adopt-local"), localAdoption = required(localHead.adoption, "structured-opinion-head-local-adoption");
+    const api = manuscripts as unknown as {
+      inspectOpinionTarget(input: unknown): { target: { blockDigest: string } };
+      previewOpinionEdits(input: unknown): { document: typeof baseline.manuscript; conflicts: readonly { editId: string; base: string; current: string; proposed: string }[] };
+      saveOpinionEdits(input: unknown): Promise<{ read: { manuscript: typeof baseline.manuscript } }>;
+    };
+    const targetStart = baselineText.indexOf("association"), inspected = api.inspectOpinionTarget({ manuscriptId: baseline.manuscript.manuscriptId,
+      draftId: baseline.manuscript.draftId, artifactId: baselineAdoption.artifactId, revisionId: baselineAdoption.revisionId,
+      receiptId: baselineAdoption.receiptId, sectionId: baseline.manuscript.sections.find((row) => row.blocks.some((block) => block.id === abstract.id))?.id,
+      blockId: abstract.id, field: "text", start: targetStart, end: targetStart + "association".length, quote: "association" });
+    const edit = { editId: "opn_edit_rebased-target", itemIds: ["opn_item_rebased-target"], manuscriptId: baseline.manuscript.manuscriptId,
+      draftId: baseline.manuscript.draftId, artifactId: baselineAdoption.artifactId, revisionId: baselineAdoption.revisionId, receiptId: baselineAdoption.receiptId,
+      sectionId: baseline.manuscript.sections.find((row) => row.blocks.some((block) => block.id === abstract.id))?.id, blockId: abstract.id, field: "text",
+      blockDigest: inspected.target.blockDigest, start: targetStart, end: targetStart + "association".length, quote: "association", original: "association",
+      replacement: "relationship" };
+    const baseInput = { manuscriptId: baseline.manuscript.manuscriptId, baseDraftId: baseline.manuscript.draftId,
+      expectedDraftId: localHead.manuscript.draftId, requestId: "structured-opinion-head-rebased-save", edits: [edit] };
+    const preview = api.previewOpinionEdits(baseInput);
+    expect(preview.conflicts).toEqual([]);
+    const proposedIntro = preview.document.sections.flatMap((row) => row.blocks).find((block) => block.id === introduction.id)?.text;
+    expect(proposedIntro).toBe("Separately adopted local introduction.");
+    const saved = await api.saveOpinionEdits(baseInput);
+    expect(saved.read.manuscript.parentDraftId).toBe(localHead.manuscript.draftId);
+    expect(saved.read.manuscript.sections.flatMap((row) => row.blocks).find((block) => block.id === abstract.id)?.text)
+      .toBe("The observed relationship appears in the sample.");
+    expect(saved.read.manuscript.sections.flatMap((row) => row.blocks).find((block) => block.id === introduction.id)?.text)
+      .toBe("Separately adopted local introduction.");
+    expect(manuscripts.read({ manuscriptId: baseline.manuscript.manuscriptId, draftId: sibling.manuscript.draftId }).manuscript.sections
+      .flatMap((row) => row.blocks).find((block) => block.id === introduction.id)?.text).toBe("Unselected sibling exploration.");
+
+    const conflictingDraft = await manuscripts.save({ manuscriptId: localHead.manuscript.manuscriptId, draftId: localHead.manuscript.draftId,
+      requestId: "structured-opinion-head-same-block-change", edits: [{ blockId: abstract.id, text: "The observed link appears in the sample." }] });
+    const conflictingHead = await adopt(conflictingDraft, "structured-opinion-head-adopt-same-block-change"),
+      conflicts = api.previewOpinionEdits({ ...baseInput, expectedDraftId: conflictingHead.manuscript.draftId, requestId: "structured-opinion-head-conflict-preview" }).conflicts;
+    expect(conflicts).toEqual([expect.objectContaining({ editId: edit.editId, base: "association", current: "The observed link appears in the sample.", proposed: "relationship" })]);
+    await expect(api.saveOpinionEdits({ ...baseInput, expectedDraftId: conflictingHead.manuscript.draftId,
+      requestId: "structured-opinion-head-conflict-save" })).rejects.toThrow("revision_baseline_changed");
+    expect(localAdoption.receiptId).not.toBe(baselineAdoption.receiptId);
+  } finally { await f.close(); }
+});
+
+it("confirms a structured opinion target through the Kernel and persists its exact block digest", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({
+      requestId: "structured-opinion-target-seed", title: "Structured opinion target", language: "en",
+    });
+    const section = created.manuscript.sections.find((row) => row.kind === "abstract"), block = section?.blocks[0];
+    if (!section || !block) throw Error("structured_opinion_target_missing");
+    const text = "The review should explain the observed association.";
+    const edited = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+      requestId: "structured-opinion-target-text", edits: [{ blockId: block.id, text }] });
+    const prepared = await f.k.manuscriptPrepareAdoption({ manuscriptId: edited.manuscript.manuscriptId, draftId: edited.manuscript.draftId,
+      previewHash: edited.previewHash, requestId: "structured-opinion-target-review", reason: "Adopt synthetic target text.", target: null }, f.cap);
+    const effect = prepared.review.effectDraft;
+    if (!effect?.authorityCommandId) throw Error("structured_opinion_target_effect_missing");
+    const receipt = f.k.commitEffect(prepared.review.id, prepared.review.version, effect.previewHash, effect.authorityCommandId, f.cap);
+    const adopted = await f.k.manuscriptRecordAdoption({ manuscriptId: edited.manuscript.manuscriptId, draftId: edited.manuscript.draftId,
+      receiptId: receipt.id }, f.cap);
+    const initialAdoption = required(adopted.adoption, "structured-opinion-target-adoption"),
+      source = f.k.readMaterialSource({ artifactId: initialAdoption.artifactId, revisionId: initialAdoption.revisionId }, f.cap);
+    const fragment = source.fragments[0];
+    if (!fragment) throw Error("structured_opinion_target_source_missing");
+    const commentSource = f.k.readMaterialSource({ artifactId: initialAdoption.artifactId, revisionId: initialAdoption.revisionId,
+      fragmentId: fragment.id }, f.cap);
+    const commentSourceRef = required(commentSource.sourceRef, "structured-opinion-target-source-ref");
+    const comment = commentSource.text.slice(0, Math.min(20, commentSource.text.length)), commentStart = 0;
+    if (!comment) throw Error("structured_opinion_target_comment_text_missing");
+    const opened = await f.k.opinionOpen({ requestId: "structured-opinion-target-open", manuscript: {
+      artifactId: initialAdoption.artifactId, revisionId: initialAdoption.revisionId,
+      manuscriptId: adopted.manuscript.manuscriptId, draftId: adopted.manuscript.draftId, receiptId: initialAdoption.receiptId,
+    }, comments: [{ sourceRef: commentSourceRef, start: commentStart, end: commentStart + comment.length }] }, f.cap);
+    const openedComment = opened.round.comments[0];
+    if (!openedComment) throw Error("structured_opinion_comment_missing");
+    const start = text.indexOf("observed association"), otherStart = text.indexOf("review");
+    const item = { id: "structured-opinion-target-item", commentId: openedComment.id, parentItemId: null,
+      sourceSpan: { start: 0, end: comment.length, text: comment }, summary: "Clarify the scope", category: "clarification",
+      target: { status: "confirmed", artifactId: initialAdoption.artifactId, revisionId: initialAdoption.revisionId,
+        start, end: start + "observed association".length, quote: "observed association", structured: {
+          manuscriptId: adopted.manuscript.manuscriptId, draftId: adopted.manuscript.draftId, artifactId: initialAdoption.artifactId,
+          revisionId: initialAdoption.revisionId, receiptId: initialAdoption.receiptId, sectionId: section.id, blockId: block.id, field: "text",
+        } }, disposition: { kind: "adopt", reason: "Make the scope explicit." }, workStatus: "not_started", taskLinks: [], changes: [], evidenceRefs: [], resultRefs: [] };
+    const otherItem = { ...item, id: "structured-opinion-target-item-two", summary: "Clarify the discussion subject", target: {
+      ...item.target, start: otherStart, end: otherStart + "review".length, quote: "review" }, disposition: { kind: "adopt", reason: "Clarify the same change's scope." } };
+    const saved = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: opened.draftId, requestId: "structured-opinion-target-save",
+      items: [item, otherItem], unprocessed: [], responses: [] }, f.cap);
+    const confirmed = saved.round.items[0]?.target;
+    expect(confirmed?.status).toBe("confirmed");
+    if (confirmed?.status !== "confirmed" || !confirmed.structured) throw Error("structured_opinion_target_not_confirmed");
+    expect(confirmed.structured.blockDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(confirmed.structured.blockId).toBe(block.id);
+
+    const revisionBase = f.k.opinionRevision({ candidateId: opened.roundCandidateId, opinionDraftId: saved.draftId, itemIds: [item.id, otherItem.id] }, f.cap);
+    expect(revisionBase.structured).toBeDefined();
+    expect(decodeOpinionRevisionPreview(revisionBase).manuscriptDraft).toBeUndefined();
+    const proposed = "reported association", sharedStart = text.indexOf("should explain"), firstWordStart = text.indexOf("The"),
+      structured = { manuscriptId: adopted.manuscript.manuscriptId, draftId: adopted.manuscript.draftId, artifactId: initialAdoption.artifactId,
+        revisionId: initialAdoption.revisionId, receiptId: initialAdoption.receiptId, sectionId: section.id, blockId: block.id, field: "text" };
+    const revisionDraft = await f.k.saveOpinionRevision({ candidateId: opened.roundCandidateId, opinionDraftId: saved.draftId,
+      expectedRevisionDraftId: null, requestId: "structured-opinion-target-revision-draft", itemIds: [item.id, otherItem.id],
+      edits: [
+        ...revisionBase.edits.map((edit) => edit.itemIds.includes(item.id)
+          ? { ...edit, selected: true, replacement: proposed, reason: "Clarify the wording without changing the study claim." }
+          : { ...edit, selected: false, replacement: edit.original }),
+        { id: "opn_edit_shared-test", itemIds: [item.id, otherItem.id], start: sharedStart, end: sharedStart + "should explain".length, original: "should explain",
+          replacement: "must describe", selected: true, reason: "Apply one author-selected wording change to both linked opinions.", structured },
+        { id: "opn_edit_one-item-test", itemIds: [item.id], start: firstWordStart, end: firstWordStart + "The".length, original: "The",
+          replacement: "This", selected: true, reason: "Make a separate edit for the first opinion.", structured },
+      ] }, f.cap);
+    expect(revisionDraft.conflict).toBe(false);
+    expect("structuredPreview" in revisionDraft ? revisionDraft.structuredPreview.proposed : undefined).toBeDefined();
+    expect(decodeOpinionRevisionPreview(revisionDraft).structuredPreview?.document.manuscriptId).toBe(adopted.manuscript.manuscriptId);
+    const savedManuscriptDraft = revisionDraft.structured?.savedManuscriptDraft;
+    if (!savedManuscriptDraft) throw Error("structured_opinion_saved_manuscript_missing");
+    const savedManuscriptRead = manuscripts.read({ manuscriptId: adopted.manuscript.manuscriptId, draftId: savedManuscriptDraft.draftId });
+    expect(decodeOpinionRevisionPreview(revisionDraft).manuscriptDraft).toEqual({
+      manuscriptId: savedManuscriptRead.manuscript.manuscriptId,
+      draftId: savedManuscriptRead.manuscript.draftId,
+      previewHash: savedManuscriptRead.previewHash,
+    });
+    const review = await f.k.prepareOpinionRevision({ candidateId: opened.roundCandidateId, opinionDraftId: saved.draftId,
+      revisionDraftId: revisionDraft.draftId, itemIds: [item.id, otherItem.id], previewHash: revisionDraft.previewHash,
+      requestId: "structured-opinion-target-review", reason: "Review the selected structured manuscript edit." }, f.cap);
+    const revisionEffect = review.effectDraft;
+    if (!revisionEffect?.authorityCommandId) throw Error("structured_opinion_revision_effect_missing");
+    expect(revisionEffect.payload).toMatchObject({ kind: "append_revision", artifactId: initialAdoption.artifactId });
+    const revisionReceipt = f.k.commitEffect(review.id, review.version, revisionEffect.previewHash, revisionEffect.authorityCommandId, f.cap);
+    const adoptedRevisionId = revisionReceipt.resultingObjects.find((object) => object.kind === "revision")?.id;
+    if (!adoptedRevisionId) throw Error("structured_opinion_revision_receipt_missing");
+    await f.k.recordOpinionRevisionAdoption(revisionReceipt, f.cap);
+    const linked = f.k.opinionRead({ candidateId: opened.roundCandidateId }, f.cap);
+    expect(decodeOpinionWorkspace(linked).round.items.find((row) => row.id === item.id)?.target).toMatchObject({ status: "confirmed", quote: proposed });
+    const linkedItem = linked.round.items.find((row) => row.id === item.id), otherLinkedItem = linked.round.items.find((row) => row.id === otherItem.id), linkedChange = linkedItem?.changes.at(-1);
+    expect(linkedChange).toMatchObject({ artifactId: initialAdoption.artifactId, baseRevisionId: initialAdoption.revisionId,
+      newRevisionId: adoptedRevisionId, receiptId: revisionReceipt.id, itemIds: [item.id, otherItem.id] });
+    expect(otherLinkedItem?.changes.at(-1)).toEqual(linkedChange);
+    expect(linkedChange?.structuredTargets).toHaveLength(3);
+    expect(linkedChange?.structuredTargets).toEqual(expect.arrayContaining([expect.objectContaining({
+      sectionId: section.id, blockId: block.id, field: "text", before: "observed association", after: proposed, itemIds: [item.id],
+    })]));
+    const adoptedRevision = manuscripts.read({ manuscriptId: adopted.manuscript.manuscriptId, draftId: savedManuscriptDraft.draftId });
+    expect(adoptedRevision.adoption).toMatchObject({ artifactId: initialAdoption.artifactId, revisionId: adoptedRevisionId, receiptId: revisionReceipt.id });
+    expect(adoptedRevision.manuscript.sections.flatMap((row) => row.blocks).find((row) => row.id === block.id)?.text)
+      .toBe("This review must describe the reported association.");
+    await f.k.recordOpinionRevisionAdoption(revisionReceipt, f.cap);
+    expect(f.k.opinionRead({ candidateId: opened.roundCandidateId }, f.cap).round.items.find((row) => row.id === item.id)?.changes).toHaveLength(1);
+    expect(f.k.opinionRead({ candidateId: opened.roundCandidateId }, f.cap).round.items.find((row) => row.id === otherItem.id)?.changes).toHaveLength(1);
+    const linkedTip = f.k.opinionRead({ candidateId: opened.roundCandidateId }, f.cap);
+    const matrixReview = await f.k.prepareOpinionMatrix({ candidateId: opened.roundCandidateId, draftId: linkedTip.draftId,
+      requestId: "structured-opinion-target-matrix", reason: "Prepare replies to the adopted wording." }, f.cap);
+    const matrixEffect = matrixReview.effectDraft;
+    if (!matrixEffect?.authorityCommandId) throw Error("structured_opinion_matrix_effect_missing");
+    const matrixReceipt = f.k.commitEffect(matrixReview.id, matrixReview.version, matrixEffect.previewHash, matrixEffect.authorityCommandId, f.cap);
+    const matrixArtifactId = matrixReceipt.resultingObjects.find((object) => object.kind === "artifact")?.id,
+      matrixRevisionId = matrixReceipt.resultingObjects.find((object) => object.kind === "revision")?.id;
+    if (!matrixArtifactId || !matrixRevisionId) throw Error("structured_opinion_matrix_receipt_missing");
+    const replyInput = new KernelOpinions(f.k.database, f.k.projectId).replyInput({ candidateId: opened.roundCandidateId, draftId: linkedTip.draftId,
+      matrix: { artifactId: matrixArtifactId, revisionId: matrixRevisionId, receiptId: matrixReceipt.id }, scope: [item.id], evidenceRefs: [], selectedResults: [], confirmed: true });
+    const replyItems = replyInput.workflow.config.items as { comment?: { text: string }; target: unknown; changes: { structuredTargets?: unknown[] }[] }[], replyItem = replyItems[0];
+    expect(replyItem?.comment?.text).toBe(comment);
+    expect(replyItem?.target).toMatchObject({ status: "confirmed", quote: proposed, structured: { revisionId: adoptedRevisionId, receiptId: revisionReceipt.id } });
+    expect(replyItem?.changes[0]?.structuredTargets).toContainEqual(expect.objectContaining({ itemIds: [item.id], before: "observed association", after: proposed }));
+    expect(replyInput.materials).toEqual(expect.arrayContaining([expect.objectContaining({ artifactId: initialAdoption.artifactId, revisionId: adoptedRevisionId })]));
+  } finally { await f.close(); }
+});
 
 it("keeps an opinion round, adopted matrix and scoped replies across reopen and retries", async () => {
   const f = await agentFixture(true, "A survey observed a correlation in 120 participants; no causal inference is available.", "Opinion source.md");
@@ -96,22 +335,27 @@ it("keeps an opinion round, adopted matrix and scoped replies across reopen and 
     const response = { id: "opinion_response_core_1", itemIds: [item.id], selected: true,
       text: "The author accepts a wording clarification while keeping the observational scope.",
       status: "draft", staleReasons: [], claimBindings: [], unverifiedClaims: [] };
+    const secondaryResponse = { ...response, id: "opinion_response_core_2", selected: false,
+      text: "A separate unselected response draft." };
     const withResponse = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: adopted.draftId,
-      requestId: "opinion-round-core-response-save", items: adopted.round.items, unprocessed: [], responses: [response] }, f.cap);
+      requestId: "opinion-round-core-response-save", items: adopted.round.items, unprocessed: [], responses: [response, secondaryResponse] }, f.cap);
     const originalResponse = withResponse.round.responses[0];
-    assert(originalResponse && adoptedChange);
+    const originalSecondaryResponse = withResponse.round.responses[1];
+    assert(originalResponse && originalSecondaryResponse && adoptedChange);
     const boundText = "The author accepts a wording clarification while keeping the observational scope.";
     const boundResponse = { ...originalResponse, text: boundText, status: "verified" as const, claimBindings: [
       { id: "synthetic_adopted_revision_binding", kind: "revision" as const, referenceId: adoptedChange.id,
         start: 0, end: 18, text: boundText.slice(0, 18) },
     ], unverifiedClaims: [] };
-    const seededRound = { ...withResponse.round, version: withResponse.round.version + 1, previousDraftId: withResponse.draftId, responses: [boundResponse] };
+    const seededRound = { ...withResponse.round, version: withResponse.round.version + 1, previousDraftId: withResponse.draftId,
+      responses: [boundResponse, originalSecondaryResponse] };
     const seededSnapshot = await new KernelMaterials(f.k.database, f.k.projectId).intake({ requestId: "opinions:test-seed-bound-response",
       name: "Bound response test snapshot.json", mode: "text", text: JSON.stringify({ format: "sestina-opinion-round-snapshot", schemaVersion: "1.0.0",
         projectId: f.k.projectId, roundCandidateId: opened.roundCandidateId, round: seededRound }), derivedFromCandidateIds: [withResponse.draftId] });
     const authorEdited = { ...boundResponse, text: "The author revised the wording and retained the observational scope." };
     const editedResponseRound = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: seededSnapshot.id,
-      requestId: "opinion-round-core-edit-bound-response", items: seededRound.items, unprocessed: seededRound.unprocessed, responses: [authorEdited] }, f.cap);
+      requestId: "opinion-round-core-edit-bound-response", items: seededRound.items, unprocessed: seededRound.unprocessed,
+      responses: [authorEdited, originalSecondaryResponse] }, f.cap);
     expect(editedResponseRound.round.responses[0]?.text).toBe(authorEdited.text);
     expect(editedResponseRound.round.responses[0]?.claimBindings).toEqual([]);
     expect(editedResponseRound.round.responses[0]?.status).toBe("needs_calibration");
@@ -149,12 +393,54 @@ it("keeps an opinion round, adopted matrix and scoped replies across reopen and 
     expect(reanchored.round.targetReviews[0]).toMatchObject({ itemId: item.id, previousTarget: item.target, newTarget: confirmedTarget,
       reviewedChangeIds: [adoptedChange.id], reason: reanchorInput.reason });
     expect(reanchored.round.responses[0]?.staleReasons).toContain("author_disposition_or_selected_basis_changed");
+    const refreshedMatrixReview = await f.k.prepareOpinionMatrix({ candidateId: opened.roundCandidateId, draftId: reanchored.draftId,
+      requestId: "opinion-round-core-refreshed-matrix", reason: "Adopt the explicitly reviewed current response basis." }, f.cap);
+    const refreshedMatrixEffect = refreshedMatrixReview.effectDraft;
+    assert(refreshedMatrixEffect?.authorityCommandId);
+    const refreshedMatrixReceipt = f.k.commitEffect(refreshedMatrixReview.id, refreshedMatrixReview.version,
+      refreshedMatrixEffect.previewHash, refreshedMatrixEffect.authorityCommandId, f.cap);
+    const refreshedMatrixArtifactId = refreshedMatrixReceipt.resultingObjects.find((object) => object.kind === "artifact")?.id,
+      refreshedMatrixRevisionId = refreshedMatrixReceipt.resultingObjects.find((object) => object.kind === "revision")?.id;
+    assert(refreshedMatrixArtifactId && refreshedMatrixRevisionId);
+    const refreshedMatrix = { artifactId: refreshedMatrixArtifactId, revisionId: refreshedMatrixRevisionId, receiptId: refreshedMatrixReceipt.id };
+    await expect(f.k.prepareOpinionReplies({ candidateId: opened.roundCandidateId, draftId: reanchored.draftId,
+      matrix: refreshedMatrix, scope: [item.id], requestId: "opinion-round-core-replies-before-basis-review", reason: "Reject stale response basis." }, f.cap))
+      .rejects.toThrow("revision_baseline_changed");
+    const responseId = reanchored.round.responses[0]?.id;
+    assert(responseId);
+    const reviewedBasis = await opinions.reviewResponseBasis({
+      candidateId: opened.roundCandidateId, draftId: reanchored.draftId, requestId: "opinion-round-core-response-basis-review",
+      responseId, reason: "I reviewed the current target, adopted change and author disposition for this reply.",
+    });
+    const reviewedResponse = reviewedBasis.round.responses.find((row) => row.id === responseId);
+    assert(reviewedResponse);
+    expect(reviewedResponse.basisReview).toMatchObject({ itemIds: [item.id], reason: "I reviewed the current target, adopted change and author disposition for this reply." });
+    expect(reviewedResponse.staleReasons).not.toContain("author_disposition_or_selected_basis_changed");
+    expect(reviewedResponse.status).toBe("needs_calibration");
+    const idempotentBasisReview = await opinions.reviewResponseBasis({
+      candidateId: opened.roundCandidateId, draftId: reanchored.draftId, requestId: "opinion-round-core-response-basis-review",
+      responseId, reason: "I reviewed the current target, adopted change and author disposition for this reply.",
+    });
+    const idempotentResponse = idempotentBasisReview.round.responses.find((row) => row.id === responseId);
+    assert(idempotentResponse);
+    expect(idempotentResponse.basisReview?.id).toBe(reviewedResponse.basisReview?.id);
+    const unselectedResponse = reviewedBasis.round.responses.find((row) => row.id === originalSecondaryResponse.id);
+    expect(unselectedResponse?.selected).toBe(false);
+    expect(unselectedResponse?.staleReasons).toContain("author_disposition_or_selected_basis_changed");
+    expect(unselectedResponse?.basisReview).toBeUndefined();
+    const historicalReviewDraft = f.k.opinionRead({ candidateId: opened.roundCandidateId, draftId: reanchored.draftId }, f.cap);
+    const historicalResponse = historicalReviewDraft.round.responses.find((row) => row.id === responseId);
+    expect(historicalResponse?.basisReview).toBeUndefined();
+    expect(historicalResponse?.staleReasons).toContain("author_disposition_or_selected_basis_changed");
+    const afterBasisReview = await f.k.prepareOpinionReplies({ candidateId: opened.roundCandidateId, draftId: reviewedBasis.draftId,
+      matrix: refreshedMatrix, scope: [item.id], requestId: "opinion-round-core-replies-after-basis-review", reason: "Use the explicitly reviewed current reply basis." }, f.cap);
+    expect(afterBasisReview.id).toBeDefined();
     const repeatedReanchor = await opinions.reanchorTarget(reanchorInput);
-    expect(repeatedReanchor.draftId).toBe(reanchored.draftId);
-    const savedAfterReanchor = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: reanchored.draftId,
-      requestId: "opinion-round-core-save-after-reanchor", items: reanchored.round.items, unprocessed: reanchored.round.unprocessed,
-      responses: reanchored.round.responses }, f.cap);
-    expect(savedAfterReanchor.round.targetReviews).toEqual(reanchored.round.targetReviews);
+    expect(repeatedReanchor.draftId).toBe(reviewedBasis.draftId);
+    const savedAfterReanchor = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: reviewedBasis.draftId,
+      requestId: "opinion-round-core-save-after-reanchor", items: reviewedBasis.round.items, unprocessed: reviewedBasis.round.unprocessed,
+      responses: reviewedBasis.round.responses }, f.cap);
+    expect(savedAfterReanchor.round.targetReviews).toEqual(reviewedBasis.round.targetReviews);
 
     const laterText = currentManuscript.text.replace("reported a correlation", "described a correlation");
     const laterCandidate = await f.k.intakeMaterial({ requestId: "opinion-round-core-later-manuscript", name: "Synthetic manuscript.md", mode: "text", text: laterText }, f.cap);
@@ -169,6 +455,10 @@ it("keeps an opinion round, adopted matrix and scoped replies across reopen and 
     assert(laterRevisionId);
     const staleTip = f.k.opinionRead({ candidateId: opened.roundCandidateId }, f.cap);
     expect(staleTip.invalidations.flatMap((entry) => entry.itemIds)).toContain(item.id);
+    await expect(opinions.reviewResponseBasis({
+      candidateId: opened.roundCandidateId, draftId: staleTip.draftId, requestId: "opinion-round-core-response-basis-review-current-target-stale",
+      responseId, reason: "Attempt review while the target is stale.",
+    })).rejects.toThrow("revision_baseline_changed");
     const laterManuscript = f.k.readMaterialSource({ artifactId: sourceRef.artifactId, revisionId: laterRevisionId }, f.cap);
     const laterQuote = "described a correlation";
     const laterFragment = laterManuscript.fragments.map((fragment) => ({ fragment, text: laterManuscript.text.slice(fragment.locator.start, fragment.locator.end) }))
@@ -183,6 +473,12 @@ it("keeps an opinion round, adopted matrix and scoped replies across reopen and 
       reason: "I reviewed the newly adopted manuscript version and confirmed the revised location." });
     expect(finalReanchor.invalidations.flatMap((entry) => entry.itemIds)).not.toContain(item.id);
     expect(finalReanchor.round.targetReviews).toHaveLength(2);
+    const replayedOldBasisReview = await opinions.reviewResponseBasis({
+      candidateId: opened.roundCandidateId, draftId: reanchored.draftId, requestId: "opinion-round-core-response-basis-review",
+      responseId, reason: "I reviewed the current target, adopted change and author disposition for this reply.",
+    });
+    const replayedResponse = replayedOldBasisReview.round.responses.find((row) => row.id === responseId);
+    expect(replayedResponse?.staleReasons).toContain("author_disposition_or_selected_basis_changed");
     const latestMatrixReview = await f.k.prepareOpinionMatrix({ candidateId: opened.roundCandidateId, draftId: finalReanchor.draftId,
       requestId: "opinion-round-core-latest-matrix", reason: "Refresh the disposition matrix after target review." }, f.cap);
     const latestMatrixEffect = latestMatrixReview.effectDraft;

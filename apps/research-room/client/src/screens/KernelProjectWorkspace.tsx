@@ -32,6 +32,7 @@ import {
   type ResearchDesignStepPrefillDto,
 } from "../api/research-design-dto.js";
 import type { ManuscriptDraftInputDto } from "../api/manuscript-dto.js";
+import type { OpinionManuscriptBindingDto } from "../api/opinions-dto.js";
 import "../styles/kernel-workspace.css";
 
 interface LeaveRequest {
@@ -85,6 +86,8 @@ export function KernelProjectWorkspace({
     [pendingDesignAdoption, setPendingDesignAdoption] = useState<{ candidateId: string; draftId: string; reviewId: string }>();
   const [manuscriptDraftInput, setManuscriptDraftInput] = useState<ManuscriptDraftInputDto>(),
     [pendingManuscriptAdoption, setPendingManuscriptAdoption] = useState<{ manuscriptId: string; draftId: string; reviewId: string }>();
+  const [opinionManuscript, setOpinionManuscript] = useState<OpinionManuscriptBindingDto>(),
+    [initialOpinionCandidateId, setInitialOpinionCandidateId] = useState<string>();
   const [cursor, setCursor] = useState<string>(),
     [refresh, setRefresh] = useState(0);
   const sequence = useRef(0),
@@ -582,6 +585,8 @@ export function KernelProjectWorkspace({
               readOnly={readOnly}
               onReview={openReview}
               onPendingAdoption={(pending) => { setPendingManuscriptAdoption(pending); }}
+              onProcessOpinions={(manuscript) => { setInitialOpinionCandidateId(undefined); setOpinionManuscript(manuscript); navigate("/project/tasks"); }}
+              onOpenOpinionRound={(candidateId) => { setOpinionManuscript(undefined); setInitialOpinionCandidateId(candidateId); navigate("/project/tasks"); }}
               onLaunchWriting={(input) => {
                 setDesignDraftInput(undefined); setDesignBase(undefined); setDesignStepPrefill(undefined);
                 setManuscriptDraftInput(input); navigate("/project/tasks");
@@ -620,6 +625,9 @@ export function KernelProjectWorkspace({
               designBase={designBase}
               designStepPrefill={designStepPrefill}
               manuscriptDraftInput={manuscriptDraftInput}
+              opinionManuscript={opinionManuscript}
+              initialOpinionCandidateId={initialOpinionCandidateId}
+              onOpinionRoundOpened={() => { setOpinionManuscript(undefined); setInitialOpinionCandidateId(undefined); }}
               onManuscriptRunCreated={() => { setManuscriptDraftInput(undefined); }}
               onManuscriptCandidateSaved={() => { setManuscriptDraftInput(undefined); navigate("/project/manuscript"); }}
               onDesignCandidateSaved={() => {

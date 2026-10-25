@@ -1,12 +1,35 @@
 import { decodeManuscriptRead, type ManuscriptAdoptionDto, type ManuscriptReadDto } from "./manuscript-dto.js";
+import { decodeLocalJson } from "./kernel-dto.js";
 
-export interface ExternalIssueDto { code: string; message: string; locator?: string | Record<string, unknown> }
-export interface ExternalUnmappedDto { id: string; text: string; reason: string; locator?: string | Record<string, unknown> }
+const DOCX_COMMENT_TEXT_LIMIT = 2_097_152;
+const DOCX_COMMENT_ROUND_TEXT_BYTES_LIMIT = 8_388_608;
+
+export interface ExternalJsonObject { [key: string]: ExternalJsonValue }
+export type ExternalJsonValue = string | number | boolean | null | readonly ExternalJsonValue[] | ExternalJsonObject;
+export type ExternalLocatorDto = string | ExternalJsonObject;
+export interface ExternalIssueDto { code: string; message: string; locator?: ExternalLocatorDto }
+export interface ExternalUnmappedDto { id: string; text: string; reason: string; locator?: ExternalLocatorDto }
+export interface ExternalCommentDto {
+  commentId: string; text: string; externalQuote: string; locator: ExternalLocatorDto;
+  sourceRange: { start: number | null; end: number | null; coordinateSpace: "document_visible_text" | "anchored_node"; bookmark?: string };
+  mapping: {
+    status: "confirmed_candidate" | "requires_confirmation" | "unsupported" | "orphaned";
+    sectionId?: string; blockId?: string; nodeId?: string; field: "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell" | null;
+    cell?: { row: number; column: number }; start?: number; end?: number; quote?: string; reasonCodes: string[];
+  };
+  reportedAuthor?: { author: string | null; initials: string | null }; reportedDate?: string;
+  externalState: {
+    resolved: boolean | null; threaded: boolean; parentCommentId?: string;
+    replies: { commentId: string; parentCommentId?: string; text: string; reportedAuthor?: { author: string | null; initials: string | null }; reportedDate?: string }[];
+    unsupportedParts: string[];
+  };
+}
 export interface ExternalMappingDto { unmappedId: string; sectionId: string; blockId: string }
 export interface ExternalBaselineDto { manuscriptId: string; draftId: string; artifactId: string; revisionId: string; receiptId: string; revisionDigest: string }
 export interface ExternalSnapshotDto {
   candidateId: string; format: "markdown" | "docx"; name: string; createdAt: string; rawDigest: string; parserVersion: string;
   baseline: ExternalBaselineDto; authorMetadata: Record<string, unknown>;
+  comments: ExternalCommentDto[];
   unmapped: ExternalUnmappedDto[]; unsupported: ExternalIssueDto[]; warnings: ExternalIssueDto[];
   savedDraftIds?: string[];
 }
@@ -30,21 +53,84 @@ const record = (v: unknown): Record<string, unknown> => {
   return v as Record<string, unknown>;
 };
 const fail = () => { throw Error("invalid_manuscript_external_projection"); };
+export function decodeExternalLocator(value: unknown): ExternalLocatorDto {
+  if (typeof value === "string") {
+    if (value.length > 8192) fail();
+    return value;
+  }
+  let parsed: ReturnType<typeof decodeLocalJson>;
+  try { parsed = decodeLocalJson(value); } catch { return fail(); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || JSON.stringify(parsed).length > 16_384) fail();
+  return parsed as ExternalLocatorDto;
+}
 function strings(value: Record<string, unknown>, fields: string[]) {
   if (fields.some(field => typeof value[field] !== "string")) fail();
 }
 function array(value: unknown, limit = 20000): unknown[] { if (!Array.isArray(value) || value.length > limit) return fail(); return value; }
-function issues(value: unknown) { for (const raw of array(value)) { const item = record(raw); strings(item, ["code", "message"]); if (item.locator !== undefined && typeof item.locator !== "string") record(item.locator); } }
-function unmapped(value: unknown) { const ids = new Set<string>(); for (const raw of array(value)) { const item = record(raw); strings(item, ["id", "text", "reason"]); if (ids.has(String(item.id))) fail(); ids.add(String(item.id)); } }
+function issues(value: unknown) { for (const raw of array(value)) { const item = record(raw); strings(item, ["code", "message"]); if (item.locator !== undefined) decodeExternalLocator(item.locator); } }
+function unmapped(value: unknown) { const ids = new Set<string>(); for (const raw of array(value)) { const item = record(raw); strings(item, ["id", "text", "reason"]); if (item.locator !== undefined) decodeExternalLocator(item.locator); if (ids.has(String(item.id))) fail(); ids.add(String(item.id)); } }
 function digest(value: unknown) { if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) fail(); }
+function commentAuthor(value: unknown): ExternalCommentDto["reportedAuthor"] {
+  const author = record(value);
+  if (!(author.author === null || typeof author.author === "string") || !(author.initials === null || typeof author.initials === "string")) fail();
+  return author as ExternalCommentDto["reportedAuthor"];
+}
+function comments(value: unknown): ExternalCommentDto[] {
+  const parsed = array(value).map(raw => {
+    const row = record(raw), range = record(row.sourceRange), mapping = record(row.mapping), state = record(row.externalState);
+    strings(row, ["commentId", "text", "externalQuote"]);
+    if ((row.text as string).length > DOCX_COMMENT_TEXT_LIMIT || (row.externalQuote as string).length > DOCX_COMMENT_TEXT_LIMIT) fail();
+    const locator = decodeExternalLocator(row.locator);
+    if (!(range.start === null || Number.isSafeInteger(range.start) && Number(range.start) >= 0) || !(range.end === null || Number.isSafeInteger(range.end) && Number(range.end) >= 0) || range.start !== null && range.end !== null && Number(range.end) < Number(range.start) || !["document_visible_text", "anchored_node"].includes(String(range.coordinateSpace)) || range.bookmark !== undefined && typeof range.bookmark !== "string") fail();
+    if (!["confirmed_candidate", "requires_confirmation", "unsupported", "orphaned"].includes(String(mapping.status)) || !["text", "figureCaption", "figureAuthorExplanation", "tableCell", null].includes(mapping.field as string | null) || !Array.isArray(mapping.reasonCodes) || mapping.reasonCodes.some(code => typeof code !== "string")) fail();
+    for (const field of ["sectionId", "blockId", "nodeId", "quote"]) if (mapping[field] !== undefined && typeof mapping[field] !== "string") fail();
+    if (typeof mapping.quote === "string" && mapping.quote.length > DOCX_COMMENT_TEXT_LIMIT) fail();
+    for (const field of ["start", "end"]) if (mapping[field] !== undefined && (!Number.isSafeInteger(mapping[field]) || Number(mapping[field]) < 0)) fail();
+    if (mapping.start !== undefined && mapping.end !== undefined && Number(mapping.end) < Number(mapping.start)) fail();
+    let cell: ExternalCommentDto["mapping"]["cell"];
+    if (mapping.cell !== undefined) { const value = record(mapping.cell); if (!Number.isSafeInteger(value.row) || Number(value.row) < 0 || !Number.isSafeInteger(value.column) || Number(value.column) < 0 || mapping.field !== "tableCell") fail(); cell = value as ExternalCommentDto["mapping"]["cell"]; }
+    if (mapping.field === "tableCell" && !cell) fail();
+    if (!(state.resolved === null || typeof state.resolved === "boolean") || typeof state.threaded !== "boolean" || !Array.isArray(state.replies) || !Array.isArray(state.unsupportedParts) || state.unsupportedParts.some(part => typeof part !== "string") || state.parentCommentId !== undefined && typeof state.parentCommentId !== "string") fail();
+    const reasonCodes = mapping.reasonCodes as string[], unsupportedParts = state.unsupportedParts as string[];
+    const replies = array(state.replies).map(replyRaw => {
+      const reply = record(replyRaw); strings(reply, ["commentId", "text"]);
+      if ((reply.text as string).length > DOCX_COMMENT_TEXT_LIMIT) fail();
+      if (reply.parentCommentId !== undefined && typeof reply.parentCommentId !== "string") fail();
+      if (reply.reportedDate !== undefined && typeof reply.reportedDate !== "string") fail();
+      return { ...reply, ...(reply.reportedAuthor !== undefined ? { reportedAuthor: commentAuthor(reply.reportedAuthor) } : {}) } as ExternalCommentDto["externalState"]["replies"][number];
+    });
+    if (row.reportedDate !== undefined && typeof row.reportedDate !== "string") fail();
+    return { ...row, locator, sourceRange: range, mapping: { ...mapping, ...(cell ? { cell } : {}), reasonCodes: [...reasonCodes] }, externalState: { ...state, replies, unsupportedParts: [...unsupportedParts] }, ...(row.reportedAuthor !== undefined ? { reportedAuthor: commentAuthor(row.reportedAuthor) } : {}) } as ExternalCommentDto;
+  });
+  let textBytes = 0;
+  const addTextBytes = (value: string) => {
+    textBytes += new TextEncoder().encode(value).byteLength;
+    if (textBytes > DOCX_COMMENT_ROUND_TEXT_BYTES_LIMIT) fail();
+  };
+  for (const comment of parsed) {
+    addTextBytes(comment.text);
+    addTextBytes(comment.externalQuote);
+    for (const reply of comment.externalState.replies) addTextBytes(reply.text);
+  }
+  return parsed;
+}
+export function decodeExternalComments(value: unknown): ExternalCommentDto[] {
+  return comments(value);
+}
+export function decodeExternalComment(value: unknown): ExternalCommentDto {
+  const row = decodeExternalComments([value])[0];
+  if (!row) return fail();
+  return row;
+}
 export function decodeExternalSnapshot(value: unknown): ExternalSnapshotDto {
   const v = record(value); strings(v, ["candidateId", "format", "name", "createdAt", "rawDigest", "parserVersion"]);
   if (!["markdown", "docx"].includes(String(v.format))) fail();
   digest(v.rawDigest); const baseline = record(v.baseline);
   strings(baseline, ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId", "revisionDigest"]); digest(baseline.revisionDigest);
   record(v.authorMetadata); unmapped(v.unmapped); issues(v.unsupported); issues(v.warnings);
+  const parsedComments = comments(v.comments ?? []);
   if (v.savedDraftIds !== undefined && array(v.savedDraftIds).some(item => typeof item !== "string")) fail();
-  return v as unknown as ExternalSnapshotDto;
+  return { ...v, comments: parsedComments } as unknown as ExternalSnapshotDto;
 }
 export function decodeExternalCandidates(value: unknown): { candidates: ExternalCandidateSummaryDto[] } {
   const v = record(value);
@@ -57,7 +143,7 @@ export function decodeExternalCandidates(value: unknown): { candidates: External
   return v as unknown as { candidates: ExternalCandidateSummaryDto[] };
 }
 export function decodeExternalComparison(value: unknown): ExternalComparisonDto {
-  const v = record(value); decodeExternalSnapshot(v.snapshot); digest(v.previewHash);
+  const v = record(value), snapshot = decodeExternalSnapshot(v.snapshot); digest(v.previewHash);
   const head = record(v.head), adoption = record(head.adoption); strings(head, ["draftId"]); strings(adoption, ["artifactId", "revisionId", "receiptId", "reviewId", "revisionDigest"]); digest(adoption.revisionDigest);
   const ids = new Set<string>();
   for (const raw of array(v.blocks)) {
@@ -67,7 +153,7 @@ export function decodeExternalComparison(value: unknown): ExternalComparisonDto 
     const key = `${String(block.sectionId)}:${String(block.blockId)}`; if (ids.has(key)) fail(); ids.add(key);
   }
   unmapped(v.unmapped); issues(v.unsupported); issues(v.warnings);
-  return v as unknown as ExternalComparisonDto;
+  return { ...v, snapshot } as unknown as ExternalComparisonDto;
 }
 export function decodeExternalSave(value: unknown): { changed: boolean; read: ManuscriptReadDto | null } {
   const v = record(value); if (typeof v.changed !== "boolean") fail();

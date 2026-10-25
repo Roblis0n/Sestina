@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import type { KernelReviewDto } from "../../api/kernel-dto.js";
+import type { OpinionManuscriptBindingDto } from "../../api/opinions-dto.js";
 import { decodeManuscriptDraftInput, decodeManuscriptHandoffPreview, decodeManuscriptPrepareAdoption, decodeManuscriptRead, decodeManuscriptUpdatePreview, decodeManuscripts, type ManuscriptAdoptionDto, type ManuscriptBlockDto, type ManuscriptDocumentDto, type ManuscriptDraftInputDto, type ManuscriptHandoffAttachmentDto, type ManuscriptHandoffPreviewDto, type ManuscriptReadDto, type ManuscriptSectionDto, type ManuscriptSourceChoiceDto, type ManuscriptSelectedSourceKind, type ManuscriptSourceKind, type ManuscriptSourceSelectionDto, type ManuscriptSummaryDto, type ManuscriptUpdatePreviewDto, type ManuscriptUpdateSourceKind, type ManuscriptFigureUpdateDto } from "../../api/manuscript-dto.js";
 import { desktop } from "../../api/desktop.js";
 import { Button } from "../primitives/Button.js";
@@ -130,6 +131,8 @@ export function ManuscriptPanel({
   readOnly,
   onReview,
   onPendingAdoption,
+  onProcessOpinions,
+  onOpenOpinionRound,
   onLaunchWriting,
   onNavigate,
 }: {
@@ -138,6 +141,8 @@ export function ManuscriptPanel({
   readOnly: boolean;
   onReview: (review: KernelReviewDto) => void;
   onPendingAdoption: (pending: PendingAdoption) => void;
+  onProcessOpinions: (manuscript: OpinionManuscriptBindingDto) => void;
+  onOpenOpinionRound: (candidateId: string) => void;
   onLaunchWriting: (input: ManuscriptDraftInputDto) => void;
   onNavigate: (href: string) => void;
 }) {
@@ -726,11 +731,12 @@ export function ManuscriptPanel({
         <div className="task-heading"><div><h2>{document.title}</h2><p>{say("稿件版本", "Draft version")} {document.version} · {document.draftId}{view.adoption ? ` · ${say("已采纳版本", "adopted revision")} ${view.adoption.revisionId}` : ` · ${say("待正式采纳", "awaiting formal adoption")}`}</p></div><div className="action-row">
           <Button variant="quiet" disabled={busy || dirty} onClick={() => void loadCatalog(document.manuscriptId)}>{say("重新读取", "Reload")}</Button>
           <Button variant="quiet" disabled={busy || readOnly} onClick={() => void startAnother()}>{say("新建另一份稿件", "Create another manuscript")}</Button>
+          <Button variant="quiet" disabled={busy || readOnly || dirty || isHistorical || !view.adoption} onClick={() => { if (view.adoption) onProcessOpinions({ manuscriptId: document.manuscriptId, draftId: document.draftId, artifactId: view.adoption.artifactId, revisionId: view.adoption.revisionId, receiptId: view.adoption.receiptId }); }}>{say("处理此已采纳稿件的意见", "Process opinions on this adopted manuscript")}</Button>
           <Button disabled={busy || readOnly || isHistorical || !dirty} onClick={() => void saveNow()}>{say("保存稿件草稿", "Save manuscript draft")}</Button>
         </div></div>
         {isHistorical && <p role="status">{say("正在查看所选版本。你可以从它创建独立草稿继续写作，原有版本和其他候选仍会保留。", "Viewing the selected version. You can create a separate draft to continue writing; existing versions and other candidates remain available.")} <Button disabled={busy || readOnly || dirty} onClick={() => void continueFromVersion()}>{say("从此版本继续写作", "Continue writing from this version")}</Button> <Button variant="quiet" disabled={busy || dirty} onClick={() => void openRevision()}>{say("返回当前草稿", "Return to current draft")}</Button></p>}
         <ManuscriptExternalPanel key={`${projectId}:${document.manuscriptId}`} projectId={projectId} manuscriptId={document.manuscriptId} en={en} readOnly={readOnly || busy} editorDirty={dirty}
-          onOpen={read => { if (!dirtyRef.current) { receive(read); void refreshCatalogAfterDraft(read); } }} onReview={onReview} onPendingAdoption={onPendingAdoption} />
+          onOpen={read => { if (!dirtyRef.current) { receive(read); void refreshCatalogAfterDraft(read); } }} onReview={onReview} onPendingAdoption={onPendingAdoption} onOpenOpinionRound={onOpenOpinionRound} />
         <fieldset disabled={busy || readOnly || isHistorical} className="manuscript-metadata">
           <legend>{say("稿件元数据", "Manuscript metadata")}</legend>
           <label>{say("标题", "Title")}<input value={document.title} onChange={(event) => { mark(); setDocument((current) => current ? { ...current, title: event.target.value } : current); }} /></label>

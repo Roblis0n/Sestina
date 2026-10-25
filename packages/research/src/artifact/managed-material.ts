@@ -40,6 +40,24 @@ export interface ManagedOpinionRevisionBinding {
   readonly receiptId: string;
   readonly editIds: readonly string[];
   readonly afterRefs: readonly MaterialSourceRef[];
+  readonly structuredTargets?: readonly ManagedOpinionStructuredTarget[];
+}
+export interface ManagedOpinionStructuredTarget {
+  readonly editId: string;
+  readonly itemIds: readonly string[];
+  readonly manuscriptId: string;
+  readonly sectionId: string;
+  readonly blockId: string;
+  readonly field: "text" | "figureCaption" | "figureAuthorExplanation" | "tableCell";
+  readonly cell?: { readonly row: number; readonly column: number };
+  readonly start: number;
+  readonly end: number;
+  readonly afterStart: number;
+  readonly afterEnd: number;
+  readonly before: string;
+  readonly after: string;
+  readonly baseBlockDigest: string;
+  readonly afterBlockDigest: string;
 }
 export interface ManagedOpinionProvenance {
   readonly kind: "matrix" | "replies" | "revision";
@@ -53,6 +71,9 @@ export interface ManagedOpinionProvenance {
   readonly target?: { readonly artifactId: string; readonly revisionId: string };
   readonly matrix?: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
   readonly revisionBindings?: readonly ManagedOpinionRevisionBinding[];
+  /** Exact structured manuscript draft submitted through its own Review path. */
+  readonly structuredDraft?: { readonly manuscriptId: string; readonly draftId: string; readonly revisionDraftCandidateId: string; readonly baseDraftId: string; readonly baseReceiptId: string; readonly documentDigest: string };
+  readonly structuredTargets?: readonly ManagedOpinionStructuredTarget[];
 }
 export interface ManagedMaterial {
   readonly schemaVersion: "1.0.0";
@@ -168,6 +189,31 @@ export function parseMaterialLocator(input: unknown): MaterialLocator {
     if (v[key] !== undefined) kernelText(v[key], 256);
   return freezeKernel(v as unknown as MaterialLocator);
 }
+function parseManagedOpinionStructuredTargets(input: unknown): ManagedOpinionStructuredTarget[] | undefined {
+  if (input === undefined) return undefined;
+  if (!Array.isArray(input) || !input.length || input.length > 128) throw new KernelFault("invalid_record");
+  return input.map((raw) => {
+    const row = kernelRecord(raw, ["editId", "itemIds", "manuscriptId", "sectionId", "blockId", "field", "cell", "start", "end", "afterStart", "afterEnd", "before", "after", "baseBlockDigest", "afterBlockDigest"]);
+    kernelText(row.editId, 128); kernelId(row.manuscriptId, "rman_"); kernelText(row.sectionId, 160); kernelText(row.blockId, 160);
+    if (!["text", "figureCaption", "figureAuthorExplanation", "tableCell"].includes(String(row.field))) throw new KernelFault("invalid_record");
+    if (!Array.isArray(row.itemIds) || !row.itemIds.length || row.itemIds.length > 128 || new Set(row.itemIds).size !== row.itemIds.length) throw new KernelFault("invalid_record");
+    row.itemIds.forEach((id) => { kernelText(id, 128); });
+    let cell: ManagedOpinionStructuredTarget["cell"];
+    if (row.cell !== undefined) {
+      const position = kernelRecord(row.cell, ["row", "column"]); kernelInteger(position.row); kernelInteger(position.column);
+      cell = { row: position.row, column: position.column };
+    }
+    if ((row.field === "tableCell") !== Boolean(cell)) throw new KernelFault("invalid_record");
+    for (const key of ["start", "end", "afterStart", "afterEnd"]) kernelInteger(row[key], 0);
+    if ((row.end as number) <= (row.start as number) || (row.afterEnd as number) < (row.afterStart as number)) throw new KernelFault("invalid_record");
+    kernelText(row.before, 2_097_152, true); kernelText(row.after, 2_097_152, true); kernelSha(row.baseBlockDigest); kernelSha(row.afterBlockDigest);
+    return { editId: row.editId, itemIds: row.itemIds as string[], manuscriptId: row.manuscriptId,
+      sectionId: row.sectionId, blockId: row.blockId, field: row.field as ManagedOpinionStructuredTarget["field"],
+      ...(cell ? { cell } : {}), start: row.start as number, end: row.end as number, afterStart: row.afterStart as number, afterEnd: row.afterEnd as number,
+      before: row.before, after: row.after,
+      baseBlockDigest: row.baseBlockDigest, afterBlockDigest: row.afterBlockDigest };
+  });
+}
 export function parseManagedMaterial(input: unknown): ManagedMaterial {
   const v = kernelRecord(input, [
     "schemaVersion",
@@ -265,7 +311,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   }
   let normalizedOpinions: ManagedMaterial["opinions"];
   if (v.opinions !== undefined) {
-    const p = kernelRecord(v.opinions, ["kind", "roundCandidateId", "draftCandidateId", "roundId", "itemIds", "sourceRefs", "resultRefs", "contentDigest", "target", "matrix", "revisionBindings"]);
+    const p = kernelRecord(v.opinions, ["kind", "roundCandidateId", "draftCandidateId", "roundId", "itemIds", "sourceRefs", "resultRefs", "contentDigest", "target", "matrix", "revisionBindings", "structuredDraft", "structuredTargets"]);
     if (!["matrix", "replies", "revision"].includes(String(p.kind))) throw new KernelFault("invalid_record");
     for (const key of ["roundCandidateId", "draftCandidateId"]) {
       kernelText(p[key], 80);
@@ -285,18 +331,29 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (p.revisionBindings !== undefined) {
       if (!Array.isArray(p.revisionBindings) || p.revisionBindings.length > 128) throw new KernelFault("invalid_record");
       revisionBindings = p.revisionBindings.map((raw) => {
-        const binding = kernelRecord(raw, ["id", "itemIds", "artifactId", "baseRevisionId", "newRevisionId", "receiptId", "editIds", "afterRefs"]);
+        const binding = kernelRecord(raw, ["id", "itemIds", "artifactId", "baseRevisionId", "newRevisionId", "receiptId", "editIds", "afterRefs", "structuredTargets"]);
         kernelText(binding.id, 128); kernelId(binding.artifactId, "rart_"); kernelId(binding.baseRevisionId, "rrev_"); kernelId(binding.newRevisionId, "rrev_"); kernelId(binding.receiptId, "rrcp_");
         if (!Array.isArray(binding.itemIds) || !binding.itemIds.length || binding.itemIds.length > 128 || new Set(binding.itemIds).size !== binding.itemIds.length || !Array.isArray(binding.editIds) || binding.editIds.length > 128 || new Set(binding.editIds).size !== binding.editIds.length) throw new KernelFault("invalid_record");
         binding.itemIds.forEach((id) => { kernelText(id, 128); }); binding.editIds.forEach((id) => { kernelText(id, 128); });
         const afterRefs = binding.afterRefs === undefined ? [] : Array.isArray(binding.afterRefs) ? binding.afterRefs.map(parseMaterialSourceRef) : (() => { throw new KernelFault("invalid_record"); })();
         if (afterRefs.length > 128) throw new KernelFault("invalid_record");
         if (afterRefs.some((ref) => ref.artifactId !== binding.artifactId || ref.revisionId !== binding.newRevisionId)) throw new KernelFault("invalid_record");
-        return { ...binding, afterRefs } as unknown as ManagedOpinionRevisionBinding;
+        const structuredTargets = parseManagedOpinionStructuredTargets(binding.structuredTargets);
+        return { ...binding, afterRefs, ...(structuredTargets ? { structuredTargets } : {}) } as unknown as ManagedOpinionRevisionBinding;
       });
     }
+    const structuredDraft = p.structuredDraft === undefined ? undefined : (() => {
+      const draft = kernelRecord(p.structuredDraft, ["manuscriptId", "draftId", "revisionDraftCandidateId", "baseDraftId", "baseReceiptId", "documentDigest"]);
+      kernelId(draft.manuscriptId, "rman_"); kernelText(draft.draftId, 80); kernelText(draft.revisionDraftCandidateId, 80); kernelText(draft.baseDraftId, 80); kernelId(draft.baseReceiptId, "rrcp_");
+      if (!/^md_[a-f0-9]{32}$/.test(draft.draftId) || !/^mat_[a-f0-9]{32}$/.test(draft.revisionDraftCandidateId) || !/^md_[a-f0-9]{32}$/.test(draft.baseDraftId)) throw new KernelFault("invalid_record");
+      kernelSha(draft.documentDigest);
+      return draft as unknown as NonNullable<ManagedOpinionProvenance["structuredDraft"]>;
+    })();
+    const structuredTargets = parseManagedOpinionStructuredTargets(p.structuredTargets);
     if ((p.kind === "replies") !== (matrix !== undefined) || (p.kind === "revision") !== (p.target !== undefined) || (p.kind === "replies" && revisionBindings === undefined)) throw new KernelFault("invalid_record");
-    normalizedOpinions = { ...p, itemIds: itemIds as string[], sourceRefs, resultRefs, ...(matrix ? { matrix } : {}), ...(revisionBindings ? { revisionBindings } : {}) } as unknown as ManagedMaterial["opinions"];
+    if ((structuredDraft !== undefined) !== (structuredTargets !== undefined) || (structuredDraft && p.kind !== "revision")) throw new KernelFault("invalid_record");
+    normalizedOpinions = { ...p, itemIds: itemIds as string[], sourceRefs, resultRefs, ...(matrix ? { matrix } : {}), ...(revisionBindings ? { revisionBindings } : {}),
+      ...(structuredDraft ? { structuredDraft } : {}), ...(structuredTargets ? { structuredTargets } : {}) } as unknown as ManagedMaterial["opinions"];
   }
   let normalizedManuscript: ManagedMaterial["manuscript"];
   let normalizedFigure: ManagedMaterial["figure"];

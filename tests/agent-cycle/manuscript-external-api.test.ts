@@ -30,6 +30,19 @@ it("requires a frozen snapshot, exact local receipt and valid complete three-way
   expect(() => decodeExternalSave({ changed: true, read: null })).toThrow();
   expect(decodeExternalSave({ changed: false, read: null })).toEqual({ changed: false, read: null });
 });
+it("validates complete DOCX comment provenance on the frozen external snapshot", () => {
+  const comment = {
+    commentId: "3", text: "Please clarify the estimate.", externalQuote: "the estimate", locator: { bookmark: "sestina-sec-results" },
+    sourceRange: { start: 120, end: 131, coordinateSpace: "anchored_node", bookmark: "sestina-sec-results" },
+    mapping: { status: "confirmed_candidate", sectionId: "section-results", blockId: "block-results", field: "text", start: 5, end: 16, quote: "the estimate", reasonCodes: [] },
+    reportedAuthor: { author: "Reviewer", initials: "R" }, reportedDate: "2026-10-24T12:00:00Z",
+    externalState: { resolved: null, threaded: false, replies: [], unsupportedParts: [] },
+  };
+  const decoded = decodeExternalSnapshot({ ...snapshot(), comments: [comment] });
+  expect(decoded.comments[0]?.text).toBe(comment.text);
+  expect(decoded.comments[0]?.externalState.resolved).toBeNull();
+  expect(() => decodeExternalSnapshot({ ...snapshot(), comments: [{ ...comment, sourceRange: { ...comment.sourceRange, end: 1 } }] })).toThrow();
+});
 it("retains a long explicitly merged block with a bounded manuscript-specific string allowance", () => {
   const text = "A".repeat(1_100_000);
   expect(() => decodeLocalJson({ mergedText: text })).toThrow();

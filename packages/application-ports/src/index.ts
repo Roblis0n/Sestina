@@ -14,6 +14,7 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "workflow_opinions_docx_preview", "workflow_opinions_docx_import",
   "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare", "manuscript_external_save",
   "workflow_analysis_preview",
   "figures_sources", "figures_preview", "figures_save", "figures_read", "figures_list", "figures_prepare",
@@ -26,7 +27,7 @@ export const KERNEL_COMMANDS = [
   "workflow_text_revision", "workflow_text_revision_save", "workflow_text_revision_prepare",
   "workflow_literature_read", "workflow_literature_input", "workflow_literature_save", "workflow_literature_prepare", "workflow_literature_claims",
   "workflow_results_sources", "workflow_results_input", "workflow_results_read", "workflow_results_save", "workflow_results_compare", "workflow_results_prepare",
-  "workflow_opinions_list", "workflow_opinions_open", "workflow_opinions_read", "workflow_opinions_save", "workflow_opinions_preview", "workflow_opinions_adoptions", "workflow_opinions_link_adoption", "workflow_opinions_apply_reply_candidate", "workflow_opinions_prepare_matrix", "workflow_opinions_prepare_replies", "workflow_opinions_decompose_input", "workflow_opinions_reply_input", "workflow_opinions_revision", "workflow_opinions_revision_save", "workflow_opinions_revision_prepare", "workflow_opinions_revision_recover", "workflow_opinions_source_preview", "workflow_opinions_source_refresh", "workflow_opinions_target_reanchor",
+  "workflow_opinions_list", "workflow_opinions_open", "workflow_opinions_read", "workflow_opinions_save", "workflow_opinions_preview", "workflow_opinions_adoptions", "workflow_opinions_link_adoption", "workflow_opinions_apply_reply_candidate", "workflow_opinions_prepare_matrix", "workflow_opinions_prepare_replies", "workflow_opinions_decompose_input", "workflow_opinions_reply_input", "workflow_opinions_revision", "workflow_opinions_revision_save", "workflow_opinions_revision_prepare", "workflow_opinions_revision_recover", "workflow_opinions_source_preview", "workflow_opinions_source_refresh", "workflow_opinions_target_reanchor", "workflow_opinions_review_response_basis",
   "workflow_research_design_list", "workflow_research_design_read", "workflow_research_design_create", "workflow_research_design_save", "workflow_research_design_draft_input", "workflow_research_design_save_candidate", "workflow_research_design_adoption_preview", "workflow_research_design_prepare_adoption", "workflow_research_design_record_adoption", "workflow_research_design_step_readiness", "workflow_research_design_prepare_step", "workflow_research_design_link_run",
   "workflow_read", "workflow_decision_preview", "workflow_decide", "workflow_review", "workflow_bibliography_import", "workflow_bibliography_export", "workflow_metadata_preview", "workflow_metadata_query",
   "agent_hosts", "agent_host_connect", "agent_host_disconnect", "agent_task_control",
@@ -80,6 +81,7 @@ export const KERNEL_COMMANDS = [
 export type KernelCommandName = (typeof KERNEL_COMMANDS)[number];
 /** Read-only desktop commands are shared by the API and native bridge boundary. */
 export const KERNEL_READ_ONLY_COMMANDS = [
+  "workflow_opinions_docx_preview",
   "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare",
   "workflow_analysis_preview",
   "figures_sources", "figures_preview", "figures_read", "figures_list",

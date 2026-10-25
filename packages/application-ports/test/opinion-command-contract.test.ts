@@ -8,7 +8,7 @@ it("publishes every opinion workflow route and keeps writes out of read-only ses
     "workflow_opinions_apply_reply_candidate", "workflow_opinions_prepare_matrix", "workflow_opinions_prepare_replies",
     "workflow_opinions_decompose_input", "workflow_opinions_reply_input", "workflow_opinions_revision",
     "workflow_opinions_revision_save", "workflow_opinions_revision_prepare", "workflow_opinions_revision_recover",
-    "workflow_opinions_source_preview", "workflow_opinions_source_refresh", "workflow_opinions_target_reanchor",
+    "workflow_opinions_source_preview", "workflow_opinions_source_refresh", "workflow_opinions_target_reanchor", "workflow_opinions_review_response_basis",
   ] as const;
   const readonly = KERNEL_READ_ONLY_COMMANDS as readonly string[];
 
@@ -24,6 +24,6 @@ it("publishes every opinion workflow route and keeps writes out of read-only ses
     "workflow_opinions_apply_reply_candidate", "workflow_opinions_prepare_matrix", "workflow_opinions_prepare_replies",
     "workflow_opinions_revision_save", "workflow_opinions_revision_prepare", "workflow_opinions_revision_recover",
     "workflow_opinions_source_refresh",
-    "workflow_opinions_target_reanchor",
+    "workflow_opinions_target_reanchor", "workflow_opinions_review_response_basis",
   ]));
 });

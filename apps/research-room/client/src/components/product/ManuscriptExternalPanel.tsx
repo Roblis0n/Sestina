@@ -3,9 +3,41 @@ import { researchRoomApi } from "../../api/client.js";
 import { desktop } from "../../api/desktop.js";
 import { decodeManuscriptPrepareAdoption, decodeManuscriptRead, decodeManuscripts, type ManuscriptReadDto } from "../../api/manuscript-dto.js";
 import { decodeExternalCandidates, decodeExternalComparison, decodeExternalSave, decodeExternalSnapshot, type ExternalBlockDto, type ExternalCandidateSummaryDto, type ExternalComparisonDto, type ExternalIssueDto, type ExternalMappingDto, type ExternalResolutionDto, type ExternalSnapshotDto } from "../../api/manuscript-external-dto.js";
+import { buildOpinionDocxImportInput, decodeOpinionDocxImportPreview, decodeOpinionWorkspace, type OpinionDocxImportPreviewDto } from "../../api/opinions-dto.js";
 import type { KernelReviewDto } from "../../api/kernel-dto.js";
 import { Button } from "../primitives/Button.js";
 import { externalDetailLabel } from "./manuscript-external-labels.js";
+import { opinionDocxCellLocation, opinionDocxFieldLabel, opinionDocxMappingStatusLabel } from "./opinion-docx-labels.js";
+
+function pipeTableCells(markdown: string): string[][] {
+  const rows: string[][] = [];
+  let width: number | undefined;
+  for (const line of markdown.split(/\r?\n/u).filter((value) => value.includes("|"))) {
+    if (line.includes("\\|")) return [];
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("|") || !trimmed.endsWith("|")) return [];
+    const cells = trimmed.slice(1, -1).split("|").map((cell) => cell.trim());
+    if (cells.length < 2) return [];
+    if (cells.every((cell) => /^:?-{3,}:?$/u.test(cell))) continue;
+    if (width !== undefined && cells.length !== width) return [];
+    width = cells.length;
+    rows.push(cells);
+  }
+  return rows;
+}
+function commentFieldValue(read: ManuscriptReadDto | undefined, comment: ExternalSnapshotDto["comments"][number]): { value: string; exists: boolean } {
+  const section = comment.mapping.sectionId && read?.manuscript.sections.find((item) => item.id === comment.mapping.sectionId);
+  const block = section && comment.mapping.blockId && section.blocks.find((item) => item.id === comment.mapping.blockId);
+  if (!block) return { value: "", exists: false };
+  if (comment.mapping.field === "text") return { value: block.text, exists: block.kind !== "references" };
+  if (comment.mapping.field === "figureCaption") return { value: block.figureCaption ?? "", exists: block.kind === "figure" };
+  if (comment.mapping.field === "figureAuthorExplanation") return { value: block.figureAuthorExplanation ?? "", exists: block.kind === "figure" };
+  if (comment.mapping.field === "tableCell" && comment.mapping.cell) {
+    const value = block.kind === "table" ? pipeTableCells(block.text)[comment.mapping.cell.row]?.[comment.mapping.cell.column] : undefined;
+    return { value: value ?? "", exists: typeof value === "string" };
+  }
+  return { value: "", exists: false };
+}
 
 interface Baseline { draftId: string; revisionId: string; receiptId: string; title: string }
 const keyOf = (block: { sectionId: string; blockId: string }) => `${block.sectionId}:${block.blockId}`;
@@ -16,20 +48,23 @@ export function externalStatusLabel(status: ExternalBlockDto["status"], en: bool
 function Issues({ values, en }: { values: ExternalIssueDto[]; en: boolean }) {
   return values.length ? <ul>{values.map((issue, index) => <li key={`${issue.code}:${index}`}>{externalDetailLabel(issue.code, en, issue.message)}{issue.locator && <small> · {en ? "Location" : "位置"}: {typeof issue.locator === "string" ? issue.locator : JSON.stringify(issue.locator)}</small>}</li>)}</ul> : null;
 }
-export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly, editorDirty, onOpen, onReview, onPendingAdoption }: {
+export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly, editorDirty, onOpen, onReview, onPendingAdoption, onOpenOpinionRound }: {
   projectId: string; manuscriptId: string; en: boolean; readOnly: boolean; editorDirty: boolean;
   onOpen: (read: ManuscriptReadDto) => void; onReview: (review: KernelReviewDto) => void;
   onPendingAdoption: (value: { manuscriptId: string; draftId: string; reviewId: string }) => void;
+  onOpenOpinionRound: (candidateId: string) => void;
 }) {
   const [opened, setOpened] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [notice, setNotice] = useState<"" | "cancelled" | "no_change" | "saved">("");
   const [baselines, setBaselines] = useState<Baseline[]>([]), [baselineId, setBaselineId] = useState("");
   const [candidates, setCandidates] = useState<ExternalCandidateSummaryDto[]>([]), [snapshot, setSnapshot] = useState<ExternalSnapshotDto>();
   const [comparison, setComparison] = useState<ExternalComparisonDto>(), [saved, setSaved] = useState<ManuscriptReadDto>();
+  const [baselineRead, setBaselineRead] = useState<ManuscriptReadDto>(), [currentRead, setCurrentRead] = useState<ManuscriptReadDto>();
+  const [docxCommentPreview, setDocxCommentPreview] = useState<OpinionDocxImportPreviewDto>(), [selectedDocxCommentIds, setSelectedDocxCommentIds] = useState<string[]>([]);
   const [resolutions, setResolutions] = useState<Record<string, ExternalResolutionDto>>({}), [mappings, setMappings] = useState<ExternalMappingDto[]>([]);
   const [mappingTargets, setMappingTargets] = useState<{ sectionId: string; blockId: string; label: string; text: string }[]>([]);
   const [reason, setReason] = useState("");
-  const operation = useRef<{ key: string; requestId: string } | undefined>(undefined), alive = useRef(true);
+  const operation = useRef<{ key: string; requestId: string } | undefined>(undefined), commentImportOperation = useRef<{ key: string; requestId: string } | undefined>(undefined), alive = useRef(true);
   const say = (zh: string, english: string) => en ? english : zh;
   const isAlive = () => alive.current;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -55,9 +90,16 @@ export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly,
   const compare = async (candidate: ExternalSnapshotDto, selectedMappings: ExternalMappingDto[] = []) => {
     const result = await researchRoomApi.kernel(projectId, "manuscript_external_compare", { input: { candidateId: candidate.candidateId, mappings: selectedMappings } }, decodeExternalComparison);
     if (!alive.current) return;
-    setSnapshot(result.snapshot); setComparison(result); setResolutions({}); setSaved(undefined); operation.current = undefined;
-    const baseline = await researchRoomApi.kernel(projectId, "manuscript_read", { input: { manuscriptId, draftId: candidate.baseline.draftId } }, decodeManuscriptRead);
-    if (isAlive()) setMappingTargets(baseline.manuscript.sections.flatMap(section => section.blocks.map(block => ({ sectionId: section.id, blockId: block.id, label: `${section.title} · ${block.id}`, text: block.text }))));
+    setSnapshot(result.snapshot); setComparison(result); setResolutions({}); setSaved(undefined); setDocxCommentPreview(undefined); setSelectedDocxCommentIds([]); commentImportOperation.current = undefined; operation.current = undefined;
+    const [baseline, current] = await Promise.all([
+      researchRoomApi.kernel(projectId, "manuscript_read", { input: { manuscriptId, draftId: candidate.baseline.draftId } }, decodeManuscriptRead),
+      researchRoomApi.kernel(projectId, "manuscript_read", { input: { manuscriptId, draftId: result.head.draftId } }, decodeManuscriptRead),
+    ]);
+    if (baseline.manuscript.manuscriptId !== candidate.baseline.manuscriptId || baseline.manuscript.draftId !== candidate.baseline.draftId || baseline.adoption?.receiptId !== candidate.baseline.receiptId || baseline.adoption.revisionId !== candidate.baseline.revisionId || current.manuscript.manuscriptId !== manuscriptId || current.manuscript.draftId !== result.head.draftId || current.adoption?.receiptId !== result.head.adoption.receiptId || current.adoption.revisionId !== result.head.adoption.revisionId) throw Error("manuscript_external_baseline_changed");
+    if (!isAlive()) return;
+    setBaselineRead(baseline); setCurrentRead(current); setMappingTargets(baseline.manuscript.sections.flatMap(section => section.blocks.map(block => ({ sectionId: section.id, blockId: block.id, label: `${section.title} · ${block.id}`, text: block.text }))));
+    if (candidate.format === "docx") await loadDocxCommentPreview(candidate);
+    else { setDocxCommentPreview(undefined); setSelectedDocxCommentIds([]); }
   };
   const pick = () => perform(async () => {
     const selected = baselines.find(item => item.draftId === baselineId), bridge = desktop();
@@ -76,6 +118,31 @@ export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly,
     const candidate = await researchRoomApi.kernel(projectId, "manuscript_external_read", { input: { candidateId } }, decodeExternalSnapshot);
     if (candidate.baseline.manuscriptId !== manuscriptId) throw Error("relation_mismatch");
     setMappings([]); await compare(candidate);
+  });
+  const loadDocxCommentPreview = async (candidate: ExternalSnapshotDto) => {
+    if (candidate.format !== "docx") throw Error("docx_snapshot_required");
+    const preview = await researchRoomApi.kernel(projectId, "workflow_opinions_docx_preview", { input: { candidateId: candidate.candidateId } }, decodeOpinionDocxImportPreview);
+    if (preview.candidateId !== candidate.candidateId || preview.fileDigest !== candidate.rawDigest || preview.parserVersion !== candidate.parserVersion || preview.manuscript.manuscriptId !== candidate.baseline.manuscriptId || preview.manuscript.draftId !== candidate.baseline.draftId || preview.manuscript.artifactId !== candidate.baseline.artifactId || preview.manuscript.revisionId !== candidate.baseline.revisionId || preview.manuscript.receiptId !== candidate.baseline.receiptId || preview.comments.length !== candidate.comments.length || preview.comments.some((comment, index) => {
+      const original = candidate.comments.at(index);
+      return original?.commentId !== comment.commentId || original.text !== comment.text || original.externalQuote !== comment.externalQuote;
+    })) throw Error("opinion_docx_preview_changed");
+    if (!isAlive()) return;
+    setDocxCommentPreview(preview); setSelectedDocxCommentIds([]);
+  };
+  const previewDocxComments = () => perform(async () => { if (!snapshot) throw Error("docx_snapshot_required"); await loadDocxCommentPreview(snapshot); });
+  const importDocxComments = () => perform(async () => {
+    const preview = docxCommentPreview, candidate = snapshot;
+    if (!preview || candidate?.format !== "docx" || editorDirty) throw Error("opinion_docx_preview_required");
+    const commentCounts = new Map<string, number>();
+    for (const comment of preview.comments) commentCounts.set(comment.commentId, (commentCounts.get(comment.commentId) ?? 0) + 1);
+    const selectedIds = selectedDocxCommentIds.filter((id) => commentCounts.get(id) === 1);
+    if (!selectedIds.length || selectedIds.length !== selectedDocxCommentIds.length) throw Error("opinion_docx_selection_invalid");
+    const input = buildOpinionDocxImportInput(preview.candidateId, preview.previewHash, selectedIds);
+    const key = JSON.stringify(input);
+    if (commentImportOperation.current?.key !== key) commentImportOperation.current = { key, requestId: crypto.randomUUID() };
+    const opened = await researchRoomApi.kernel(projectId, "workflow_opinions_docx_import", { input: { ...input, requestId: commentImportOperation.current.requestId } }, decodeOpinionWorkspace);
+    commentImportOperation.current = undefined;
+    onOpenOpinionRound(opened.candidateId);
   });
   const selectResolution = (block: ExternalBlockDto, choice: ExternalResolutionDto["choice"]) => {
     setSaved(undefined); setNotice("");
@@ -104,6 +171,9 @@ export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly,
     setSaved(recovered);
   });
   const chosen = Object.values(resolutions).filter(item => item.choice !== "local").length;
+  const docxCommentCounts = new Map<string, number>();
+  for (const comment of docxCommentPreview?.comments ?? []) docxCommentCounts.set(comment.commentId, (docxCommentCounts.get(comment.commentId) ?? 0) + 1);
+  const toggleDocxComment = (commentId: string, selected: boolean) => { setSelectedDocxCommentIds(current => selected ? [...new Set([...current, commentId])] : current.filter(id => id !== commentId)); };
   return <section className="manuscript-external-panel" data-testid="manuscript-external-panel" aria-label={say("外部改稿回流", "External manuscript edits")} aria-busy={busy}>
     <h3>{say("导入外部修改", "Import external edits")}</h3>
     <p>{say("先选择文件导出时的本地已采纳版本，再选择 Markdown 或 Sestina DOCX。外部内容只形成候选；选择修改后仍需在 Review 明确采纳。", "Choose the local adopted revision used for export, then select Markdown or a Sestina DOCX. External content remains a candidate; selected edits require explicit adoption in Review.")}</p>
@@ -120,6 +190,48 @@ export function ManuscriptExternalPanel({ projectId, manuscriptId, en, readOnly,
       <Button disabled={busy} onClick={() => void perform(() => compare(snapshot, mappings))}>{say("按当前正式稿重新比较", "Compare against current adopted revision")}</Button>
       {(snapshot.savedDraftIds?.length ?? 0) > 0 && <label>{say("恢复已保存的回流草稿", "Resume a saved imported draft")}<select aria-label={say("恢复已保存的回流草稿", "Resume a saved imported draft")} value={saved?.manuscript.draftId ?? ""} disabled={busy} onChange={event => { if (event.target.value) void recoverDraft(event.target.value); }}><option value="">{say("选择候选稿", "Choose a candidate draft")}</option>{snapshot.savedDraftIds?.map(draftId => <option key={draftId} value={draftId}>{draftId}</option>)}</select></label>}
     </div>}
+    {snapshot?.format === "docx" && <section className="manuscript-external-comments" data-testid="manuscript-external-comments" aria-label={say("DOCX 批注导入", "DOCX comment import")}>
+      <h4>{say("导入普通 DOCX 批注", "Import ordinary DOCX comments")}</h4>
+      <p>{say("批注与正文外改分开处理。选择批注只会创建意见来源，不采纳正文修改，也不把 Word 的解决状态变成本地处置。", "Comments and body edits are handled separately. Selecting comments creates opinion sources only; it does not adopt body edits or turn Word's resolved state into a local decision.")}</p>
+      {editorDirty && <p role="status">{say("稿件编辑器有未保存内容。先保存或放弃这些编辑，再导入批注；当前编辑保持不变。", "The manuscript editor has unsaved changes. Save or discard them before importing comments; those edits remain untouched.")}</p>}
+      {!docxCommentPreview ? <Button disabled={busy || editorDirty} onClick={() => void previewDocxComments()}>{say("读取此冻结 DOCX 的批注", "Read comments from this frozen DOCX")}</Button> : <>
+        <p>{say("冻结批注来源", "Frozen comment source")}: {docxCommentPreview.fileDigest} · {say("解析版本", "Parser version")}: {docxCommentPreview.parserVersion} · {say("快照", "Snapshot")}: {docxCommentPreview.snapshotId}</p>
+        {docxCommentPreview.comments.length === 0 ? <p role="status">{say("此 DOCX 快照没有可导入批注。", "This DOCX snapshot has no importable comments.")}</p> : <ul className="manuscript-external-comment-list">
+          {docxCommentPreview.comments.map((comment, index) => {
+            const duplicateId = docxCommentCounts.get(comment.commentId) !== 1;
+            const selected = selectedDocxCommentIds.includes(comment.commentId);
+            const baselineTarget = commentFieldValue(baselineRead, comment), currentTarget = commentFieldValue(currentRead, comment);
+            const path = comment.mapping.sectionId && comment.mapping.blockId ? `${comment.mapping.sectionId} · ${comment.mapping.blockId} · ${opinionDocxFieldLabel(comment.mapping.field, en)}${comment.mapping.cell ? ` · ${opinionDocxCellLocation(comment.mapping.cell, en)}` : ""}` : "";
+            const hasInspectablePath = Boolean(path) && baselineTarget.exists;
+            return <li key={`${comment.commentId}:${index}`} className="manuscript-external-comment">
+              <label className="manuscript-external-comment-select"><input type="checkbox" checked={selected} disabled={busy || readOnly || editorDirty || duplicateId || !comment.text.trim()} onChange={event => { toggleDocxComment(comment.commentId, event.target.checked); }} />
+                <span>{say("加入意见轮次", "Include in opinion round")} · {say("批注 ID", "Comment ID")} {comment.commentId}</span>
+              </label>
+              {duplicateId && <p role="status">{say("此快照中的批注 ID 重复，不能安全导入。", "This snapshot repeats the comment ID; it cannot be imported safely.")}</p>}
+              <p>{say("定位状态", "Mapping status")}: {opinionDocxMappingStatusLabel(comment.mapping.status, en)}{comment.mapping.reasonCodes.length ? ` · ${comment.mapping.reasonCodes.map(code => externalDetailLabel(code, en)).join(" · ")}` : ""}</p>
+              {comment.reportedAuthor && <p>{say("文件自报作者", "File-reported author")}: {comment.reportedAuthor.author ?? ""}{comment.reportedAuthor.initials ? ` (${comment.reportedAuthor.initials})` : ""} · {say("未经身份认证", "identity unverified")}{comment.reportedDate ? ` · ${comment.reportedDate}` : ""}</p>}
+              <h5>{say("批注全文", "Full comment")}</h5><pre tabIndex={0}>{comment.text}</pre>
+              <h5>{say("被批注的外部原文", "External text under comment")}</h5><pre tabIndex={0}>{comment.externalQuote || say("没有可可靠提取的范围原文", "No reliable range text was extracted")}</pre>
+              {comment.externalState.resolved === null && <p>{say("外部解决状态：未知", "External resolved state: unknown")}</p>}
+              {comment.externalState.resolved !== null && <p>{say("文件自报已解决", "File-reported resolved")}: {comment.externalState.resolved ? say("是", "yes") : say("否", "no")} · {say("不代表本地意见已处置", "does not mark the local opinion handled")}</p>}
+              {comment.externalState.threaded && <p>{say("此批注属于外部线程", "This comment is part of an external thread")}{comment.externalState.parentCommentId ? ` · ${say("父批注", "parent comment")} ${comment.externalState.parentCommentId}` : ""}</p>}
+              {comment.externalState.replies.length > 0 && <details><summary>{say("外部批注回复", "External comment replies")} ({comment.externalState.replies.length})</summary><ul>{comment.externalState.replies.map((reply, replyIndex) => <li key={`${reply.commentId}:${replyIndex}`}><p>{say("回复", "Reply")} {reply.commentId}{reply.reportedDate ? ` · ${reply.reportedDate}` : ""}{reply.reportedAuthor?.author ? ` · ${reply.reportedAuthor.author}` : ""}</p><pre tabIndex={0}>{reply.text}</pre></li>)}</ul></details>}
+              {comment.externalState.unsupportedParts.length > 0 && <p>{say("待处理的批注来源信息", "Comment source details needing review")}: {comment.externalState.unsupportedParts.map(code => externalDetailLabel(code, en)).join(" · ")}</p>}
+              {path && <p>{say("建议目标（需在意见处理中确认）", "Suggested target (confirm in opinion handling)")}: {path}</p>}
+              <details className="manuscript-external-comment-location-details"><summary>{say("查看定位与解析依据", "Show location and parsing details")}</summary>
+                <p>{say("来源范围", "Source range")}: {comment.sourceRange.coordinateSpace} · {comment.sourceRange.start ?? "?"}–{comment.sourceRange.end ?? "?"}{comment.sourceRange.bookmark ? ` · ${say("书签", "bookmark")} ${comment.sourceRange.bookmark}` : ""}</p>
+                <p>{say("结构映射状态代码", "Structural mapping status code")}: {comment.mapping.status}{comment.mapping.reasonCodes.length ? ` · ${say("定位原因代码", "mapping reason codes")}: ${comment.mapping.reasonCodes.join(", ")}` : ""}</p>
+                {comment.externalState.unsupportedParts.length > 0 && <p>{say("来源待处理代码", "Source detail codes")}: {comment.externalState.unsupportedParts.join(", ")}</p>}
+                <p>{say("定位线索", "Locator evidence")}: {typeof comment.locator === "string" ? comment.locator : JSON.stringify(comment.locator)}</p>
+              </details>
+              {hasInspectablePath ? <><p>{comment.mapping.status === "confirmed_candidate" ? say("这是唯一、原文匹配的结构候选；仍需作者在意见处理中确认。", "This is a unique structural candidate with matching text; the author must still confirm it in opinion handling.") : say("以下结构位置只是映射线索，尚未确认；请核对基线与当前稿内容，或在意见处理中另选位置。", "The structural path below is only a mapping hint and is not confirmed; compare the baseline and current text or choose another location in opinion handling.")}</p><div className="manuscript-external-comment-targets"><section><h5>{say("本地基线此位置的内容", "Baseline content at this path")}</h5><pre tabIndex={0}>{baselineTarget.value}</pre></section><section><h5>{say("当前正式稿同一结构位置", "Current adopted manuscript at the same structural path")}</h5><pre tabIndex={0}>{currentTarget.exists ? currentTarget.value : say("此结构目标在当前正式稿中不存在；不会自动改猜其他位置。", "This structural target no longer exists in the current adopted manuscript; no replacement location is guessed.")}</pre></section></div></> : <p>{say("没有唯一且可核对的本地稿件目标。导入后可保留为全稿意见，或在意见处理中明确选择并确认目标。", "There is no unique, verifiable local manuscript target. After import, keep this as a whole-manuscript opinion or explicitly select and confirm a target in opinion handling.")}</p>}
+            </li>;
+          })}
+        </ul>}
+        <p>{say(`已选择 ${selectedDocxCommentIds.length} 条批注；未选批注仍保留在此冻结快照中。`, `${selectedDocxCommentIds.length} comment(s) selected; unselected comments remain in this frozen snapshot.`)}</p>
+        <Button disabled={busy || readOnly || editorDirty || selectedDocxCommentIds.length === 0} onClick={() => void importDocxComments()}>{say("把所选批注加入意见处理", "Add selected comments to opinion handling")}</Button>
+      </>}
+    </section>}
     {comparison && <div data-testid="manuscript-external-comparison">
       <p>{say("当前正式版本", "Current adopted revision")}: {comparison.head.adoption.revisionId} · {comparison.head.adoption.receiptId}</p>
       <p>{say("数字、单位、样本口径、引文位置及解释修改须复核；采纳文字不等于核验科学解释。原分析、Run 与冻结图形不会被改写。", "Changes to numbers, units, sample scope, citation positions and interpretation require review. Accepting wording does not verify its scientific meaning. Original analysis, Runs and frozen figures remain intact.")}</p>

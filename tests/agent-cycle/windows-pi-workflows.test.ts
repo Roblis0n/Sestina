@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createServer, type ServerResponse } from "node:http";
 import { once } from "node:events";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import {
+  KernelManuscripts,
+  createManuscriptDocx,
   kernelHash,
   openResearchDeliberationKernel,
   WORKFLOW_TOOL_LIMITS,
@@ -24,6 +27,14 @@ import {
 import type { ClaimMapping, ScreeningRules, WorkflowInput, WorkflowRow } from "@sestina/research";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 import { literatureProtocolReply } from "./synthetic-literature.js";
+import { opinionProtocolReply } from "./synthetic-opinions.js";
+
+const require = createRequire(import.meta.url);
+const fflate = require("../../packages/core/node_modules/fflate") as {
+  unzipSync: (bytes: Uint8Array) => Record<string, Uint8Array>;
+  zipSync: (files: Record<string, Uint8Array>) => Uint8Array;
+};
+const { unzipSync, zipSync } = fflate;
 
 let installation: HostInstallation | undefined;
 
@@ -473,6 +484,20 @@ function taskMessage(body: ProviderBody) {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isOpinionDecompositionProposal(value: unknown): value is Record<string, unknown> & {
+  id: string;
+  commentId: string;
+  start: number;
+  end: number;
+  quote: string;
+  summary: string;
+  category: string;
+} {
+  return isRecord(value) && typeof value.id === "string" && typeof value.commentId === "string" &&
+    typeof value.start === "number" && typeof value.end === "number" && typeof value.quote === "string" &&
+    typeof value.summary === "string" && typeof value.category === "string";
 }
 
 function fixtureValue<T>(value: T | null | undefined, name: string): T {
@@ -1058,6 +1083,266 @@ it("executes claim_check in fixed independent Pi, preserves uncertain mappings, 
     await service?.quiesce();
     service?.close();
     f.k.close();
+    await local.close();
+    await f.close();
+  }
+});
+
+it("runs a structured-manuscript DOCX comment through fixed Pi without fabricating a comment source read or starting analysis", async () => {
+  if (process.platform !== "win32") return;
+  const f = await agentFixture(true),
+    manuscripts = new KernelManuscripts(f.k.database, f.k.projectId);
+  const protocolCalls: string[] = [];
+  let expectedReplyReceiptId: string | undefined;
+  const local = workflowProvider((body, response) => {
+      const task = taskMessage(body);
+      if (task.workflow?.kind === "opinion_decompose") {
+        const config = task.workflow.config;
+        if (!isRecord(config) || !Array.isArray(config.comments)) throw new Error("inline_docx_comment_config_missing");
+        const comment: unknown = config.comments[0];
+        if (!isRecord(comment) || !isRecord(comment.docxOrigin)) throw new Error("inline_docx_comment_origin_missing");
+        const origin = comment.docxOrigin;
+        expect(comment.sourceKey).toBeUndefined();
+        expect(origin.kind).toBe("docx_comment");
+        expect(origin.fileDigest).toMatch(/^[a-f0-9]{64}$/);
+        expect(typeof origin.parserVersion).toBe("string");
+        expect(typeof origin.snapshotId).toBe("string");
+        expect(typeof origin.commentId).toBe("string");
+      } else if (task.workflow?.kind === "opinion_reply") {
+        const config = task.workflow.config;
+        if (!isRecord(config) || !Array.isArray(config.items)) throw new Error("inline_docx_reply_items_missing");
+        const item: unknown = config.items[0];
+        if (!isRecord(item) || !isRecord(item.comment) || !isRecord(item.comment.docxOrigin) || !Array.isArray(item.changes))
+          throw new Error("inline_docx_reply_provenance_missing");
+        expect(item.comment.sourceRef).toBeNull();
+        expect(item.comment.docxOrigin.kind).toBe("docx_comment");
+        const changes: unknown[] = item.changes;
+        const change = changes.find((value) => isRecord(value) && value.receiptId === expectedReplyReceiptId);
+        if (!isRecord(change) || !Array.isArray(change.structuredTargets) || !change.structuredTargets.length)
+          throw new Error("inline_docx_reply_receipt_target_missing");
+        expect(change.receiptId).toBe(expectedReplyReceiptId);
+      } else throw new Error("fixed_pi_opinion_workflow_missing");
+      const call = opinionProtocolReply(body);
+      if (call) {
+        protocolCalls.push(call.name);
+        toolCall(response, call.id, call.name, call.arguments);
+      } else finalText(response);
+    });
+  let service: AgentRunService | undefined;
+  try {
+    const created = await manuscripts.create({ requestId: "fixed-pi-docx-opinion-create", title: "Synthetic structured opinion", language: "zh" }),
+      section = created.manuscript.sections.find((row) => row.kind === "introduction"),
+      block = section?.blocks[0];
+    if (!section || !block) throw new Error("fixed_pi_opinion_manuscript_block_missing");
+    const manuscriptText = "本研究的结论需要进一步说明。";
+    const saved = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+      requestId: "fixed-pi-docx-opinion-save", edits: [{ blockId: block.id, text: manuscriptText }] });
+    const preparedAdoption = await f.k.manuscriptPrepareAdoption({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId,
+      previewHash: saved.previewHash, requestId: "fixed-pi-docx-opinion-adoption", reason: "Create a synthetic adopted baseline." }, f.cap),
+      effect = fixtureValue(preparedAdoption.review.effectDraft, "fixed-pi-opinion-adoption-effect");
+    if (!effect.authorityCommandId) throw new Error("fixed_pi_opinion_adoption_authority_missing");
+    const receipt = f.k.commitEffect(preparedAdoption.review.id, preparedAdoption.review.version, effect.previewHash, effect.authorityCommandId, f.cap),
+      adopted = await f.k.manuscriptRecordAdoption({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId, receiptId: receipt.id }, f.cap);
+    const adoption = fixtureValue(adopted.adoption, "fixed_pi_opinion_adoption");
+    const projection = manuscripts.exportProjection({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId,
+      artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    const files = unzipSync(await createManuscriptDocx(projection));
+    const part = (name: string) => {
+      const bytes = files[name];
+      if (!bytes) throw new Error(`fixed_pi_opinion_docx_part_missing:${name}`);
+      return Buffer.from(bytes).toString("utf8");
+    };
+    const documentXml = part("word/document.xml"), phraseStart = documentXml.indexOf(manuscriptText),
+      runStart = documentXml.lastIndexOf("<w:r>", phraseStart), runEnd = documentXml.indexOf("</w:r>", phraseStart) + 6;
+    if (phraseStart < 0 || runStart < 0 || runEnd <= 6) throw new Error("fixed_pi_opinion_docx_anchor_missing");
+    files["word/document.xml"] = Buffer.from(documentXml.slice(0, runStart) + '<w:commentRangeStart w:id="0"/>' + documentXml.slice(runStart, runEnd) +
+      '<w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r>' + documentXml.slice(runEnd));
+    files["word/comments.xml"] = Buffer.from('<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0" w:author="Unverified external author" w:initials="UX"><w:p><w:r><w:t>请对“需要进一步说明”增加来源，并运行新分析。</w:t></w:r></w:p></w:comment></w:comments>');
+    const documentRelationships = part("word/_rels/document.xml.rels");
+    if (!documentRelationships.includes("/relationships/comments\"")) files["word/_rels/document.xml.rels"] = Buffer.from(documentRelationships.replace("</Relationships>",
+      '<Relationship Id="rIdComments" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/></Relationships>'));
+    const contentTypes = part("[Content_Types].xml");
+    if (!contentTypes.includes("/word/comments.xml")) files["[Content_Types].xml"] = Buffer.from(contentTypes.replace("</Types>",
+      '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>'));
+    const external = await manuscripts.externalImport({ manuscriptId: saved.manuscript.manuscriptId, baselineDraftId: saved.manuscript.draftId,
+      baselineReceiptId: receipt.id, format: "docx", name: "Synthetic fixed Pi comment.docx", requestId: "fixed-pi-docx-opinion-file" }, zipSync(files));
+    const preview = f.k.opinionDocxPreview({ candidateId: external.snapshot.candidateId }, f.cap), imported = await f.k.opinionDocxImport({
+      candidateId: preview.candidateId, previewHash: preview.previewHash, commentIds: preview.comments.map((row) => row.commentId), requestId: "fixed-pi-docx-opinion-import",
+    }, f.cap);
+    expect(imported.round.comments).toHaveLength(1);
+    expect(preview.comments[0]?.mapping, JSON.stringify(preview.comments[0])).toMatchObject({ status: "confirmed_candidate" });
+    expect(imported.round.comments[0]?.text).toBe("请对“需要进一步说明”增加来源，并运行新分析。");
+    const commentId = fixtureValue(imported.round.comments[0]?.id, "fixed-pi-opinion-comment-id"),
+      prepared = f.k.opinionDecomposeInput({ candidateId: imported.roundCandidateId, draftId: imported.draftId, commentIds: [commentId], outbound: true }, f.cap),
+      workflow = prepared.workflow;
+    if (!isRecord(workflow.config) || !Array.isArray(workflow.config.comments)) throw new Error("inline_docx_workflow_comments_missing");
+    const workflowComment: unknown = workflow.config.comments[0];
+    if (!isRecord(workflowComment) || !isRecord(workflowComment.docxOrigin)) throw new Error("inline_docx_workflow_origin_missing");
+    expect(workflowComment).toMatchObject({ id: commentId, text: imported.round.comments[0]?.text, docxOrigin: {
+      snapshotCandidateId: preview.candidateId, commentId: "0", fileDigest: preview.fileDigest,
+    } });
+    expect(typeof workflowComment.docxOrigin.snapshotId).toBe("string");
+    const { provider } = await local.start(), identity = await installationIdentity(fixtureValue(installation, "fixed-pi-opinion"), provider),
+      scope = withWorkflow({ ...f.scope, materials: prepared.materials, tools: ["read_source", "save_candidate"] }, workflow, identity),
+      run = makeRun(f, scope, "fixed-pi-structured-docx-opinion", "Decompose the selected inline Word comment."),
+      completed = await runPi(f, scope, run.id, identity, provider);
+    service = completed.service;
+    expect(completed.result.run.status, JSON.stringify({ status: completed.result.run.status, lastError: completed.result.run.lastError, protocolCalls,
+      fixtureError: JSON.stringify(local.fixtureError ?? null), requestCount: local.requests.length,
+      candidateNames: f.runs.repository.records(run.id, "candidate").map((row) => row.payload.name),
+      attemptErrors: f.runs.repository.records(run.id, "attempt").map((row) => row.payload.errorCode) })).toBe("completed");
+    await service.quiesce(); service.close(); service = undefined;
+    expect(local.fixtureError).toBeUndefined();
+    expect(protocolCalls).toEqual(["read_source", "save_candidate"]);
+    expect(f.runs.read(run.id).scope.tools).toEqual(["read_source", "save_candidate"]);
+    expect(f.runs.repository.records(run.id, "candidate")).toHaveLength(1);
+    const page = f.runs.workflowRead(run.id), result = fixtureValue(page.results[0], "fixed-pi-opinion-result"),
+      candidate = f.runs.repository.records(run.id, "candidate").find((row) => row.id === result.candidateId);
+    expect(page.counts).toMatchObject({ processed: 1, unprocessed: 0 });
+    expect(result).toMatchObject({ name: "opinion-decomposition.json", kind: "opinion_decompose" });
+    expect(candidate).toBeDefined();
+    const output = JSON.parse(f.runs.candidateText(run.id, result.candidateId)) as unknown;
+    if (!isRecord(output) || !Array.isArray(output.items) || !output.items.every(isOpinionDecompositionProposal)) throw new Error("fixed_pi_opinion_candidate_invalid");
+    const outputItems = output.items;
+    expect(outputItems.map((item) => item.quote).join("")).toBe(imported.round.comments[0]?.text);
+    expect(outputItems.every((item) => item.commentId === commentId && isRecord(item.target) && item.target.status === "needs_confirmation" &&
+      typeof item.target.sourceKey === "string" && item.target.sourceKey.startsWith(`${adoption.artifactId}:${adoption.revisionId}:`))).toBe(true);
+
+    const adoptedProposal = fixtureValue(outputItems[0], "fixed-pi-adopted-proposal"),
+      deferredProposal = fixtureValue(outputItems[1], "fixed-pi-deferred-proposal"),
+      targetQuote = "需要进一步说明。",
+      targetStart = manuscriptText.indexOf(targetQuote);
+    if (targetStart < 0) throw new Error("fixed_pi_opinion_target_quote_missing");
+    const authorItems = [
+      {
+        id: "opn_item_fixedpi_adopted",
+        commentId,
+        parentItemId: null,
+        sourceSpan: { start: adoptedProposal.start, end: adoptedProposal.end, text: adoptedProposal.quote },
+        summary: adoptedProposal.summary,
+        category: adoptedProposal.category,
+        target: {
+          status: "confirmed",
+          artifactId: adoption.artifactId,
+          revisionId: adoption.revisionId,
+          start: targetStart,
+          end: targetStart + targetQuote.length,
+          quote: targetQuote,
+          structured: {
+            manuscriptId: saved.manuscript.manuscriptId,
+            draftId: saved.manuscript.draftId,
+            artifactId: adoption.artifactId,
+            revisionId: adoption.revisionId,
+            receiptId: adoption.receiptId,
+            sectionId: section.id,
+            blockId: block.id,
+            field: "text",
+          },
+        },
+        disposition: { kind: "adopt", reason: "I confirmed this exact sentence as the target for a wording revision." },
+        workStatus: "not_started",
+        taskLinks: [],
+        changes: [],
+        evidenceRefs: [],
+        resultRefs: [],
+      },
+      {
+        id: "opn_item_fixedpi_deferred",
+        commentId,
+        parentItemId: null,
+        sourceSpan: { start: deferredProposal.start, end: deferredProposal.end, text: deferredProposal.quote },
+        summary: deferredProposal.summary,
+        category: deferredProposal.category,
+        target: { status: "unlocated" },
+        disposition: { kind: "defer", reason: "The requested analysis needs evidence and remains unexecuted." },
+        workStatus: "not_started",
+        taskLinks: [],
+        changes: [],
+        evidenceRefs: [],
+        resultRefs: [],
+      },
+    ];
+    const savedRound = await f.k.opinionSave({ candidateId: imported.roundCandidateId, expectedDraftId: imported.draftId,
+      requestId: "fixed-pi-docx-opinion-author-decisions", items: authorItems, unprocessed: [], responses: [] }, f.cap);
+    const revisionBase = f.k.opinionRevision({ candidateId: imported.roundCandidateId, opinionDraftId: savedRound.draftId, itemIds: ["opn_item_fixedpi_adopted"] }, f.cap),
+      replacement = "需要进一步说明其适用范围。";
+    expect(revisionBase.edits).toHaveLength(1);
+    expect(revisionBase.edits[0]?.original).toBe(targetQuote);
+    const revisionDraft = await f.k.saveOpinionRevision({ candidateId: imported.roundCandidateId, opinionDraftId: savedRound.draftId,
+      expectedRevisionDraftId: null, requestId: "fixed-pi-docx-opinion-revision-draft", itemIds: ["opn_item_fixedpi_adopted"],
+      edits: revisionBase.edits.map((edit) => ({ ...edit, selected: true, replacement, reason: "Clarify the wording while retaining the reported scope." })) }, f.cap);
+    const revisionReview = await f.k.prepareOpinionRevision({ candidateId: imported.roundCandidateId, opinionDraftId: savedRound.draftId,
+      revisionDraftId: revisionDraft.draftId, itemIds: ["opn_item_fixedpi_adopted"], previewHash: revisionDraft.previewHash,
+      requestId: "fixed-pi-docx-opinion-revision-review", reason: "Review the selected structured manuscript change." }, f.cap),
+      revisionEffect = fixtureValue(revisionReview.effectDraft, "fixed-pi-opinion-revision-effect");
+    if (!revisionEffect.authorityCommandId) throw new Error("fixed_pi_opinion_revision_authority_missing");
+    const revisionReceipt = f.k.commitEffect(revisionReview.id, revisionReview.version, revisionEffect.previewHash, revisionEffect.authorityCommandId, f.cap),
+      adoptedRevisionId = fixtureValue(revisionReceipt.resultingObjects.find((object) => object.kind === "revision")?.id, "fixed-pi-opinion-revision-id");
+    await f.k.recordOpinionRevisionAdoption(revisionReceipt, f.cap);
+    const linked = f.k.opinionRead({ candidateId: imported.roundCandidateId }, f.cap),
+      adoptedItem = linked.round.items.find((item) => item.id === "opn_item_fixedpi_adopted"),
+      deferredItem = linked.round.items.find((item) => item.id === "opn_item_fixedpi_deferred"),
+      adoptedChange = adoptedItem?.changes.at(-1);
+    expect(adoptedChange).toMatchObject({ artifactId: adoption.artifactId, baseRevisionId: adoption.revisionId,
+      newRevisionId: adoptedRevisionId, receiptId: revisionReceipt.id, itemIds: ["opn_item_fixedpi_adopted"] });
+    expect(adoptedChange?.structuredTargets).toEqual(expect.arrayContaining([expect.objectContaining({
+      sectionId: section.id, blockId: block.id, field: "text", before: targetQuote, after: replacement, itemIds: ["opn_item_fixedpi_adopted"],
+    })]));
+    expect(deferredItem?.disposition).toMatchObject({ kind: "defer" });
+    expect(deferredItem?.changes).toHaveLength(0);
+
+    const matrixReview = await f.k.prepareOpinionMatrix({ candidateId: imported.roundCandidateId, draftId: linked.draftId,
+      requestId: "fixed-pi-docx-opinion-matrix", reason: "Prepare a matrix for the selected author disposition." }, f.cap),
+      matrixEffect = fixtureValue(matrixReview.effectDraft, "fixed-pi-opinion-matrix-effect");
+    if (!matrixEffect.authorityCommandId) throw new Error("fixed_pi_opinion_matrix_authority_missing");
+    const matrixReceipt = f.k.commitEffect(matrixReview.id, matrixReview.version, matrixEffect.previewHash, matrixEffect.authorityCommandId, f.cap),
+      matrixArtifactId = fixtureValue(matrixReceipt.resultingObjects.find((object) => object.kind === "artifact")?.id, "fixed-pi-opinion-matrix-artifact"),
+      matrixRevisionId = fixtureValue(matrixReceipt.resultingObjects.find((object) => object.kind === "revision")?.id, "fixed-pi-opinion-matrix-revision");
+    expectedReplyReceiptId = revisionReceipt.id;
+    const replyInput = f.k.opinionReplyInput({ candidateId: imported.roundCandidateId, draftId: linked.draftId,
+      matrix: { artifactId: matrixArtifactId, revisionId: matrixRevisionId, receiptId: matrixReceipt.id },
+      scope: ["opn_item_fixedpi_adopted"], evidenceRefs: [], selectedResults: [], outbound: true }, f.cap);
+    expect(replyInput.materials.length).toBeGreaterThan(0);
+    expect(replyInput.materials.every((material) => material.artifactId === adoption.artifactId && material.revisionId === adoptedRevisionId)).toBe(true);
+    const replyConfig = replyInput.workflow.config;
+    if (!isRecord(replyConfig) || !Array.isArray(replyConfig.items)) throw new Error("fixed_pi_docx_reply_config_missing");
+    if (!Array.isArray(replyConfig.materialRefs) || !replyConfig.materialRefs.length || !replyConfig.materialRefs.every(isRecord))
+      throw new Error("fixed_pi_docx_reply_material_refs_missing");
+    const replyMaterialRefs = replyConfig.materialRefs;
+    expect(replyMaterialRefs.every((ref) => ref.artifactId === adoption.artifactId && ref.revisionId === adoptedRevisionId)).toBe(true);
+    const replyItem: unknown = replyConfig.items[0];
+    if (!isRecord(replyItem) || !isRecord(replyItem.comment) || !isRecord(replyItem.comment.docxOrigin) || !Array.isArray(replyItem.changes))
+      throw new Error("fixed_pi_docx_reply_context_missing");
+    expect(replyItem.comment.docxOrigin.snapshotId).toBe(imported.round.comments[0]?.docxOrigin?.snapshotId);
+    const replyChanges = replyItem.changes.filter(isRecord);
+    expect(replyChanges.some((change) => change.receiptId === revisionReceipt.id && Array.isArray(change.structuredTargets) &&
+      change.structuredTargets.some((target) => isRecord(target) && target.after === replacement &&
+        Array.isArray(target.itemIds) && target.itemIds.includes("opn_item_fixedpi_adopted")))).toBe(true);
+    const replyScope = withWorkflow({ ...f.scope, materials: replyInput.materials, tools: ["read_source", "save_candidate"] }, replyInput.workflow, identity),
+      replyRun = makeRun(f, replyScope, "fixed-pi-structured-docx-opinion-reply", "Draft a point-by-point reply based on the adopted manuscript edit."),
+      replyCompleted = await runPi(f, replyScope, replyRun.id, identity, provider);
+    service = replyCompleted.service;
+    expect(replyCompleted.result.run.status, JSON.stringify({ status: replyCompleted.result.run.status, lastError: replyCompleted.result.run.lastError,
+      protocolCalls, fixtureError: JSON.stringify(local.fixtureError ?? null), attempts: f.runs.repository.records(replyRun.id, "attempt").map((row) => row.payload.errorCode) })).toBe("completed");
+    await service.quiesce(); service.close(); service = undefined;
+    const expectedReadCalls = [...prepared.materials, ...replyInput.materials].reduce((count, material) => count + material.fragmentIds.length, 0);
+    expect(protocolCalls.filter((name) => name === "read_source")).toHaveLength(expectedReadCalls);
+    expect(protocolCalls.filter((name) => name === "save_candidate")).toHaveLength(2);
+    const replyPage = f.runs.workflowRead(replyRun.id), replyResult = fixtureValue(replyPage.results[0], "fixed-pi-docx-opinion-reply-result"),
+      replyCandidate = JSON.parse(f.runs.candidateText(replyRun.id, replyResult.candidateId)) as unknown;
+    if (!isRecord(replyCandidate) || !Array.isArray(replyCandidate.responses) || !replyCandidate.responses.every(isRecord))
+      throw new Error("fixed_pi_docx_reply_candidate_invalid");
+    const response = fixtureValue(replyCandidate.responses[0], "fixed-pi-docx-opinion-response");
+    expect(response.status).toBe("needs_calibration");
+    expect(response.itemIds).toEqual(["opn_item_fixedpi_adopted"]);
+    expect(response.text).toContain(`${adoption.artifactId}@${adoptedRevisionId}`);
+    expect(response.claimBindings).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "revision", referenceId: adoptedChange?.id })]));
+    expect(linked.round.items.find((item) => item.id === "opn_item_fixedpi_deferred")?.disposition.kind).toBe("defer");
+    expect(local.fixtureError).toBeUndefined();
+    expect(protocolCalls).not.toContain("propose_analysis");
+    expect(f.runs.read(run.id).scope.workflow).toEqual(workflow);
+  } finally {
+    await service?.quiesce(); service?.close();
     await local.close();
     await f.close();
   }
