@@ -505,7 +505,7 @@ it("reports a same-text local citation rebind as a local authority change", asyn
     if (!sourceValue) throw Error("synthetic_source_ref_missing");
     const sourceRef = parseMaterialSourceRef(sourceValue), quote = f.source.text, section = created.manuscript.sections.find(item => item.kind === "abstract"), block = section?.blocks[0];
     if (!section || !block) throw Error("synthetic_abstract_missing");
-    const citation = { sourceKey: kernelHash(`${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`), start: 0, end: quote.length, quote, sourceRef,
+    const citation = { sourceKey: `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`, start: 0, end: quote.length, quote, sourceRef,
         locator: { ...sourceRef.locator, start: sourceRef.locator.start, end: sourceRef.locator.start + quote.length }, manuscriptLocation: { sectionId: section.id, blockId: block.id, offset: quote.length } },
       reference = { id: manuscriptReferenceId(sourceRef), sourceRef, sourceName: f.source.material.name, title: null, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi", "title"] as const },
       baselineId = `md_${"b".repeat(32)}`, document = { ...created.manuscript, draftId: baselineId, parentDraftId: created.manuscript.draftId, previousDraftId: created.manuscript.draftId,

@@ -1,4 +1,5 @@
 import { decodeLocalJson, decodeReview } from "./kernel-dto.js";
+import { decodeManuscriptBibliographyBinding, decodeManuscriptBibliographyProjection, type ManuscriptBibliographyBindingDto, type ManuscriptBibliographyProjectionDto } from "./manuscript-bibliography-dto.js";
 import type { KernelReviewDto } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
 import type { ResultsSourceRefDto } from "./results-dto.js";
@@ -108,6 +109,8 @@ export interface ManuscriptReferenceDto {
   year: number | null;
   doi: string | null;
   missingFields: ("author" | "year" | "doi" | "title")[];
+  bibliographyBinding?: import("./manuscript-bibliography-dto.js").ManuscriptBibliographyBindingDto;
+  bibliographyProjection?: import("./manuscript-bibliography-dto.js").ManuscriptBibliographyProjectionDto;
   reviewMaterialRef?: { artifactId: string; revisionId: string };
   accessScope?: {
     providedScope: string | null;
@@ -237,7 +240,8 @@ export interface ManuscriptHandoffPreviewDto {
   revisionId: string;
   previewHash: string;
   files: ManuscriptHandoffFileDto[];
-  choices: { key: string; selection: { kind: "run_candidate"; runId: string; candidateId: string } | { kind: "material"; artifactId: string; revisionId: string }; name: string; bytes: number; digest: string; relation: string }[];
+  choices: { key: string; selection: ManuscriptHandoffAttachmentDto; name: string; bytes: number; digest: string; relation: string }[];
+  bibliographyRecords: ManuscriptHandoffBibliographyRecordDto[];
   issues: string[];
   excluded: string[];
   canRerun: false;
@@ -249,7 +253,20 @@ export type ManuscriptHandoffFileDto =
 
 export type ManuscriptHandoffAttachmentDto =
   | { kind: "run_candidate"; runId: string; candidateId: string }
-  | { kind: "material"; artifactId: string; revisionId: string };
+  | { kind: "material"; artifactId: string; revisionId: string }
+  | { kind: "bibliography"; artifactId: string; revisionId: string; entryIds: string[]; format: "bibtex" | "ris" | "csl-json" };
+
+export interface ManuscriptHandoffBibliographyRecordDto {
+  referenceId: string;
+  citationNumber: number;
+  sourceRef: MaterialSourceRefDto;
+  sourceName: string;
+  binding: ManuscriptBibliographyBindingDto | null;
+  projection: ManuscriptBibliographyProjectionDto | null;
+  missingFields: ("author" | "year" | "doi" | "title")[];
+  identityStatus: "researcher_confirmed" | "unbound";
+  contentSupport: "not_established";
+}
 
 type Obj = Record<string, unknown>;
 const object = (value: unknown): Obj => {
@@ -380,6 +397,8 @@ export function decodeManuscriptDocument(value: unknown): ManuscriptDocumentDto 
       const reviewRef = object(reference.reviewMaterialRef);
       if (!str(reviewRef.artifactId) || !str(reviewRef.revisionId)) throw Error("invalid_manuscript_projection");
     }
+    if (reference.bibliographyBinding !== undefined) decodeManuscriptBibliographyBinding(reference.bibliographyBinding);
+    if (reference.bibliographyProjection !== undefined) decodeManuscriptBibliographyProjection(reference.bibliographyProjection);
     if (reference.accessScope !== undefined) {
       const access = object(reference.accessScope);
       if (!(access.providedScope === null || str(access.providedScope)) || !["unread", "partial", "complete", "unknown"].includes(String(access.readState)) || !(access.readCharacters === null || Number.isSafeInteger(access.readCharacters) && Number(access.readCharacters) >= 0) || !(access.suppliedCharacters === null || Number.isSafeInteger(access.suppliedCharacters) && Number(access.suppliedCharacters) >= 0) || !Array.isArray(access.gaps) || access.gaps.some((gap) => !str(gap))) throw Error("invalid_manuscript_projection");
@@ -509,9 +528,24 @@ export function decodeManuscriptHandoffPreview(value: unknown): ManuscriptHandof
       if (!str(selection.runId) || !str(selection.candidateId)) throw Error("invalid_manuscript_handoff_preview");
     } else if (selection.kind === "material") {
       if (!str(selection.artifactId) || !str(selection.revisionId)) throw Error("invalid_manuscript_handoff_preview");
+    } else if (selection.kind === "bibliography") {
+      if (!str(selection.artifactId) || !str(selection.revisionId) || !Array.isArray(selection.entryIds) || !selection.entryIds.length || selection.entryIds.length > 5000 || selection.entryIds.some((id) => !str(id) || !id) || new Set(selection.entryIds).size !== selection.entryIds.length || !["bibtex", "ris", "csl-json"].includes(String(selection.format))) throw Error("invalid_manuscript_handoff_preview");
     } else throw Error("invalid_manuscript_handoff_preview");
   }
-  return v as unknown as ManuscriptHandoffPreviewDto;
+  const bibliographyRecords: ManuscriptHandoffBibliographyRecordDto[] = [];
+  if (v.bibliographyRecords !== undefined) {
+    if (!Array.isArray(v.bibliographyRecords) || v.bibliographyRecords.length > 4096) throw Error("invalid_manuscript_handoff_preview");
+    for (const raw of v.bibliographyRecords) {
+      const item = object(raw);
+      if (!str(item.referenceId) || !item.referenceId || !Number.isSafeInteger(item.citationNumber) || Number(item.citationNumber) < 1 || !str(item.sourceName) || !Array.isArray(item.missingFields) || item.missingFields.some((field) => !["author", "year", "doi", "title"].includes(String(field))) || !["researcher_confirmed", "unbound"].includes(String(item.identityStatus)) || item.contentSupport !== "not_established" || !(item.binding === null || typeof item.binding === "object") || !(item.projection === null || typeof item.projection === "object") || (item.binding === null) !== (item.projection === null)) throw Error("invalid_manuscript_handoff_preview");
+      if (item.binding !== null) decodeManuscriptBibliographyBinding(item.binding);
+      if (item.projection !== null) decodeManuscriptBibliographyProjection(item.projection);
+      if (item.identityStatus !== (item.binding === null ? "unbound" : "researcher_confirmed")) throw Error("invalid_manuscript_handoff_preview");
+      bibliographyRecords.push({ referenceId: item.referenceId, citationNumber: Number(item.citationNumber), sourceRef: decodeMaterialRef(item.sourceRef), sourceName: item.sourceName, binding: item.binding === null ? null : decodeManuscriptBibliographyBinding(item.binding), projection: item.projection === null ? null : decodeManuscriptBibliographyProjection(item.projection), missingFields: item.missingFields as ManuscriptHandoffBibliographyRecordDto["missingFields"], identityStatus: item.identityStatus as ManuscriptHandoffBibliographyRecordDto["identityStatus"], contentSupport: "not_established" });
+    }
+    if (new Set(bibliographyRecords.map((item) => item.referenceId)).size !== bibliographyRecords.length || new Set(bibliographyRecords.map((item) => item.citationNumber)).size !== bibliographyRecords.length) throw Error("invalid_manuscript_handoff_preview");
+  }
+  return { ...v, bibliographyRecords } as unknown as ManuscriptHandoffPreviewDto;
 }
 export function decodeManuscriptReview(value: unknown): { review: KernelReviewDto } {
   const v = object(value);

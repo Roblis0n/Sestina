@@ -43,7 +43,9 @@
   },
   "include": [
     "./figure*.test.ts",
+    "./bibliography.test.ts",
     "./recovery/figures-format.test.ts",
+    "./recovery/bibliography-bindings-format.test.ts",
     "./analysis-workflow.test.ts",
     "./analysis-job.test.ts",
     "./analysis-preparation-integration.test.ts",

@@ -1,5 +1,47 @@
 # Schema 46: manuscript writing workflows
 
+## Exact bibliography bindings and format 49 (2026-10-26)
+
+Format 49 adds optional, Kernel-verified `bibliographyBinding` and
+`bibliographyProjection` records to manuscript references. Migration 049 is a
+format gate without DDL or historical rewriting. Old unbound manuscripts retain
+their original JSON, missing metadata and adoption receipts. Format 48 writers
+must reject format 49 before acquiring write access; the existing staged backup,
+upgrade, read-only context and recovery paths admit the new ceiling together.
+
+A binding identifies the exact adopted bibliography artifact, revision, adoption
+receipt, entry ID and content digest, projection version and the researcher's
+confirmation reason. The existing reference identity continues to identify the
+actual material revision; quotations, fragment locations, access scope and read
+coverage retain their separate meaning. A bibliography link provides metadata
+provenance and does not validate a scientific claim, full-text access, retraction
+status or the equivalence of different files. DOI and citekey conflicts remain
+visible and never create automatic bindings.
+
+Only the Kernel resolves selected entries and creates the restricted projection.
+Saving, reading, Review adoption and export verify it against the same immutable
+adopted entry. Renderer-supplied author/year/title/DOI values cannot create a
+trusted relationship. Author order and original parser fields are preserved;
+unsupported conversion fields remain inspectable. Missing years and DOI remain
+missing, and the sequential numbering style makes no APA or GB/T conformance
+claim.
+
+Binding and selective metadata updates create ordinary manuscript drafts for the
+existing Review and trusted user adoption path. Each selected reference names an
+exact entry, including when citekey, DOI or entry ID changes. Unselected
+references, author blocks, quotations, Results, figures and opinion relations
+are preserved. Historical drafts continue to resolve their pinned versions.
+Bibliography dependencies enter the existing material derivation/forget closure;
+updating metadata cannot clear an unavailable material or invalid quotation.
+
+The unified export projection supplies Markdown, editable DOCX references,
+searchable PDF text and local handoff. The handoff source index records only
+bibliography versions and entries used by that manuscript. Optional standard
+bibliography files contain that selected subset. Generated references and source
+indexes remain untrusted on external reimport and cannot grant new local
+bibliography authority. Existing stable author-block anchors continue to govern
+ordinary external edits and DOCX comment locations.
+
 Format 46 admits governed, version-bound manuscript documents and the
 `manuscript_draft` writing workflow. Manuscript blocks, selected source
 references, Results references, Run candidates and Review receipts use the

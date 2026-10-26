@@ -240,6 +240,7 @@ export async function addAdoptedLiteratureToManuscriptProject({
   trustedAction,
   originalTitle = ORIGINAL_TITLE,
   originalText = ORIGINAL_TEXT,
+  additionalOriginals = [],
 } = {}) {
   assert.ok(app && page, "Pass the running Electron app and its Research Room page");
   assert.ok(root && area, "Pass the workspace root and current test area");
@@ -252,6 +253,8 @@ export async function addAdoptedLiteratureToManuscriptProject({
     title: originalTitle,
     text: originalText,
   });
+  const originals = [original];
+  for (const extra of additionalOriginals) originals.push(await importAndAdoptOriginal({ page, trustedAction, title: extra.title, text: extra.text }));
 
   await ensureSelectedPiHost({ page });
   let matrixRun = (await command(page, "agent_list")).find(run => run.scope.workflow?.kind === "evidence_matrix" && ["completed", "awaiting_user"].includes(run.status) && run.scope.materials.some(material => material.artifactId === original.artifactId && material.revisionId === original.revisionId));
@@ -268,6 +271,10 @@ export async function addAdoptedLiteratureToManuscriptProject({
   await input
     .getByLabel(`用户提供范围 · ${originalTitle}`, { exact: true })
     .selectOption("full_text");
+  for (const extra of additionalOriginals) {
+    await input.getByRole("checkbox", { name: new RegExp(`^${extra.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) }).check();
+    await input.getByLabel(`用户提供范围 · ${extra.title}`, { exact: true }).selectOption(extra.scope ?? "full_text");
+  }
   await createLiteratureTask(page);
 
     matrixRun = await createAndRun({
@@ -314,6 +321,10 @@ export async function addAdoptedLiteratureToManuscriptProject({
   await literatureInput
     .getByRole("checkbox", { name: /^写作条目 e0/ })
     .check();
+  if (additionalOriginals.length) {
+    const rows = literatureInput.getByRole("checkbox", { name: /^写作条目 e/ });
+    for (let index = 0; index < await rows.count(); index++) await rows.nth(index).check();
+  }
   await literatureInput
     .getByLabel("本次研究问题", { exact: true })
     .fill("改善的共同点、分歧和适用边界是什么？");
@@ -335,6 +346,7 @@ export async function addAdoptedLiteratureToManuscriptProject({
     runId: literatureRun.id,
     kind: "literature_draft",
     original,
+    originals,
   });
   assert.equal(
     literatureEvidence.projection.matrix?.artifactId,

@@ -680,7 +680,25 @@ export function importBibliography(
 
 function authors(entry: BibliographyEntry): string[] {
   const source = entry.fields.author ?? entry.fields.AU ?? entry.fields.A1;
-  if (typeof source === "string") return source.split(/\s+and\s+/u);
+  if (typeof source === "string") {
+    const names: string[] = []; let start = 0, depth = 0;
+    for (let index = 0; index < source.length; index += 1) {
+      if (source[index] === "{") depth += 1;
+      else if (source[index] === "}" && depth > 0) depth -= 1;
+      if (depth === 0 && source.slice(index, index + 5).toLocaleLowerCase("en-US") === " and ") { names.push(source.slice(start, index).trim()); start = index + 5; index += 4; }
+    }
+    names.push(source.slice(start).trim());
+    return names.map((name) => {
+      let value = name;
+      while (value.startsWith("{") && value.endsWith("}")) {
+        let level = 0, encloses = true;
+        for (let index = 0; index < value.length; index += 1) { if (value[index] === "{") level += 1; else if (value[index] === "}") { level -= 1; if (level === 0 && index < value.length - 1) { encloses = false; break; } } }
+        if (!encloses || level !== 0) break;
+        value = value.slice(1, -1);
+      }
+      return value;
+    });
+  }
   if (!Array.isArray(source)) return [];
   return (source as KernelJson[]).map((name) => {
     if (typeof name === "string") return name;
@@ -693,6 +711,25 @@ function authors(entry: BibliographyEntry): string[] {
         .join(", ")
     );
   });
+}
+function authorProjection(entry: BibliographyEntry): { authors: string[]; unsupportedFields: string[] } {
+  const source = entry.fields.author;
+  if (entry.format !== "csl-json" || !Array.isArray(source)) return { authors: authors(entry), unsupportedFields: [] };
+  const projected: string[] = [], unsupported = new Set<string>(), names = source as KernelJson[];
+  names.forEach((name, index) => {
+    if (!name || typeof name !== "object" || Array.isArray(name)) invalid();
+    const fields = jsonObject(name), literal = fieldText(fields.literal), family = fieldText(fields.family), given = fieldText(fields.given), value = literal ?? [family, given].filter(Boolean).join(", ");
+    if (value) projected.push(value);
+    else unsupported.add(`author.name[${index}]`);
+    for (const key of Object.keys(fields)) {
+      if (["literal", "family", "given"].includes(key)) continue;
+      const field = fields[key];
+      if (field !== null && field !== "" && !(Array.isArray(field) && field.length === 0) && !(typeof field === "object" && !Array.isArray(field) && Object.keys(field).length === 0)) unsupported.add(`author.${key}`);
+    }
+    if (literal && family) unsupported.add("author.family");
+    if (literal && given) unsupported.add("author.given");
+  });
+  return { authors: projected, unsupportedFields: [...unsupported].sort() };
 }
 function year(entry: BibliographyEntry) {
   const issued = entry.fields.issued;
@@ -707,6 +744,57 @@ function year(entry: BibliographyEntry) {
       4,
     ) ?? null
   );
+}
+
+export interface BibliographyManuscriptProjection {
+  schemaVersion: "1.0.0";
+  citekey: string;
+  entryType: string;
+  format: BibliographyFormat;
+  authors: string[];
+  date: string | null;
+  year: number | null;
+  title: string | null;
+  doi: string | null;
+  containerTitle: string | null;
+  publisher: string | null;
+  volume: string | null;
+  issue: string | null;
+  page: string | null;
+  url: string | null;
+  /** Complete parser fields remain recoverable even when the citation line cannot display them. */
+  rawFields: Record<string, KernelJson>;
+  unsupportedFields: string[];
+}
+
+/** Kernel-only lossy citation projection; the exact entry remains addressable by id and digest. */
+export function projectBibliographyEntry(input: unknown): BibliographyManuscriptProjection {
+  const entry = parseBibliographyEntry(input), fields = entry.fields, csl = entry.format === "csl-json" ? fields : {};
+  const projectedAuthors = authorProjection(entry);
+  const read = (...values: unknown[]) => values.map(fieldText).find((value) => value !== null) ?? null;
+  const yearText = year(entry), yearNumber = yearText && /^\d{4}$/u.test(yearText) ? Number(yearText) : null;
+  const issued = fields.issued;
+  let date: string | null = null;
+  if (issued && typeof issued === "object" && !Array.isArray(issued)) {
+    const value = jsonObject(issued), literal = fieldText(value.literal), parts = value["date-parts"];
+    if (literal) date = literal;
+    else if (Array.isArray(parts) && Array.isArray(parts[0]) && parts[0].every((part) => typeof part === "number" && Number.isSafeInteger(part)))
+      date = (parts[0] as number[]).map((part, index) => index === 0 ? String(part).padStart(4, "0") : String(part).padStart(2, "0")).join("-");
+  }
+  date ??= read(fields.date, fields.year, fields.PY, fields.Y1, fields.issued);
+  const supported = new Set([
+    "id", "type", "citation-key", "author", "AU", "A1", "title", "TI", "T1", "issued", "date", "year", "PY", "Y1", "DOI", "doi", "DO",
+    "container-title", "journal", "JO", "booktitle", "publisher", "PB", "volume", "VL", "issue", "number", "IS", "page", "pages", "SP", "URL", "url", "UR",
+  ]);
+  const unsupportedFields = [...new Set([...Object.keys(fields).filter((key) => !supported.has(key) && fields[key] !== null && fields[key] !== "" && !(Array.isArray(fields[key]) && fields[key].length === 0)), ...projectedAuthors.unsupportedFields])].sort();
+  return {
+    schemaVersion: "1.0.0", citekey: entry.citekey, entryType: entry.entryType, format: entry.format,
+    authors: projectedAuthors.authors, date, year: yearNumber, title: entry.title, doi: entry.doi,
+    containerTitle: read(csl["container-title"], fields.journal, fields.JO, fields.booktitle),
+    publisher: read(csl.publisher, fields.publisher, fields.PB), volume: read(csl.volume, fields.volume, fields.VL),
+    issue: read(csl.issue, fields.number, fields.IS), page: read(csl.page, fields.pages, fields.SP),
+    url: read(csl.URL, fields.url, fields.UR), rawFields: fields, unsupportedFields,
+  };
 }
 function cslType(entry: BibliographyEntry) {
   if (entry.format === "csl-json") return entry.entryType;

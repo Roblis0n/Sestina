@@ -2,7 +2,9 @@
   [Parameter(Mandatory = $true)][string]$Docx,
   [Parameter(Mandatory = $true)][string]$AreaRoot,
   [Parameter(Mandatory = $true)][string]$OutputDirectory,
-  [Parameter(Mandatory = $true)][string]$ReportPath
+  [Parameter(Mandatory = $true)][string]$ReportPath,
+  [ValidateRange(2, 1000)][int]$MinimumEditableTableRows = 60,
+  [ValidateRange(2, 32)][int]$MinimumEditableTableColumns = 4
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +38,8 @@ $report = [ordered]@{
   editableCopyPath = $null
   editableCopySha256 = $null
   editabilityProof = $null
+  minimumEditableTableRows = $MinimumEditableTableRows
+  minimumEditableTableColumns = $MinimumEditableTableColumns
   error = $null
 }
 
@@ -221,13 +225,13 @@ public static class SestinaWordWindowProcess {
   $editableTable = $null
   for ($tableIndex = 1; $tableIndex -le $document.Tables.Count; $tableIndex += 1) {
     $candidate = $document.Tables.Item($tableIndex)
-    if ($candidate.Rows.Count -ge 60 -and $candidate.Columns.Count -ge 4) {
+    if ($candidate.Rows.Count -ge $MinimumEditableTableRows -and $candidate.Columns.Count -ge $MinimumEditableTableColumns) {
       $editableTable = $candidate
       break
     }
     [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($candidate)
   }
-  if (-not $editableTable) { throw 'Word did not expose the 60-row manuscript table as an editable native table.' }
+  if (-not $editableTable) { throw "Word did not expose the requested ${MinimumEditableTableRows}-row, ${MinimumEditableTableColumns}-column manuscript table as an editable native table." }
   $targetRow = [int]$editableTable.Rows.Count
   $targetColumn = [int]$editableTable.Columns.Count
   $cellRange = $editableTable.Cell($targetRow, $targetColumn).Range
@@ -253,7 +257,7 @@ public static class SestinaWordWindowProcess {
   $persistedCellMarker = $false
   for ($tableIndex = 1; $tableIndex -le $document.Tables.Count; $tableIndex += 1) {
     $candidate = $document.Tables.Item($tableIndex)
-    if ($candidate.Rows.Count -ge 60 -and $candidate.Columns.Count -ge 4) {
+    if ($candidate.Rows.Count -ge $MinimumEditableTableRows -and $candidate.Columns.Count -ge $MinimumEditableTableColumns) {
       $cellText = [string]$candidate.Cell($candidate.Rows.Count, $candidate.Columns.Count).Range.Text
       $persistedCellMarker = $cellText.Contains($tableCellMarker)
       [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($candidate)

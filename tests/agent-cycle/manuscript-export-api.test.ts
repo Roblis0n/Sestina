@@ -14,6 +14,23 @@ const appRequire = createRequire(new URL("../../apps/research-room/package.json"
 const { createElement } = appRequire("react") as { createElement: (component: typeof ManuscriptExportContentPreview, props: Parameters<typeof ManuscriptExportContentPreview>[0]) => unknown };
 const { renderToStaticMarkup } = appRequire("react-dom/server") as { renderToStaticMarkup: (element: unknown) => string };
 
+const referenceRecord = {
+  id: "ref_one", sourceName: "Synthetic source", title: "Synthetic reference", authors: ["Author"], year: 2026,
+  doi: null, missingFields: [], sourceRef: {
+    schemaVersion: "1.0.0", projectId: "proj_local", artifactId: "source_artifact", revisionId: "source_revision",
+    digest: "c".repeat(64), originalDigest: "d".repeat(64), fragmentId: "fragment_one", locator: { kind: "text", start: 0, end: 0 }, availability: "parsed", permissionVersion: 1,
+  },
+  bibliographyBinding: {
+    schemaVersion: "1.0.0", artifactId: "bibliography_artifact", revisionId: "bibliography_revision", adoptionReceiptId: "bibliography_receipt",
+    entryId: "bibliography_entry", entryDigest: "e".repeat(64), projectionVersion: "1.0.0", confirmationReason: "Synthetic test identity link.",
+  },
+  bibliographyProjection: {
+    schemaVersion: "1.0.0", citekey: "ref_one", entryType: "article", format: "csl-json", authors: ["Author"], date: "2026", year: 2026,
+    title: "Synthetic reference", doi: null, containerTitle: null, publisher: null, volume: null, issue: null, page: null, url: null,
+    rawFields: { author: ["Author"], issued: { "date-parts": [[2026]] }, title: "Synthetic reference" }, unsupportedFields: [],
+  },
+};
+
 const projection = () => ({
   kind: "sestina-manuscript-export",
   schemaVersion: "1.0.0",
@@ -29,25 +46,13 @@ const projection = () => ({
     nodes: [{ type: "paragraph", children: [{ type: "text", text: "A paragraph with " }, { type: "strong", children: [{ type: "text", text: "editable" }] }, { type: "text", text: " text." }] }],
     citations: [], sourceRefs: [], resultRefs: [], bindings: [],
   }] }],
-  references: [{
-    id: "ref_one", sourceName: "Synthetic source", title: "Synthetic reference", authors: ["Author"], year: 2026,
-    doi: null, missingFields: [], sourceRef: {
-      schemaVersion: "1.0.0", projectId: "proj_local", artifactId: "source_artifact", revisionId: "source_revision",
-      digest: "c".repeat(64), originalDigest: "d".repeat(64), fragmentId: "fragment_one", locator: { kind: "text", start: 0, end: 0 }, availability: "parsed", permissionVersion: 1,
-    },
-  }], sourceAppendix: [], warnings: [],
+  references: [referenceRecord], sourceAppendix: [], warnings: [],
   content: [
     { type: "document_title", text: "A synthetic manuscript" },
     { type: "section_heading", sectionId: "section_intro", kind: "introduction", text: "Introduction" },
     { type: "markdown_block", sectionId: "section_intro", blockId: "block_intro", kind: "prose", basis: "author_claim", bindingStatus: "unverified", updateStatus: "current", nodes: [{ type: "paragraph", children: [{ type: "text", text: "A paragraph with " }, { type: "strong", children: [{ type: "text", text: "editable" }] }, { type: "text", text: " text. " }, { type: "link", children: [{ type: "text", text: "a source" }], href: "https://example.org", displayText: "a source (https://example.org)" }, { type: "citation_marker", referenceId: "ref_one", number: null, label: "[?]" }, { type: "break" }] }] },
     { type: "bibliography_heading", text: "References" },
-    { type: "reference", referenceId: "ref_one", number: 1, label: "[1]", lines: ["[1] Author. Synthetic reference."], record: {
-      id: "ref_one", sourceName: "Synthetic source", title: "Synthetic reference", authors: ["Author"], year: 2026,
-      doi: null, missingFields: [], sourceRef: {
-        schemaVersion: "1.0.0", projectId: "proj_local", artifactId: "source_artifact", revisionId: "source_revision",
-        digest: "c".repeat(64), originalDigest: "d".repeat(64), fragmentId: "fragment_one", locator: { kind: "text", start: 0, end: 0 }, availability: "parsed", permissionVersion: 1,
-      },
-    } },
+    { type: "reference", referenceId: "ref_one", number: 1, label: "[1]", lines: ["[1] Author. Synthetic reference."], record: referenceRecord },
     { type: "export_warning", code: "unsupported_markdown", message: "Unsupported Markdown syntax is retained as source text." },
   ],
 });

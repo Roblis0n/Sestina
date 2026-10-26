@@ -1,4 +1,25 @@
-# 2026-10-25 W06 结构化稿件意见与自有 DOCX 普通批注：当前唯一接续入口
+# 2026-10-26 W02／W05 书目条目与稿件引用：当前唯一接续入口
+
+**本轮 A→B 两阶段连续实现，Windows 本机定向验收通过。** 从 `497b41006a27af1282c5396add7e86d1fb31e3f2`、格式48接续，完成用户授权的 A（确切已采纳书目条目与实际原文来源绑定）和 B（统一交付与选择性元数据更新）。最高项目格式为49。不将整个 W02／W05、A02／A10、ST-024／ST-034／ST-063 或规划包标为完成。
+
+- 正式书目关系绑定 artifact／revision／真实采纳 receipt／entry ID／内容摘要／投影版本及研究者说明。Kernel 从原条目生成作者、日期、题名、出版信息、DOI／URL，保存、读取、Review、导出重新核验；原文 sourceRef、quote、locator 和访问／已读范围独立保留。未绑定字段保持缺失，DOI／citekey 冲突不自动合并或选条目。
+- 关联及元数据更新生成普通稿件草稿，经原 Review 和可信用户确认采纳。选择性更新只改变所选引用；历史绑定、未选记录、正文、Results、图形和意见关系保持。预览绑定正式头，重复请求核对不可变草稿，不自动调用模型、联网检索或重跑分析。
+- 格式49追加迁移 `049-manuscript-bibliography-bindings`，无 DDL、无历史改写。读取、升级、备份恢复和旧 writer 边界一起推进；原无绑定稿件的 JSON 与生成参考文献保持历史行为。接口说明继续维护在 `docs/migrations/SCHEMA-046-MANUSCRIPT-WRITING-WORKFLOWS.md`。
+- Markdown、DOCX、PDF 和本地交接消费同一核验投影。交接索引1.1.0记录实际使用的书目版本和条目；可选附带本稿所引条目子集的 BibTeX／RIS／CSL JSON，默认不附带全库。外部文件的自报书目不成为本地可信关系；原正文书签协议不变。
+- 验收恢复入口为 `tests/agent-cycle/electron-manuscript-bibliography.mjs`；状态、独立项目和样例在 `.tmp/agent-cycle/manuscript-bibliography-20261026/`。指定上一轮正式稿实际没有原文引用记录，因此原件保留，在副本经现有入口导入三份合成原文、采纳矩阵／综述、新建带引用稿件，并复用既有 Results 和冻结图形。合成协议只访问本机服务，不是科研有效性或真实模型质量证明。
+- 实际桌面完成导入／采纳含冲突的书目 → 两条来源选择确切条目／查看差异 → 取消及未保存正文保护 → 保存草稿／真实 Review 采纳 → 退出重开 → Markdown／DOCX／PDF／所引书目交接 → 追加书目版本 → 仅选择甲引用更新 → 再次采纳、重开及历史导出投影核对。稿件为 `rman_154EJTE8ZZRDGJF7DJW0EFJ38F`。绑定稿正式 revision 为 `rrev_69CADWHCXE38QHAXAVFBPANAPF`／receipt `rrcp_5PA8ADB6P0R9BNRH4V9JFJMH3V`；选择更新后为 `rrev_3198TR02G0VPAYF8SPY1G71BXW`／receipt `rrcp_4C2WBHNBAS0079TJ3V9JYKGWQ5`。甲使用书目 v2，乙仍使用 v1，丙未绑定；历史 v1 冲突仍可核查，正文、引文、访问范围、Results、图形与来源状态逐项保持。
+- 最终主证据 `report.json` 为 `passed=true`，包含真实 Review 回执、两次重开、历史／当前导出身份、Word 回流及截图。绑定／冲突预览与选择更新各覆盖中英文×浅／深／高对比×1100／1440宽度共12组合，200%文字、长说明／标识和键盘操作通过；较早失败保留在 previousFailures，不计为成功会话。最终 Renderer 错误0、外部请求0。
+- 两版实物文件在该任务目录 `交付样例/`。初次绑定 DOCX SHA256为 `990642488fa8ac9fbf711372c2941d000e7fae1863dfcb2a9023c657fc49f83c`，PDF为 `72f44b185ba1cc5ca885c0fc4560e665914ce53535b36ffd22bb7dc36a6c0591`；仅更新甲引用后的 DOCX为 `5416092aee07134d0dbdd5ca5108dece014f8ab08c6e1098337e3ffde87bfdb5`，PDF为 `a5741a27fb6c357bcc853287a965e87bf7c90e0445f52698cab0cd9a67560797`。两版产品 PDF 与 Word16.0实际渲染均为12页，独立提取作者／日期／题名／DOI并目视核对全页概览和受影响页，无缺字、重叠或裁切。Word中原生段落及表格的编辑、保存重开通过；原导出摘要保持。默认文档技能渲染器缺少 LibreOffice，未安装全局依赖，实际版面依据来自现有 Word 驱动与 PDF 渲染。
+- 独立 DOCX／ZIP核对确认两版均保留259个书签，其中47个作者锚名称完全一致，PNG及交接的四项图形资产字节相同。更新版索引1.1.0的14项文件全部与 ZIP 字节数和 SHA256对应；另含索引自身。六个书目附件分别只含 v2 的甲或 v1 的乙，每种格式各一条，未复制未引条目或丙来源；初版三个附件各两条。跨格式关系明确说明个人／团体作者结构、精细日期与扩展字段的潜在损失；同格式 CSL JSON 保留实际条目原文。
+- 实际 Word 对更新后 DOCX 的独立副本新增一处正文标记和一条普通批注，重开后259个书签、冻结清单、批注原文和范围保持，源文件摘要不变。桌面冻结导入、定位及保存外改候选通过：仅所选正文块变化，书目关系完全保持，正式稿不变。回流草稿 `md_6e39dfff60b88047f19129f4f887c3ac` 尚未采纳。批注对应正确 section／block／node，但因目标块已编辑及扩展身份未解释，保持 requires_confirmation；不冒充自动确认。Word字面下划线在内部 Markdown 中按既有规则转义，未丢失文字；不改解析器1.0.7或重新解释旧候选。证据为 `word-reflow-report.json`、`word-bound-verified-report.json`、`word-updated-report.json` 及两份 `pdf-*-verification/pdf-render-report.json`。
+- 真实交付曾暴露导出把合法 `artifactId:revisionId:fragmentId` 错当 SHA256 的既有错误，已在 Core 和 Renderer 严格校验同一确切来源键，并加入真实形状正向及篡改反例，未放松身份边界。书目／稿件39项定向回归、外改41项回归及后续来源键／DTO／旧导出定向回归通过，批次有重叠不累计。格式49升级、备份恢复、旧 writer 和相邻格式48门回归通过；受影响 Research、Core、storage／research-store、application／ports、Research Room server／client、Desktop 及 agent-cycle 类型与修改文件 lint 通过，Word驱动与桌面驱动语法通过。未重跑已停止的全仓门。
+- 原项目的7个 Run头及609条账本记录与副本逐字节一致，只新增两个合成文献矩阵／综述 Run，未新增分析运行；核对摘要在 `.tmp/bibliography-analysis-preservation.log`。最终可运行构建为 `apps/desktop/dist`，入口 `apps/desktop/dist/启动Sestina.cmd`；构建日志 `.tmp/bibliography-desktop-final-build.log` 退出0，既有 chunk 大小及 CJS import.meta 警告保留。重建沿用项目内 `.tmp/windows-execution/python` 作为 `SESTINA_PYTHON_BUILD_SOURCE`，不新增依赖、安装器或平台验收。
+- 受保护测试原 SHA256 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd` 保持；用户其他已有改动和未跟踪材料保留。不运行全仓 verify／verify:public／verify:platform，不制作安装器、推送或发布。
+- 收尾按本轮专用路径、记录的 PID／启动时间及命令行核对：18次桌面会话正常退出，5个 Word 验收实例均已退出，任务进程0，合成服务端口1083无监听；删除专用 profile 和无用临时补丁／探针后复查未重启。可运行构建、合成项目、导出样例和必要证据保留，清理事实记入既有 `report.json`；未操作共享MCP、其他会话或用户应用。
+
+---
+
+# 2026-10-25 W06 结构化稿件意见与自有 DOCX 普通批注：历史记录
 
 **本轮 A→B 两个局部增量已连续实现，Windows 本机真实桌面闭环验收通过。** 从实际 HEAD `9d82ea4c798636d71747518510aeaa2f9cf2f5a4`、最高格式48接续。本轮只关闭用户授权的结构化稿件意见接线与自有 DOCX 普通批注导入范围，不将整个 W06／ST-031／ST-035 或规划包标为完成；最高项目格式仍为48。
 

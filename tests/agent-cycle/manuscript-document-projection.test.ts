@@ -11,7 +11,7 @@ import {
   type ManuscriptCitation,
   type ManuscriptDocument,
 } from "@sestina/core";
-import { kernelHash, type ManuscriptBlock, type ManuscriptSection } from "@sestina/research";
+import { type ManuscriptBlock, type ManuscriptSection } from "@sestina/research";
 import { agentFixture } from "./agent-fixture.js";
 
 const theorySelection = { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null };
@@ -108,7 +108,7 @@ it("exports only the exact adopted manuscript identity into a common determinist
       adoptedBlock = required(adoptedSection.blocks.find(item => item.id === abstractBlock.id), "authored_abstract_block"),
       adoptionDraftId = `md_${"c".repeat(32)}`,
       citation: ManuscriptCitation = {
-        sourceKey: kernelHash("synthetic citation key"), start: 0, end: quote.length, quote, sourceRef,
+        sourceKey: `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`, start: 0, end: quote.length, quote, sourceRef,
         locator: { ...sourceRef.locator, start: sourceRef.locator.start, end: sourceRef.locator.start + quote.length },
         manuscriptLocation: { sectionId: adoptedSection.id, blockId: adoptedBlock.id, offset: 1 },
       },
@@ -167,8 +167,17 @@ it("exports only the exact adopted manuscript identity into a common determinist
         png: { base64: png.toString("base64"), digest: sha256(png), bytes: png.length, width: 1, height: 1 },
         specDigest: "a".repeat(64), plotDataDigest: "b".repeat(64),
       }]])),
+      mismatchedCitationIdentity = {
+        ...projectionWithFigure,
+        sections: projectionWithFigure.sections.map(item => ({ ...item, blocks: item.blocks.map(current => ({
+          ...current,
+          citations: current.citations.map(item => ({ ...item, sourceKey: "f".repeat(64) })),
+        })) })),
+      },
+      mismatchedCitationProjection = { ...mismatchedCitationIdentity, projectionHash: manuscriptExportProjectionHash(mismatchedCitationIdentity) },
       body = projectionWithFigure.content.filter(item => item.type === "markdown_block").flatMap(item => item.nodes),
       citationMarker = body.flatMap(node => node.type === "paragraph" ? node.children : []).find(node => node.type === "citation_marker");
+    await expect(createManuscriptDocx(mismatchedCitationProjection)).rejects.toThrow();
     expect(citationMarker).toMatchObject({ type: "citation_marker", referenceId, number: 1, label: "[1]" });
     const exportedFigure = projectionWithFigure.content.find((item): item is Extract<typeof item, { type: "figure" }> => item.type === "figure");
     expect(exportedFigure?.figure.captionText).toBe("图 1. Group values from the exact adopted Results revision.");

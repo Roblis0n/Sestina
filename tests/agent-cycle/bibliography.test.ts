@@ -4,6 +4,7 @@ import {
   exportBibliography,
   importBibliography,
   parseBibliographyEntry,
+  projectBibliographyEntry,
 } from "@sestina/research";
 import {
   prepareBibliographyMetadataQuery,
@@ -32,6 +33,22 @@ function approved(capability: "crossref" | "crossmark" = "crossmark") {
 }
 
 describe("W18 standard bibliography exchange", () => {
+  it("projects entry metadata without guessing author order or discarding source fields", () => {
+    const csl = importBibliography("csl-json", JSON.stringify([{
+      id: "中文-cluster", type: "article-journal", title: "群体署名研究",
+      author: [{ literal: "世界卫生组织", affiliation: ["synthetic department"] }, { family: "王", given: "小明", "non-dropping-particle": "van" }, { family: "Li", given: "Mei", suffix: "Jr." }, { given: "" }],
+      issued: { "date-parts": [[2022, 6]] }, "container-title": "研究期刊", volume: "3", issue: "2", page: "8-15",
+      DOI: "10.1234/zh", URL: "https://example.invalid/paper", language: "zh-CN", note: "原始说明",
+    }])).entries[0];
+    if (!csl) throw Error("fixture_entry_missing");
+    const projection = projectBibliographyEntry(csl);
+    expect(projection).toMatchObject({ citekey: "中文-cluster", authors: ["世界卫生组织", "王, 小明", "Li, Mei"], date: "2022-06", year: 2022,
+      title: "群体署名研究", doi: "10.1234/zh", containerTitle: "研究期刊", volume: "3", issue: "2", page: "8-15", url: "https://example.invalid/paper",
+      rawFields: csl.fields, unsupportedFields: ["author.affiliation", "author.name[3]", "author.non-dropping-particle", "author.suffix", "language", "note"] });
+    const incomplete = importBibliography("bibtex", "@misc{unknown, author={研究小组}, title={缺少年份和DOI}}").entries[0];
+    expect(incomplete && projectBibliographyEntry(incomplete)).toMatchObject({ authors: ["研究小组"], year: null, doi: null, title: "缺少年份和DOI" });
+    expect(() => projectBibliographyEntry({ ...csl, title: "forged" })).toThrow();
+  });
   it("preserves exact entries, stable identity, citekey conflicts and DOI version relationships", () => {
     const first = importBibliography("bibtex", bib);
     expect(first.entries[0]?.original).toBe(bib);

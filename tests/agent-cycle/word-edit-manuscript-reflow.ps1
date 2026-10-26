@@ -3,7 +3,9 @@ param(
   [Parameter(Mandatory = $true)][string]$AreaRoot,
   [Parameter(Mandatory = $true)][string]$ReportPath,
   [string]$ParagraphBlockId,
-  [string]$TableBlockId
+  [string]$TableBlockId,
+  [switch]$ParagraphOnly,
+  [switch]$AddBodyComment
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,9 +41,12 @@ $report = [ordered]@{
   baselineIdentity = $null
   paragraphBlockIdRequested = $ParagraphBlockId
   tableBlockIdRequested = $TableBlockId
+  paragraphOnly = [bool]$ParagraphOnly
+  addBodyComment = [bool]$AddBodyComment
   targetCandidateDiagnostics = $null
   paragraphEdit = $null
   tableCellEdit = $null
+  bodyComment = $null
   originalInputUnchanged = $null
   error = $null
 }
@@ -255,6 +260,34 @@ function Append-InsideBookmark([object]$TargetDocument, [string]$Name, [string]$
   }
 }
 
+function Add-OrdinaryBodyComment([object]$TargetDocument, [object]$ParagraphCandidate, [object]$ParagraphAnchor, [string]$CommentText) {
+  $quoteLength = [Math]::Min(160, $ParagraphCandidate.text.Length - 2)
+  if ($quoteLength -lt 20) { throw 'The selected body paragraph is too short for an ordinary comment regression.' }
+  $quote = $ParagraphCandidate.text.Substring(0, $quoteLength)
+  $commentRange = $TargetDocument.Range([int]$ParagraphCandidate.start, [int]$ParagraphCandidate.start + $quoteLength)
+  $comments = $null
+  $comment = $null
+  try {
+    if ([string]$commentRange.Text -ne $quote) { throw 'Word did not expose the unchanged paragraph quote at its original range.' }
+    $comments = $TargetDocument.Comments
+    $comment = $comments.Add($commentRange, $CommentText)
+    if (-not $comment) { throw 'Word did not create the ordinary body comment.' }
+    return @{
+      anchor = $ParagraphCandidate.name
+      sectionId = $ParagraphAnchor.sectionId
+      blockId = $ParagraphAnchor.blockId
+      nodeId = $ParagraphAnchor.nodeId
+      quote = $quote
+      commentText = $CommentText
+      persisted = $false
+    }
+  } finally {
+    if ($comment) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comment) }
+    if ($comments) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comments) }
+    [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($commentRange)
+  }
+}
+
 function Increment-NumericInsideBookmark([object]$TargetDocument, [string]$Name) {
   $bookmark = Get-PlainBookmark $TargetDocument $Name
   $range = $bookmark.Range
@@ -389,37 +422,58 @@ public static class SestinaWordReflowProcess {
   if ($document.ReadOnly) { throw 'Word opened the task copy read-only.' }
   $beforeNames = @($before.names)
   $authorParagraphNames = @($manifest.anchors | Where-Object { $_.role -eq 'author' -and $_.nodeKind -eq 'paragraph' -and (-not $ParagraphBlockId -or $_.blockId -eq $ParagraphBlockId) } | ForEach-Object { [string]$_.bookmark })
-  $authorTableCellNames = @($manifest.anchors | Where-Object { $_.role -eq 'author' -and $_.nodeKind -eq 'table_cell' -and $_.nodeId -match '\.r\d+\.c\d+$' -and (-not $TableBlockId -or $_.blockId -eq $TableBlockId) } | ForEach-Object { [string]$_.bookmark })
+  $authorTableCellNames = @()
+  if (-not $ParagraphOnly) {
+    $authorTableCellNames = @($manifest.anchors | Where-Object { $_.role -eq 'author' -and $_.nodeKind -eq 'table_cell' -and $_.nodeId -match '\.r\d+\.c\d+$' -and (-not $TableBlockId -or $_.blockId -eq $TableBlockId) } | ForEach-Object { [string]$_.bookmark })
+  }
   $candidates = @(Get-BookmarkCandidates $document)
   # Preserve only the requested target COM facts if anchor matching fails. The
   # normalized prefix is for diagnostics of Word's own 40-character truncation;
   # the actual selection below still requires exact manifest-name equality.
-  $targetPrefixes = @($authorParagraphNames + $authorTableCellNames | ForEach-Object {
+  $diagnosticNames = @($authorParagraphNames)
+  if (-not $ParagraphOnly) { $diagnosticNames += $authorTableCellNames }
+  $targetPrefixes = @($diagnosticNames | ForEach-Object {
       if ($_.Length -gt 40) { $_.Substring(0, 40) } else { $_ }
     } | Sort-Object -Unique)
   $report.targetCandidateDiagnostics = @($candidates |
     Where-Object { $targetPrefixes -contains $_.name } |
     Select-Object name, text, inTable, row, column, start, end)
-  $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable -and $_.text.Length -ge 40 } | Select-Object -First 1
-  if (-not $paragraph) { $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable } | Select-Object -First 1 }
+  if ($AddBodyComment) {
+    $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable -and $_.text.Length -ge 40 } | Select-Object -First 1
+    if (-not $paragraph) { $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable -and $_.text.Length -ge 20 } | Select-Object -First 1 }
+  } else {
+    $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable -and $_.text.Length -ge 40 } | Select-Object -First 1
+    if (-not $paragraph) { $paragraph = $candidates | Where-Object { $authorParagraphNames -contains $_.name -and -not $_.inTable } | Select-Object -First 1 }
+  }
   # Leave at least one source character before the insertion point. A one-
   # character numeric value makes End-1 equal the bookmark's start and cannot
   # prove that Word preserves the original locator while inserting the edit.
-  $tableCell = $candidates | Where-Object { $authorTableCellNames -contains $_.name -and $_.inTable -and $_.row -gt 1 -and $_.column -gt 1 -and $_.text.Length -ge 2 -and $_.text -match '[-+]?\d' } | Select-Object -First 1
-  if (-not $tableCell) { $tableCell = $candidates | Where-Object { $authorTableCellNames -contains $_.name -and $_.inTable -and $_.row -gt 1 -and $_.column -gt 1 -and $_.text.Length -ge 2 } | Select-Object -First 1 }
-  if (-not $tableCell) { throw 'No anchored ordinary table cell with at least two original characters is available for the actual Word edit.' }
+  $tableCell = $null
+  if (-not $ParagraphOnly) {
+    $tableCell = $candidates | Where-Object { $authorTableCellNames -contains $_.name -and $_.inTable -and $_.row -gt 1 -and $_.column -gt 1 -and $_.text.Length -ge 2 -and $_.text -match '[-+]?\d' } | Select-Object -First 1
+    if (-not $tableCell) { $tableCell = $candidates | Where-Object { $authorTableCellNames -contains $_.name -and $_.inTable -and $_.row -gt 1 -and $_.column -gt 1 -and $_.text.Length -ge 2 } | Select-Object -First 1 }
+    if (-not $tableCell) { throw 'No anchored ordinary table cell with at least two original characters is available for the actual Word edit.' }
+  }
   if (-not $paragraph) { throw 'No anchored body paragraph is available for the actual Word edit.' }
-  if (-not $tableCell) { throw 'No anchored ordinary table cell is available for the actual Word edit.' }
-  if ($paragraph.name -eq $tableCell.name) { throw 'Word selected the same locator for the body paragraph and table cell.' }
+  if ($AddBodyComment -and $paragraph.text.Length -lt 20) { throw 'The selected body paragraph is too short for an ordinary comment regression.' }
+  if (-not $ParagraphOnly -and -not $tableCell) { throw 'No anchored ordinary table cell is available for the actual Word edit.' }
+  if (-not $ParagraphOnly -and $paragraph.name -eq $tableCell.name) { throw 'Word selected the same locator for the body paragraph and table cell.' }
   $paragraphMarker = 'WORD_REFLOW_PARAGRAPH_EDIT_20261023'
   $paragraphAnchor = $manifest.anchors | Where-Object { $_.bookmark -eq $paragraph.name } | Select-Object -First 1
-  $tableCellAnchor = $manifest.anchors | Where-Object { $_.bookmark -eq $tableCell.name } | Select-Object -First 1
+  if ($AddBodyComment) {
+    $commentText = 'WORD_BODY_COMMENT_20261026: ordinary comment on unchanged source text.'
+    $report.bodyComment = Add-OrdinaryBodyComment $document $paragraph $paragraphAnchor $commentText
+  }
+  $tableCellAnchor = $null
+  if (-not $ParagraphOnly) { $tableCellAnchor = $manifest.anchors | Where-Object { $_.bookmark -eq $tableCell.name } | Select-Object -First 1 }
   Append-InsideBookmark $document $paragraph.name $paragraphMarker
   $report.paragraphEdit = @{ anchor = $paragraph.name; sectionId = $paragraphAnchor.sectionId; blockId = $paragraphAnchor.blockId; nodeId = $paragraphAnchor.nodeId; textBefore = $paragraph.text; marker = $paragraphMarker }
-  $numericEdit = Increment-NumericInsideBookmark $document $tableCell.name
-  $report.tableCellEdit = @{ anchor = $tableCell.name; sectionId = $tableCellAnchor.sectionId; blockId = $tableCellAnchor.blockId; nodeId = $tableCellAnchor.nodeId; row = $tableCell.row; column = $tableCell.column; textBefore = $tableCell.text; numericEdit = $numericEdit }
-  if (-not $numericEdit -or $numericEdit.before -ne $tableCell.text -or $numericEdit.after -ne '3.5') {
-    throw 'Word did not change only the first digit of the original anchored table-cell value from 2.5 to 3.5.'
+  if (-not $ParagraphOnly) {
+    $numericEdit = Increment-NumericInsideBookmark $document $tableCell.name
+    $report.tableCellEdit = @{ anchor = $tableCell.name; sectionId = $tableCellAnchor.sectionId; blockId = $tableCellAnchor.blockId; nodeId = $tableCellAnchor.nodeId; row = $tableCell.row; column = $tableCell.column; textBefore = $tableCell.text; numericEdit = $numericEdit }
+    if (-not $numericEdit -or $numericEdit.before -ne $tableCell.text -or $numericEdit.after -ne '3.5') {
+      throw 'Word did not change only the first digit of the original anchored table-cell value from 2.5 to 3.5.'
+    }
   }
   $document.Save()
   [void]$document.Close(0)
@@ -432,9 +486,41 @@ public static class SestinaWordReflowProcess {
   if (-not $document.Content.Text.Contains($paragraphMarker)) {
     throw 'Word did not persist the body text edit after save and reopen.'
   }
+  if ($report.bodyComment) {
+    $comments = $document.Comments
+    $foundComment = $false
+    try {
+      for ($commentIndex = 1; $commentIndex -le $comments.Count; $commentIndex++) {
+        $comment = $comments.Item($commentIndex)
+        try {
+          $commentRange = $comment.Range
+          $scope = $comment.Scope
+          try {
+            $commentBody = ([string]$commentRange.Text).Trim([char[]]@([char]13, [char]7, [char]11, [char]12, [char]32))
+            if ($commentBody -eq $report.bodyComment.commentText) {
+              $scopeText = ([string]$scope.Text).TrimEnd([char[]]@([char]13, [char]7, [char]11, [char]12))
+              if ($scopeText -ne $report.bodyComment.quote) {
+                throw 'Word did not preserve the ordinary comment on the unchanged original paragraph quote.'
+              }
+              $report.bodyComment.persisted = $true
+              $report.bodyComment.scopeText = $scopeText
+              $report.bodyComment.commentCountAfter = [int]$comments.Count
+              $foundComment = $true
+            }
+          } finally {
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($scope)
+            [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($commentRange)
+          }
+        } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comment) }
+      }
+    } finally { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($comments) }
+    if (-not $foundComment) { throw 'Word did not persist the ordinary body comment after save and reopen.' }
+  }
   $afterCandidates = @(Get-BookmarkCandidates $document)
   $afterNames = @($afterCandidates | ForEach-Object name | Sort-Object -Unique)
-  foreach ($markerRecord in @($report.paragraphEdit, $report.tableCellEdit)) {
+  $editedAnchors = @($report.paragraphEdit)
+  if (-not $ParagraphOnly) { $editedAnchors += $report.tableCellEdit }
+  foreach ($markerRecord in $editedAnchors) {
     if (-not $document.Bookmarks.Exists($markerRecord.anchor)) { throw "Word dropped the edited manuscript locator: $($markerRecord.anchor)" }
     $persistedBookmark = $document.Bookmarks.Item($markerRecord.anchor)
     $persistedRange = $persistedBookmark.Range

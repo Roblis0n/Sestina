@@ -18,6 +18,36 @@ export type ManuscriptExportUpdateStatusDto = typeof UPDATE_STATUSES[number];
 
 export type ManuscriptExportFormatDto = ManuscriptExportFormat;
 
+export interface ManuscriptExportBibliographyBindingDto {
+  schemaVersion: "1.0.0";
+  artifactId: string;
+  revisionId: string;
+  adoptionReceiptId: string;
+  entryId: string;
+  entryDigest: string;
+  projectionVersion: "1.0.0";
+  confirmationReason: string;
+}
+export interface ManuscriptExportBibliographyProjectionDto {
+  schemaVersion: "1.0.0";
+  citekey: string;
+  entryType: string;
+  format: "bibtex" | "ris" | "csl-json";
+  authors: string[];
+  date: string | null;
+  year: number | null;
+  title: string | null;
+  doi: string | null;
+  containerTitle: string | null;
+  publisher: string | null;
+  volume: string | null;
+  issue: string | null;
+  page: string | null;
+  url: string | null;
+  rawFields: Record<string, unknown>;
+  unsupportedFields: string[];
+}
+
 export interface ManuscriptExportIdentityDto {
   projectId: string;
   manuscriptId: string;
@@ -169,6 +199,8 @@ export interface ManuscriptExportReferenceDto {
   year: number | null;
   doi: string | null;
   missingFields: ("author" | "year" | "doi" | "title")[];
+  bibliographyBinding?: ManuscriptExportBibliographyBindingDto;
+  bibliographyProjection?: ManuscriptExportBibliographyProjectionDto;
   reviewMaterialRef?: { artifactId: string; revisionId: string };
   accessScope?: {
     providedScope: string | null;
@@ -312,6 +344,7 @@ function boundedWire(value: unknown, state = { bytes: 0, nodes: 0 }, depth = 0):
 }
 function validateReference(raw: unknown): ManuscriptExportReferenceDto {
   const ref = own(raw);
+  if (!hasOnlyKeys(ref, ["id", "sourceRef", "sourceName", "title", "authors", "year", "doi", "missingFields", "bibliographyBinding", "bibliographyProjection", "reviewMaterialRef", "accessScope"])) throw Error("invalid_manuscript_export_projection");
   stringValue(ref.id, 256); stringValue(ref.sourceName, 262144);
   if (!(ref.title === null || str(ref.title)) || !Array.isArray(ref.authors) || ref.authors.length > 256 || !(ref.year === null || integer(ref.year, 0, 9999)) ||
       !(ref.doi === null || str(ref.doi)) || !Array.isArray(ref.missingFields) || ref.missingFields.some((field) => !["author", "year", "doi", "title"].includes(String(field)))) throw Error("invalid_manuscript_export_projection");
@@ -327,6 +360,28 @@ function validateReference(raw: unknown): ManuscriptExportReferenceDto {
     if (access.providedScope !== null) stringValue(access.providedScope, 8192);
     strings(access.gaps, 1024, 8192);
   }
+  if (ref.bibliographyBinding !== undefined || ref.bibliographyProjection !== undefined) {
+    if (ref.bibliographyBinding === undefined || ref.bibliographyProjection === undefined) throw Error("invalid_manuscript_export_projection");
+    const binding = own(ref.bibliographyBinding), projection = own(ref.bibliographyProjection);
+    if (!hasOnlyKeys(binding, ["schemaVersion", "artifactId", "revisionId", "adoptionReceiptId", "entryId", "entryDigest", "projectionVersion", "confirmationReason"]) ||
+        binding.schemaVersion !== "1.0.0" || binding.projectionVersion !== "1.0.0" || !sha(binding.entryDigest)) throw Error("invalid_manuscript_export_projection");
+    for (const key of ["artifactId", "revisionId", "adoptionReceiptId", "entryId"] as const) stringValue(binding[key], 512);
+    stringValue(binding.confirmationReason, 8192);
+    if (!binding.confirmationReason.trim()) throw Error("invalid_manuscript_export_projection");
+    const projectionKeys = ["schemaVersion", "citekey", "entryType", "format", "authors", "date", "year", "title", "doi", "containerTitle", "publisher", "volume", "issue", "page", "url", "rawFields", "unsupportedFields"] as const;
+    if (!hasOnlyKeys(projection, projectionKeys) || projection.schemaVersion !== "1.0.0" || !["bibtex", "ris", "csl-json"].includes(String(projection.format)) ||
+        !Array.isArray(projection.authors) || projection.authors.length > 128 || !Array.isArray(projection.unsupportedFields) || projection.unsupportedFields.length > 256) throw Error("invalid_manuscript_export_projection");
+    stringValue(projection.citekey, 512); stringValue(projection.entryType, 128);
+    strings(projection.authors, 128, 8192); strings(projection.unsupportedFields, 256, 1024);
+    for (const key of ["date", "title", "doi", "containerTitle", "publisher", "volume", "issue", "page", "url"] as const) {
+      if (!(projection[key] === null || str(projection[key]))) throw Error("invalid_manuscript_export_projection");
+      if (projection[key] !== null) stringValue(projection[key], 262144);
+    }
+    if (!(projection.year === null || integer(projection.year, 1000, 9999))) throw Error("invalid_manuscript_export_projection");
+    const rawFields = own(projection.rawFields);
+    if (Object.keys(rawFields).length > 256 || new Set(projection.unsupportedFields).size !== projection.unsupportedFields.length ||
+        ref.year !== projection.year || ref.title !== projection.title || ref.doi !== projection.doi || JSON.stringify(ref.authors) !== JSON.stringify(projection.authors)) throw Error("invalid_manuscript_export_projection");
+  } else if (ref.title !== null || ref.authors.length || ref.year !== null || ref.doi !== null) throw Error("invalid_manuscript_export_projection");
   return ref as unknown as ManuscriptExportReferenceDto;
 }
 function validateInline(raw: unknown, depth = 0): ManuscriptExportInlineNodeDto {
@@ -421,9 +476,12 @@ export function decodeManuscriptExportProjection(raw: unknown): ManuscriptExport
       }
       for (const item of block.sourceRefs) validateSourceRef(item);
       for (const item of block.citations) {
-        const citation = own(item); stringValue(citation.sourceKey, 256); stringValue(citation.quote, 262144);
+        const citation = own(item); stringValue(citation.sourceKey, 512); stringValue(citation.quote, 262144);
         if (!integer(citation.start, 0) || !integer(citation.end, citation.start) || !citation.locator || !citation.sourceRef) throw Error("invalid_manuscript_export_projection");
-        validateLocator(citation.locator); validateSourceRef(citation.sourceRef); const location = own(citation.manuscriptLocation);
+        validateLocator(citation.locator); const sourceRef = validateSourceRef(citation.sourceRef);
+        const expectedSourceKey = `${String(sourceRef.artifactId)}:${String(sourceRef.revisionId)}:${String(sourceRef.fragmentId)}`;
+        if (citation.sourceKey !== expectedSourceKey) throw Error("invalid_manuscript_export_projection");
+        const location = own(citation.manuscriptLocation);
         stringValue(location.sectionId, 256); stringValue(location.blockId, 256); if (!integer(location.offset, 0)) throw Error("invalid_manuscript_export_projection");
       }
       for (const item of block.resultRefs) own(item);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import type { KernelReviewDto } from "../../api/kernel-dto.js";
 import type { OpinionManuscriptBindingDto } from "../../api/opinions-dto.js";
+import { decodeManuscriptBibliographyChoices, decodeManuscriptBibliographyPreview, type ManuscriptBibliographyChoicesDto, type ManuscriptBibliographyPreviewDto, type ManuscriptBibliographyProjectionDto, type ManuscriptBibliographySelectionDto } from "../../api/manuscript-bibliography-dto.js";
 import { decodeManuscriptDraftInput, decodeManuscriptHandoffPreview, decodeManuscriptPrepareAdoption, decodeManuscriptRead, decodeManuscriptUpdatePreview, decodeManuscripts, type ManuscriptAdoptionDto, type ManuscriptBlockDto, type ManuscriptDocumentDto, type ManuscriptDraftInputDto, type ManuscriptHandoffAttachmentDto, type ManuscriptHandoffPreviewDto, type ManuscriptReadDto, type ManuscriptSectionDto, type ManuscriptSourceChoiceDto, type ManuscriptSelectedSourceKind, type ManuscriptSourceKind, type ManuscriptSourceSelectionDto, type ManuscriptSummaryDto, type ManuscriptUpdatePreviewDto, type ManuscriptUpdateSourceKind, type ManuscriptFigureUpdateDto } from "../../api/manuscript-dto.js";
 import { desktop } from "../../api/desktop.js";
 import { Button } from "../primitives/Button.js";
@@ -83,6 +84,36 @@ function blockRefs(blocks: readonly ManuscriptBlockDto[]) {
 }
 function oneLineRef(ref: { artifactId: string; revisionId: string; fragmentId?: string }) {
   return `${ref.artifactId} · ${ref.revisionId}${ref.fragmentId ? ` · ${ref.fragmentId}` : ""}`;
+}
+function rawBibliographyField(fields: Record<string, unknown>, names: readonly string[]) {
+  const key = names.find((name) => Object.prototype.hasOwnProperty.call(fields, name));
+  if (!key) return undefined;
+  const value = fields[key];
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  return text ? text.slice(0, 512) : undefined;
+}
+function bibliographyEntryLabel(entry: { citekey: string; title: string | null; doi: string | null; fields: Record<string, unknown> }) {
+  const authors = rawBibliographyField(entry.fields, ["author", "AUTHOR", "AU", "A1", "creator"]);
+  const date = rawBibliographyField(entry.fields, ["date", "issued", "year", "PY", "Y1"]);
+  return [entry.citekey, entry.title ?? "题名缺失 / title missing", authors, date, entry.doi ?? rawBibliographyField(entry.fields, ["DOI", "doi", "DO"])].filter(Boolean).join(" · ");
+}
+function BibliographyProjectionFacts({ projection, en }: { projection: ManuscriptBibliographyProjectionDto; en: boolean }) {
+  const say = (zh: string, english: string) => en ? english : zh;
+  const rows: [string, string][] = [
+    [say("作者", "Authors"), projection.authors.length ? projection.authors.join("; ") : say("缺失", "missing")],
+    [say("年份／日期", "Year / date"), projection.date ?? (projection.year === null ? say("缺失", "missing") : String(projection.year))],
+    [say("题名", "Title"), projection.title ?? say("缺失", "missing")],
+    [say("刊名／容器", "Journal / container"), projection.containerTitle ?? say("缺失", "missing")],
+    [say("出版者", "Publisher"), projection.publisher ?? say("缺失", "missing")],
+    [say("卷／期／页", "Volume / issue / pages"), [projection.volume, projection.issue ? `(${projection.issue})` : null, projection.page].filter(Boolean).join(":") || say("缺失", "missing")],
+    ["DOI", projection.doi ?? say("缺失", "missing")],
+    ["URL", projection.url ?? say("缺失", "missing")],
+    ["citekey", projection.citekey],
+  ];
+  return <><dl className="manuscript-bibliography-facts">{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    <p>{say("无法可靠投影的原字段", "Fields not reliably projected")}: {projection.unsupportedFields.length ? projection.unsupportedFields.join(", ") : say("无", "none")}</p>
+    <details><summary>{say("查看原始书目字段", "Inspect raw bibliography fields")}</summary><pre>{JSON.stringify(projection.rawFields, null, 2)}</pre></details>
+  </>;
 }
 function sourceKindLabel(kind: ManuscriptSourceKind, en: boolean) {
   const labels: Record<ManuscriptSourceKind, [string, string]> = {
@@ -173,6 +204,9 @@ export function ManuscriptPanel({
   const [updateBlockIds, setUpdateBlockIds] = useState<string[]>([]);
   const [updateSources, setUpdateSources] = useState<Partial<Record<ManuscriptUpdateSourceKind, ManuscriptSourceChoiceDto>>>({});
   const [updateRevisionEvidence, setUpdateRevisionEvidence] = useState<ManuscriptSourceChoiceDto[]>([]);
+  const [bibliographyChoices, setBibliographyChoices] = useState<ManuscriptBibliographyChoicesDto>();
+  const [bibliographySelections, setBibliographySelections] = useState<Record<string, ManuscriptBibliographySelectionDto>>({});
+  const [bibliographyPreview, setBibliographyPreview] = useState<ManuscriptBibliographyPreviewDto>();
   const [writeBlockIds, setWriteBlockIds] = useState<string[]>([]);
   const [writeContextBlockIds, setWriteContextBlockIds] = useState<string[]>([]);
   const [writeEditKind, setWriteEditKind] = useState<"expression" | "restructure" | "interpretation" | "analysis_suggestion">("expression");
@@ -197,11 +231,14 @@ export function ManuscriptPanel({
   const createOperation = useRef<{ key: string; requestId: string } | null>(null);
   const adoptionOperation = useRef<{ key: string; requestId: string } | null>(null);
   const updateOperation = useRef<{ key: string; requestId: string } | null>(null);
+  const bibliographyOperation = useRef<{ key: string; requestId: string } | null>(null);
   dirtyRef.current = dirty;
   const say = (zh: string, english: string) => sayText(en, zh, english);
   const activeSummary = catalog.manuscripts.find((item) => item.manuscriptId === selectedId);
   const currentMarkdown = useMemo(() => document ? dirty ? markdownFor(document) : view?.markdown ?? markdownFor(document) : "", [document, dirty, view?.markdown]);
   const allBlocks = useMemo(() => document?.sections.flatMap((section) => section.blocks.map((block) => ({ ...block, sectionId: section.id, sectionTitle: section.title }))) ?? [], [document]);
+  const bibliographySelectionBytes = new TextEncoder().encode(JSON.stringify(Object.values(bibliographySelections))).byteLength;
+  const bibliographySelectionTooLarge = bibliographySelectionBytes > 48_000;
   const figureRefs = useMemo(() => manuscriptFigureRefs(document), [document]);
   const figureRefsKey = JSON.stringify(figureRefs);
   const currentFigureAssets = useMemo(() => assetsByPath(figureRefs, figureAssetReads), [figureRefsKey, figureAssetReads]);
@@ -246,6 +283,7 @@ export function ManuscriptPanel({
     releaseExport(); setExportProjection(undefined); setHandoffPreview(undefined); setExportState("");
     setView(projection);
     setDocument(structuredClone(projection.manuscript));
+    setBibliographyChoices(undefined); setBibliographySelections({}); setBibliographyPreview(undefined);
     setSelectedId(projection.manuscript.manuscriptId);
     setWriteBlockIds([]); setWriteContextBlockIds([]); setWriteSourceKeys([]); setWriteResultKeys([]); setWriteScopeConfirmed(false); setSelectedRevisionEvidence([]); setUpdateRevisionEvidence([]);
     if (projection.pendingReview && typeof projection.pendingReview === "object" && "reviewId" in projection.pendingReview && "draftId" in projection.pendingReview) {
@@ -327,6 +365,7 @@ export function ManuscriptPanel({
 
   const mark = () => {
     releaseExport(); setExportProjection(undefined); setDirty(true); dirtyRef.current = true; setHandoffPreview(undefined); setExportState(""); setWriteScopeConfirmed(false);
+    setBibliographyPreview(undefined); setBibliographySelections({});
     setUpdateCheck(undefined); setAvailableUpdateBlockIds([]); setUpdateBlockIds([]); setUpdateSources({}); setUpdateRevisionEvidence([]);
   };
   const selectManuscript = (manuscriptId: string) => perform(async () => {
@@ -362,6 +401,37 @@ export function ManuscriptPanel({
     return saved;
   };
   const saveNow = () => perform(async () => { await save(); });
+  const loadBibliographyChoices = () => perform(async () => {
+    if (!document || dirtyRef.current) throw Error("save_or_discard_edits_first");
+    const choices = await researchRoomApi.kernel(projectId, "manuscript_bibliography_choices", { input: { manuscriptId: document.manuscriptId, draftId: document.draftId } }, decodeManuscriptBibliographyChoices);
+    setBibliographyChoices(choices); setBibliographySelections({}); setBibliographyPreview(undefined);
+  });
+  const previewBibliography = () => perform(async () => {
+    if (!document || dirtyRef.current || !bibliographyChoices) throw Error("bibliography_choices_required");
+    const selections = Object.values(bibliographySelections);
+    if (bibliographySelectionTooLarge) throw Error("request_too_large");
+    if (!selections.length || selections.some((selection) => !selection.reason.trim())) throw Error("bibliography_confirmation_reason_required");
+    const preview = await researchRoomApi.kernel(projectId, "manuscript_bibliography_preview", { input: { manuscriptId: document.manuscriptId, draftId: document.draftId, selections } }, decodeManuscriptBibliographyPreview);
+    if (preview.manuscript.manuscriptId !== document.manuscriptId || preview.manuscript.draftId !== document.draftId) throw Error("bibliography_preview_mismatch");
+    setBibliographyPreview(preview);
+  });
+  const saveBibliography = () => perform(async () => {
+    if (!document || dirtyRef.current || !bibliographyPreview) throw Error("bibliography_preview_required");
+    if (bibliographyPreview.manuscript.manuscriptId !== document.manuscriptId || bibliographyPreview.manuscript.draftId !== document.draftId) throw Error("bibliography_preview_mismatch");
+    const selections = Object.values(bibliographySelections);
+    if (bibliographySelectionTooLarge) throw Error("request_too_large");
+    if (!selections.length || selections.some((selection) => !selection.reason.trim())) throw Error("bibliography_confirmation_reason_required");
+    const body = { manuscriptId: document.manuscriptId, draftId: document.draftId, previewHash: bibliographyPreview.previewHash, selections };
+    const key = JSON.stringify(body);
+    if (bibliographyOperation.current?.key !== key) bibliographyOperation.current = { key, requestId: id() };
+    const previous = view;
+    const saved = await researchRoomApi.kernel(projectId, "manuscript_bibliography_save", { input: { ...body, requestId: bibliographyOperation.current.requestId } }, decodeManuscriptRead);
+    bibliographyOperation.current = null;
+    receive(saved); setCompareDraft(previous); setBibliographyChoices(undefined); setBibliographyPreview(undefined); setBibliographySelections({});
+    const catalogSynced = await refreshCatalogAfterDraft(saved);
+    setNotice(catalogSynced ? say("书目对应已保存为稿件草稿。检查变更后，可在下方准备 Review；正式版本尚未改变。", "Bibliography links were saved as a manuscript draft. Inspect the changes and prepare a Review below; the adopted revision has not changed.") : say("书目对应草稿已保存；版本目录刷新失败。重新读取目录后可确认草稿。", "The bibliography draft was saved, but the version list could not be refreshed. Reload the catalog to confirm it."));
+  });
+  const cancelBibliography = () => { setBibliographySelections({}); setBibliographyPreview(undefined); };
   const continueFromVersion = () => perform(async () => {
     await save();
     setCompareDraft(undefined);
@@ -808,6 +878,87 @@ export function ManuscriptPanel({
           <Button variant="quiet" disabled={busy || readOnly || isHistorical} onClick={() => { addBlock(section.id); }}>{say("在本章添加作者文字块", "Add an author text block")}</Button>
         </section>) : <p role="status">{say("稿件还没有章节。请先添加标题、摘要或其他适用章节。", "The manuscript has no sections yet. Add a title, abstract or another suitable section.")}</p>}
 
+        {document.references.length > 0 && <section className="manuscript-bibliography-section" aria-label={say("稿件书目关联", "Manuscript bibliography links")}>
+          <h2>{say("原文来源与书目对应", "Source materials and bibliography links")}</h2>
+          <p>{say("每个稿件引用继续保留确切材料版本、片段和原文位置。请选择一条确切已采纳书目记录；这个对应关系只确认材料与书目的关系，不证明全文访问、论文内容或主张正确。", "Each manuscript citation keeps its exact material revision, fragment and quotation location. Select one exact adopted bibliography entry. This confirms the material-to-record link only; it does not establish full-text access, paper contents or support for a claim.")}</p>
+          <div className="action-row">
+            <Button variant="quiet" disabled={busy || readOnly || isHistorical || dirty} onClick={() => void loadBibliographyChoices()}>{bibliographyChoices ? say("刷新已采纳书目", "Refresh adopted bibliographies") : say("读取已采纳书目", "Load adopted bibliographies")}</Button>
+            {bibliographyChoices && <Button disabled={busy || readOnly || isHistorical || dirty || bibliographySelectionTooLarge || !Object.keys(bibliographySelections).length || Object.values(bibliographySelections).some((selection) => !selection.reason.trim())} onClick={() => void previewBibliography()}>{say("预览所选对应", "Preview selected links")}</Button>}
+            {(bibliographyPreview ?? Object.keys(bibliographySelections).length > 0) && <Button variant="quiet" disabled={busy} onClick={cancelBibliography}>{say("取消书目对应", "Cancel bibliography changes")}</Button>}
+          </div>
+          {dirty && <p role="status">{say("先保存或取消稿件中的未保存文字，再编辑书目对应。", "Save or discard unsaved manuscript text before changing bibliography links.")}</p>}
+          {bibliographySelectionTooLarge && <p role="status">{say("所选对应说明超过本地请求大小限制。请缩短说明或分批预览。", "The selected correspondence notes exceed the local request limit. Shorten the notes or preview them in smaller batches.")}</p>}
+          {bibliographyChoices && document.references.map((reference) => {
+            const exactReference = bibliographyChoices.references.find((item) => item.referenceId === reference.id);
+            const currentBinding = exactReference?.current;
+            const selection = bibliographySelections[reference.id];
+            const selectedRecord = selection ? bibliographyChoices.bibliographies.find((item) => item.artifactId === selection.bibliographyArtifactId && item.revisionId === selection.bibliographyRevisionId) : undefined;
+            const selectedEntry = selectedRecord?.entries.find((item) => item.entry.id === selection?.entryId);
+            const boundRecord = currentBinding ? bibliographyChoices.bibliographies.find((item) => item.artifactId === currentBinding.binding.artifactId && item.revisionId === currentBinding.binding.revisionId) : undefined;
+            const boundEntry = boundRecord && currentBinding ? boundRecord.entries.find((item) => item.entry.id === currentBinding.binding.entryId) : undefined;
+            const newerBibliography = currentBinding ? bibliographyChoices.bibliographies.find((item) => item.artifactId === currentBinding.binding.artifactId && item.current && item.revisionId !== currentBinding.binding.revisionId) : undefined;
+            const citations = document.sections.flatMap((section) => section.blocks.flatMap((block) => block.citations)).filter((citation) => citation.sourceRef.artifactId === reference.sourceRef.artifactId && citation.sourceRef.revisionId === reference.sourceRef.revisionId);
+            return <details className="manuscript-bibliography-reference" key={reference.id}>
+              <summary>{reference.title ?? reference.sourceName} · {currentBinding ? say("已关联", "linked") : say("未关联", "unlinked")} · {citations.length} {say("条原文片段", "quoted passages")}</summary>
+              <p>{say("稿件引用身份", "Manuscript reference")}: {reference.id} · {say("原文材料", "Source material")}: {reference.sourceName} · {oneLineRef(reference.sourceRef)} · {reference.sourceRef.digest}</p>
+              {reference.accessScope && <p>{say("原文访问范围", "Source access scope")}: {reference.accessScope.providedScope ?? say("未说明", "not specified")} · {reference.accessScope.readState} · {say("已读／提供字符数", "read / supplied characters")}: {reference.accessScope.readCharacters ?? "?"} / {reference.accessScope.suppliedCharacters ?? "?"}{reference.accessScope.gaps.length ? ` · ${reference.accessScope.gaps.join("; ")}` : ""}</p>}
+              {reference.missingFields.length > 0 && <p role="status">{say("当前书目字段缺失", "Current missing bibliography fields")}: {reference.missingFields.join(", ")}</p>}
+              {currentBinding ? <section>
+                <h4>{say("当前绑定（保持原书目版本）", "Current binding (keeps the selected bibliography revision)")}</h4>
+                <p>{currentBinding.binding.artifactId}@{currentBinding.binding.revisionId} · {say("条目", "entry")} {currentBinding.binding.entryId} · {say("条目摘要", "entry digest")} {currentBinding.binding.entryDigest} · {say("书目采纳回执", "bibliography adoption receipt")} {currentBinding.binding.adoptionReceiptId}</p>
+                <p>{say("确认说明", "Confirmation reason")}: {currentBinding.binding.confirmationReason}</p>
+                <BibliographyProjectionFacts projection={currentBinding.projection} en={en} />
+                {boundEntry?.conflicts.length ? <div role="status"><strong>{say("当前绑定条目仍有书目冲突", "The currently bound entry still has bibliography conflicts")}</strong><ul>{boundEntry.conflicts.map((conflict, index) => <li key={`${conflict.kind}:${conflict.key}:${index}`}>{conflict.kind} · {conflict.key} · {conflict.entryIds.join(", ")}</li>)}</ul></div> : null}
+                <Button variant="quiet" disabled={busy || dirty || readOnly} onClick={() => { onNavigate(`/project/materials?artifact=${encodeURIComponent(currentBinding.binding.artifactId)}&revision=${encodeURIComponent(currentBinding.binding.revisionId)}`); }}>{say("在材料中打开确切书目版本", "Open the exact bibliography revision in Materials")}</Button>
+                {newerBibliography && <p role="status"><strong>{say("发现较新的已采纳书目版本", "A newer adopted bibliography revision is available")}: {newerBibliography.title} · {newerBibliography.artifactId}@{newerBibliography.revisionId} · {say("回执", "receipt")} {newerBibliography.receiptId}.</strong> {say("这是书目元数据更新；原文材料版本、访问范围、引文和定位保持不变。请选择该版本中的确切条目并预览，再通过稿件 Review 采纳。", "This updates bibliography metadata only. The source material revision, access scope, quotation and location stay unchanged. Select an exact entry from this revision, preview it and adopt through manuscript Review.")} <Button variant="quiet" disabled={busy || dirty || readOnly} onClick={() => { onNavigate(`/project/materials?artifact=${encodeURIComponent(newerBibliography.artifactId)}&revision=${encodeURIComponent(newerBibliography.revisionId)}`); }}>{say("打开较新书目版本", "Open newer bibliography revision")}</Button></p>}
+              </section> : <p role="status">{say("尚未绑定书目条目；原文引用和位置保持有效。", "No bibliography entry is linked yet. The source citation and location remain intact.")}</p>}
+              <details>
+                <summary>{say("本稿实际引用的原文片段", "Quoted passages used in this manuscript")} ({citations.length})</summary>
+                {citations.length ? <ol>{citations.map((citation, index) => <li key={`${citation.sourceKey}:${citation.start}:${index}`}><blockquote>{citation.quote}</blockquote><p>{say("材料位置", "Material location")}: {citation.start}–{citation.end} · {stringify(citation.locator)} · {say("稿件位置", "Manuscript location")}: {citation.manuscriptLocation.sectionId} / {citation.manuscriptLocation.blockId} · {citation.manuscriptLocation.offset}</p></li>)}</ol> : <p>{say("未找到可显示的引文片段。", "No quoted passage is available to display.")}</p>}
+              </details>
+              {exactReference ? <>
+                <label>{say("选择确切的已采纳书目条目", "Choose an exact adopted bibliography entry")}
+                  <select aria-label={say(`为 ${reference.sourceName} 选择书目条目`, `Choose bibliography entry for ${reference.sourceName}`)} disabled={busy || readOnly || isHistorical || dirty} value={selection ? `${selection.bibliographyArtifactId}\u001f${selection.bibliographyRevisionId}\u001f${selection.entryId}` : ""} onChange={(event) => {
+                    const [bibliographyArtifactId, bibliographyRevisionId, entryId] = event.target.value.split("\u001f");
+                    setBibliographyPreview(undefined);
+                    if (!bibliographyArtifactId || !bibliographyRevisionId || !entryId) { setBibliographySelections((current) => Object.fromEntries(Object.entries(current).filter(([referenceId]) => referenceId !== reference.id))); return; }
+                    setBibliographySelections((current) => ({ ...current, [reference.id]: { referenceId: reference.id, bibliographyArtifactId, bibliographyRevisionId, entryId, reason: "" } }));
+                  }}>
+                    <option value="">{say("选择记录；不会自动匹配", "Choose a record; no automatic match is made")}</option>
+                    {bibliographyChoices.bibliographies.map((bibliography) => <optgroup key={`${bibliography.artifactId}:${bibliography.revisionId}`} label={`${bibliography.title} · ${bibliography.artifactId}@${bibliography.revisionId} · ${say("书目采纳回执", "adoption receipt")} ${bibliography.receiptId}${bibliography.current ? ` · ${say("当前", "current")}` : ` · ${say("历史版本", "historical revision")}`} `}>
+                      {bibliography.entries.map(({ entry }) => <option key={`${bibliography.artifactId}:${bibliography.revisionId}:${entry.id}`} value={`${bibliography.artifactId}\u001f${bibliography.revisionId}\u001f${entry.id}`}>{bibliographyEntryLabel(entry)}</option>)}
+                    </optgroup>)}
+                  </select>
+                </label>
+                {selectedRecord && selectedEntry && <article className="manuscript-bibliography-entry-preview">
+                  <h4>{selectedEntry.entry.title ?? say("题名缺失", "Title missing")}</h4>
+                  <p>{say("作者（原始字段）", "Authors (raw field)")}: {rawBibliographyField(selectedEntry.entry.fields, ["author", "AUTHOR", "AU", "A1", "creator"]) ?? say("缺失", "missing")} · {say("日期（原始字段）", "Date (raw field)")}: {rawBibliographyField(selectedEntry.entry.fields, ["date", "issued", "year", "PY", "Y1"]) ?? say("缺失", "missing")} · DOI: {selectedEntry.entry.doi ?? rawBibliographyField(selectedEntry.entry.fields, ["DOI", "doi", "DO"]) ?? say("缺失", "missing")}</p>
+                  <p>{say("条目身份", "Entry identity")}: {selectedEntry.entry.id} · {selectedEntry.entry.contentDigest} · {say("citekey", "citekey")}: {selectedEntry.entry.citekey} · {selectedEntry.entry.entryType} · {selectedEntry.entry.format}</p>
+                  <details><summary>{say("查看原始条目与字段", "Inspect original entry and fields")}</summary><pre>{stringify({ original: selectedEntry.entry.original, originalContext: selectedEntry.entry.originalContext, fields: selectedEntry.entry.fields })}</pre></details>
+                  {selectedEntry.conflicts.length > 0 && <div role="status"><strong>{say("此记录存在书目冲突，选择不会解决冲突", "This record has bibliography conflicts; selecting it does not resolve them")}</strong><ul>{selectedEntry.conflicts.map((conflict, index) => <li key={`${conflict.kind}:${conflict.key}:${index}`}>{conflict.kind} · {conflict.key} · {conflict.entryIds.join(", ")}</li>)}</ul></div>}
+                  <Button variant="quiet" disabled={busy || dirty || readOnly} onClick={() => { onNavigate(`/project/materials?artifact=${encodeURIComponent(selectedRecord.artifactId)}&revision=${encodeURIComponent(selectedRecord.revisionId)}`); }}>{say("在材料中打开此书目版本", "Open this bibliography revision in Materials")}</Button>
+                </article>}
+                {selection && <label>{say("说明为何这是同一文献的原文来源", "Explain why this entry corresponds to the cited source")}<textarea aria-label={say(`书目对应说明 ${reference.sourceName}`, `Bibliography link reason ${reference.sourceName}`)} rows={2} maxLength={2048} disabled={busy || readOnly || isHistorical || dirty} value={selection.reason} onChange={(event) => { setBibliographyPreview(undefined); setBibliographySelections((current) => ({ ...current, [reference.id]: { ...selection, reason: event.target.value } })); }} /></label>}
+              </> : <p role="status">{say("当前稿件引用已无法在这份草稿中确认。重新读取稿件后再操作。", "This manuscript reference is not available in the choice list. Reload the manuscript before changing it.")}</p>}
+            </details>;
+          })}
+          {bibliographyChoices && !bibliographyChoices.bibliographies.length && <p role="status">{say("没有可选的已采纳书目版本。候选书目仍须先通过现有材料 Review 流程采纳。", "No adopted bibliography version is available. Bibliography candidates must first be adopted through the existing material Review flow.")} <Button variant="quiet" disabled={busy || dirty || readOnly} onClick={() => { onNavigate("/project/materials"); }}>{say("打开材料管理", "Open Materials")}</Button></p>}
+          {bibliographyPreview && <section className="manuscript-bibliography-diff">
+            <h3>{say("对应关系变更预览", "Preview bibliography link changes")}</h3>
+            <p>{say("预览摘要", "Preview digest")}: {bibliographyPreview.previewHash} · {say("所选引用", "Selected references")}: {bibliographyPreview.diff.length}</p>
+            {bibliographyPreview.diff.map((item) => <article key={item.referenceId}>
+              <h4>{item.referenceId} · {oneLineRef(item.sourceRef)} · {item.sourceRef.digest}</h4>
+              <p>{say("对应依据", "Confirmation reason")}: {item.reason}</p>
+              <div className="manuscript-diff-columns">
+                <section><h5>{say("旧对应", "Previous link")}</h5>{item.before ? <><p>{item.before.binding.artifactId}@{item.before.binding.revisionId} · {item.before.binding.entryId} · {item.before.binding.adoptionReceiptId}</p><BibliographyProjectionFacts projection={item.before.projection} en={en} /></> : <p>{say("未绑定", "Unlinked")}</p>}</section>
+                <section><h5>{say("所选新对应", "Selected link")}</h5><p>{item.after.binding.artifactId}@{item.after.binding.revisionId} · {item.after.binding.entryId} · {item.after.binding.adoptionReceiptId}</p><BibliographyProjectionFacts projection={item.after.projection} en={en} /></section>
+              </div>
+            </article>)}
+            <p>{say("这是书目元数据更新；原文材料版本、访问范围、引文和定位、作者正文、Results、图形与意见关系保持。保存将产生新的稿件草稿，随后在 Review 检查并决定是否采纳。", "This is a bibliography metadata update. The source material revision, access scope, quotations and locations, author text, Results, figures and opinion links stay unchanged. Saving creates a manuscript draft for Review.")}</p>
+            <Button disabled={busy || readOnly || isHistorical || dirty || bibliographySelectionTooLarge} onClick={() => void saveBibliography()}>{say("保存所选对应为稿件草稿", "Save selected links as a manuscript draft")}</Button>
+          </section>}
+        </section>}
+
         <section className="manuscript-preview-panel">
           <div className="task-heading"><h2>{say("完整稿件预览", "Full manuscript preview")}</h2><div className="action-row"><Button variant="quiet" aria-pressed={previewMode === "rendered"} onClick={() => { setPreviewMode("rendered"); }}>{say("阅读视图", "Reading view")}</Button><Button variant="quiet" aria-pressed={previewMode === "source"} onClick={() => { setPreviewMode("source"); }}>Markdown</Button></div></div>
           {dirty && <p role="status">{say("当前是本地编辑预览；保存后会由 Kernel 重新投影引文与数值。", "This preview reflects local edits. The Kernel will re-project citations and numbers after saving.")}</p>}
@@ -868,7 +1019,7 @@ export function ManuscriptPanel({
 
         <section className="manuscript-handoff-section">
           <h2>{say("已采纳稿件的本地交接", "Local handoff from an adopted manuscript")}</h2>
-          <p>{say("交接从确切已采纳的稿件版本开始。来源索引和运行关系随包提供；原始材料、代码和运行候选只有在这里明确选中后才加入。", "The handoff starts from an exact adopted manuscript revision. Source and run indexes are included; original materials, code and run candidates are added only when you explicitly select them here.")}</p>
+          <p>{say("交接从确切已采纳的稿件版本开始。来源索引记录每条引用对应的书目版本、条目、投影字段与采纳依据；书目原始材料、代码和运行候选只有在这里明确选中后才加入。", "The handoff starts from an exact adopted manuscript revision. Its source index records the bibliography revision, entry, projected fields and adoption basis for each citation. Raw bibliography files, code and run candidates are attached only when explicitly selected here.")}</p>
           <div className="action-row"><Button variant="quiet" disabled={busy || dirty} onClick={() => void historyForHandoff()}>{say("读取已采纳版本", "Load adopted revisions")}</Button></div>
           {history.length > 0 && <>
             <label>{say("选择稿件采纳版本", "Choose adopted manuscript revision")}<select aria-label={say("选择稿件采纳版本", "Choose adopted manuscript revision")} value={handoffRevision} disabled={busy} onChange={(event) => { releaseExport(); setHandoffRevision(event.target.value); setExportProjection(undefined); setHandoffPreview(undefined); setSelectedHandoffChoices([]); setExportState(""); }}><option value="">{say("请选择确切版本", "Choose an exact revision")}</option>{history.map((item) => <option key={item.draftId} value={item.draftId}>{item.title} · {item.draftId} · {item.revisionId} · {item.revisionDigest}</option>)}</select></label>
@@ -878,7 +1029,14 @@ export function ManuscriptPanel({
             <label><input type="checkbox" aria-label={say("将 PDF 加入交接包", "Include PDF in handoff package")} checked={selectedExportFormats.includes("pdf")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "pdf"])) : formats.filter((format) => format !== "pdf")); setExportState(""); }} />{say("将 PDF 加入交接包", "Include PDF in handoff package")}</label>
             <p>{say("所选格式会从下方显示的同一冻结稿件投影生成，也可分别保存；取消两项会保留旧的 Markdown／图形交接流程。", "Selected formats are generated from the same frozen manuscript projection shown below and can also be saved separately. Clear both to use the existing Markdown/figure handoff flow.")}</p>
           </fieldset>}
-          {handoffChoices.length > 0 && <fieldset disabled={busy}><legend>{say("选择附加文件", "Select optional attachments")}</legend>{handoffChoices.map((choice) => <label key={choice.key}><input type="checkbox" checked={selectedHandoffChoices.includes(choice.key)} onChange={(event) => { releaseExport(); setSelectedHandoffChoices((old) => event.target.checked ? [...new Set([...old, choice.key])] : old.filter((key) => key !== choice.key)); setHandoffPreview(undefined); setExportState(""); }} />{choice.name} · {choice.bytes} bytes · {choice.digest} · {choice.relation}</label>)}</fieldset>}
+          {handoffChoices.length > 0 && <fieldset disabled={busy}><legend>{say("选择附加文件", "Select optional attachments")}</legend><p>{say("可选择附加本稿实际引用的条目子集，并导出为 BibTeX、RIS 或 CSL JSON。默认不附带整个项目书目库。", "You may attach only the entries cited by this manuscript in BibTeX, RIS or CSL JSON. The full project library is never included by default.")}</p>{handoffChoices.map((choice) => <label key={choice.key}><input type="checkbox" checked={selectedHandoffChoices.includes(choice.key)} onChange={(event) => { releaseExport(); setSelectedHandoffChoices((old) => event.target.checked ? [...new Set([...old, choice.key])] : old.filter((key) => key !== choice.key)); setHandoffPreview(undefined); setExportState(""); }} />{choice.name} · {choice.bytes} bytes · {choice.digest} · {choice.relation}</label>)}</fieldset>}
+          {handoffPreview?.bibliographyRecords.length ? <details className="manuscript-handoff-bibliography-records"><summary>{say("交接索引中的书目与原文对应", "Bibliography and source links recorded in the handoff index")} ({handoffPreview.bibliographyRecords.length})</summary><ol>{handoffPreview.bibliographyRecords.map((record) => <li key={record.referenceId}>
+            <h4>[{record.citationNumber}] {record.sourceName} · {record.referenceId}</h4>
+            <p>{say("原文材料版本", "Source material revision")}: {oneLineRef(record.sourceRef)} · {record.sourceRef.digest} · {say("关联身份", "Link status")}: {record.identityStatus === "researcher_confirmed" ? say("研究者已确认书目对应", "researcher-confirmed bibliography link") : say("未绑定书目", "bibliography not linked")} · {say("原文主张支持状态", "Claim support status")}: {say("未建立", "not established")}</p>
+            {record.binding && <p>{say("书目版本／条目／回执", "Bibliography revision / entry / receipt")}: {record.binding.artifactId}@{record.binding.revisionId} · {record.binding.entryId} · {record.binding.adoptionReceiptId}</p>}
+            {record.projection && <BibliographyProjectionFacts projection={record.projection} en={en} />}
+            {record.missingFields.length > 0 && <p role="status">{say("缺失字段", "Missing fields")}: {record.missingFields.join(", ")}</p>}
+          </li>)}</ol></details> : null}
           {history.length > 0 && <div className="action-row manuscript-export-controls">
             <Button disabled={busy || !handoffRevision} onClick={() => void previewHandoff()}>{say("读取导出内容与限制", "Read export content and limits")}</Button>
             {exportProjection && <Button variant="quiet" disabled={busy && !exportRequestId} onClick={() => { closeExportPreview(); }}>{say("关闭导出预览", "Close export preview")}</Button>}

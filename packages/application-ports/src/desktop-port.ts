@@ -45,7 +45,8 @@ export type DesktopMethod = (typeof DESKTOP_METHODS)[number];
 export type ManuscriptExportFormat = "docx" | "pdf";
 export type ManuscriptExportAttachment =
   | { readonly kind: "run_candidate"; readonly runId: string; readonly candidateId: string }
-  | { readonly kind: "material"; readonly artifactId: string; readonly revisionId: string };
+  | { readonly kind: "material"; readonly artifactId: string; readonly revisionId: string }
+  | { readonly kind: "bibliography"; readonly artifactId: string; readonly revisionId: string; readonly entryIds: readonly string[]; readonly format: "bibtex" | "ris" | "csl-json" };
 export interface PrepareManuscriptExportInput {
   readonly projectId: string;
   readonly sessionGeneration: number;

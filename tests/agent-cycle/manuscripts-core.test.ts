@@ -8,6 +8,7 @@ import {
   kernelBytesHash,
   kernelHash,
   parseMaterialSourceRef,
+  importBibliography,
   parseResultsSourceProjection,
   manuscriptFigureAssetPaths,
   parseManuscriptDocument,
@@ -313,6 +314,174 @@ it("rejects a full-document save that injects citation authority into an existin
       sections: created.manuscript.sections.map((item) => item.id !== section.id ? item : { ...item, blocks: item.blocks.map((current) => current.id !== block.id ? current : { ...current, kind: "literature", basis: "source_fact", text: quote, sourceRefs: [sourceRef], citations: [citation] }) }),
     };
     await expect(manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, requestId: "manuscript-forged-citation", document: forged })).rejects.toThrow();
+  } finally { await f.close(); }
+});
+
+it("binds a cited material to one exact adopted bibliography entry through a reviewed manuscript draft", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId),
+      created = await manuscripts.create({ requestId: "bibliography-binding-base", title: "Synthetic manuscript", language: "en", selected: theorySelection }),
+      sourceRef = parseMaterialSourceRef(f.source.sourceRef), quote = f.source.text.slice(0, Math.min(24, f.source.text.length)),
+      abstract = requiredSection(created.manuscript, "abstract"), emptyBlock = requiredBlock(abstract), draftId = `md_${"7".repeat(32)}`,
+      citation = { sourceKey: `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`, start: 0, end: quote.length, quote, sourceRef,
+        locator: { ...sourceRef.locator, start: sourceRef.locator.start, end: sourceRef.locator.start + quote.length },
+        manuscriptLocation: { sectionId: abstract.id, blockId: emptyBlock.id, offset: 0 } },
+      unboundReference = { id: manuscriptReferenceId(sourceRef), sourceRef, sourceName: f.source.material.name, title: null, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi", "title"] as const },
+      citedDocument = parseManuscriptDocument({ ...created.manuscript, draftId, parentDraftId: created.manuscript.draftId, previousDraftId: created.manuscript.draftId, version: created.manuscript.version + 1,
+        references: [unboundReference], sections: created.manuscript.sections.map((section) => section.id !== abstract.id ? section : { ...section, blocks: section.blocks.map((block) => block.id !== emptyBlock.id ? block :
+          { ...block, kind: "literature" as const, text: quote, basis: "source_fact" as const, sourceRefs: [sourceRef], citations: [citation] }) }) }, f.k.projectId),
+      citedRequest = `manuscript:draft:${citedDocument.manuscriptId}:${citedDocument.draftId}`;
+    await (manuscripts as unknown as { materials: { intake(input: unknown): Promise<unknown> } }).materials.intake({ requestId: citedRequest, name: "Synthetic cited draft.json", mode: "text", text: JSON.stringify(citedDocument), derivedFromCandidateIds: [f.source.material.candidateId] });
+
+    const imported = importBibliography("bibtex", "@article{synthetic, title={中文合成研究}, author={{世界卫生组织} and 王, 小明}, year={2024}, journal={合成期刊}, volume={2}}\n@book{synthetic, title={相同 key 的冲突条目}, author={Research Group}}");
+    const bibCandidate = await f.k.intakeMaterial({ requestId: "bibliography-binding-library", name: "书目记录.json", mode: "text", text: JSON.stringify(imported) }, f.cap),
+      review = f.k.createReview("Adopt synthetic bibliography", f.cap), ready = await f.k.skipAssessment(review.id, review.version, f.cap),
+      prepared = f.k.prepareEffect(ready.id, ready.version, { kind: "register_material", candidateId: bibCandidate.id, reason: "Synthetic bibliography fixture" }, f.cap),
+      effect = prepared.effectDraft;
+    if (!effect?.authorityCommandId) throw Error("adopted_bibliography_effect_missing");
+    f.k.commitEffect(prepared.id, prepared.version, effect.previewHash, effect.authorityCommandId, f.cap);
+    const artifact = f.k.materials(f.cap).artifacts.find((item) => item.revisions.some((revision) => revision.managedMaterial?.candidateId === bibCandidate.id)),
+      bibRevision = artifact?.revisions.find((revision) => revision.managedMaterial?.candidateId === bibCandidate.id);
+    if (!artifact || !bibRevision) throw Error("adopted_bibliography_fixture_missing");
+
+    const choices = manuscripts.bibliographyChoices({ manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId }),
+      entry = imported.entries[0];
+    if (!entry) throw Error("bibliography_entry_fixture_missing");
+    expect(choices.references[0]?.current).toBeNull();
+    expect(choices.bibliographies).toHaveLength(1);
+    expect(choices.bibliographies[0]?.entries.find((item) => item.entry.id === entry.id)?.conflicts.map((item) => item.kind)).toContain("citekey_conflict");
+    const selection = [{ referenceId: unboundReference.id, bibliographyArtifactId: artifact.id, bibliographyRevisionId: bibRevision.id, entryId: entry.id, reason: "The adopted bibliography entry represents the cited source file." }],
+      preview = manuscripts.bibliographyPreview({ manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId, selections: selection });
+    expect(preview.diff[0]).toMatchObject({ sourceRef, before: null, after: { projection: { authors: ["世界卫生组织", "王, 小明"], year: 2024, title: "中文合成研究", doi: null } } });
+    const binding = preview.diff[0]?.after.binding;
+    expect(binding).toMatchObject({ artifactId: artifact.id, revisionId: bibRevision.id, entryId: entry.id, entryDigest: entry.contentDigest });
+    expect(binding?.adoptionReceiptId).toMatch(/^rrcp_/u);
+    await expect(manuscripts.bibliographySave({ manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId, requestId: "bibliography-binding-stale", previewHash: "0".repeat(64), selections: selection })).rejects.toThrow();
+    const saveInput = { manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId, requestId: "bibliography-binding-save", previewHash: preview.previewHash, selections: selection },
+      saved = await manuscripts.bibliographySave(saveInput), repeated = await manuscripts.bibliographySave(saveInput), reopened = new KernelManuscripts(f.k.database, f.k.projectId).read({ manuscriptId: citedDocument.manuscriptId, draftId: saved.manuscript.draftId }),
+      reference = reopened.manuscript.references[0], block = requiredBlock(requiredSection(reopened.manuscript, "abstract"));
+    expect(repeated.manuscript.draftId).toBe(saved.manuscript.draftId);
+    expect(reference).toMatchObject({ title: "中文合成研究", authors: ["世界卫生组织", "王, 小明"], year: 2024, doi: null, bibliographyBinding: preview.diff[0]?.after.binding });
+    expect(reference?.missingFields).toEqual(["doi"]);
+    expect(block.citations).toEqual(citedDocument.sections.find((section) => section.id === abstract.id)?.blocks.find((item) => item.id === emptyBlock.id)?.citations);
+    expect(reopened.markdown).toContain("书目对应 / Bibliography binding");
+    expect(reopened.markdown).toContain("中文合成研究");
+    const manuscriptReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId,
+      previewHash: saved.previewHash, requestId: "bibliography-binding-review", reason: "Adopt the exact synthetic bibliography binding.", target: null }, f.cap), manuscriptEffect = manuscriptReview.review.effectDraft;
+    if (!manuscriptEffect?.authorityCommandId) throw Error("bibliography_binding_review_effect_missing");
+    const manuscriptReceipt = f.k.commitEffect(manuscriptReview.review.id, manuscriptReview.review.version, manuscriptEffect.previewHash, manuscriptEffect.authorityCommandId, f.cap);
+    await f.k.manuscriptRecordAdoption({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId, receiptId: manuscriptReceipt.id }, f.cap);
+    expect((await manuscripts.bibliographySave(saveInput)).manuscript.draftId).toBe(saved.manuscript.draftId);
+    await expect(manuscripts.save({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId, requestId: "bibliography-forge-generic-save",
+      document: { ...saved.manuscript, references: [{ ...reference, title: "Renderer supplied lie" }] } })).rejects.toThrow();
+    const projection = reference?.bibliographyProjection;
+    if (!reference || !projection) throw Error("verified_bibliography_projection_missing");
+    await expect(manuscripts.save({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId, requestId: "bibliography-forge-valid-shape",
+      document: { ...saved.manuscript, references: [{ ...reference, title: "Renderer supplied lie", bibliographyProjection: { ...projection, title: "Renderer supplied lie" } }] } }))
+      .rejects.toMatchObject({ code: "manuscript_binding_changed" });
+    const pending = await f.k.intakeMaterial({ requestId: "bibliography-binding-pending", name: "Pending bibliography.json", mode: "text", text: JSON.stringify(imported) }, f.cap);
+    expect(pending.id).not.toBe(bibCandidate.id);
+    expect(manuscripts.bibliographyChoices({ manuscriptId: citedDocument.manuscriptId, draftId: saved.manuscript.draftId }).bibliographies).toHaveLength(1);
+  } finally { await f.close(); }
+});
+
+it("selectively updates one bibliography binding and retains the unselected reference, source snippets, and author blocks", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({ requestId: "bibliography-selective-base", title: "Selective bibliography update", language: "en", selected: theorySelection });
+    const secondSourceCandidate = await f.k.intakeMaterial({ requestId: "bibliography-selective-source-b", name: "Source-B.md", mode: "text", text: "A second synthetic source describes an independent observation in a separate group." }, f.cap),
+      sourceReview = f.k.createReview("Adopt second synthetic source", f.cap), sourceReady = await f.k.skipAssessment(sourceReview.id, sourceReview.version, f.cap),
+      sourcePrepared = f.k.prepareEffect(sourceReady.id, sourceReady.version, { kind: "register_material", candidateId: secondSourceCandidate.id, reason: "Register the second synthetic citation source." }, f.cap), sourceEffect = sourcePrepared.effectDraft;
+    if (!sourceEffect?.authorityCommandId) throw Error("second_source_effect_missing");
+    f.k.commitEffect(sourcePrepared.id, sourcePrepared.version, sourceEffect.previewHash, sourceEffect.authorityCommandId, f.cap);
+    const secondArtifact = f.k.materials(f.cap).artifacts.find((item) => item.revisions.some((revision) => revision.managedMaterial?.candidateId === secondSourceCandidate.id)),
+      secondRevision = secondArtifact?.revisions.find((revision) => revision.managedMaterial?.candidateId === secondSourceCandidate.id);
+    if (!secondArtifact || !secondRevision) throw Error("second_source_artifact_missing");
+    const secondFull = f.k.readMaterialSource({ artifactId: secondArtifact.id, revisionId: secondRevision.id }, f.cap), secondFragment = secondFull.fragments[0];
+    if (!secondFragment) throw Error("second_source_fragment_missing");
+    const sourceA = parseMaterialSourceRef(f.source.sourceRef), sourceBRead = f.k.readMaterialSource({ artifactId: secondArtifact.id, revisionId: secondRevision.id, fragmentId: secondFragment.id }, f.cap),
+      sourceB = parseMaterialSourceRef(sourceBRead.sourceRef), quoteA = f.source.text.slice(0, 28), quoteA2 = f.source.text.slice(32, 48), quoteB = sourceBRead.text.slice(0, 31),
+      abstract = requiredSection(created.manuscript, "abstract"), baseBlock = requiredBlock(abstract), text = `${quoteA}\n${quoteA2}\n${quoteB}`;
+    const citation = (sourceRef: MaterialSourceRef, quote: string, start: number, manuscriptOffset: number) => ({
+      sourceKey: `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`, start, end: start + quote.length, quote, sourceRef,
+      locator: { ...sourceRef.locator, start: sourceRef.locator.start + start, end: sourceRef.locator.start + start + quote.length },
+      manuscriptLocation: { sectionId: abstract.id, blockId: baseBlock.id, offset: manuscriptOffset },
+    });
+    const referenceA = { id: manuscriptReferenceId(sourceA), sourceRef: sourceA, sourceName: f.source.material.name, title: null, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi", "title"] as const },
+      referenceB = { id: manuscriptReferenceId(sourceB), sourceRef: sourceB, sourceName: secondArtifact.title, title: null, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi", "title"] as const },
+      citedDocument = parseManuscriptDocument({ ...created.manuscript, draftId: `md_${"8".repeat(32)}`, parentDraftId: created.manuscript.draftId, previousDraftId: created.manuscript.draftId, version: created.manuscript.version + 1,
+        references: [referenceA, referenceB], sections: created.manuscript.sections.map((section) => section.id !== abstract.id ? section : { ...section, blocks: section.blocks.map((block) => block.id !== baseBlock.id ? block :
+          { ...block, kind: "literature" as const, basis: "source_fact" as const, text, sourceRefs: [sourceA, sourceB], citations: [citation(sourceA, quoteA, 0, 0), citation(sourceA, quoteA2, 32, quoteA.length + 1), citation(sourceB, quoteB, 0, quoteA.length + quoteA2.length + 2)] }) }) }, f.k.projectId);
+    await (manuscripts as unknown as { materials: { intake(input: unknown): Promise<unknown> } }).materials.intake({ requestId: `manuscript:draft:${citedDocument.manuscriptId}:${citedDocument.draftId}`, name: "Synthetic multi-source cited draft.json", mode: "text", text: JSON.stringify(citedDocument), derivedFromCandidateIds: [f.source.material.candidateId, secondSourceCandidate.id] });
+
+    const initialBundle = importBibliography("bibtex", "@article{alpha, title={Alpha synthetic study}, author={Smith, Jane}, year={2022}, doi={10.1234/alpha}, journal={Journal A}}\n@article{beta, title={Beta synthetic study}, author={Research Group}, year={2020}, doi={10.1234/beta}, journal={Journal B}}"),
+      bibliographyCandidate = await f.k.intakeMaterial({ requestId: "bibliography-selective-v1", name: "Synthetic bibliography.json", mode: "text", text: JSON.stringify(initialBundle) }, f.cap),
+      bibliographyReview = f.k.createReview("Adopt first synthetic bibliography", f.cap), bibliographyReady = await f.k.skipAssessment(bibliographyReview.id, bibliographyReview.version, f.cap),
+      bibliographyPrepared = f.k.prepareEffect(bibliographyReady.id, bibliographyReady.version, { kind: "register_material", candidateId: bibliographyCandidate.id, reason: "Register the first synthetic bibliography version." }, f.cap), bibliographyEffect = bibliographyPrepared.effectDraft;
+    if (!bibliographyEffect?.authorityCommandId) throw Error("bibliography_v1_effect_missing");
+    f.k.commitEffect(bibliographyPrepared.id, bibliographyPrepared.version, bibliographyEffect.previewHash, bibliographyEffect.authorityCommandId, f.cap);
+    const bibliographyArtifact = f.k.materials(f.cap).artifacts.find((item) => item.revisions.some((revision) => revision.managedMaterial?.candidateId === bibliographyCandidate.id)),
+      bibliographyRevision = bibliographyArtifact?.revisions.find((revision) => revision.managedMaterial?.candidateId === bibliographyCandidate.id), alpha = initialBundle.entries.find((entry) => entry.citekey === "alpha"), beta = initialBundle.entries.find((entry) => entry.citekey === "beta");
+    if (!bibliographyArtifact || !bibliographyRevision || !alpha || !beta) throw Error("bibliography_v1_records_missing");
+    const originalSelections = [
+      { referenceId: referenceA.id, bibliographyArtifactId: bibliographyArtifact.id, bibliographyRevisionId: bibliographyRevision.id, entryId: alpha.id, reason: "The selected source file is the Alpha work." },
+      { referenceId: referenceB.id, bibliographyArtifactId: bibliographyArtifact.id, bibliographyRevisionId: bibliographyRevision.id, entryId: beta.id, reason: "The selected source file is the Beta work." },
+    ], originalPreview = manuscripts.bibliographyPreview({ manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId, selections: originalSelections }),
+      originalSaved = await manuscripts.bibliographySave({ manuscriptId: citedDocument.manuscriptId, draftId: citedDocument.draftId, requestId: "bibliography-selective-v1-draft", previewHash: originalPreview.previewHash, selections: originalSelections });
+    expect(originalSaved.manuscript.references).toHaveLength(2);
+    expect(originalSaved.manuscript.sections).toEqual(citedDocument.sections);
+    const selectedBlock = requiredBlock(requiredSection(originalSaved.manuscript, "abstract"));
+    expect(selectedBlock.text).toBe(text);
+    expect(selectedBlock.citations.map((item) => item.sourceRef)).toEqual([sourceA, sourceA, sourceB]);
+    const manuscriptReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId,
+      previewHash: originalSaved.previewHash, requestId: "bibliography-selective-v1-review", reason: "Adopt the synthetic manuscript with its chosen bibliography entries.", target: null }, f.cap),
+      manuscriptEffect = manuscriptReview.review.effectDraft;
+    if (!manuscriptEffect?.authorityCommandId) throw Error("bibliography_v1_manuscript_effect_missing");
+    const manuscriptReceipt = f.k.commitEffect(manuscriptReview.review.id, manuscriptReview.review.version, manuscriptEffect.previewHash, manuscriptEffect.authorityCommandId, f.cap);
+    await f.k.manuscriptRecordAdoption({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId, receiptId: manuscriptReceipt.id }, f.cap);
+
+    const updatedBundle = importBibliography("bibtex", "@article{alpha, title={Alpha synthetic study, revised}, author={Smith, Jane}, year={2022}, doi={10.1234/alpha}, journal={Journal A}}\n@article{beta, title={Beta synthetic study}, author={Research Group}, year={2020}, doi={10.1234/beta}, journal={Journal B}}"),
+      updatedCandidate = await f.k.intakeMaterial({ requestId: "bibliography-selective-v2", name: "Synthetic bibliography.json", mode: "text", text: JSON.stringify(updatedBundle) }, f.cap),
+      updateReview = f.k.createReview("Adopt revised synthetic bibliography", f.cap), updateReady = await f.k.skipAssessment(updateReview.id, updateReview.version, f.cap),
+      updatePrepared = f.k.prepareEffect(updateReady.id, updateReady.version, { kind: "append_revision", candidateId: updatedCandidate.id, artifactId: bibliographyArtifact.id,
+        expectedCurrentRevision: bibliographyRevision.id, reason: "Append a synthetic title correction while preserving the old bibliography version." }, f.cap), updateEffect = updatePrepared.effectDraft;
+    if (!updateEffect?.authorityCommandId) throw Error("bibliography_v2_effect_missing");
+    f.k.commitEffect(updatePrepared.id, updatePrepared.version, updateEffect.previewHash, updateEffect.authorityCommandId, f.cap);
+    const updatedArtifact = f.k.materials(f.cap).artifacts.find((item) => item.id === bibliographyArtifact.id), updatedRevision = updatedArtifact?.revisions.find((item) => item.managedMaterial?.candidateId === updatedCandidate.id),
+      revisedAlpha = updatedBundle.entries.find((entry) => entry.citekey === "alpha");
+    if (!updatedArtifact || !updatedRevision || !revisedAlpha) throw Error("bibliography_v2_record_missing");
+    const updateSelection = [{ referenceId: referenceA.id, bibliographyArtifactId: updatedArtifact.id, bibliographyRevisionId: updatedRevision.id, entryId: revisedAlpha.id,
+      reason: "The revised Alpha entry corrects the selected work's title." }], choices = manuscripts.bibliographyChoices({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId });
+    expect(choices.bibliographies.map((item) => item.revisionId)).toContain(bibliographyRevision.id);
+    expect(choices.bibliographies.find((item) => item.revisionId === updatedRevision.id)?.current).toBe(true);
+    const updatePreview = manuscripts.bibliographyPreview({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId, selections: updateSelection });
+    expect(updatePreview.diff[0]).toMatchObject({ before: { projection: { title: "Alpha synthetic study" } }, after: { projection: { title: "Alpha synthetic study, revised" } } });
+    const firstSelection = updateSelection[0];
+    if (!firstSelection) throw Error("bibliography_update_selection_missing");
+    expect(() => manuscripts.bibliographyPreview({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId,
+      selections: [{ ...firstSelection, bibliographyArtifactId: bibliographyCandidate.id }] })).toThrow();
+    expect(() => new KernelManuscripts(f.k.database, `rprj_${"0".repeat(24)}`).readBibliographyBinding(updatePreview.diff[0]?.after.binding)).toThrow();
+    const updatedSaved = await manuscripts.bibliographySave({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId,
+      requestId: "bibliography-selective-v2-draft", previewHash: updatePreview.previewHash, selections: updateSelection }), repeated = await manuscripts.bibliographySave({
+        manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId, requestId: "bibliography-selective-v2-draft", previewHash: updatePreview.previewHash, selections: updateSelection });
+    expect(repeated.manuscript.draftId).toBe(updatedSaved.manuscript.draftId);
+    expect(updatedSaved.manuscript.sections).toEqual(originalSaved.manuscript.sections);
+    const updatedA = updatedSaved.manuscript.references.find((reference) => reference.id === referenceA.id), unchangedB = updatedSaved.manuscript.references.find((reference) => reference.id === referenceB.id);
+    expect(updatedA).toMatchObject({ title: "Alpha synthetic study, revised", bibliographyBinding: { revisionId: updatedRevision.id, entryId: revisedAlpha.id } });
+    expect(unchangedB).toMatchObject({ title: "Beta synthetic study", bibliographyBinding: { revisionId: bibliographyRevision.id, entryId: beta.id } });
+    expect(manuscripts.read({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId }).manuscript.references.find((reference) => reference.id === referenceA.id))
+      .toMatchObject({ title: "Alpha synthetic study", bibliographyBinding: { revisionId: bibliographyRevision.id, entryId: alpha.id } });
+    const updatedDraftCandidate = f.k.materials(f.cap).candidates.find((candidate) => candidate.material.name === "研究稿件.json" &&
+      candidate.material.derivedFromCandidateIds?.includes(updatedCandidate.id));
+    expect(updatedDraftCandidate?.material.derivedFromCandidateIds).toEqual(expect.arrayContaining([bibliographyCandidate.id, updatedCandidate.id]));
+    const updatedReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: updatedSaved.manuscript.manuscriptId, draftId: updatedSaved.manuscript.draftId,
+      previewHash: updatedSaved.previewHash, requestId: "bibliography-selective-v2-review", reason: "Adopt the selectively updated synthetic manuscript.", target: null }, f.cap), updatedEffect = updatedReview.review.effectDraft;
+    if (!updatedEffect?.authorityCommandId) throw Error("bibliography_v2_manuscript_effect_missing");
+    const updatedReceipt = f.k.commitEffect(updatedReview.review.id, updatedReview.review.version, updatedEffect.previewHash, updatedEffect.authorityCommandId, f.cap);
+    await f.k.manuscriptRecordAdoption({ manuscriptId: updatedSaved.manuscript.manuscriptId, draftId: updatedSaved.manuscript.draftId, receiptId: updatedReceipt.id }, f.cap);
+    expect(manuscripts.read({ manuscriptId: updatedSaved.manuscript.manuscriptId, draftId: updatedSaved.manuscript.draftId }).adoption?.revisionId).toBe(updatedReceipt.resultingObjects.find((item) => item.kind === "revision")?.id);
+    expect(() => manuscripts.bibliographyPreview({ manuscriptId: originalSaved.manuscript.manuscriptId, draftId: originalSaved.manuscript.draftId, selections: updateSelection })).toThrow();
   } finally { await f.close(); }
 });
 

@@ -449,6 +449,10 @@
 .manuscript-panel :is(p, h1, h2, h3, h4, legend, label, small, strong, .button) { overflow-wrap: anywhere; }
 .manuscript-panel :is(input, select, textarea, .button) { box-sizing: border-box; max-width: 100%; }
 .manuscript-panel .button { white-space: normal; }
+.manuscript-bibliography-section :is(summary, dt, dd, li, code) { min-width: 0; overflow-wrap: anywhere; }
+.manuscript-bibliography-facts { min-width: 0; margin-block: .75rem; }
+.manuscript-bibliography-facts > div { min-width: 0; margin-block: .35rem; }
+.manuscript-bibliography-facts dd { margin-inline: 0; }
 .manuscript-layout { display: grid; grid-template-columns: minmax(13rem, .32fr) minmax(0, 1fr); align-items: start; gap: 1.25rem; }
 .manuscript-list, .manuscript-editor { min-width: 0; }
 .manuscript-list ul { padding-inline-start: 1.2rem; }

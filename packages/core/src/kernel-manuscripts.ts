@@ -6,6 +6,7 @@ import {
   parseManuscriptDocument, parseManuscriptSelection, parseManuscriptDraftConfig,
   parseManuscriptDraftPayload, manuscriptBlockDigest, manuscriptDraftDigest,
   manuscriptReferenceId, renderManuscriptMarkdown, buildResultsBindings,
+  parseBibliographyEntry, projectBibliographyEntry, type BibliographyEntry, type BibliographyConflict, type BibliographyBinding, type BibliographyManuscriptProjection,
   type ManuscriptDocument, type ManuscriptSection, type ManuscriptBlock,
   type ManuscriptSelection, type ManuscriptDraftConfig, type ManuscriptDraftBlockInput,
   type ManuscriptReference, type ResultsNumericBinding, type ManuscriptDesignConstraints,
@@ -46,6 +47,24 @@ const byteDigest = (bytes: Uint8Array) => createHash("sha256").update(bytes).dig
 const externalLocator = (locator: ManuscriptExternalFormatBlock["locator"] | undefined) => locator ? typeof locator === "string" ? locator : JSON.stringify(locator) : undefined;
 const numericTokens = (text: string) => text.match(/[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s*(?:%|％|[\p{L}μµ°][\p{L}\p{N}μµ°/%·^.-]*))?/gu) ?? [];
 const blockContent = (text: string, caption?: string, explanation?: string) => ({ text, caption: caption ?? null, explanation: explanation ?? null });
+interface BibliographyBundle { entries: BibliographyEntry[]; conflicts: BibliographyConflict[] }
+function parseBibliographyBundle(input: unknown): BibliographyBundle {
+  const bundle = kernelRecord(input, ["schemaVersion", "entries", "addedIds", "conflicts", "inputDigest", "totalImported"]);
+  if (bundle.schemaVersion !== "1.0.0" || !Array.isArray(bundle.entries) || bundle.entries.length > 5000 || !Array.isArray(bundle.addedIds) || !Array.isArray(bundle.conflicts) || !/^[a-f0-9]{64}$/u.test(String(bundle.inputDigest)) || !Number.isSafeInteger(bundle.totalImported) || Number(bundle.totalImported) < 0 || Number(bundle.totalImported) > bundle.entries.length) agentFail("invalid_record");
+  const entries = bundle.entries.map(parseBibliographyEntry);
+  if (new Set(entries.map((entry) => entry.id)).size !== entries.length) agentFail("invalid_record");
+  const ids = new Set(entries.map((entry) => entry.id));
+  if (bundle.addedIds.some((entryId) => typeof entryId !== "string" || !ids.has(entryId)) || new Set(bundle.addedIds).size !== bundle.addedIds.length) agentFail("invalid_record");
+  const expected: BibliographyConflict[] = [];
+  for (const [kind, field] of [["citekey_conflict", "citekey"], ["same_doi_distinct_record", "doi"]] as const) {
+    const groups = new Map<string, string[]>();
+    for (const entry of entries) { const key = entry[field]; if (!key) continue; const group = groups.get(key) ?? []; group.push(entry.id); groups.set(key, group); }
+    for (const [key, entryIds] of groups) if (entryIds.length > 1) expected.push({ kind, key, entryIds });
+  }
+  const conflicts = bundle.conflicts.map((item) => { const value = kernelRecord(item, ["kind", "key", "entryIds"]); if (!["citekey_conflict", "same_doi_distinct_record"].includes(String(value.kind)) || typeof value.key !== "string" || !Array.isArray(value.entryIds)) agentFail("invalid_record"); return { kind: value.kind as BibliographyConflict["kind"], key: value.key, entryIds: value.entryIds as string[] }; });
+  if (kernelHash(conflicts) !== kernelHash(expected)) agentFail("relation_mismatch");
+  return { entries, conflicts };
+}
 const blockAuthority = (sectionId: string, block: ManuscriptBlock) => kernelHash({
   sectionId, kind: block.kind, basis: block.basis, sourceRefs: block.sourceRefs,
   citations: block.citations.map(({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation }) => ({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation })),
@@ -171,6 +190,39 @@ export interface ManuscriptReadResult {
   manuscript: ManuscriptDocument; markdown: string; previewHash: string;
   adoption: ManuscriptAdoption | null; pendingReview: { reviewId: string; draftId: string } | null;
   sourceStates: ManuscriptSourceState[];
+}
+
+export interface ManuscriptBibliographyBindingChoice {
+  referenceId: string;
+  sourceRef: ManuscriptReference["sourceRef"];
+  sourceName: string;
+  current: { binding: BibliographyBinding; projection: BibliographyManuscriptProjection } | null;
+}
+export interface ManuscriptBibliographyChoice {
+  artifactId: string;
+  revisionId: string;
+  title: string;
+  receiptId: string;
+  current: boolean;
+  entries: { entry: BibliographyEntry; conflicts: BibliographyConflict[] }[];
+}
+export interface ManuscriptBibliographyChoices {
+  references: ManuscriptBibliographyBindingChoice[];
+  bibliographies: ManuscriptBibliographyChoice[];
+}
+export interface ManuscriptBibliographySelection {
+  referenceId: string;
+  bibliographyArtifactId: string;
+  bibliographyRevisionId: string;
+  entryId: string;
+  reason: string;
+}
+export interface ManuscriptBibliographyDiff {
+  referenceId: string;
+  sourceRef: ManuscriptReference["sourceRef"];
+  before: { binding: BibliographyBinding; projection: BibliographyManuscriptProjection } | null;
+  after: { binding: BibliographyBinding; projection: BibliographyManuscriptProjection };
+  reason: string;
 }
 
 export interface ManuscriptExternalSnapshotView {
@@ -560,10 +612,130 @@ export class KernelManuscripts {
     if (draftId !== undefined) agentId(draftId);
     const { document } = this.doc(manuscriptId, draftId);
     return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-read:${manuscriptId}:${document.draftId}`, () => {
+      if (document.references.some((reference) => reference.bibliographyBinding)) this.validateDocumentEvidence(document);
       const markdown = renderManuscriptMarkdown(document), adoption = this.adoptionFor(document.manuscriptId, document.draftId),
         pendingReview = this.pendingFor(document.manuscriptId, document.draftId), sourceStates = this.sourceStates(document);
       return { manuscript: document, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates };
     });
+  }
+  private adoptedBibliographyChoices(document: ManuscriptDocument): ManuscriptBibliographyChoice[] {
+    const choices: ManuscriptBibliographyChoice[] = [];
+    const requested = new Set(document.references.flatMap((reference) => reference.bibliographyBinding ? [`${reference.bibliographyBinding.artifactId}:${reference.bibliographyBinding.revisionId}`] : []));
+    for (const artifact of this.materials.list().artifacts) {
+      if (artifact.tombstone) continue;
+      for (const revision of artifact.revisions) {
+        if (revision.id !== artifact.activeRevisionId && !requested.has(`${artifact.id}:${revision.id}`)) continue;
+        if (!revision.managedMaterial) continue;
+        try {
+          const source = this.materials.read({ artifactId: artifact.id, revisionId: revision.id });
+          const bundle = parseBibliographyBundle(JSON.parse(source.text)), receipt = this.bibliographyAdoption(artifact.id, revision.id);
+          choices.push({ artifactId: artifact.id, revisionId: revision.id, title: artifact.title, receiptId: receipt.id, current: artifact.activeRevisionId === revision.id,
+            entries: bundle.entries.map((entry) => ({ entry, conflicts: bundle.conflicts.filter((conflict) => conflict.entryIds.includes(entry.id)) })) });
+        } catch { /* Ordinary materials, pending candidates and invalid/unadopted bibliography bundles are not choices. */ }
+      }
+    }
+    if (Buffer.byteLength(JSON.stringify(choices)) > 8_388_608 || choices.reduce((count, item) => count + item.entries.length, 0) > 5000) agentFail("invalid_record");
+    return choices;
+  }
+  bibliographyChoices(input: unknown): ManuscriptBibliographyChoices {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.bibliographyChoicesInVerificationScope(input));
+  }
+  private bibliographyChoicesInVerificationScope(input: unknown): ManuscriptBibliographyChoices {
+    const value = kernelRecord(input, ["manuscriptId", "draftId"]), manuscriptId = value.manuscriptId; kernelId(manuscriptId, "rman_"); if (value.draftId !== undefined) agentId(value.draftId);
+    const document = this.doc(manuscriptId, value.draftId).document;
+    this.validateDocumentEvidence(document);
+    return {
+      references: document.references.map((reference) => ({ referenceId: reference.id, sourceRef: reference.sourceRef, sourceName: reference.sourceName,
+        current: reference.bibliographyBinding && reference.bibliographyProjection ? { binding: reference.bibliographyBinding, projection: reference.bibliographyProjection } : null })),
+      bibliographies: this.adoptedBibliographyChoices(document),
+    };
+  }
+  private bibliographyHead(document: ManuscriptDocument, allowHistoricalReplay = false) {
+    const active = this.materials.list().artifacts.flatMap((artifact) => {
+      if (artifact.tombstone || artifact.kind !== "manuscript" || !artifact.activeRevisionId) return [];
+      const revision = artifact.revisions.find((item) => item.id === artifact.activeRevisionId);
+      if (revision?.managedMaterial?.manuscript?.manuscriptId !== document.manuscriptId) return [];
+      const marker = revision.managedMaterial.manuscript;
+      const adoption = this.adoptionFor(document.manuscriptId, marker.draftId);
+      return adoption?.artifactId === artifact.id && adoption.revisionId === revision.id ? [adoption] : [];
+    });
+    if (active.length > 1) agentFail("relation_mismatch");
+    const head = active[0] ?? null;
+    if (head) {
+      const known = new Map(this.docs(document.manuscriptId).map((record) => [record.document.draftId, record.document]));
+      known.set(document.draftId, document);
+      const visited = new Set<string>(); let draftId: string | null = document.draftId, descends = false;
+      while (draftId && !visited.has(draftId)) {
+        if (draftId === head.draftId) { descends = true; break; }
+        visited.add(draftId); draftId = known.get(draftId)?.parentDraftId ?? null;
+      }
+      if (!descends && !allowHistoricalReplay) agentFail("stale_revision");
+    }
+    return head;
+  }
+  private bibliographyPlan(input: unknown, allowHistoricalReplay = false) {
+    const value = kernelRecord(input, ["manuscriptId", "draftId", "selections"]), manuscriptId = value.manuscriptId; kernelId(manuscriptId, "rman_"); agentId(value.draftId);
+    if (!Array.isArray(value.selections) || value.selections.length < 1 || value.selections.length > 4096) agentFail("invalid_record");
+    const base = this.doc(manuscriptId, value.draftId), document = base.document;
+    this.validateDocumentEvidence(document);
+    const adoptionHead = this.bibliographyHead(document, allowHistoricalReplay);
+    const requested = value.selections.map((raw) => {
+      const item = kernelRecord(raw, ["referenceId", "bibliographyArtifactId", "bibliographyRevisionId", "entryId", "reason"]);
+      agentId(item.referenceId); kernelId(item.bibliographyArtifactId, "rart_"); kernelId(item.bibliographyRevisionId, "rrev_"); kernelText(item.entryId, 160); kernelText(item.reason, 2048);
+      return { referenceId: item.referenceId, bibliographyArtifactId: item.bibliographyArtifactId, bibliographyRevisionId: item.bibliographyRevisionId, entryId: item.entryId, reason: item.reason } satisfies ManuscriptBibliographySelection;
+    });
+    if (new Set(requested.map((item) => item.referenceId)).size !== requested.length) agentFail("invalid_record");
+    const references = new Map(document.references.map((reference) => [reference.id, reference]));
+    const diff: ManuscriptBibliographyDiff[] = requested.map((selection) => {
+      const reference = references.get(selection.referenceId) ?? agentFail("relation_mismatch"), resolved = this.readBibliographyBinding({
+        schemaVersion: "1.0.0", artifactId: selection.bibliographyArtifactId, revisionId: selection.bibliographyRevisionId,
+        adoptionReceiptId: this.bibliographyAdoption(selection.bibliographyArtifactId, selection.bibliographyRevisionId).id,
+        entryId: selection.entryId,
+        entryDigest: (() => {
+          const exact = this.materials.read({ artifactId: selection.bibliographyArtifactId, revisionId: selection.bibliographyRevisionId }), bundle = parseBibliographyBundle(JSON.parse(exact.text));
+          return bundle.entries.find((item) => item.id === selection.entryId)?.contentDigest ?? agentFail("relation_mismatch");
+        })(),
+        projectionVersion: "1.0.0", confirmationReason: selection.reason,
+      });
+      return { referenceId: reference.id, sourceRef: reference.sourceRef,
+        before: reference.bibliographyBinding && reference.bibliographyProjection ? { binding: reference.bibliographyBinding, projection: reference.bibliographyProjection } : null,
+        after: { binding: resolved.binding, projection: resolved.projection }, reason: selection.reason };
+    });
+    const previewHash = kernelHash({ document, adoptionHead, selections: requested, diff });
+    return { base, document, adoptionHead, selections: requested, diff, previewHash };
+  }
+  bibliographyPreview(input: unknown) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => {
+      const plan = this.bibliographyPlan(input);
+      return { manuscript: plan.document, diff: plan.diff, previewHash: plan.previewHash };
+    });
+  }
+  async bibliographySave(input: unknown): Promise<ManuscriptReadResult> {
+    const value = kernelRecord(input, ["manuscriptId", "draftId", "requestId", "previewHash", "selections"]); kernelId(value.manuscriptId, "rman_"); agentId(value.draftId); kernelText(value.requestId, 128); kernelText(value.previewHash, 64);
+    const draftId = id("md_", { manuscriptId: value.manuscriptId, requestId: value.requestId }), requestId = `${requestPrefix}draft:${value.manuscriptId}:${draftId}`,
+      prior = this.rows().find((row) => row.request_id === requestId),
+      plan = withMaterialVerificationScope(this.db, this.projectId, () => this.bibliographyPlan({ manuscriptId: value.manuscriptId, draftId: value.draftId, selections: value.selections }, Boolean(prior)));
+    if (!prior && plan.previewHash !== value.previewHash) agentFail("review_preview_changed");
+    const references = plan.document.references.map((reference) => {
+      const change = plan.diff.find((item) => item.referenceId === reference.id);
+      if (!change) return reference;
+      return { ...reference, title: change.after.projection.title, authors: change.after.projection.authors, year: change.after.projection.year,
+        doi: change.after.projection.doi, missingFields: [change.after.projection.authors.length ? null : "author", change.after.projection.year === null ? "year" : null,
+          change.after.projection.doi === null ? "doi" : null, change.after.projection.title === null ? "title" : null].filter((field): field is "author" | "year" | "doi" | "title" => field !== null),
+        bibliographyBinding: change.after.binding, bibliographyProjection: change.after.projection };
+    });
+    const changed = references.some((reference, index) => kernelHash(reference) !== kernelHash(plan.document.references[index]));
+    if (!changed) return this.read({ manuscriptId: plan.document.manuscriptId, draftId: plan.document.draftId });
+    const document = parseManuscriptDocument({ ...plan.document, references, draftId, parentDraftId: plan.document.draftId, previousDraftId: plan.document.draftId, version: plan.document.version + 1 }, this.projectId);
+    if (prior) {
+      const existing = this.doc(document.manuscriptId, document.draftId).document;
+      if (kernelHash(existing) !== kernelHash(document)) agentFail("idempotency_conflict");
+      return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
+    }
+    withMaterialVerificationScope(this.db, this.projectId, () => { this.validateDocumentEvidence(document); });
+    const parentCandidates = uniq([plan.base.candidate.id, ...this.bibliographyCandidateIds(document)], (candidateId) => candidateId);
+    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(document), derivedFromCandidateIds: parentCandidates });
+    return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
   }
   /**
    * Create an export only from the exact manuscript draft/revision whose Kernel
@@ -828,7 +1000,7 @@ export class KernelManuscripts {
       previousDraftId: current.draftId, version: current.version + 1 }, this.projectId);
     this.validateDocumentEvidence(document);
     const draftCandidate = await this.materials.intake({ requestId: draftRequest, name: "研究稿件.json", mode: "text", text: JSON.stringify(document),
-      derivedFromCandidateIds: uniq([currentRecord.candidate.id, stored.candidate.id, stored.raw.id, stored.baseline.candidate.id], candidateId => candidateId) });
+      derivedFromCandidateIds: uniq([...this.documentCandidateDependencies(document, currentRecord.candidate.id), stored.candidate.id, stored.raw.id, stored.baseline.candidate.id], candidateId => candidateId) });
     await persistReceipt(true, document.draftId, draftCandidate.id);
     return { changed: true, read: this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId }) };
   }
@@ -863,6 +1035,42 @@ export class KernelManuscripts {
   private resultRefs(doc: ManuscriptDocument) { return uniq(flatten(doc).flatMap(({ block }) => block.resultRefs), (ref) => kernelHash(ref)); }
   private sameDependencies(doc: ManuscriptDocument, sourceRefs: unknown, resultRefs: unknown) { return kernelHash(this.sourceRefs(doc)) === kernelHash(sourceRefs) && kernelHash(this.resultRefs(doc)) === kernelHash(resultRefs); }
   private readSourceRef(ref: { artifactId: string; revisionId: string; fragmentId?: string }) { return this.materials.read({ artifactId: ref.artifactId, revisionId: ref.revisionId, ...(ref.fragmentId ? { fragmentId: ref.fragmentId } : {}) }); }
+  private bibliographyAdoption(artifactId: string, revisionId: string) {
+    const receipts = this.db.all<{ data: string }>("SELECT data FROM research_transition_receipts WHERE project_id=?", this.projectId), artifact = this.materials.list().artifacts.find((item) => item.id === artifactId && !item.tombstone), revision = artifact?.revisions.find((item) => item.id === revisionId);
+    if (!artifact || !revision?.managedMaterial) agentFail("relation_mismatch");
+    for (const row of receipts) try {
+      const receipt = parseKernelReceipt(JSON.parse(row.data));
+      if (receipt.projectId !== this.projectId || !receipt.reviewId || !(receipt.effectKind === "register_material" || receipt.effectKind === "append_revision") ||
+        !receipt.resultingObjects.some((object) => object.kind === "artifact" && object.id === artifactId) || !receipt.resultingObjects.some((object) => object.kind === "revision" && object.id === revisionId)) continue;
+      const reviewRow = this.db.get<{ data: string }>("SELECT data FROM research_reviews WHERE project_id=? AND review_id=?", this.projectId, receipt.reviewId);
+      if (!reviewRow) continue;
+      const review = parseKernelReview(JSON.parse(reviewRow.data));
+      if (review.status === "committed" && review.terminalOutcome?.receiptId === receipt.id) return receipt;
+    } catch { /* unrelated receipt */ }
+    agentFail("authority_required");
+  }
+  /** Resolve an exact entry through its adopted immutable revision and Review receipt. */
+  readBibliographyBinding(input: unknown): { binding: BibliographyBinding; projection: BibliographyManuscriptProjection; entry: BibliographyEntry } {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.readBibliographyBindingInVerificationScope(input));
+  }
+  private readBibliographyBindingInVerificationScope(input: unknown): { binding: BibliographyBinding; projection: BibliographyManuscriptProjection; entry: BibliographyEntry } {
+    const value = kernelRecord(input, ["schemaVersion", "artifactId", "revisionId", "adoptionReceiptId", "entryId", "entryDigest", "projectionVersion", "confirmationReason"]);
+    if (value.schemaVersion !== "1.0.0" || value.projectionVersion !== "1.0.0") agentFail("invalid_record");
+    kernelId(value.artifactId, "rart_"); kernelId(value.revisionId, "rrev_"); kernelId(value.adoptionReceiptId, "rrcp_"); kernelText(value.entryId, 160); kernelText(value.entryDigest, 64); kernelText(value.confirmationReason, 2048);
+    if (!/^[a-f0-9]{64}$/u.test(value.entryDigest)) agentFail("invalid_record");
+    const receipt = this.bibliographyAdoption(value.artifactId, value.revisionId);
+    if (receipt.id !== value.adoptionReceiptId) agentFail("authority_required");
+    const source = this.materials.read({ artifactId: value.artifactId, revisionId: value.revisionId }), bundle = parseBibliographyBundle(JSON.parse(source.text)), entry = bundle.entries.find((item) => item.id === value.entryId) ?? agentFail("relation_mismatch");
+    if (entry.contentDigest !== value.entryDigest) agentFail("relation_mismatch");
+    const projection = projectBibliographyEntry(entry);
+    return { binding: { schemaVersion: "1.0.0", artifactId: value.artifactId, revisionId: value.revisionId, adoptionReceiptId: receipt.id, entryId: entry.id, entryDigest: entry.contentDigest, projectionVersion: "1.0.0", confirmationReason: value.confirmationReason }, projection, entry };
+  }
+  private bibliographyCandidateIds(document: ManuscriptDocument) {
+    return uniq(document.references.flatMap((reference) => reference.bibliographyBinding ? [this.materials.read({ artifactId: reference.bibliographyBinding.artifactId, revisionId: reference.bibliographyBinding.revisionId }).material.candidateId] : []), (candidateId) => candidateId);
+  }
+  private documentCandidateDependencies(document: ManuscriptDocument, previousCandidateId?: string) {
+    return uniq([...(previousCandidateId ? [previousCandidateId] : []), ...this.bibliographyCandidateIds(document)], (candidateId) => candidateId);
+  }
   private readResultsMaterial(ref: { artifactId: string; revisionId: string }) {
     const exact = this.materials.read(ref), provenance = exact.material.results;
     if (!provenance) agentFail("relation_mismatch");
@@ -945,7 +1153,12 @@ export class KernelManuscripts {
     for (const reference of doc.references) {
       if (reference.id !== manuscriptReferenceId(reference.sourceRef)) agentFail("relation_mismatch");
       const source = this.readSourceRef(reference.sourceRef);
-      if (source.material.figure || reference.sourceName !== source.material.name || reference.title !== null || reference.authors.length || reference.year !== null || reference.doi !== null) agentFail("relation_mismatch");
+      if (source.material.figure || reference.sourceName !== source.material.name) agentFail("relation_mismatch");
+      if (reference.bibliographyBinding) {
+        const verified = this.readBibliographyBinding(reference.bibliographyBinding);
+        if (!reference.bibliographyProjection || kernelHash(verified.projection) !== kernelHash(reference.bibliographyProjection) || reference.title !== verified.projection.title ||
+          kernelHash(reference.authors) !== kernelHash(verified.projection.authors) || reference.year !== verified.projection.year || reference.doi !== verified.projection.doi) agentFail("relation_mismatch");
+      } else if (reference.bibliographyProjection || reference.title !== null || reference.authors.length || reference.year !== null || reference.doi !== null) agentFail("relation_mismatch");
       if (reference.reviewMaterialRef) {
         const reviewMaterial = this.readSourceRef(reference.reviewMaterialRef), provenance = reviewMaterial.material.literature;
         if (!provenance) agentFail("relation_mismatch");
@@ -1185,6 +1398,7 @@ export class KernelManuscripts {
     }
     if (updated.manuscriptId !== old.manuscriptId || updated.draftId !== old.draftId || updated.projectId !== old.projectId) agentFail("relation_mismatch");
     if (kernelHash(updated.selection) !== kernelHash(old.selection)) agentFail("manuscript_binding_changed");
+    if (kernelHash(updated.references) !== kernelHash(old.references)) agentFail("manuscript_binding_changed");
     const oldBlocks = new Map(flatten(old).map(({ block }) => [block.id, block])), normalizedSections = updated.sections.map((section) => ({ ...section, blocks: section.blocks.map((block) => {
       const previous = oldBlocks.get(block.id), textChanged = previous ? previous.text !== block.text : false;
       if (!previous) {
@@ -1210,9 +1424,10 @@ export class KernelManuscripts {
         ...(canonical ? { bindingStatus: canonical.bindingStatus, updateStatus: canonical.updateStatus } : needsCalibration ? { bindingStatus: "needs_calibration" as const, updateStatus: "needs_calibration" as const } : needsReview ? { updateStatus: "review_required" as const } : textChanged && previous.basis === "missing" ? { updateStatus: "current" as const } : {}) };
     }) }));
     const newDraftId = id("md_", { manuscriptId: old.manuscriptId, requestId: v.requestId }), doc = parseManuscriptDocument({ ...updated, selection: old.selection, references: old.references, sections: normalizedSections, draftId: newDraftId, parentDraftId: old.draftId, previousDraftId: old.draftId, version: old.version + 1 }, this.projectId);
+    this.validateDocumentEvidence(doc);
     const requestId = `${requestPrefix}draft:${doc.manuscriptId}:${doc.draftId}`;
     const prior = this.rows().find((row) => row.request_id === requestId); if (prior) return this.read({ manuscriptId: doc.manuscriptId, draftId: doc.draftId });
-    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: [current.candidate.id] });
+    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: this.documentCandidateDependencies(doc, current.candidate.id) });
     return this.read({ manuscriptId: doc.manuscriptId, draftId: doc.draftId });
   }
   inspectOpinionTarget(input: unknown) {
@@ -1498,7 +1713,8 @@ export class KernelManuscripts {
     const nextDraftId = id("md_", { manuscriptId: tipProjection.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...tipProjection, sections, draftId: nextDraftId, parentDraftId: tipProjection.draftId, previousDraftId: tipProjection.draftId, version: tipProjection.version + 1 }, this.projectId), requestId = `${requestPrefix}draft:${document.manuscriptId}:${document.draftId}`;
     const existingByRequest = this.rows().find((row) => row.request_id === requestId);
     if (existingByRequest) return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
-    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(document), derivedFromCandidateIds: [tip.candidate.id] });
+    this.validateDocumentEvidence(document);
+    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(document), derivedFromCandidateIds: this.documentCandidateDependencies(document, tip.candidate.id) });
     return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
   }
   private readRunConfig(runId: string) { const runs = new KernelResults(this.db, this.projectId).runs, run = runs.read(runId); if (run.forgotten || run.status !== "completed" || run.scope.workflow?.kind !== "manuscript_draft") agentFail("illegal_transition"); return parseManuscriptDraftConfig(run.scope.workflow.config); }
@@ -1788,7 +2004,7 @@ export class KernelManuscripts {
       sectionsWithSummaryReview = updatedSections.map((section) => section.kind === "abstract" ? { ...section, blocks: section.blocks.map((block) => affectedAbstractIds.has(block.id) && block.updateStatus !== "missing" ? { ...block, updateStatus: "review_required" as const } : block) } : section);
     const draftId = id("md_", { manuscriptId: base.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...base, selection, sections: sectionsWithSummaryReview, references, draftId, parentDraftId: base.draftId, previousDraftId: base.draftId, version: base.version + 1 }, this.projectId);
     this.validateDocumentEvidence(document);
-    await this.materials.intake({ requestId: `${requestPrefix}draft:${document.manuscriptId}:${document.draftId}`, name: "研究稿件.json", mode: "text", text: JSON.stringify(document), derivedFromCandidateIds: [baseRecord.candidate.id] });
+    await this.materials.intake({ requestId: `${requestPrefix}draft:${document.manuscriptId}:${document.draftId}`, name: "研究稿件.json", mode: "text", text: JSON.stringify(document), derivedFromCandidateIds: this.documentCandidateDependencies(document, baseRecord.candidate.id) });
     return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
   }
 }

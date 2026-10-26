@@ -23,6 +23,8 @@ import {
 import { unzipSync, zipSync } from "fflate";
 import {
   agentFail,
+  agentId,
+  kernelCanonicalJson,
   kernelHash,
   kernelRecord,
   kernelSha,
@@ -36,6 +38,8 @@ import {
   type ManuscriptCitation,
   type ManuscriptDocument,
   type ManuscriptReference,
+  type BibliographyBinding,
+  type BibliographyManuscriptProjection,
   type ManuscriptSectionKind,
   type ManuscriptUpdateStatus,
   type MaterialSourceRef,
@@ -445,19 +449,57 @@ function resultIdentity(ref: ResultsSourceRef) {
   return `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} · digest ${ref.output.digest} (${ref.output.bytes} bytes) · manifest ${ref.manifestDigest}`;
 }
 function referenceLines(reference: ManuscriptReference, number: number): string[] {
-  const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
-  const year = reference.year ?? "年份缺失 / Year metadata missing";
-  const title = reference.title ?? "题名缺失 / Title metadata missing";
-  const doi = reference.doi ?? "DOI 缺失 / DOI metadata missing";
+  if (!reference.bibliographyBinding) {
+    const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
+    const year = reference.year ?? "年份缺失 / Year metadata missing";
+    const title = reference.title ?? "题名缺失 / Title metadata missing";
+    const doi = reference.doi ?? "DOI 缺失 / DOI metadata missing";
+    const scope = reference.accessScope
+      ? `访问范围 / Access scope: ${reference.accessScope.providedScope ?? "未说明 / not specified"}; read ${reference.accessScope.readState} (${reference.accessScope.readCharacters ?? "unknown"}/${reference.accessScope.suppliedCharacters ?? "unknown"} UTF-16 characters)${reference.accessScope.gaps.length ? `; gaps: ${reference.accessScope.gaps.join("; ")}` : ""}.`
+      : "访问范围 / Access scope: unknown; this reference does not establish full-text access.";
+    return [
+      `[${number}] ${authors} (${year}). ${title}. ${doi}.`,
+      `来源文件 / Source record: ${reference.sourceName}.`,
+      `确切版本 / Exact version: ${reference.sourceRef.artifactId}@${reference.sourceRef.revisionId}.`,
+      scope,
+      ...(reference.missingFields.length ? [`缺失字段 / Missing fields: ${reference.missingFields.join(", ")}.`] : []),
+    ];
+  }
+  const projection: BibliographyManuscriptProjection | undefined = reference.bibliographyProjection;
+  const authors = (projection?.authors ?? reference.authors).length ? (projection?.authors ?? reference.authors).join(", ") : "作者缺失 / Author metadata missing";
+  const year = projection?.date ?? (projection?.year ?? reference.year)?.toString() ?? "年份缺失 / Year metadata missing";
+  const title = projection?.title ?? reference.title ?? "题名缺失 / Title metadata missing";
+  const publication = projection ? [
+    projection.containerTitle,
+    projection.volume ? `卷 ${projection.volume}` : null,
+    projection.issue ? `期 ${projection.issue}` : null,
+    projection.page ? `页 ${projection.page}` : null,
+  ].filter((value): value is string => Boolean(value)).join(", ") : "";
+  const identifiers = [
+    projection?.doi ?? reference.doi,
+    projection?.url,
+  ].flatMap((value, index) => value ? [`${index === 0 ? "DOI" : "URL"}: ${value}`] : []).join(" · ");
+  const publisher = projection?.publisher ? `出版者 / Publisher: ${projection.publisher}.` : "";
   const scope = reference.accessScope
     ? `访问范围 / Access scope: ${reference.accessScope.providedScope ?? "未说明 / not specified"}; read ${reference.accessScope.readState} (${reference.accessScope.readCharacters ?? "unknown"}/${reference.accessScope.suppliedCharacters ?? "unknown"} UTF-16 characters)${reference.accessScope.gaps.length ? `; gaps: ${reference.accessScope.gaps.join("; ")}` : ""}.`
     : "访问范围 / Access scope: unknown; this reference does not establish full-text access.";
+  const binding: BibliographyBinding = reference.bibliographyBinding;
+  const relationship = `书目对应 / Bibliography binding: ${binding.artifactId}@${binding.revisionId} · ${binding.entryId} · ${binding.entryDigest.slice(0, 16)} · adoption receipt ${binding.adoptionReceiptId}. Researcher confirmed: ${binding.confirmationReason}.`;
+  const missing = reference.missingFields.length
+    ? `缺失字段 / Missing fields: ${reference.missingFields.join(", ")}.`
+    : "";
+  const unsupported = projection?.unsupportedFields.length
+    ? `原始字段中未纳入引用行的字段仍保留 / Raw fields retained but not projected: ${projection.unsupportedFields.join(", ")}.`
+    : "";
   return [
-    `[${number}] ${authors} (${year}). ${title}. ${doi}.`,
+    `[${number}] ${authors} (${year}). ${title}.${publication ? ` ${publication}.` : ""}${identifiers ? ` ${identifiers}.` : ""} ${publisher}`.trim(),
     `来源文件 / Source record: ${reference.sourceName}.`,
-    `确切版本 / Exact version: ${reference.sourceRef.artifactId}@${reference.sourceRef.revisionId}.`,
+    `确切材料 / Exact material: ${reference.sourceRef.artifactId}@${reference.sourceRef.revisionId}#${reference.sourceRef.fragmentId}.`,
+    relationship,
+    "书目对应只标识来源文献，不证明全文访问、撤回状态或原文支持某项主张。 / The bibliographic link identifies a work; it does not verify full-text access, retraction status or claim support.",
     scope,
-    ...(reference.missingFields.length ? [`缺失字段 / Missing fields: ${reference.missingFields.join(", ")}.`] : []),
+    ...(missing ? [missing] : []),
+    ...(unsupported ? [unsupported] : []),
   ];
 }
 function blockStatusNotes(block: ManuscriptExportBlock): ManuscriptExportWarning[] {
@@ -539,10 +581,20 @@ export function createManuscriptExportProjection(
   }));
   const references = [...document.references];
   const referenceIds = new Map(references.map((reference, index) => [reference.id, index + 1]));
-  for (const reference of references) sourceAppendix.push({
-    id: `reference:${reference.id}`, kind: "reference", referenceId: reference.id, title: `Reference ${referenceIds.get(reference.id)}`,
-    lines: referenceLines(reference, referenceIds.get(reference.id) ?? 0),
-  });
+  for (const reference of references) {
+    if (reference.bibliographyBinding) warnings.push(warning("bibliography_identity_only", "书目对应只标识来源文献，不证明全文访问、撤回状态或原文支持某项主张。 / The bibliographic link identifies a work; it does not verify full-text access, retraction status or claim support."));
+    const projection = reference.bibliographyProjection;
+    sourceAppendix.push({
+      id: `reference:${reference.id}`, kind: "reference", referenceId: reference.id, title: `Reference ${referenceIds.get(reference.id)}`,
+      lines: [
+        ...referenceLines(reference, referenceIds.get(reference.id) ?? 0),
+        ...(projection ? [
+          `Bibliography projection: ${projection.schemaVersion}; original format ${projection.format}; entry type ${projection.entryType}; citekey ${projection.citekey}.`,
+          `Original bibliographic fields (JSON): ${kernelCanonicalJson(projection.rawFields)}`,
+        ] : []),
+      ],
+    });
+  }
   if (warnings.length > MANUSCRIPT_EXPORT_LIMITS.warnings) agentFail("invalid_record");
   const content: ManuscriptExportContentNode[] = [{ type: "document_title", text: document.title }];
   const appendBibliography = () => {
@@ -600,6 +652,7 @@ function statusLabel(code: string) {
     needs_calibration: "待校准 / Needs calibration", review_required: "待复核 / Review required", missing_content: "待补 / Missing",
     adopted_plan: "研究计划 / Research plan", reproduction_report: "复现报告 / Reproduction report", hypothesis: "待检验假设 / Hypothesis",
     model_candidate: "模型候选 / Model candidate", author_claim: "作者主张 / Author claim", unverified_binding: "未经核验 / Unverified",
+    bibliography_identity_only: "书目身份 / Bibliographic identity",
   };
   return labels[code] ?? "提示 / Note";
 }
@@ -640,7 +693,10 @@ function assertManuscriptExportProjection(input: unknown): ManuscriptExportProje
       for (const ref of block.resultRefs) parseResultsSourceRef(ref);
       for (const citation of block.citations) {
         const row = kernelRecord(citation, ["sourceKey", "start", "end", "quote", "sourceRef", "locator", "manuscriptLocation"]);
-        kernelSha(row.sourceKey); parseMaterialSourceRef(row.sourceRef); boundedString(row.quote, MANUSCRIPT_EXPORT_LIMITS.blockTextBytes);
+        kernelText(row.sourceKey, 512);
+        const sourceRef = parseMaterialSourceRef(row.sourceRef);
+        if (row.sourceKey !== `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`) agentFail("relation_mismatch");
+        boundedString(row.quote, MANUSCRIPT_EXPORT_LIMITS.blockTextBytes);
       }
     }
   }
@@ -718,13 +774,49 @@ function assertMarkdownNodes(nodes: unknown, depth: number, budget: { value: num
   }
 }
 function assertReference(input: unknown) {
-  const reference = kernelRecord(input, ["id", "sourceRef", "sourceName", "title", "authors", "year", "doi", "missingFields", "reviewMaterialRef", "accessScope"]);
+  const reference = kernelRecord(input, ["id", "sourceRef", "sourceName", "title", "authors", "year", "doi", "missingFields", "bibliographyBinding", "bibliographyProjection", "reviewMaterialRef", "accessScope"]);
   boundedString(reference.id, 128); parseMaterialSourceRef(reference.sourceRef); boundedString(reference.sourceName, 4096);
   if (reference.title !== null) boundedString(reference.title, 4096);
   if (!Array.isArray(reference.authors) || reference.authors.length > 128 || !Array.isArray(reference.missingFields) || reference.missingFields.length > 4) agentFail("invalid_record");
   for (const author of reference.authors) boundedString(author, 1024);
   if (reference.year !== null && (typeof reference.year !== "number" || !Number.isSafeInteger(reference.year))) agentFail("invalid_record");
   if (reference.doi !== null) boundedString(reference.doi, 512);
+  const missingFields = reference.missingFields as unknown[];
+  if (missingFields.some(field => !["author", "year", "doi", "title"].includes(String(field))) || new Set(missingFields).size !== missingFields.length) agentFail("invalid_record");
+  const binding: BibliographyBinding | undefined = reference.bibliographyBinding === undefined ? undefined : (() => {
+    const raw = kernelRecord(reference.bibliographyBinding, ["schemaVersion", "artifactId", "revisionId", "adoptionReceiptId", "entryId", "entryDigest", "projectionVersion", "confirmationReason"]);
+    if (raw.schemaVersion !== "1.0.0" || raw.projectionVersion !== "1.0.0") agentFail("invalid_record");
+    agentId(raw.artifactId); agentId(raw.revisionId); agentId(raw.adoptionReceiptId); boundedString(raw.entryId, 160); kernelSha(raw.entryDigest); boundedString(raw.confirmationReason, 2048);
+    if (!raw.confirmationReason.trim()) agentFail("invalid_record");
+    return raw as unknown as BibliographyBinding;
+  })();
+  const projection: BibliographyManuscriptProjection | undefined = reference.bibliographyProjection === undefined ? undefined : (() => {
+    const raw = kernelRecord(reference.bibliographyProjection, ["schemaVersion", "citekey", "entryType", "format", "authors", "date", "year", "title", "doi", "containerTitle", "publisher", "volume", "issue", "page", "url", "rawFields", "unsupportedFields"]);
+    if (raw.schemaVersion !== "1.0.0" || !["bibtex", "ris", "csl-json"].includes(String(raw.format))) agentFail("invalid_record");
+    for (const field of ["citekey", "entryType"]) boundedString(raw[field], field === "citekey" ? 256 : 64);
+    if (!Array.isArray(raw.authors) || raw.authors.length > 128 || !Array.isArray(raw.unsupportedFields) || raw.unsupportedFields.length > 256) agentFail("invalid_record");
+    for (const author of raw.authors) boundedString(author, 512);
+    for (const field of ["date", "title", "doi", "containerTitle", "publisher", "volume", "issue", "page", "url"]) {
+      if (raw[field] !== null) boundedString(raw[field], field === "title" ? 4096 : 8192);
+    }
+    if (raw.year !== null && (typeof raw.year !== "number" || !Number.isSafeInteger(raw.year) || raw.year < 1000 || raw.year > 9999)) agentFail("invalid_record");
+    for (const field of raw.unsupportedFields) boundedString(field, 256);
+    if (new Set(raw.unsupportedFields).size !== raw.unsupportedFields.length || !raw.rawFields || typeof raw.rawFields !== "object" || Array.isArray(raw.rawFields)) agentFail("invalid_record");
+    try { if (Buffer.byteLength(kernelCanonicalJson(raw.rawFields)) > 2_097_152) agentFail("invalid_record"); } catch { agentFail("invalid_record"); }
+    return raw as unknown as BibliographyManuscriptProjection;
+  })();
+  if (Boolean(binding) !== Boolean(projection)) agentFail("invalid_record");
+  if (projection && kernelHash({ authors: reference.authors, year: reference.year, title: reference.title, doi: reference.doi }) !== kernelHash({
+    authors: projection.authors, year: projection.year, title: projection.title, doi: projection.doi,
+  })) agentFail("relation_mismatch");
+  if (!binding && (reference.title !== null || (reference.authors as unknown[]).length || reference.year !== null || reference.doi !== null)) agentFail("relation_mismatch");
+  const expectedMissing = [
+    (reference.authors as unknown[]).length ? null : "author",
+    reference.year === null ? "year" : null,
+    reference.doi === null ? "doi" : null,
+    reference.title === null ? "title" : null,
+  ].filter(Boolean);
+  if (kernelHash(expectedMissing) !== kernelHash(missingFields)) agentFail("invalid_record");
 }
 function assertAppendixEntry(input: unknown) {
   const entry = kernelRecord(input, ["id", "kind", "sectionId", "blockId", "referenceId", "figureRef", "title", "lines"]);

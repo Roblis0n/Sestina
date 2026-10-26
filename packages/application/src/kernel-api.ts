@@ -429,7 +429,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
     const fields: Record<string, readonly string[]> = {
       backup_project:[],
       figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
-      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
+      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_bibliography_choices:["input"], manuscript_bibliography_preview:["input"], manuscript_bibliography_save:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
       manuscript_external_list:["input"], manuscript_external_read:["input"], manuscript_external_compare:["input"], manuscript_external_save:["input"],
       workflow_opinions_docx_preview:["input"], workflow_opinions_docx_import:["input"],
       agent_memory_proposal:["input"],
@@ -562,6 +562,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action === "manuscript_record_adoption") return k.manuscriptRecordAdoption(body.input, cap);
     if(action === "manuscript_check_updates") return k.manuscriptCheckUpdates(body.input, cap);
     if(action === "manuscript_update") return k.manuscriptUpdate(body.input, cap);
+    if(action === "manuscript_bibliography_choices") return k.manuscriptBibliographyChoices(body.input, cap);
+    if(action === "manuscript_bibliography_preview") return k.manuscriptBibliographyPreview(body.input, cap);
+    if(action === "manuscript_bibliography_save") return k.manuscriptBibliographySave(body.input, cap);
     if(action === "manuscript_handoff_preview") return k.manuscriptHandoffPreview(body.input, cap);
     if(action === "manuscript_export_projection") return k.manuscriptExportProjection(body.input, cap);
     if(typeof action==="string" && action.startsWith("workflow_")) {

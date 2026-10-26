@@ -391,6 +391,12 @@ export class ResearchDeliberationKernel {
     await this.agentRuns(capability); return new KernelManuscripts(this.database, this.projectId).externalSave(input);
   }
   manuscriptExportProjection(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).exportProjection(input); }
+  manuscriptBibliographyChoices(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).bibliographyChoices(input); }
+  manuscriptBibliographyPreview(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).bibliographyPreview(input); }
+  async manuscriptBibliographySave(input: unknown, capability: unknown) {
+    this.user(capability); if (this.options.readOnly) throw new KernelFault("authority_required");
+    await this.agentRuns(capability); return new KernelManuscripts(this.database, this.projectId).bibliographySave(input);
+  }
   manuscriptDraftInput(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).draftInput(input); }
   manuscriptCheckUpdates(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscripts(this.database, this.projectId).checkUpdates(input); }
   manuscriptHandoffPreview(input: unknown, capability: unknown) { this.user(capability); return new KernelManuscriptHandoff(this.database, this.projectId).preview(input); }

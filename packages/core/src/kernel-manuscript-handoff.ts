@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import {
-  agentFail, agentId, buildResultsBindings, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths, renderManuscriptMarkdown,
-  manuscriptBlockDigest, type ManuscriptBlock, type MaterialSourceRef, type ResultsSourceRef,
+  agentFail, agentId, buildResultsBindings, exportBibliography, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths, manuscriptReferenceId, renderManuscriptMarkdown,
+  manuscriptBlockDigest, type BibliographyBinding, type BibliographyEntry, type BibliographyFormat, type BibliographyManuscriptProjection,
+  type ManuscriptBlock, type MaterialSourceRef, type ResultsSourceRef,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
@@ -13,7 +14,8 @@ import { createManuscriptMarkdownReflowManifest, decorateManuscriptHandoffMarkdo
 
 export type ManuscriptHandoffAttachment =
   | { kind: "run_candidate"; runId: string; candidateId: string }
-  | { kind: "material"; artifactId: string; revisionId: string };
+  | { kind: "material"; artifactId: string; revisionId: string }
+  | { kind: "bibliography"; artifactId: string; revisionId: string; entryIds: string[]; format: BibliographyFormat };
 export interface ManuscriptHandoffChoice {
   key: string;
   selection: ManuscriptHandoffAttachment;
@@ -31,6 +33,7 @@ export interface ManuscriptHandoffPreview {
   files: ManuscriptHandoffFile[];
   figureAssets: ManuscriptHandoffFigureAsset[];
   choices: ManuscriptHandoffChoice[];
+  bibliographyRecords: ManuscriptHandoffBibliographyRecord[];
   issues: string[];
   excluded: string[];
   canRerun: false;
@@ -42,15 +45,36 @@ export interface ManuscriptHandoffFigureAsset {
   blockIds: string[];
   files: { path: string; mimeType: string; encoding: "utf8" | "base64"; digest: string; bytes: number }[];
 }
+export interface ManuscriptHandoffBibliographyRecord {
+  referenceId: string;
+  citationNumber: number;
+  sourceRef: MaterialSourceRef;
+  sourceName: string;
+  binding: BibliographyBinding | null;
+  projection: BibliographyManuscriptProjection | null;
+  missingFields: string[];
+  identityStatus: "researcher_confirmed" | "unbound";
+  contentSupport: "not_established";
+}
 function attachment(input: unknown): ManuscriptHandoffAttachment {
-  const v = kernelRecord(input, ["kind", "runId", "candidateId", "artifactId", "revisionId"]);
-  if (v.kind === "run_candidate" && v.artifactId === undefined && v.revisionId === undefined) {
+  const v = kernelRecord(input, ["kind", "runId", "candidateId", "artifactId", "revisionId", "entryIds", "format"]);
+  if (v.kind === "run_candidate" && v.artifactId === undefined && v.revisionId === undefined && v.entryIds === undefined && v.format === undefined) {
     agentId(v.runId); agentId(v.candidateId);
     return { kind: v.kind, runId: v.runId, candidateId: v.candidateId };
   }
-  if (v.kind === "material" && v.runId === undefined && v.candidateId === undefined) {
+  if (v.kind === "material" && v.runId === undefined && v.candidateId === undefined && v.entryIds === undefined && v.format === undefined) {
     agentId(v.artifactId); agentId(v.revisionId);
     return { kind: v.kind, artifactId: v.artifactId, revisionId: v.revisionId };
+  }
+  if (v.kind === "bibliography" && v.runId === undefined && v.candidateId === undefined) {
+    const bibliography = kernelRecord(input, ["kind", "artifactId", "revisionId", "entryIds", "format"]);
+    agentId(bibliography.artifactId); agentId(bibliography.revisionId);
+    if (!Array.isArray(bibliography.entryIds) || bibliography.entryIds.length < 1 || bibliography.entryIds.length > 4096 ||
+      !["bibtex", "ris", "csl-json"].includes(String(bibliography.format))) agentFail("invalid_record");
+    const entryIds = bibliography.entryIds.map(entryId => { agentId(entryId); return entryId; });
+    if (new Set(entryIds).size !== entryIds.length) agentFail("invalid_record");
+    return { kind: "bibliography", artifactId: bibliography.artifactId, revisionId: bibliography.revisionId,
+      entryIds, format: bibliography.format as BibliographyFormat };
   }
   return agentFail("invalid_record");
 }
@@ -63,6 +87,9 @@ function binaryFile(name: string, base64: string, digest: string, bytes: number,
   const actual = Buffer.from(base64, "base64");
   if (actual.toString("base64") !== base64 || actual.byteLength !== bytes || createHash("sha256").update(actual).digest("hex") !== digest) agentFail("source_changed");
   return { name, encoding: "base64", mimeType, base64, digest, bytes };
+}
+function bibliographyFormatLabel(format: BibliographyFormat) {
+  return format === "bibtex" ? "BibTeX" : format === "ris" ? "RIS" : "CSL JSON";
 }
 
 /** A selected dependency is a relationship, never an implicit file-copy grant. */
@@ -161,6 +188,21 @@ export class KernelManuscriptHandoff {
         gaps: source.material.gaps, originalFileIncluded: Boolean(original),
         originalFilePath: original ? `附件/${kernelHash(original).slice(0, 16)}/${source.material.name}` : null };
     });
+    const citedReferenceIds = new Set(blocks.flatMap(block => [
+      ...block.citations.map(citation => manuscriptReferenceId(citation.sourceRef)),
+      ...(block.citationRemaps ?? []).flatMap(remap => [manuscriptReferenceId(remap.from.sourceRef), manuscriptReferenceId(remap.to.sourceRef)]),
+    ]));
+    const bibliographyGroups = new Map<string, { artifactId: string; revisionId: string; entries: BibliographyEntry[] }>();
+    for (const reference of document.references) {
+      const binding = reference.bibliographyBinding;
+      if (!binding || !citedReferenceIds.has(reference.id)) continue;
+      const verified = this.manuscripts.readBibliographyBinding(binding);
+      if (kernelHash(verified.projection) !== kernelHash(reference.bibliographyProjection)) agentFail("relation_mismatch");
+      const key = `${binding.artifactId}:${binding.revisionId}`;
+      const group = bibliographyGroups.get(key) ?? { artifactId: binding.artifactId, revisionId: binding.revisionId, entries: [] };
+      if (!group.entries.some(entry => entry.id === verified.entry.id)) group.entries.push(verified.entry);
+      bibliographyGroups.set(key, group);
+    }
     const choices: ManuscriptHandoffChoice[] = [];
     for (const runId of new Set([...refs.values()].map(ref => ref.runId))) {
       const runRefs = [...refs.values()].filter(ref => ref.runId === runId);
@@ -189,10 +231,33 @@ export class KernelManuscriptHandoff {
       choices.push({ key: kernelHash(selection), selection, name: source.material.name, digest: source.material.original.digest,
         bytes: source.material.original.bytes, relation: "直接依据的确切版本；关联不代表复制授权，需明确选择 / Exact directly referenced version; copy only after explicit selection." });
     }
+    const bibliographyAttachmentTexts = new Map<string, string>();
+    for (const group of bibliographyGroups.values()) for (const format of ["bibtex", "ris", "csl-json"] as const) {
+      const selection: ManuscriptHandoffAttachment = { kind: "bibliography", artifactId: group.artifactId, revisionId: group.revisionId,
+        entryIds: group.entries.map(entry => entry.id), format }, text = exportBibliography(format, group.entries), key = kernelHash(selection),
+        digest = kernelBytesHash(text), extension = format === "bibtex" ? "bib" : format === "csl-json" ? "json" : "ris",
+        name = `本稿所引书目-${kernelHash({ artifactId: group.artifactId, revisionId: group.revisionId }).slice(0, 10)}.${extension}`,
+        sourceFormats = [...new Set(group.entries.map(entry => entry.format))].sort(),
+        convertedFormats = sourceFormats.filter(sourceFormat => sourceFormat !== format),
+        sameFormatCount = group.entries.filter(entry => entry.format === format).length,
+        conversion = convertedFormats.length
+          ? `跨格式转换 / Converted: ${convertedFormats.map(sourceFormat => `${bibliographyFormatLabel(sourceFormat)} -> ${bibliographyFormatLabel(format)}`).join(", ")}.`
+          : `无跨格式转换 / No cross-format conversion: ${bibliographyFormatLabel(format)} entries retain their original format.`,
+        retention = sameFormatCount === group.entries.length
+          ? `所有条目均保留原始条目文本及上下文 / All entries retain their original entry text and context.`
+          : sameFormatCount > 0
+            ? `${sameFormatCount} 条目标格式记录保留原始条目文本及上下文 / ${sameFormatCount} entries already in the target format retain their original entry text and context.`
+            : `源条目均转换为目标格式 / All source entries are converted to the target format.`,
+        relation = `${group.entries.length} 条本稿实际引用的记录，来自确切已采纳版本 ${group.artifactId}@${group.revisionId}；仅显式选择时附带。源格式 / Source formats: ${sourceFormats.map(bibliographyFormatLabel).join(", ")}；目标格式 / Target format: ${bibliographyFormatLabel(format)}. ${conversion} ${retention} 跨格式转换仅保留通用书目字段；个人姓名与团体作者的结构区分、详细日期及扩展字段可能丢失。原始字段仍保留在交接来源索引中；所引条目子集不表示书目库级冲突已解决。 / Included only when explicitly selected. Cross-format conversion keeps common bibliographic fields only; structured personal/group author distinctions, detailed dates and extension fields may be lost. Raw fields remain in the handoff source index, and the cited subset does not establish that library-level conflicts are resolved.`;
+      bibliographyAttachmentTexts.set(key, text);
+      choices.push({ key, selection, name, digest, bytes: Buffer.byteLength(text),
+        relation });
+    }
     const attachments = selected.map(selection => {
       const choice = choices.find(c => c.key === kernelHash(selection)) ?? agentFail("permission_denied");
       let text: string;
       if (selection.kind === "run_candidate") text = this.runs.candidateText(selection.runId, selection.candidateId);
+      else if (selection.kind === "bibliography") text = bibliographyAttachmentTexts.get(choice.key) ?? agentFail("source_changed");
       else {
         const original = this.materials.export({ artifactId: selection.artifactId, revisionId: selection.revisionId, part: "original" });
         text = new TextDecoder("utf-8", { fatal: true }).decode(original.bytes);
@@ -248,11 +313,23 @@ export class KernelManuscriptHandoff {
         ...(block.kind === "figure" ? { figureRef: block.figureRef, figureCaption: block.figureCaption, figureAltText: block.figureAltText, figureAuthorExplanation: block.figureAuthorExplanation } : {}),
         derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null, resultMaterialRef: block.resultMaterialRef ?? null, planRef: block.planRef ?? null, reproductionReportId: block.reproductionReportId ?? null };
     }));
-    const index = file("来源与运行索引.json", JSON.stringify({ format: "sestina-manuscript-handoff", schemaVersion: "1.0.0",
+    const bibliographyRecords: ManuscriptHandoffBibliographyRecord[] = document.references.map((reference, index) => ({
+      referenceId: reference.id,
+      citationNumber: index + 1,
+      sourceRef: reference.sourceRef,
+      sourceName: reference.sourceName,
+      binding: reference.bibliographyBinding ?? null,
+      projection: reference.bibliographyProjection ?? null,
+      missingFields: [...reference.missingFields],
+      identityStatus: reference.bibliographyBinding ? "researcher_confirmed" : "unbound",
+      contentSupport: "not_established",
+    }));
+    const index = file("来源与运行索引.json", JSON.stringify({ format: "sestina-manuscript-handoff", schemaVersion: "1.1.0",
       manuscript: { manuscriptId: v.manuscriptId, draftId: v.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId,
         receiptId: adoption.receiptId, reviewId: adoption.reviewId, digest: manuscriptFile.digest, path: manuscriptFile.name, language: document.language },
       reflow: reflowManifest,
       selection: document.selection, terminology: document.terminology, references: document.references,
+      bibliographyRecords,
       blocks: blockIndex, sources: sourceIndex, sourceStates: read.sourceStates, results: projections, executions: executionRecords,
       figures: figureIndex,
       derivedBlockSources: [...derivedBlocks.values()].map(({ draftId, sectionId, block, blockDigest }) => ({ draftId, sectionId, blockId: block.id, blockDigest,
@@ -267,7 +344,7 @@ export class KernelManuscriptHandoff {
     // The same path and content validation is applied during preview and final archive creation.
     createManuscriptArchive(files);
     const frozen = { manuscriptId: String(v.manuscriptId), draftId: String(v.draftId), artifactId: adoption.artifactId,
-      revisionId: adoption.revisionId, files, figureAssets, issues, excluded, canRerun: false as const };
+      revisionId: adoption.revisionId, files, figureAssets, issues, excluded, bibliographyRecords, canRerun: false as const };
     return { ...frozen, previewHash: kernelHash(frozen), choices };
   }
 }
