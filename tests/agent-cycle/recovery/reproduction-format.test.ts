@@ -13,8 +13,8 @@ import {
 import { AGENT_SCHEMA_VERSION, migration045 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades schema44 to paper reproduction format45, preserves its ledger, restores and fences the prior writer", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(45);
+it("upgrades schema44 through paper reproduction and later formats, preserves its ledger, restores and fences the prior writer", async () => {
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(45);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -39,17 +39,17 @@ it("upgrades schema44 to paper reproduction format45, preserves its ledger, rest
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 44,
-      targetSchema: 45,
+      targetSchema: AGENT_SCHEMA_VERSION,
     });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(beforeRun);
-    expect(k.schemaVersion).toBe(45);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const journal = k.database.all<{
       version: number;
       name: string;
       status: string;
     }>("SELECT version,name,status FROM migrations ORDER BY version");
-    expect(journal.at(-1)).toEqual({
+    expect(journal.find(entry => entry.version === 45)).toEqual({
       version: 45,
       name: "045-paper-result-reproduction",
       status: "completed",
@@ -85,7 +85,7 @@ it("upgrades schema44 to paper reproduction format45, preserves its ledger, rest
       kernelRecovery: true,
     });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(45);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = {
       projectRoot: f.root,
       backupId: backup.value.backupId,
@@ -101,7 +101,7 @@ it("upgrades schema44 to paper reproduction format45, preserves its ledger, rest
         expectedManifestHash: preview.value.manifestHash,
       }),
     ).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(45);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(AGENT_SCHEMA_VERSION);
 
     const exec = vi.fn();
     migration045.up({ exec } as never);

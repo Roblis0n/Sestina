@@ -4,9 +4,10 @@ import { OpinionWorkflowPanel } from "../client/src/components/product/OpinionWo
 import { opinionTargetSelectionFromOffsets } from "../client/src/components/product/opinion-target-selection.js";
 import { opinionDocxCellLocation, opinionDocxMappingStatusLabel, opinionStructuredFieldForBlock } from "../client/src/components/product/opinion-docx-labels.js";
 import { externalDetailLabel } from "../client/src/components/product/manuscript-external-labels.js";
+import { prepareOpinionMatrixExport } from "../client/src/components/product/opinion-matrix-export.js";
 import { renewedAgentScope } from "../client/src/api/agent-scope-renewal.js";
 import type { AgentBudgetDto, AgentScopeDto } from "../client/src/api/agent-dto.js";
-import { buildOpinionDocxImportInput, buildOpinionResponseBasisReviewInput, buildOpinionRevisionRecoveryInput, buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionDocxImportPreview, decodeOpinionRevisionPreview, decodeOpinionRoundList, decodeOpinionSourceRefreshPreview, decodeOpinionWorkspace, sameOpinionManuscriptBinding, type OpinionWorkspaceDto } from "../client/src/api/opinions-dto.js";
+import { buildOpinionDocxImportInput, buildOpinionResponseBasisReviewInput, buildOpinionRevisionRecoveryInput, buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionDocxImportPreview, decodeOpinionRevisionPreview, decodeOpinionRoundList, decodeOpinionSourceRefreshPreview, decodeOpinionWorkspace, sameOpinionManuscriptBinding, type OpinionWorkspaceDto, type OpinionPreviewDto } from "../client/src/api/opinions-dto.js";
 import type { MaterialListDto, MaterialSourceRefDto } from "../client/src/api/material-dto.js";
 import { activeStructuredManuscriptHeads, matchesFormalManuscriptRead } from "../client/src/components/product/opinion-manuscript-head.js";
 
@@ -98,6 +99,60 @@ const workspace = (): OpinionWorkspaceDto => ({
 });
 
 describe("W06 opinion client projection", () => {
+  it("rechecks each exact reproduction source at export and retains its version status", async () => {
+    const base = workspace();
+    const item = base.round.items[0];
+    if (!item) throw Error("missing test item");
+    item.reproductionRefs = [{ reportId: "report-1", targetId: "target-1" }] as NonNullable<typeof item.reproductionRefs>;
+    const preview = { ...base, draftId: "draft-1", previewHash: "c".repeat(64), matrixMarkdown: "previous matrix" } as OpinionPreviewDto;
+    const fresh = { ...preview, matrixMarkdown: "current verified matrix", reproductionStatuses: [{ itemId: item.id, reportId: "report-1", targetId: "target-1", status: "needs_review" as const, reasons: ["reproduction_target_or_conditions_changed"] }] };
+    let reads = 0;
+    const fetchFresh = () => { reads += 1; return Promise.resolve(fresh); };
+    const markdown = await prepareOpinionMatrixExport(preview, "markdown", fetchFresh);
+    const json = await prepareOpinionMatrixExport(preview, "json", fetchFresh);
+    expect(reads).toBe(2);
+    expect(markdown).toBe("current verified matrix");
+    expect(JSON.parse(json)).toMatchObject({ format: "sestina-opinion-matrix-export", schemaVersion: "1.0.0", draftId: "draft-1", round: base.round, reproductionStatuses: fresh.reproductionStatuses });
+    await expect(prepareOpinionMatrixExport(preview, "markdown", () => Promise.resolve({ ...fresh, reproductionStatuses: [{ ...fresh.reproductionStatuses[0], itemId: item.id, reportId: "report-1", targetId: "target-1", status: "unverifiable" as const, reasons: ["reproduction_source_unverifiable"] }] }))).rejects.toThrow("reproduction_source_unverifiable");
+    await expect(prepareOpinionMatrixExport(preview, "json", () => Promise.resolve({ ...fresh, reproductionStatuses: [] }))).rejects.toThrow("reproduction_source_unverifiable");
+    await expect(prepareOpinionMatrixExport(preview, "json", () => Promise.resolve({ ...fresh, draftId: "other-draft" }))).rejects.toThrow("opinion_export_revision_changed");
+  });
+  it("keeps the legacy matrix JSON shape and avoids a new fetch when there are no reproduction references", async () => {
+    const preview = { ...workspace(), draftId: "draft-1", previewHash: "c".repeat(64), matrixMarkdown: "original matrix" } as OpinionPreviewDto;
+    const unexpectedRead = () => { throw Error("unexpected read"); };
+    expect(await prepareOpinionMatrixExport(preview, "json", unexpectedRead)).toBe(JSON.stringify(preview.round, null, 2));
+    expect(await prepareOpinionMatrixExport(preview, "markdown", unexpectedRead)).toBe("original matrix");
+  });
+  it("rejects incomplete reproduction comparison references instead of treating them as trusted evidence", () => {
+    const value = structuredClone(workspace()) as unknown as { round: { items: Record<string, unknown>[] } };
+    const item = value.round.items[0];
+    if (!item) throw Error("missing test item");
+    item.reproductionRefs = [{ reportId: "report-1" }];
+    expect(() => decodeOpinionWorkspace(value)).toThrow();
+  });
+  it("retains exact adopted comparison references and their item-specific review status", () => {
+    const ref = {
+      schemaVersion: "1.0.0", reportId: "report-1", contractId: "contract-1", contractDigest: "a".repeat(64),
+      targetId: "target-1", targetDigest: "b".repeat(64), comparisonDigest: "c".repeat(64),
+      artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1", candidateId: "candidate-2", reportDigest: "d".repeat(64),
+      runId: null, timing: "post_hoc", sourceRef: null, executionStatus: "not_started", metric: "p", reportedText: "p < 0.05",
+      value: null, actual: null, rawActual: null, absoluteDifference: null, relativeDifference: null,
+      unit: "dimensionless", precision: null, judgment: "failed_or_unknown", comparisonReason: "verified_result_unavailable", undefinedReason: null, missing: [], rule: { kind: "unconfirmed" }, mappingSummary: "{}", scope: null,
+    };
+    const value = structuredClone(workspace()) as unknown as Record<string, unknown>;
+    const round = value.round as { items: Record<string, unknown>[] };
+    const item = round.items[0];
+    if (!item) throw Error("missing test item");
+    item.reproductionRefs = [ref];
+    value.availableReproductions = [ref];
+    value.reproductionStatuses = [{ itemId: "item-1", reportId: "report-1", targetId: "target-1", status: "needs_review", reasons: ["target_changed"] }];
+    const decoded = decodeOpinionWorkspace(value);
+    expect(decoded.round.items[0]?.reproductionRefs?.[0]).toMatchObject({ executionStatus: "not_started", value: null, judgment: "failed_or_unknown", receiptId: "receipt-1" });
+    expect(decoded.availableReproductions).toHaveLength(1);
+    expect(decoded.reproductionStatuses?.[0]).toMatchObject({ itemId: "item-1", status: "needs_review" });
+    value.reproductionStatuses = [{ itemId: "other-item", reportId: "report-1", targetId: "target-1", status: "current", reasons: [] }];
+    expect(() => decodeOpinionWorkspace(value)).toThrow();
+  });
   it("keeps the active adopted manuscript current when a newer saved draft is not adopted", () => {
     const manuscriptId = "rman_123456789ABCDEFGHJKMNPQRS";
     const material = (draftId: string) => ({

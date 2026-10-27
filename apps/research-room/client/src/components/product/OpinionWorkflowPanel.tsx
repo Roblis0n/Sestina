@@ -34,6 +34,7 @@ import {
   type OpinionItemDto,
   type OpinionRevisionEditDto,
   type OpinionAdoptionDto,
+  type OpinionReproductionRefDto,
   type OpinionPreviewDto,
   type OpinionResponseDto,
   type OpinionRevisionPreviewDto,
@@ -48,6 +49,7 @@ import { decodeResultsSources, type ResultsSourceDto } from "../../api/results-d
 import { Button } from "../primitives/Button.js";
 import { opinionDocxCellLocation, opinionDocxFieldLabel, opinionDocxMappingStatusLabel, opinionStructuredFieldForBlock } from "./opinion-docx-labels.js";
 import { opinionTargetSelectionFromOffsets } from "./opinion-target-selection.js";
+import { prepareOpinionMatrixExport } from "./opinion-matrix-export.js";
 import { activeStructuredManuscriptHeads, matchesFormalManuscriptRead } from "./opinion-manuscript-head.js";
 import { externalDetailLabel } from "./manuscript-external-labels.js";
 import "../../styles/workflows.css";
@@ -97,6 +99,7 @@ const parseSourceKey = (value: string) => {
   return artifactId && revisionId ? { artifactId, revisionId } : undefined;
 };
 const isPlainRecord = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
+const reproductionRefKey = (ref: Pick<OpinionReproductionRefDto, "reportId" | "targetId">) => JSON.stringify([ref.reportId, ref.targetId]);
 const defaultItem = (comment: OpinionCommentDto, span: { start: number; end: number; text: string }, id = itemId()): OpinionItemDto => ({
   id,
   commentId: comment.id,
@@ -166,6 +169,7 @@ export function OpinionWorkflowPanel({
     [selectedItems, setSelectedItems] = useState<string[]>([]),
     [matrixChoice, setMatrixChoice] = useState(""),
     [adoptionChoices, setAdoptionChoices] = useState<Record<string, string>>({}),
+    [reproductionChoices, setReproductionChoices] = useState<Record<string, string>>({}),
     [matrixReason, setMatrixReason] = useState(""),
     [replyReason, setReplyReason] = useState(""),
     [replyBasisReviewReasons, setReplyBasisReviewReasons] = useState<Record<string, string>>({}),
@@ -310,7 +314,12 @@ export function OpinionWorkflowPanel({
     try { await work(); }
     catch (failure) {
       const code = failure && typeof failure === "object" && "code" in failure ? String(failure.code) : failure instanceof Error ? failure.message : "operation_failed";
-      setError(`${say("操作未完成，意见原文与当前编辑已保留。", "The operation did not finish. Original opinions and current edits are retained.")} (${code})`);
+      const explanation = code === "reproduction_source_unverifiable"
+        ? say("复现依据来源无法核验，矩阵导出已阻止。", "A reproduction evidence source cannot be verified; matrix export was blocked.")
+        : code === "opinion_export_revision_changed"
+          ? say("导出版本与预览不一致，请重新读取矩阵。", "The export revision differs from the preview; reload the matrix.")
+          : say("操作未完成，意见原文与当前编辑已保留。", "The operation did not finish. Original opinions and current edits are retained.");
+      setError(`${explanation} (${code})`);
     } finally { busyRef.current = false; setBusy(false); }
   };
   const clearActionRequest = (key: string) => {
@@ -686,7 +695,7 @@ export function OpinionWorkflowPanel({
   const loadPreview = async (base: OpinionWorkspaceDto | undefined = workspace) => {
     if (!base?.draftId) throw Error("opinion_draft_required");
     const value = await researchRoomApi.kernel(projectId, "workflow_opinions_preview", { input: { candidateId: base.candidateId, draftId: base.draftId } }, decodeOpinionPreview);
-    setPreview(value); setWorkspace((old) => old ? { ...old, round: value.round, draftId: value.draftId, previewHash: value.previewHash, availableMatrices: value.availableMatrices, availableAdoptions: value.availableAdoptions, pendingRevisionLinks: value.pendingRevisionLinks, invalidations: value.invalidations } : old);
+    setPreview(value); setWorkspace((old) => old ? { ...old, round: value.round, draftId: value.draftId, previewHash: value.previewHash, availableMatrices: value.availableMatrices, availableAdoptions: value.availableAdoptions, availableReproductions: value.availableReproductions, reproductionStatuses: value.reproductionStatuses, pendingRevisionLinks: value.pendingRevisionLinks, invalidations: value.invalidations } : old);
   };
   const prepareMatrix = async () => {
     if (!workspace?.draftId) throw Error("opinion_draft_required");
@@ -727,6 +736,18 @@ export function OpinionWorkflowPanel({
   const exportText = (filename: string, text: string, mime: string) => {
     const blob = new Blob([text], { type: `${mime};charset=utf-8` }), url = URL.createObjectURL(blob), anchor = document.createElement("a");
     anchor.href = url; anchor.download = filename; anchor.click(); window.setTimeout(() => { URL.revokeObjectURL(url); }, 1000);
+  };
+  const exportMatrix = async (format: "markdown" | "json") => {
+    if (!preview) throw Error("opinion_draft_required");
+    const text = await prepareOpinionMatrixExport(preview, format, async () => {
+      const fresh = await researchRoomApi.kernel(projectId, "workflow_opinions_preview", { input: { candidateId: preview.candidateId, draftId: preview.draftId } }, decodeOpinionPreview);
+      setPreview(fresh);
+      setWorkspace((old) => old?.candidateId === fresh.candidateId && old.draftId === fresh.draftId
+        ? { ...old, round: fresh.round, previewHash: fresh.previewHash, availableMatrices: fresh.availableMatrices, availableAdoptions: fresh.availableAdoptions, availableReproductions: fresh.availableReproductions, reproductionStatuses: fresh.reproductionStatuses, pendingRevisionLinks: fresh.pendingRevisionLinks, invalidations: fresh.invalidations }
+        : old);
+      return fresh;
+    });
+    exportText(format === "markdown" ? "意见处置矩阵.md" : "意见处置矩阵.json", text, format === "markdown" ? "text/markdown" : "application/json");
   };
   const exportAdoptedReply = async () => {
     const selected = adoptedReplyChoices.find((reply) => `${reply.artifactId}\u001f${reply.revisionId}` === replyExportChoice);
@@ -1043,6 +1064,56 @@ export function OpinionWorkflowPanel({
       setItems(nextItems); setResponses(nextResponses); setUnprocessed([...unprocessed.filter((row) => !selectedCommentIdSet.has(row.commentId)), ...nextUnprocessed]); setSelectedItems(proposals.map((item) => item.id)); setEditorDirty(true); setPreview(undefined);
     }
   };
+  const renderReproductionEvidence = (item: OpinionItemDto, ref: OpinionReproductionRefDto) => {
+    const state = workspace?.reproductionStatuses?.find((row) => row.itemId === item.id && row.reportId === ref.reportId && row.targetId === ref.targetId);
+    const reasonText = (reason: string) => ({
+      reproduction_target_or_conditions_changed: say("目标定义、比较规则或分析条件已变化", "Target definition, comparison rule or analysis conditions changed"),
+      reproduction_comparison_or_execution_changed: say("相关比较结果或执行来源已变化", "The relevant comparison or execution source changed"),
+      reproduction_source_changed: say("论文或分析输入材料已变化", "The paper or analysis input material changed"),
+      reproduction_target_source_changed: say("论文目标的来源材料已变化", "The target's paper source changed"),
+      reproduction_analysis_input_changed: say("分析输入材料已变化", "The analysis input material changed"),
+      reproduction_source_unverifiable: say("原报告、回执、合同或运行来源无法核验", "The original report, receipt, contract or execution source cannot be verified"),
+      target_material_missing: say("缺少目标来源或所需资料", "Target source or required material is missing"),
+      verified_result_unavailable: say("没有可核验的实际结果", "No verified actual result is available"),
+      result_not_available: say("实际数值缺失或不可估计", "Actual value is missing or not estimable"),
+      insufficient_sample: say("有效样本不足", "Insufficient valid sample"),
+      both_zero_variance: say("两组样本方差均为零", "Both sample variances are zero"),
+      numerical_failure: say("数值无法可靠估计", "Numerical estimation failed"),
+      contrast_direction_or_groups_unconfirmed: say("对比方向或组别不一致，待确认", "Contrast direction or groups do not match; confirmation required"),
+      reported_method_mismatch_or_unknown: say("论文方法不同或未知", "Paper method differs or is unknown"),
+      reported_test_tail_mismatch_or_unknown: say("论文检验方向不同或未知", "Paper test tails differ or are unknown"),
+      reported_confidence_mismatch_or_unknown: say("论文置信水平不同或未知", "Paper confidence level differs or is unknown"),
+    } as Record<string, string>)[reason] ?? reason;
+    const stateText = state?.status === "current" ? say("当前依据可核验", "Current basis verified") :
+      state?.status === "historical" ? say("历史快照仍可核验", "Historical snapshot remains verifiable") :
+      state?.status === "needs_review" ? say("相关新版本需复核", "Relevant newer version needs review") :
+      state?.status === "unverifiable" ? say("来源无法核验", "Source cannot be verified") : say("等待保存与服务端核验", "Awaiting save and server verification");
+    const resultText = ref.judgment === "within_tolerance" ? say("已比较且符合容差", "Compared and within tolerance") :
+      ref.judgment === "outside_tolerance" ? say("已比较但存在差异", "Compared with a difference") :
+      say("未形成符合判断", "No agreement judgment");
+    const executionText = ({
+      not_started: say("尚未开始", "Not started"),
+      not_executed: say("尚未执行分析", "Analysis not executed"),
+      executed_result_unselected: say("已执行，但未选择核验结果", "Executed, but no verified result selected"),
+      completed: ref.sourceRef ? say("已执行，结果来源已核验", "Executed with a verified result source") : say("完成状态，未选择核验结果", "Completed status, no verified result selected"),
+      partial: say("结果仅部分覆盖", "Result coverage is partial"),
+      failed: say("执行失败", "Execution failed"),
+      uncertain: say("执行状态不确定", "Execution uncertain"),
+      failed_or_unknown: say("执行失败或状态未知", "Execution failed or unknown"),
+    } as Record<string, string>)[ref.executionStatus] ?? ref.executionStatus;
+    return <article key={reproductionRefKey(ref)} className="opinion-response-basis-item" data-testid="opinion-reproduction-evidence">
+      <strong>{ref.metric} · {ref.targetId}</strong>
+      <p>{say("报告", "Report")}: {ref.reportId} · {ref.artifactId} / {ref.revisionId} · {say("采纳回执", "Adoption receipt")}: {ref.receiptId}</p>
+      <p>{say("合同", "Contract")}: {ref.contractId} · {ref.timing === "post_hoc" ? say("事后对照", "Post-hoc comparison") : say("事前设定", "Prospective setup")}</p>
+      <p>{say("执行与结果状态", "Execution and result status")}: {executionText} · Run {ref.runId ?? say("未创建", "not created")}</p>
+      <p>{ref.sourceRef ? `${say("已核验实际分析来源", "Verified actual analysis source")}: ${ref.sourceRef.sourceKind} · ${ref.sourceRef.jobAttemptId} · ${ref.sourceRef.output.name} · ${ref.sourceRef.output.digest}` : say("尚无可核验的实际分析结果来源", "No verified actual analysis source is available")}</p>
+      <p>{say("论文原文", "Reported text")}: {ref.reportedText || say("未提供", "Not provided")} · {say("实际值", "Actual value")}: {ref.actual ?? say("未知", "Unknown")} · {say("单位", "Unit")}: {ref.unit ?? say("未知", "Unknown")}</p>
+      <p>{say("比较结果", "Comparison")}: {resultText} · {ref.judgment}</p>
+      {(ref.comparisonReason !== null || ref.undefinedReason !== null || ref.missing.length > 0) && <p>{say("原因与缺失资料", "Reasons and missing materials")}: {[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter((reason): reason is string => Boolean(reason)).map(reasonText).join("; ")}</p>}
+      <p role={state?.status === "needs_review" || state?.status === "unverifiable" ? "alert" : undefined}>{stateText}{state?.reasons.length ? ` · ${state.reasons.map(reasonText).join("; ")}` : ""}</p>
+      <details><summary>{say("查看比较规则、方向与实际来源", "Inspect comparison rule, direction and execution source")}</summary><pre tabIndex={0}>{JSON.stringify({ rule: ref.rule, mapping: ref.mappingSummary, scope: ref.scope, precision: ref.precision, rawActual: ref.rawActual, absoluteDifference: ref.absoluteDifference, relativeDifference: ref.relativeDifference, sourceRef: ref.sourceRef }, null, 2)}</pre></details>
+    </article>;
+  };
   const renderItem = (item: OpinionItemDto, index: number) => {
     const comment = workspace?.round.comments.find((entry) => entry.id === item.commentId);
     const currentMaterialTargetChoice = item.target.status === "confirmed" && !item.target.structured
@@ -1121,6 +1192,21 @@ export function OpinionWorkflowPanel({
         {item.changes.map((change) => <div key={change.id}><p>{say("修订关系", "Revision link")}: {change.artifactId} · {change.baseRevisionId} → {change.newRevisionId ?? say("尚无正式修订", "No adopted revision")} · {change.receiptId ?? say("无提交回执", "No commit receipt")}</p>{change.afterRefs?.length ? <details><summary>{say("采纳后稿件位置", "Post-adoption manuscript locations")}</summary><ul>{change.afterRefs.map((ref) => <li key={`${ref.artifactId}:${ref.revisionId}:${ref.fragmentId}`}>{ref.artifactId} / {ref.revisionId} / {ref.fragmentId} · {ref.locator.start}–{ref.locator.end}</li>)}</ul></details> : null}</div>)}
         {item.evidenceRefs.length > 0 && <details><summary>{say("关联的原始证据", "Linked source evidence")}</summary><ul>{item.evidenceRefs.map((ref) => <li key={`${ref.artifactId}:${ref.revisionId}:${ref.fragmentId}`}>{ref.artifactId} / {ref.revisionId} / {ref.fragmentId}</li>)}</ul></details>}
         {item.resultRefs.length > 0 && <details><summary>{say("关联的实际分析结果", "Linked analysis results")}</summary><ul>{item.resultRefs.map((ref, i) => <li key={`${ref.runId}:${ref.jobAttemptId}:${i}`}>{ref.sourceKind} · {ref.runId} · {ref.jobAttemptId} · {ref.output.name} · {ref.output.digest}</li>)}</ul></details>}
+        <section className="opinion-reproduction-evidence" aria-label={say("复现比较项依据", "Reproduction comparison evidence")}>
+          <h5>{say("复现比较项依据", "Reproduction comparison evidence")}</h5>
+          <p>{say("仅可选择已正式采纳报告中的具体目标。未比较项目可以说明尚未完成，不能作为成功复现的证明。更换依据后请保存草稿并逐条复核受影响回复。", "Choose specific targets from formally adopted reports. An un-compared target can document unfinished work, but cannot prove successful reproduction. After changing a basis, save the draft and review each affected response.")}</p>
+          <label>{say("选择已采纳复现报告的比较项", "Choose a comparison item from an adopted reproduction report")}
+            <select aria-label={say("选择已采纳复现报告的比较项", "Choose a comparison item from an adopted reproduction report")} value={reproductionChoices[item.id] ?? ""} onChange={(event) => { setReproductionChoices((old) => ({ ...old, [item.id]: event.target.value })); }}>
+              <option value="">{say("选择报告和目标", "Choose report and target")}</option>
+              {(workspace?.availableReproductions ?? []).map((ref) => <option key={reproductionRefKey(ref)} value={reproductionRefKey(ref)}>{ref.metric} · {ref.targetId} · {ref.reportId} · {ref.revisionId} · {ref.judgment}</option>)}
+            </select>
+          </label>
+          <Button disabled={!(workspace?.availableReproductions ?? []).some((ref) => reproductionRefKey(ref) === reproductionChoices[item.id] && !(item.reproductionRefs ?? []).some((selected) => reproductionRefKey(selected) === reproductionRefKey(ref)))} onClick={() => {
+            const selected = workspace?.availableReproductions?.find((ref) => reproductionRefKey(ref) === reproductionChoices[item.id]);
+            if (selected && !(item.reproductionRefs ?? []).some((ref) => reproductionRefKey(ref) === reproductionRefKey(selected))) updateItem(item.id, { reproductionRefs: [...(item.reproductionRefs ?? []), selected] });
+          }}>{say("添加此复现比较项", "Add this reproduction comparison item")}</Button>
+          {(item.reproductionRefs ?? []).map((ref) => <div key={reproductionRefKey(ref)}>{renderReproductionEvidence(item, ref)}<Button variant="quiet" onClick={() => { updateItem(item.id, { reproductionRefs: (item.reproductionRefs ?? []).filter((selected) => reproductionRefKey(selected) !== reproductionRefKey(ref)) }); }}>{say("取消关联此比较项", "Remove this comparison item")}</Button></div>)}
+        </section>
         <details className="opinion-links"><summary>{say("关联真实证据、分析与研究任务", "Link actual evidence, analyses and research tasks")}</summary>
           <label>{say("选择已保存证据材料版本", "Choose a saved evidence material revision")}<select aria-label={say("选择证据材料版本", "Choose evidence material revision")} value={evidenceKey} onChange={(event) => { setEvidenceKey(event.target.value); setEvidenceSource(undefined); setEvidenceTargetItemId(item.id); }}><option value="">{say("选择材料版本", "Choose material revision")}</option>{choices.filter((choice) => choice.availability === "parsed").map((choice) => <option key={choice.key} value={choice.key}>{choice.title} · {choice.revisionId}</option>)}</select></label>
           {evidenceKey && <Button disabled={busy} onClick={() => void run(() => loadSource(evidenceKey, "evidence", item.id))}>{say("读取所选证据材料", "Read selected evidence material")}</Button>}
@@ -1326,7 +1412,7 @@ export function OpinionWorkflowPanel({
         {preview && <section className="opinion-preview" aria-label={say("完整回复与矩阵预览", "Complete reply and matrix preview")}>
           <h4>{say("完整处置矩阵预览", "Complete disposition matrix preview")}</h4><details open><summary>{say("人可读矩阵", "Human-readable matrix")}</summary><pre className="kernel-json">{preview.matrixMarkdown}</pre></details>
           <details><summary>{say("逐条回复草稿", "Point-by-point reply draft")}</summary><pre className="kernel-json">{preview.repliesMarkdown}</pre></details>
-          <div className="kernel-actions"><Button onClick={() => { exportText("意见处置矩阵.md", preview.matrixMarkdown, "text/markdown"); }}>{say("导出矩阵 Markdown", "Export matrix Markdown")}</Button><Button onClick={() => { exportText("意见处置矩阵.json", JSON.stringify(preview.round, null, 2), "application/json"); }}>{say("导出矩阵 JSON", "Export matrix JSON")}</Button><Button onClick={() => { exportText("实际修改索引.md", revisionIndexMarkdown(preview.round), "text/markdown"); }}>{say("导出真实修改索引", "Export actual revision index")}</Button></div>
+          <div className="kernel-actions"><Button disabled={busy} onClick={() => void run(() => exportMatrix("markdown"))}>{say("导出矩阵 Markdown", "Export matrix Markdown")}</Button><Button disabled={busy} onClick={() => void run(() => exportMatrix("json"))}>{say("导出矩阵 JSON", "Export matrix JSON")}</Button><Button onClick={() => { exportText("实际修改索引.md", revisionIndexMarkdown(preview.round), "text/markdown"); }}>{say("导出真实修改索引", "Export actual revision index")}</Button></div>
           <label>{say("矩阵采纳理由", "Matrix adoption reason")}<textarea aria-label={say("矩阵采纳理由", "Matrix adoption reason")} rows={2} value={matrixReason} onChange={(event) => { setMatrixReason(event.target.value); }} /></label><Button disabled={busy || readOnly || !matrixReason.trim() || editorDirty} onClick={() => void run(prepareMatrix)}>{say("将矩阵送入正式审议", "Send matrix to formal Review")}</Button>
         </section>}
         <section className="opinion-agent-work" aria-label={say("受管 Pi 意见工作", "Managed Pi opinion work")}>
@@ -1347,6 +1433,10 @@ export function OpinionWorkflowPanel({
           {responses.map((response, index) => <fieldset key={response.id} disabled={busy || readOnly}>
             <legend><label><input type="checkbox" checked={response.selected} onChange={(event) => { updateResponse(response.id, { selected: event.target.checked }); }} />{say("纳入本次回复", "Include in this reply set")} {index + 1}</label></legend>
             <p>{say("关联意见", "Linked issues")}: {response.itemIds.join(", ")}</p>
+            {response.itemIds.map((id) => {
+              const item = items.find((entry) => entry.id === id);
+              return item?.reproductionRefs?.length ? <details key={id}><summary>{say("此意见关联的复现比较项", "Reproduction comparisons linked to this issue")} · {id}</summary>{item.reproductionRefs.map((ref) => renderReproductionEvidence(item, ref))}</details> : null;
+            })}
             {response.staleReasons.length > 0 && <p role="alert">{say("此回复因相关版本变化待复核", "This reply needs review after related version changes")}: {response.staleReasons.join("; ")}</p>}
             <p>{say("核验状态", "Verification status")}: {response.status === "verified" ? say("服务端绑定事实已核验", "Server-bound facts verified") : response.status === "needs_calibration" ? say("待校准／复核", "Needs calibration / review") : say("作者草稿", "Author draft")}</p>
             <label>{say("作者逐条回复", "Author response")}<textarea aria-label={say("作者逐条回复", "Author response")} rows={6} value={response.text} onChange={(event) => { updateResponse(response.id, { text: event.target.value }); }} /></label>

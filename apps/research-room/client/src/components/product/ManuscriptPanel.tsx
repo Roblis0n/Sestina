@@ -3,7 +3,7 @@ import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import type { KernelReviewDto } from "../../api/kernel-dto.js";
 import type { OpinionManuscriptBindingDto } from "../../api/opinions-dto.js";
 import { decodeManuscriptBibliographyChoices, decodeManuscriptBibliographyPreview, type ManuscriptBibliographyChoicesDto, type ManuscriptBibliographyPreviewDto, type ManuscriptBibliographyProjectionDto, type ManuscriptBibliographySelectionDto } from "../../api/manuscript-bibliography-dto.js";
-import { decodeManuscriptDraftInput, decodeManuscriptHandoffPreview, decodeManuscriptPrepareAdoption, decodeManuscriptRead, decodeManuscriptUpdatePreview, decodeManuscripts, type ManuscriptAdoptionDto, type ManuscriptBlockDto, type ManuscriptDocumentDto, type ManuscriptDraftInputDto, type ManuscriptHandoffAttachmentDto, type ManuscriptHandoffPreviewDto, type ManuscriptReadDto, type ManuscriptSectionDto, type ManuscriptSourceChoiceDto, type ManuscriptSelectedSourceKind, type ManuscriptSourceKind, type ManuscriptSourceSelectionDto, type ManuscriptSummaryDto, type ManuscriptUpdatePreviewDto, type ManuscriptUpdateSourceKind, type ManuscriptFigureUpdateDto } from "../../api/manuscript-dto.js";
+import { decodeManuscriptDraftInput, decodeManuscriptHandoffPreview, decodeManuscriptPrepareAdoption, decodeManuscriptRead, decodeManuscriptUpdatePreview, decodeManuscripts, type ManuscriptAdoptionDto, type ManuscriptBlockDto, type ManuscriptDocumentDto, type ManuscriptDraftInputDto, type ManuscriptHandoffAttachmentDto, type ManuscriptHandoffPreviewDto, type ManuscriptReadDto, type ManuscriptSectionDto, type ManuscriptSourceChoiceDto, type ManuscriptSelectedSourceKind, type ManuscriptSourceKind, type ManuscriptSummaryDto, type ManuscriptUpdatePreviewDto, type ManuscriptUpdateSourceKind, type ManuscriptFigureUpdateDto } from "../../api/manuscript-dto.js";
 import { desktop } from "../../api/desktop.js";
 import { Button } from "../primitives/Button.js";
 import { ManuscriptMarkdownPreview } from "./ManuscriptMarkdownPreview.js";
@@ -18,6 +18,7 @@ import { ManuscriptExportContentPreview } from "./ManuscriptExportContentPreview
 import { ManuscriptPdfPreview } from "./ManuscriptPdfPreview.js";
 import { manuscriptExportStatusText, type ManuscriptExportStatus } from "./manuscript-export-status.js";
 import { ManuscriptExternalPanel } from "./ManuscriptExternalPanel.js";
+import { selectionFromChoices, sourceSelectionChoices } from "./manuscript-source-selection.js";
 
 const sectionKinds = [
   ["abstract", "摘要", "Abstract"],
@@ -51,32 +52,6 @@ function assetsByPath(refs: ManuscriptFigureRef[], reads: Record<string, FigureA
   }));
 }
 
-function choiceSelection(kind: ManuscriptSourceKind, choice: ManuscriptSourceChoiceDto): Record<string, unknown> {
-  if (kind === "brief") return { kind, briefVersionId: choice.revisionId ?? choice.id };
-  if (kind === "design") return { kind, candidateId: choice.candidateId, draftId: choice.draftId };
-  if (kind === "literature" || kind === "results" || kind === "figure") return { kind, artifactId: choice.artifactId, revisionId: choice.revisionId };
-  if (kind === "revision_evidence" || kind === "source") return { kind, artifactId: choice.artifactId, revisionId: choice.revisionId };
-  return { kind, reportId: choice.id };
-}
-function selectionFromChoices(choices: Partial<Record<ManuscriptSelectedSourceKind, ManuscriptSourceChoiceDto>>, revisionEvidence: ManuscriptSourceChoiceDto[] = []): ManuscriptSourceSelectionDto {
-  const selected: ManuscriptSourceSelectionDto = { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null, revisionEvidence: [] };
-  const brief = choices.brief;
-  if (brief) selected.briefVersionId = brief.revisionId ?? brief.id;
-  const design = choices.design;
-  if (design?.candidateId && design.draftId) selected.design = { candidateId: design.candidateId, draftId: design.draftId };
-  for (const kind of ["literature", "results"] as const) {
-    const value = choices[kind];
-    if (value?.artifactId && value.revisionId) selected[kind] = { artifactId: value.artifactId, revisionId: value.revisionId };
-  }
-  const reproduction = choices.reproduction;
-  if (reproduction) selected.reproductionReportId = reproduction.id;
-  selected.revisionEvidence = revisionEvidence.flatMap((choice) => choice.artifactId && choice.revisionId ? [{ artifactId: choice.artifactId, revisionId: choice.revisionId }] : []);
-  return selected;
-}
-function sourceSelectionChoices(choices: Partial<Record<ManuscriptUpdateSourceKind, ManuscriptSourceChoiceDto>>, revisionEvidence: ManuscriptSourceChoiceDto[] = []) {
-  const selected = (Object.entries(choices) as [ManuscriptUpdateSourceKind, ManuscriptSourceChoiceDto | undefined][]).flatMap(([kind, value]) => value ? [choiceSelection(kind, value)] : []);
-  return [...selected, ...revisionEvidence.map((choice) => choiceSelection("revision_evidence", choice))];
-}
 function blockRefs(blocks: readonly ManuscriptBlockDto[]) {
   const sourceRefs = uniqueBy(blocks.flatMap((block) => block.sourceRefs), (ref) => `${ref.artifactId}\u001f${ref.revisionId}\u001f${ref.fragmentId}`);
   const resultRefs = uniqueBy(blocks.flatMap((block) => block.resultRefs), (ref) => JSON.stringify(ref));

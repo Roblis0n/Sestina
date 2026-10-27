@@ -1,5 +1,44 @@
 # 格式045：论文结果复现合同与比较说明
 
+## 格式051增量：Welch目标与意见依据
+
+格式051追加 `051-welch-reproduction-opinion-evidence`，基础 Kernel 仍为25。
+026–050迁移不变；本增量无 DDL、不重写已有合同、Run、报告或意见。
+格式50及以下的 writer 必须在取得写能力前拒绝51。备份、恢复、只读上下文和
+复制升级均识别51；恢复旧备份沿原前向升级路径处理。
+
+新 Welch 合同使用 `schemaVersion: "1.1.0"`。旧描述统计合同1.0.0和已冻结的报告
+保持原形状与语义。每个新目标显式记录论文的 `reportedMethod`（方法、单双侧、
+置信水平）及 `reportedValueKind`（exact／rounded／threshold／unknown）。固定方法为
+`welch-two-sample/1.0.0`、双侧、95%区间；论文采用其他口径时保持待确认，数值接近
+不能覆盖方法差异。舍入报告保留精度声明和作者选择的容差；p阈值的目标值为null，
+只在原文阈值与显式 interval 的范围及端点完全对应时判断，不生成原文未给出的精确p。
+
+组映射只允许所选组的 `nonmissingRows`、`mean`、`sampleStandardDeviation`。
+有序比较使用 Results 的 `contrast: { referenceGroup, comparisonGroup }`，绑定
+`meanDifference`、`standardError`、`degreesOfFreedom`、`tStatistic`、`pTwoSided`、
+`ci95Lower` 或 `ci95Upper`；方向始终为比较组减参照组，不自动交换或取绝对值。
+有效n显式使用records计数单位，t／df／p显式使用dimensionless；其余使用变量单位。
+均值可使用有依据的比例及偏移换算；差值、SD、SE和差值CI只支持正比例、零偏移。
+计数及无量纲指标不支持这种换算。未知单位、方向、样本定义、缺结果与不可估计
+分别保留状态、原因与null，不代入0。
+
+事前入口可复制已准备但尚未执行的完整分析设置，保留数据准备和输入快照，保存
+目标及规则后再经原 Grant 明确批准并启动新 Run。复制、保存、比较与导出不执行分析。
+事后入口显式选择真实已有Run；变更目标或规则后复用旧结果仍标记post_hoc。
+报告沿原 Review、入稿及导出路径，保留原文、容差、方向、单位、原因、冻结设置和
+真实执行来源。意见比较项依据的投影及核验见
+[意见回复合同](SCHEMA-043-OPINION-REVISION-REPLIES.md)。
+
+新建的 Welch 报告明确保存 `presentationVersion: "welch-readable/1"`，人读正文使用
+逐目标两列表，避免超出既有 Word／PDF 的8列表格边界。完整冻结合同及确定性比较
+仍在原导出机器清单中，报告正文保留方法、准备、单位、方向、执行来源与作者解释
+边界。旧报告未带此字段时继续原模板，旧请求重试也保持原记录；未知呈现版本拒绝。
+没有已核验输出时，候选代码摘要不能冒充实际执行，`codeDigestKind` 明确区分
+candidate／executed／none；实际作业未执行与任务外层completed分别投影。
+
+## 格式045原有合同
+
 格式045追加 `045-paper-result-reproduction`，Kernel 基础版本仍为25。
 026–044迁移保持冻结。本次没有 DDL 或第二套研究数据库；目标合同、比较说明及其
 版本关系使用既有不可变受管材料候选，执行使用现有 Run／Grant／Attempt。

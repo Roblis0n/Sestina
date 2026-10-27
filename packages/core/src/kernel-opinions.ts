@@ -8,6 +8,8 @@ import {
   kernelText,
   kernelBytesHash,
   parseKernelReceipt,
+  parseManagedMaterial,
+  parseResearchArtifact,
   parseMaterialSourceRef,
   parseOpinionRound,
   parseOpinionAdoptedMatrix,
@@ -28,6 +30,7 @@ import {
   type OpinionReplyOutput,
   type OpinionResponse,
   type OpinionRevisionBinding,
+  type OpinionReproductionRef,
   type OpinionRound,
   type OpinionStructuredLocation,
   type OpinionStructuredField,
@@ -46,12 +49,13 @@ import {
   type ManagedOpinionStructuredTarget,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
-import { KernelMaterials, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationScope, withMaterialVerificationMemo, type MaterialCandidate } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelResults, resolveResultsSource } from "./kernel-results.js";
 import { applyExactUtf8Patches, assertExpressionOnly, exactUtf8Material, isExactUtf16Boundary } from "./kernel-material-revisions.js";
-import { getOpinionDraftInvalidations, getOpinionInvalidations, opinionResponseBasisDigest, OPINION_RESPONSE_BASIS_STALE_REASON } from "./opinion-version-impact.js";
+import { getOpinionDraftInvalidations, getOpinionInvalidations, opinionResponseBasisDigest, OPINION_RESPONSE_BASIS_STALE_REASON, rangeUnchanged } from "./opinion-version-impact.js";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
+import { KernelReproduction } from "./kernel-reproduction.js";
 
 interface OpinionSnapshot {
   format: "sestina-opinion-round-snapshot";
@@ -73,6 +77,15 @@ export interface OpinionView {
   round: OpinionRound;
   invalidations: OpinionInvalidation[];
   availableMatrices: OpinionAdoptedMatrixRef[];
+  availableReproductions: OpinionReproductionRef[];
+  reproductionStatuses: OpinionReproductionStatus[];
+}
+export interface OpinionReproductionStatus {
+  itemId: string;
+  reportId: string;
+  targetId: string;
+  status: "current" | "historical" | "needs_review" | "unverifiable";
+  reasons: string[];
 }
 export type OpinionResultsReadProof = readonly ResultsSelectedSource[];
 interface OpinionCommentRecord {
@@ -167,8 +180,18 @@ export class KernelOpinions {
 
   private manuscripts() { return new KernelManuscripts(this.db, this.projectId); }
 
+  /** Inspect only formal artifacts. Unrelated pending candidates are not evidence. */
+  private artifacts() {
+    return this.db.all<{ data: string }>("SELECT data FROM research_artifacts WHERE project_id=? ORDER BY created_at,artifact_id", this.projectId)
+      .map((row) => {
+        const parsed = parseResearchArtifact(JSON.parse(row.data));
+        if (!parsed.ok) throw new KernelFault("corrupt_state");
+        return parsed.value;
+      });
+  }
+
   private readCurrentStructuredField(input: { manuscriptId: string; sectionId: string; blockId: string; field: OpinionStructuredField; cell?: { row: number; column: number } }) {
-    const artifacts = this.materials.list().artifacts.filter((artifact) => artifact.kind === "manuscript" && !artifact.tombstone && artifact.activeRevisionId),
+    const artifacts = this.artifacts().filter((artifact) => artifact.kind === "manuscript" && !artifact.tombstone && artifact.activeRevisionId),
       heads = artifacts.flatMap((artifact) => {
         const revision = artifact.revisions.find((row) => row.id === artifact.activeRevisionId), marker = revision?.managedMaterial?.manuscript;
         return marker?.manuscriptId === input.manuscriptId ? [{ artifact, revision: requireValue(revision), marker }] : [];
@@ -182,8 +205,136 @@ export class KernelOpinions {
     return { artifactId: head.artifact.id, revisionId: head.revision.id, receiptId: read.adoption.receiptId, value: field.value };
   }
 
-  private opinionInvalidations(round: OpinionRound) {
-    return getOpinionInvalidations(round, this.materials, { read: (input) => this.readCurrentStructuredField(input) });
+  private reproductionReport(reportId: string) {
+    return withMaterialVerificationMemo(this.db, this.projectId, `opinion-reproduction-report:${reportId}`,
+      () => new KernelReproduction(this.db, this.projectId).reportView({ reportId }));
+  }
+  private reproductionEvidence(reportId: string, targetId: string): OpinionReproductionRef {
+    return withMaterialVerificationMemo(this.db, this.projectId, `opinion-reproduction-evidence:${reportId}:${targetId}`, () => {
+    const report = this.reproductionReport(reportId);
+    if (!report.verified || !report.adoption) agentFail("result_unproven");
+    const target = report.contract.contract.targets.find((row) => row.id === targetId),
+      comparison = report.value.comparison.rows.find((row) => row.targetId === targetId);
+    if (!target || !comparison) agentFail("relation_mismatch");
+    const adoption = report.adoption, adopted = this.materials.read({ artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    if (adopted.material.candidateId !== adoption.candidateId || adopted.material.parsed.digest !== adoption.digest || adopted.text !== report.markdown)
+      agentFail("result_unproven");
+    const receipts = this.db.all<{ receipt_id: string; data: string }>("SELECT receipt_id,data FROM research_transition_receipts WHERE project_id=?", this.projectId)
+      .filter((row) => { try {
+        const receipt = parseKernelReceipt(JSON.parse(row.data));
+        return receipt.reviewId && ["register_material", "append_revision"].includes(receipt.effectKind) &&
+          receipt.resultingObjects.some((entry) => entry.kind === "artifact" && entry.id === adoption.artifactId) &&
+          receipt.resultingObjects.some((entry) => entry.kind === "revision" && entry.id === adoption.revisionId);
+      } catch { return false; } });
+    if (receipts.length !== 1) agentFail("receipt_mismatch");
+    const receiptId = requireValue(receipts[0]).receipt_id;
+    this.matrixReceipt(adoption.artifactId, adoption.revisionId, receiptId);
+    return {
+      schemaVersion: "1.0.0", reportId, contractId: report.contract.id, contractDigest: report.contract.digest,
+      targetId, targetDigest: kernelHash(target), comparisonDigest: kernelHash(comparison),
+      artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId, candidateId: adoption.candidateId, reportDigest: adoption.digest,
+      runId: report.value.runId, timing: report.value.timing, sourceRef: report.value.sourceRef,
+      executionStatus: report.value.comparison.executionStatus, metric: target.metric, reportedText: target.reportedText,
+      value: target.value, actual: comparison.actual, rawActual: comparison.rawActual,
+      absoluteDifference: comparison.absoluteDifference, relativeDifference: comparison.relativeDifference,
+      unit: target.unit, precision: target.precision, judgment: comparison.judgment, rule: target.rule,
+      comparisonReason: "comparisonReason" in comparison ? comparison.comparisonReason : null,
+      undefinedReason: "undefinedReason" in comparison ? comparison.undefinedReason : null,
+      missing: target.missing,
+      mappingSummary: JSON.stringify(target.mapping), scope: target.sample,
+    };
+    });
+  }
+
+  private availableReproductions() {
+    const rows = this.db.all<{ candidate_id: string }>("SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND status<>'forgotten' AND request_id LIKE 'reproduction:report:%' ORDER BY rowid", this.projectId);
+    return rows.flatMap(({ candidate_id }) => { try {
+      const report = this.reproductionReport(candidate_id);
+      if (!report.verified || !report.adoption) return [];
+      return report.contract.contract.targets.map((target) => this.reproductionEvidence(candidate_id, target.id));
+    } catch { return []; } });
+  }
+
+  private reproductionStatus(itemId: string, ref: OpinionReproductionRef): OpinionReproductionStatus {
+    const result = { itemId, reportId: ref.reportId, targetId: ref.targetId, status: "current" as OpinionReproductionStatus["status"], reasons: [] as string[] };
+    try {
+      if (!sameRef(this.reproductionEvidence(ref.reportId, ref.targetId), ref)) agentFail("result_unproven");
+      const reproduction = new KernelReproduction(this.db, this.projectId), old = this.reproductionReport(ref.reportId);
+      const versions = reproduction.read({ contractId: ref.contractId }), latest = reproduction.contract(versions.latestId);
+      if (latest.id !== ref.contractId) {
+        result.status = "historical";
+        const newestTarget = latest.contract.targets.find((target) => target.id === ref.targetId);
+        const shared = (contract: typeof latest.contract) => ({ workflow: contract.workflow, patch: contract.patch,
+          conditions: contract.conditions, dataOrigin: contract.dataOrigin, dataOriginNote: contract.dataOriginNote });
+        if (!newestTarget || kernelHash(newestTarget) !== ref.targetDigest || !sameRef(shared(old.contract.contract), shared(latest.contract)))
+          result.reasons.push("reproduction_target_or_conditions_changed");
+      }
+      // A new report only affects the selected target if its comparison or
+      // actual execution source differs. An unrelated target never stales it.
+      const latestReports = reproduction.read({ contractId: latest.id }).reports;
+      const oldReportPosition = latest.id === ref.contractId ? latestReports.findIndex((candidate) => candidate.id === ref.reportId) : -1;
+      if (latest.id === ref.contractId && oldReportPosition < 0) agentFail("result_unproven");
+      for (const [index, candidate] of latestReports.entries()) {
+        if (candidate.id === ref.reportId || (latest.id === ref.contractId && index <= oldReportPosition)) continue;
+        const next = this.reproductionReport(candidate.id);
+        if (!next.verified || !next.adoption || !next.contract.contract.targets.some((target) => target.id === ref.targetId)) continue;
+        const nextRow = next.value.comparison.rows.find((row) => row.targetId === ref.targetId);
+        if (!nextRow || kernelHash(nextRow) !== ref.comparisonDigest || next.value.runId !== ref.runId ||
+          !sameRef(next.value.sourceRef, ref.sourceRef) || next.value.comparison.executionStatus !== ref.executionStatus)
+          result.reasons.push("reproduction_comparison_or_execution_changed");
+        else result.status = "historical";
+      }
+      const targetSource = old.contract.contract.targets.find((target) => target.id === ref.targetId)?.source;
+      if (targetSource) {
+        const previous = this.materials.read({ artifactId: targetSource.ref.artifactId, revisionId: targetSource.ref.revisionId });
+        const start = targetSource.ref.locator.start + targetSource.start, end = targetSource.ref.locator.start + targetSource.end;
+        if (previous.text.slice(start, end) !== targetSource.quote) agentFail("result_unproven");
+        if (previous.newerRevisionId) {
+          const next = this.materials.read({ artifactId: targetSource.ref.artifactId, revisionId: previous.newerRevisionId });
+          if (!rangeUnchanged(previous.text, next.text, start, end)) result.reasons.push("reproduction_target_source_changed");
+          else result.status = "historical";
+        }
+      }
+      const workflowSourceKey = old.contract.contract.workflow?.config.sourceKey;
+      const workflowSource = typeof workflowSourceKey === "string" ? workflowSourceKey.split(":") : [];
+      const inputSources = [ref.sourceRef?.input, workflowSource.length === 3 ? { artifactId: workflowSource[0], revisionId: workflowSource[1] } : undefined]
+        .filter((source): source is { artifactId: string; revisionId: string } => Boolean(source?.artifactId && source.revisionId));
+      for (const source of stableUnique(inputSources, (entry) => `${entry.artifactId}:${entry.revisionId}`)) {
+        const previous = this.materials.read({ artifactId: source.artifactId, revisionId: source.revisionId });
+        if (previous.newerRevisionId) {
+          if (previous.text !== this.materials.read({ artifactId: source.artifactId, revisionId: previous.newerRevisionId }).text)
+            result.reasons.push("reproduction_analysis_input_changed");
+          else result.status = "historical";
+        }
+      }
+      if (result.reasons.length) result.status = "needs_review";
+    } catch {
+      result.status = "unverifiable";
+      result.reasons = ["reproduction_source_unverifiable"];
+    }
+    return result;
+  }
+  private reproductionStatuses(round: OpinionRound) {
+    const cache = new Map<string, OpinionReproductionStatus>();
+    return round.items.flatMap((item) => (item.reproductionRefs ?? []).map((ref) => {
+      const key = kernelHash(ref), prior = cache.get(key);
+      if (prior) return { ...prior, itemId: item.id };
+      const status = this.reproductionStatus(item.id, ref); cache.set(key, status); return status;
+    }));
+  }
+  private opinionInvalidations(round: OpinionRound, statuses = this.reproductionStatuses(round)) {
+    const existing = getOpinionInvalidations(round, this.materials, { read: (input) => this.readCurrentStructuredField(input) });
+    const bad = statuses.filter((entry) => entry.status === "needs_review" || entry.status === "unverifiable");
+    for (const response of round.responses) {
+      const affected = bad.filter((entry) => response.itemIds.includes(entry.itemId));
+      if (!affected.length) continue;
+      const itemIds = [...new Set(affected.map((entry) => entry.itemId))];
+      const reason = [...new Set(affected.flatMap((entry) => entry.reasons))].join("; ");
+      const prior = existing.find((entry) => entry.responseId === response.id);
+      if (prior) { prior.itemIds = [...new Set([...prior.itemIds, ...itemIds])]; prior.reason = `${prior.reason}; ${reason}`; }
+      else existing.push({ responseId: response.id, itemIds, reason });
+    }
+    return existing;
   }
 
   private structuredBaseline(input: { manuscriptId: string; draftId: string; artifactId: string; revisionId: string; receiptId: string; documentDigest?: string }) {
@@ -334,6 +485,7 @@ export class KernelOpinions {
       sourceCandidateId(this.materials, this.manuscriptSource(round.manuscript)),
       ...this.commentCandidateIds(round.comments),
       ...round.items.flatMap((item) => item.evidenceRefs.map((ref) => sourceCandidateId(this.materials, ref))),
+      ...round.items.flatMap((item) => (item.reproductionRefs ?? []).flatMap((ref) => [ref.reportId, ref.contractId, ref.candidateId])),
     ];
     const derivedFromCandidateIds = stableUnique([...parentIds, ...sourceIds], (id) => id).filter((id) => id !== "");
     const body: OpinionSnapshot = { format: "sestina-opinion-round-snapshot", schemaVersion: "1.0.0", projectId: this.projectId, roundCandidateId, round };
@@ -395,32 +547,37 @@ export class KernelOpinions {
     const row = this.db.get<{ data: string }>("SELECT data FROM research_transition_receipts WHERE project_id=? AND receipt_id=?", this.projectId, receiptId);
     if (!row) agentFail("receipt_missing");
     const receipt = parseKernelReceipt(JSON.parse(row.data));
-    if (receipt.projectId !== this.projectId || !receipt.reviewId || !["register_material", "append_revision"].includes(receipt.effectKind) ||
+    if (receipt.id !== receiptId || receipt.projectId !== this.projectId || !receipt.reviewId || !["register_material", "append_revision"].includes(receipt.effectKind) ||
       !receipt.resultingObjects.some((object) => object.kind === "artifact" && object.id === artifactId) ||
       !receipt.resultingObjects.some((object) => object.kind === "revision" && object.id === revisionId)) agentFail("receipt_mismatch");
     const read = this.materials.read({ artifactId, revisionId });
     return { receipt, read };
   }
   private adoptedMatrices(): OpinionAdoptedMatrixRef[] {
-    return this.materials.list().artifacts.flatMap((artifact) => artifact.revisions.flatMap((revision) => {
+    return this.artifacts().flatMap((artifact) => artifact.revisions.flatMap((revision) => {
       const provenance = revision.managedMaterial?.opinions;
       if (provenance?.kind !== "matrix") return [];
       const receipts = this.db.all<{ receipt_id: string; data: string }>("SELECT receipt_id,data FROM research_transition_receipts WHERE project_id=?", this.projectId);
       const match = receipts.find((row) => {
-        try { const receipt = parseKernelReceipt(JSON.parse(row.data)); return receipt.resultingObjects.some((o) => o.kind === "revision" && o.id === revision.id); }
+        try { const receipt = parseKernelReceipt(JSON.parse(row.data)); return receipt.id === row.receipt_id && receipt.projectId === this.projectId && receipt.reviewId &&
+          ["register_material", "append_revision"].includes(receipt.effectKind) &&
+          receipt.resultingObjects.some((o) => o.kind === "artifact" && o.id === artifact.id) &&
+          receipt.resultingObjects.some((o) => o.kind === "revision" && o.id === revision.id); }
         catch { return false; }
       });
       if (!match) return [];
-      const { receipt } = this.matrixReceipt(artifact.id, revision.id, match.receipt_id);
-      return [parseOpinionAdoptedMatrix({ artifactId: artifact.id, revisionId: revision.id, receiptId: receipt.id,
+      let available = true;
+      try { this.matrixReceipt(artifact.id, revision.id, match.receipt_id); } catch { available = false; }
+      return [parseOpinionAdoptedMatrix({ artifactId: artifact.id, revisionId: revision.id, receiptId: match.receipt_id,
         roundCandidateId: provenance.roundCandidateId, draftCandidateId: provenance.draftCandidateId,
         roundId: provenance.roundId, itemIds: provenance.itemIds, active: artifact.activeRevisionId === revision.id,
-        invalidationReasons: artifact.activeRevisionId === revision.id ? [] : ["A newer manuscript revision exists."],
+        invalidationReasons: !available ? ["source_unverifiable"] : artifact.activeRevisionId === revision.id ? [] : ["A newer manuscript revision exists."],
       })];
     }));
   }
   private projectRound(round: OpinionRound) {
-    const invalidations = this.opinionInvalidations(round), invalidIds = new Set(invalidations.flatMap((i) => i.itemIds));
+    const reproductionStatuses = this.reproductionStatuses(round), availableReproductions = this.availableReproductions();
+    const invalidations = this.opinionInvalidations(round, reproductionStatuses), invalidIds = new Set(invalidations.flatMap((i) => i.itemIds));
     const responses = round.responses.map((response) => {
       const affected = response.itemIds.some((id) => invalidIds.has(id));
       const basisReviewCurrent = response.basisReview !== undefined && sameRef(response.basisReview.itemIds, response.itemIds) &&
@@ -428,8 +585,11 @@ export class KernelOpinions {
       const reviewedStaleReasons = basisReviewCurrent && !affected
         ? response.staleReasons.filter((reason) => reason !== OPINION_RESPONSE_BASIS_STALE_REASON)
         : response.staleReasons;
+      const reproReasons = reproductionStatuses.filter((entry) => response.itemIds.includes(entry.itemId) &&
+        (entry.status === "needs_review" || entry.status === "unverifiable")).flatMap((entry) => entry.reasons);
+      const otherAffected = invalidations.some((entry) => entry.responseId === response.id && entry.reason.split("; ").some((reason) => !reason.startsWith("reproduction_")));
       const staleReasons = affected
-        ? [...new Set([...reviewedStaleReasons, "A linked opinion or manuscript source changed."]) ]
+        ? [...new Set([...reviewedStaleReasons, ...(otherAffected ? ["A linked opinion or manuscript source changed."] : []), ...reproReasons]) ]
         : reviewedStaleReasons;
       const verified = response.claimBindings.length > 0 && !affected && staleReasons.length === 0 && response.unverifiedClaims.length === 0 && response.claimBindings.every((binding) => {
         if (response.text.slice(binding.start, binding.end) !== binding.text) return false;
@@ -445,7 +605,7 @@ export class KernelOpinions {
       return { ...response, status: verified ? "verified" as const : (response.claimBindings.length || response.unverifiedClaims.length || affected ? "needs_calibration" as const : "draft" as const),
         staleReasons };
     });
-    return { round: parseOpinionRound({ ...round, responses }), invalidations, availableMatrices: this.adoptedMatrices() };
+    return { round: parseOpinionRound({ ...round, responses }), invalidations, availableMatrices: this.adoptedMatrices(), availableReproductions, reproductionStatuses };
   }
   private isCurrentRevisionBinding(change: OpinionRevisionBinding) {
     try {
@@ -484,6 +644,9 @@ export class KernelOpinions {
       const basis = (item: OpinionItem) => ({ id: item.id, commentId: item.commentId, parentItemId: item.parentItemId,
         sourceSpan: item.sourceSpan, summary: item.summary, category: item.category, target: item.target, disposition: item.disposition });
       if (!sameRef(basis(before), basis(now))) agentFail("matrix_not_adopted");
+      // A matrix that names comparison evidence must describe exactly the
+      // evidence used by each selected reply. Unselected items are unaffected.
+      if (!sameRef(before.reproductionRefs ?? [], now.reproductionRefs ?? [])) agentFail("matrix_not_adopted");
       const oldComment = matrixComments.get(before.commentId), comment = currentComments.get(now.commentId);
       if (!oldComment || !comment || !sameRef({ id: oldComment.id, text: oldComment.text, author: oldComment.author, date: oldComment.date, start: oldComment.start, end: oldComment.end },
         { id: comment.id, text: comment.text, author: comment.author, date: comment.date, start: comment.start, end: comment.end })) agentFail("matrix_not_adopted");
@@ -515,15 +678,25 @@ export class KernelOpinions {
     return current.sourceStatus === "current" ? current : undefined;
   }
   private latestDraftId(roundCandidateId: string) {
-    const rows = this.db.all<{ candidate_id: string }>("SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND status<>'forgotten' ORDER BY rowid", this.projectId);
-    const snapshots = rows.flatMap((row) => { try {
-      const candidate = this.materials.candidate(row.candidate_id), snapshot = snapshotValue(JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")), this.projectId);
-      const root = snapshot.roundCandidateId ?? candidate.id;
-      return root === roundCandidateId ? [{ id: candidate.id, version: snapshot.round.version, createdAt: candidate.createdAt }] : [];
-    } catch { return []; } });
+    // Select the newest snapshot from its own verified bytes first. Candidate
+    // dependency validation happens when the selected snapshot is loaded.
+    // Otherwise an unavailable bound source could silently make an older
+    // snapshot look like the current draft.
+    const rows = this.db.all<{ candidate_id: string; data: string }>("SELECT candidate_id,data FROM research_material_candidates WHERE project_id=? AND status<>'forgotten' AND request_id LIKE 'opinions:%' ORDER BY rowid", this.projectId);
+    const snapshots = rows.flatMap((row) => {
+      const candidate = kernelRecord(JSON.parse(row.data), ["id", "projectId", "material", "createdAt"]);
+      if (candidate.id !== row.candidate_id || candidate.projectId !== this.projectId) throw new KernelFault("corrupt_state");
+      kernelText(candidate.createdAt, 64);
+      const material = parseManagedMaterial(candidate.material);
+      if (material.candidateId !== candidate.id) throw new KernelFault("corrupt_state");
+      const snapshot = snapshotValue(JSON.parse(this.materials.blob(material.parsed.digest, material.parsed.bytes).toString("utf8")), this.projectId);
+      const root = snapshot.roundCandidateId ?? row.candidate_id;
+      return root === roundCandidateId ? [{ id: row.candidate_id, version: snapshot.round.version, createdAt: candidate.createdAt }] : [];
+    });
     return snapshots.sort((a, b) => a.version - b.version || a.createdAt.localeCompare(b.createdAt)).at(-1)?.id ?? roundCandidateId;
   }
   private view(roundCandidateId: string, requestedDraftId?: string) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => {
     const candidateId = requestedDraftId ?? this.latestDraftId(roundCandidateId);
     const { candidate, snapshot } = this.readSnapshot(candidateId);
     if (snapshot.round.manuscript.structured) this.structuredBaseline({ ...snapshot.round.manuscript.structured,
@@ -535,8 +708,10 @@ export class KernelOpinions {
     const projected = this.projectRound(snapshot.round);
     const actualRoot = snapshot.roundCandidateId ?? candidate.id;
     if (actualRoot !== roundCandidateId) agentFail("relation_mismatch");
-    const previewHash = kernelHash({ round: projected.round, invalidations: projected.invalidations, availableMatrices: projected.availableMatrices });
+    const previewHash = kernelHash({ round: projected.round, invalidations: projected.invalidations, availableMatrices: projected.availableMatrices,
+      availableReproductions: projected.availableReproductions, reproductionStatuses: projected.reproductionStatuses });
     return { candidateId: roundCandidateId, roundCandidateId, draftId: candidate.id, previewHash, ...projected };
+    });
   }
 
   async open(input: unknown) {
@@ -943,7 +1118,7 @@ export class KernelOpinions {
     if ((base.snapshot.roundCandidateId ?? base.candidate.id) !== roundCandidateId) agentFail("relation_mismatch");
     if (!Array.isArray(v.items) || !Array.isArray(v.unprocessed) || !Array.isArray(v.responses)) agentFail("invalid_record");
     const items = (v.items as unknown[]).map((raw) => {
-      const row = kernelRecord(raw, ["id", "commentId", "parentItemId", "sourceSpan", "summary", "category", "target", "disposition", "workStatus", "taskLinks", "changes", "evidenceRefs", "resultRefs"]);
+      const row = kernelRecord(raw, ["id", "commentId", "parentItemId", "sourceSpan", "summary", "category", "target", "disposition", "workStatus", "taskLinks", "changes", "evidenceRefs", "resultRefs", "reproductionRefs"]);
       const target = kernelRecord(row.target, ["status", "artifactId", "revisionId", "fragmentId", "start", "end", "quote", "structured"]);
       if (target.status !== "confirmed" || target.structured === undefined) return raw as OpinionItem;
       const structured = kernelRecord(target.structured, ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId", "sectionId", "blockId", "field", "cell", "blockDigest"]);
@@ -964,8 +1139,8 @@ export class KernelOpinions {
       return { ...response,
       // Client-authored "verified" is never accepted as proof. Free edits remain calibration work.
       status: "needs_calibration" as const,
-       staleReasons: [...new Set([...(old?.staleReasons ?? []), ...response.staleReasons])],
-      basisReview: old?.basisReview,
+       staleReasons: [...new Set([...(old?.staleReasons ?? []), ...response.staleReasons.filter((reason) => !reason.startsWith("reproduction_"))])],
+      ...(old?.basisReview ? { basisReview: old.basisReview } : {}),
       claimBindings: changed ? [] : old?.claimBindings ?? [], unverifiedClaims,
     };
     });
@@ -1003,6 +1178,9 @@ export class KernelOpinions {
       }
       item.evidenceRefs.forEach((ref) => this.actualSource(ref));
       item.resultRefs.forEach((ref) => resolveResultsSource(this.runs, parseResultsSourceRef(ref)));
+      (item.reproductionRefs ?? []).forEach((ref) => {
+        if (!sameRef(ref, this.reproductionEvidence(ref.reportId, ref.targetId))) agentFail("result_unproven");
+      });
     }
     const requestId = requiredId(v.requestId), requestKey = `opinions:draft:${requestId}`, prior = this.materials.byRequest(requestKey);
     if (prior) {
@@ -1018,8 +1196,15 @@ export class KernelOpinions {
     return withMaterialVerificationScope(this.db, this.projectId, () => {
       const v = kernelRecord(input, ["candidateId", "draftId"]); agentId(v.candidateId); if (v.draftId !== undefined) agentId(v.draftId);
       const view = this.read({ candidateId: v.candidateId, draftId: v.draftId });
-      return { ...view, matrixMarkdown: renderOpinionMatrix(view.round), repliesMarkdown: renderOpinionReplies(view.round), diff: { before: "", after: renderOpinionMatrix(view.round) } };
+      const matrixMarkdown = renderOpinionMatrix(view.round) + this.reproductionStatusText(view.reproductionStatuses);
+      return { ...view, matrixMarkdown, repliesMarkdown: renderOpinionReplies(view.round), diff: { before: "", after: matrixMarkdown } };
     });
+  }
+
+  private reproductionStatusText(statuses: OpinionReproductionStatus[]) {
+    if (!statuses.length) return "";
+    return `\n\n## 复现依据状态 / Reproduction evidence status\n\n${statuses.map((status) =>
+      `- ${status.itemId}: ${status.reportId}/${status.targetId} — ${status.status}${status.reasons.length ? ` (${status.reasons.join("; ")})` : ""}`).join("\n")}\n`;
   }
 
   private revisionBase(candidateId: string, opinionDraftId: string, itemIds: string[]) {
@@ -1505,7 +1690,7 @@ export class KernelOpinions {
     if (!(v.itemIds as string[]).length) return [];
     if (items.length !== v.itemIds.length) agentFail("relation_mismatch");
     const receipts = this.db.all<{ receipt_id: string; data: string }>("SELECT receipt_id,data FROM research_transition_receipts WHERE project_id=?", this.projectId);
-    return this.materials.list().artifacts.flatMap((artifact) => artifact.revisions.flatMap((revision) => {
+    return this.artifacts().flatMap((artifact) => artifact.revisions.flatMap((revision) => {
       const material = revision.managedMaterial;
       if (!material || (!material.results && !material.literature)) return [];
       const receiptRow = receipts.find((row) => {
@@ -1648,11 +1833,15 @@ export class KernelOpinions {
     if (!selected.length) agentFail("selection_empty");
     const sourceRefs = stableUnique([...view.round.comments.flatMap((comment) => comment.sourceRef ? [comment.sourceRef] : []), ...selected.flatMap((item) => item.evidenceRefs)], (ref) => kernelHash(ref));
     const resultRefs = stableUnique(selected.flatMap((item) => item.resultRefs), (ref) => resultsSourceId(ref));
-    const markdown = renderOpinionMatrix(view.round);
+    for (const item of view.round.items) for (const ref of item.reproductionRefs ?? [])
+      if (!sameRef(ref, this.reproductionEvidence(ref.reportId, ref.targetId))) agentFail("result_unproven");
+    const markdown = renderOpinionMatrix(view.round) + this.reproductionStatusText(view.reproductionStatuses);
     const opinions: ManagedOpinionProvenance = { kind: "matrix", roundCandidateId: view.roundCandidateId, draftCandidateId: view.draftId, roundId: view.round.roundId,
       itemIds: selected.map((item) => item.id), sourceRefs, resultRefs, contentDigest: kernelBytesHash(markdown) };
-    const parentIds = stableUnique([view.roundCandidateId, view.draftId, ...this.commentCandidateIds(view.round.comments), ...sourceRefs.map((ref) => sourceCandidateId(this.materials, ref))], (id) => id);
-    return this.materials.intake({ requestId: `opinion-matrix:${kernelHash({ draftId: view.draftId, itemIds: opinions.itemIds, reason: v.reason })}`,
+    const parentIds = stableUnique([view.roundCandidateId, view.draftId, ...this.commentCandidateIds(view.round.comments), ...sourceRefs.map((ref) => sourceCandidateId(this.materials, ref)),
+      ...view.round.items.flatMap((item) => (item.reproductionRefs ?? []).flatMap((ref) => [ref.reportId, ref.contractId, ref.candidateId]))], (id) => id);
+    return this.materials.intake({ requestId: `opinion-matrix:${kernelHash({ draftId: view.draftId, itemIds: opinions.itemIds, reason: v.reason,
+      ...(view.reproductionStatuses.length ? { markdown } : {}) })}`,
       name: "意见处置矩阵.md", mode: "text", text: markdown, derivedFromCandidateIds: parentIds }, undefined, undefined, undefined, undefined, opinions);
   }
 
@@ -1674,7 +1863,8 @@ export class KernelOpinions {
     const covered = new Set(responses.flatMap((response) => response.itemIds.filter((id) => (v.scope as string[]).includes(id))));
     if (responses.length === 0 || (v.scope as string[]).some((id) => !covered.has(id)) || responses.some((response) => !response.text.trim())) agentFail("opinion_response_incomplete");
     const round = parseOpinionRound({ ...view.round, responses });
-    const markdown = renderOpinionReplies(round), commentMap = new Map(round.comments.map((comment) => [comment.id, comment]));
+    const markdown = renderOpinionReplies(round) + this.reproductionStatusText(view.reproductionStatuses.filter((status) => (v.scope as string[]).includes(status.itemId))),
+      commentMap = new Map(round.comments.map((comment) => [comment.id, comment]));
     const mappedCommentRefs = items.flatMap((item) => {
       const current = this.currentMappedComment(round, item);
       if (!current) agentFail("source_changed");
@@ -1704,7 +1894,8 @@ export class KernelOpinions {
     const opinions: ManagedOpinionProvenance = { kind: "replies", roundCandidateId: view.roundCandidateId, draftCandidateId: view.draftId,
       roundId: view.round.roundId, itemIds: v.scope as string[], sourceRefs, resultRefs, contentDigest: kernelBytesHash(markdown),
       matrix: { artifactId: matrix.artifactId as string, revisionId: matrix.revisionId as string, receiptId: matrix.receiptId as string }, revisionBindings };
-    const parents = stableUnique([view.roundCandidateId, view.draftId, adopted.read.material.candidateId, ...sourceRefs.map((ref) => sourceCandidateId(this.materials, ref))], (id) => id);
+    const parents = stableUnique([view.roundCandidateId, view.draftId, adopted.read.material.candidateId, ...sourceRefs.map((ref) => sourceCandidateId(this.materials, ref)),
+      ...items.flatMap((item) => (item.reproductionRefs ?? []).flatMap((ref) => [ref.reportId, ref.contractId, ref.candidateId]))], (id) => id);
     return this.materials.intake({ requestId: `opinion-replies:${kernelHash({ draftId: view.draftId, matrix: opinions.matrix, scope: opinions.itemIds, markdown, reason: v.reason })}`,
       name: "逐条回复.md", mode: "text", text: markdown, derivedFromCandidateIds: parents }, undefined, undefined, undefined, undefined, opinions);
   }
@@ -1839,6 +2030,9 @@ export class KernelOpinions {
     const { candidate, snapshot } = this.readSnapshot(p.draftCandidateId);
     if (p.roundCandidateId !== (snapshot.roundCandidateId ?? candidate.id) || p.roundId !== snapshot.round.roundId || material.original.digest !== p.contentDigest) agentFail("opinion_binding_changed");
     if (p.itemIds.some((id) => !snapshot.round.items.some((item) => item.id === id))) agentFail("opinion_binding_changed");
+    const evidenceItems = p.kind === "matrix" ? snapshot.round.items : snapshot.round.items.filter((row) => p.itemIds.includes(row.id));
+    for (const item of evidenceItems) for (const ref of item.reproductionRefs ?? [])
+      if (!sameRef(ref, this.reproductionEvidence(ref.reportId, ref.targetId))) agentFail("result_unproven");
     if (p.kind === "replies") {
       const matrix = p.matrix ?? agentFail("matrix_not_adopted"); this.matrixReceipt(matrix.artifactId, matrix.revisionId, matrix.receiptId);
       for (const binding of p.revisionBindings ?? []) {
@@ -1882,13 +2076,27 @@ export class KernelOpinions {
       if (adoptedMatrix?.kind !== "matrix") agentFail("matrix_not_adopted");
       this.assertMatrixScope(adoptedMatrix, latest.round, selected);
     }
-    if (p.kind === "matrix") return;
+    const selectedStatuses = this.reproductionStatuses(latest.round).filter((entry) => selected.includes(entry.itemId));
+    if (selectedStatuses.some((entry) => entry.status === "unverifiable")) agentFail("opinion_binding_changed");
+    if (p.kind === "matrix") {
+      if (this.reproductionStatuses(sourceRound).some((entry) => entry.status === "unverifiable")) agentFail("opinion_binding_changed");
+      const beforeItems = sourceRound.items.filter((item) => selected.includes(item.id));
+      if (beforeItems.some((item) => !sameRef(item.reproductionRefs ?? [], latest.round.items.find((row) => row.id === item.id)?.reproductionRefs ?? [])))
+        agentFail("opinion_binding_changed");
+      if (sourceRound.items.some((item) => item.reproductionRefs?.length)) {
+        const refreshed = this.projectRound(sourceRound);
+        const markdown = renderOpinionMatrix(refreshed.round) + this.reproductionStatusText(refreshed.reproductionStatuses);
+        if (kernelBytesHash(markdown) !== p.contentDigest) agentFail("opinion_binding_changed");
+      }
+      return;
+    }
+    if (selectedStatuses.some((entry) => entry.status === "needs_review")) agentFail("opinion_binding_changed");
     const before = new Map(sourceRound.items.filter((item) => selected.includes(item.id)).map((item) => [item.id, item]));
     const current = new Map(latest.round.items.filter((item) => selected.includes(item.id)).map((item) => [item.id, item]));
     const comparableItems = selected.map((id) => [requireValue(before.get(id)), requireValue(current.get(id))] as const);
     if (comparableItems.some(([previous, next]) => !sameRef(
-      { changes: previous.changes, evidenceRefs: previous.evidenceRefs, resultRefs: previous.resultRefs, workStatus: previous.workStatus },
-      { changes: next.changes, evidenceRefs: next.evidenceRefs, resultRefs: next.resultRefs, workStatus: next.workStatus },
+      { changes: previous.changes, evidenceRefs: previous.evidenceRefs, resultRefs: previous.resultRefs, reproductionRefs: previous.reproductionRefs ?? [], workStatus: previous.workStatus },
+      { changes: next.changes, evidenceRefs: next.evidenceRefs, resultRefs: next.resultRefs, reproductionRefs: next.reproductionRefs ?? [], workStatus: next.workStatus },
     ))) agentFail("opinion_binding_changed");
     const beforeResponses = sourceRound.responses.filter((response) => response.selected && response.itemIds.every((id) => selected.includes(id)) && response.itemIds.some((id) => selected.includes(id)));
     const currentResponses = latest.round.responses.filter((response) => response.selected && response.itemIds.every((id) => selected.includes(id)) && response.itemIds.some((id) => selected.includes(id)));

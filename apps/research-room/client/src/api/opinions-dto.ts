@@ -1,6 +1,7 @@
 import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
 import type { ResultsSourceRefDto } from "./results-dto.js";
+import type { ReproductionRule } from "./reproduction-dto.js";
 import { decodeManuscriptDocument, type ManuscriptDocumentDto } from "./manuscript-dto.js";
 import { decodeExternalComments, decodeExternalLocator, type ExternalCommentDto, type ExternalLocatorDto } from "./manuscript-external-dto.js";
 
@@ -200,6 +201,48 @@ export interface OpinionItemDto {
   changes: OpinionChangeDto[];
   evidenceRefs: MaterialSourceRefDto[];
   resultRefs: ResultsSourceRefDto[];
+  reproductionRefs?: OpinionReproductionRefDto[];
+}
+export interface OpinionReproductionRefDto {
+  schemaVersion: "1.0.0";
+  reportId: string;
+  contractId: string;
+  contractDigest: string;
+  targetId: string;
+  targetDigest: string;
+  comparisonDigest: string;
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+  candidateId: string;
+  reportDigest: string;
+  runId: string | null;
+  timing: "prospective" | "post_hoc";
+  sourceRef: ResultsSourceRefDto | null;
+  executionStatus: string;
+  metric: string;
+  reportedText: string;
+  value: number | null;
+  actual: number | null;
+  rawActual: number | null;
+  absoluteDifference: number | null;
+  relativeDifference: number | null;
+  unit: string | null;
+  precision: string | null;
+  judgment: "within_tolerance" | "outside_tolerance" | "rule_unconfirmed" | "mapping_uncertain" | "unit_uncertain" | "scope_uncertain" | "missing_material" | "missing_result" | "not_estimable" | "unsupported" | "partial" | "failed_or_unknown";
+  comparisonReason: string | null;
+  undefinedReason: string | null;
+  missing: string[];
+  rule: ReproductionRule;
+  mappingSummary: string;
+  scope: string | null;
+}
+export interface OpinionReproductionStatusDto {
+  itemId: string;
+  reportId: string;
+  targetId: string;
+  status: "current" | "historical" | "needs_review" | "unverifiable";
+  reasons: string[];
 }
 export interface OpinionResponseDto {
   id: string;
@@ -293,6 +336,8 @@ export interface OpinionWorkspaceDto {
   invalidations: Record<string, unknown>[];
   availableMatrices: OpinionMatrixRefDto[];
   availableAdoptions: OpinionAdoptionDto[];
+  availableReproductions?: OpinionReproductionRefDto[];
+  reproductionStatuses?: OpinionReproductionStatusDto[];
   pendingRevisionLinks: OpinionPendingRevisionLinkDto[];
 }
 export interface OpinionRoundListRowDto {
@@ -369,6 +414,8 @@ export interface OpinionPreviewDto {
   invalidations: Record<string, unknown>[];
   availableMatrices: OpinionMatrixRefDto[];
   availableAdoptions: OpinionAdoptionDto[];
+  availableReproductions?: OpinionReproductionRefDto[];
+  reproductionStatuses?: OpinionReproductionStatusDto[];
   pendingRevisionLinks: OpinionPendingRevisionLinkDto[];
 }
 export interface OpinionRevisionEditDto {
@@ -477,6 +524,53 @@ function digest(value: unknown): value is string {
 function array(value: unknown, max = 10000): unknown[] {
   if (!Array.isArray(value) || value.length > max) throw Error("invalid_opinions_projection");
   return value;
+}
+function parseReproductionEvidence(input: unknown): OpinionReproductionRefDto {
+  const value = record(input);
+  const allowed = ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope"];
+  if (Object.keys(value).some((key) => !allowed.includes(key)) || value.schemaVersion !== "1.0.0" ||
+      !["reportId", "contractId", "targetId", "artifactId", "revisionId", "receiptId", "candidateId"].every((key) => identity(value[key])) ||
+      !["contractDigest", "targetDigest", "comparisonDigest", "reportDigest"].every((key) => digest(value[key])) ||
+      !(value.runId === null || identity(value.runId)) || !oneOf(value.timing, ["prospective", "post_hoc"] as const) ||
+      !text(value.executionStatus, 512) || !text(value.metric, 512) || !text(value.reportedText, 2048) || !text(value.mappingSummary, 65536) ||
+      !["unit", "precision", "scope", "comparisonReason", "undefinedReason"].every((key) => value[key] === null || text(value[key], 4096)) ||
+      !Array.isArray(value.missing) || value.missing.some((reason) => !text(reason, 4096)) ||
+      !["value", "actual", "rawActual", "absoluteDifference", "relativeDifference"].every((key) => value[key] === null || typeof value[key] === "number" && Number.isFinite(value[key])) ||
+      !oneOf(value.judgment, ["within_tolerance", "outside_tolerance", "rule_unconfirmed", "mapping_uncertain", "unit_uncertain", "scope_uncertain", "missing_material", "missing_result", "not_estimable", "unsupported", "partial", "failed_or_unknown"] as const))
+    throw Error("invalid_opinions_projection");
+  if (value.sourceRef !== null) {
+    const ref = record(value.sourceRef), output = record(ref.output);
+    if (!oneOf(ref.sourceKind, ["analysis-job", "pi-analysis-job"] as const) || ref.runId !== value.runId ||
+        !identity(ref.jobAttemptId) || !digest(ref.executionIdentity) || !identity(output.candidateId) || !digest(output.digest) || !identity(output.name) || !int(output.bytes))
+      throw Error("invalid_opinions_projection");
+  }
+  const rule = record(value.rule);
+  const nonnegative = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (!oneOf(rule.kind, ["unconfirmed", "absolute", "relative", "combined", "interval"] as const) ||
+      rule.kind !== "unconfirmed" && (!text(rule.reason, 4096) || !rule.reason.trim()) ||
+      (rule.kind === "absolute" || rule.kind === "combined") && !nonnegative(rule.absolute) ||
+      (rule.kind === "relative" || rule.kind === "combined") && (!nonnegative(rule.relative) || !nonnegative(rule.nearZero) || !oneOf(rule.zeroPolicy, rule.kind === "relative" ? ["uncomparable"] as const : ["uncomparable", "absolute"] as const)) ||
+      rule.kind === "combined" && !oneOf(rule.combine, ["all", "any"] as const) ||
+      rule.kind === "interval" && (typeof rule.lower !== "number" || !Number.isFinite(rule.lower) || typeof rule.upper !== "number" || !Number.isFinite(rule.upper) || rule.lower > rule.upper || typeof rule.lowerInclusive !== "boolean" || typeof rule.upperInclusive !== "boolean" || rule.lower === rule.upper && (!rule.lowerInclusive || !rule.upperInclusive)))
+    throw Error("invalid_opinions_projection");
+  return value as unknown as OpinionReproductionRefDto;
+}
+function parseReproductionRefs(input: unknown): OpinionReproductionRefDto[] {
+  const refs = array(input, 10000).map(parseReproductionEvidence);
+  if (new Set(refs.map((ref) => JSON.stringify([ref.reportId, ref.targetId]))).size !== refs.length) throw Error("invalid_opinions_projection");
+  return refs;
+}
+function parseReproductionStatuses(input: unknown, round: OpinionRoundDto): OpinionReproductionStatusDto[] {
+  const statuses = array(input).map((raw) => {
+    const row = record(raw);
+    if (!identity(row.itemId) || !identity(row.reportId) || !identity(row.targetId) ||
+        !oneOf(row.status, ["current", "historical", "needs_review", "unverifiable"] as const) ||
+        !Array.isArray(row.reasons) || row.reasons.some((reason) => !text(reason, 2048)) ||
+        !round.items.some((item) => item.id === row.itemId && item.reproductionRefs?.some((ref) => ref.reportId === row.reportId && ref.targetId === row.targetId))) throw Error("invalid_opinions_projection");
+    return row as unknown as OpinionReproductionStatusDto;
+  });
+  if (new Set(statuses.map((row) => JSON.stringify([row.itemId, row.reportId, row.targetId]))).size !== statuses.length) throw Error("invalid_opinions_projection");
+  return statuses;
 }
 function parseSourceRef(input: unknown): MaterialSourceRefDto {
   const value = record(input);
@@ -619,6 +713,7 @@ function parseItem(input: unknown, comments: Map<string, OpinionCommentDto>): Op
     const v = record(ref), output = record(v.output);
     if (!identity(v.runId) || !identity(v.jobAttemptId) || !identity(v.executionIdentity) || !identity(output.candidateId) || !identity(output.digest)) throw Error("invalid_opinions_projection");
   }
+  if (value.reproductionRefs !== undefined) value.reproductionRefs = parseReproductionRefs(value.reproductionRefs);
   for (const raw of value.changes) {
     const change = record(raw);
     const changeItemIds = array(change.itemIds, 128).map((id) => { if (!identity(id)) throw Error("invalid_opinions_projection"); return id; });
@@ -800,16 +895,18 @@ export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
   decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
   const value = record(input);
   if (!identity(value.candidateId) || !identity(value.roundCandidateId) || !(value.draftId === null || identity(value.draftId)) || !(value.previewHash === null || digest(value.previewHash))) throw Error("invalid_opinions_projection");
-  const pendingRevisionLinks = parsePendingRevisionLinks(value.pendingRevisionLinks ?? []);
+  const pendingRevisionLinks = parsePendingRevisionLinks(value.pendingRevisionLinks ?? []), round = parseRound(value.round);
   return {
     candidateId: value.candidateId,
     roundCandidateId: value.roundCandidateId,
-    round: parseRound(value.round),
+    round,
     draftId: value.draftId,
     previewHash: value.previewHash ?? null,
     invalidations: parseInvalidations(value.invalidations),
     availableMatrices: parseMatrices(value.availableMatrices),
     availableAdoptions: parseAdoptions(value.availableAdoptions ?? []),
+    availableReproductions: parseReproductionRefs(value.availableReproductions ?? []),
+    reproductionStatuses: parseReproductionStatuses(value.reproductionStatuses ?? [], round),
     pendingRevisionLinks,
   };
 }
@@ -839,7 +936,8 @@ export function decodeOpinionPreview(input: unknown): OpinionPreviewDto {
   decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
   const value = record(input), diff = record(value.diff);
   if (!identity(value.candidateId) || !identity(value.roundCandidateId) || !identity(value.draftId) || !digest(value.previewHash) || !text(value.matrixMarkdown) || !text(value.repliesMarkdown) || !text(diff.before) || !text(diff.after)) throw Error("invalid_opinions_projection");
-  return { ...value, round: parseRound(value.round), invalidations: parseInvalidations(value.invalidations), availableMatrices: parseMatrices(value.availableMatrices), availableAdoptions: parseAdoptions(value.availableAdoptions ?? []), pendingRevisionLinks: parsePendingRevisionLinks(value.pendingRevisionLinks ?? []) } as unknown as OpinionPreviewDto;
+  const round = parseRound(value.round);
+  return { ...value, round, invalidations: parseInvalidations(value.invalidations), availableMatrices: parseMatrices(value.availableMatrices), availableAdoptions: parseAdoptions(value.availableAdoptions ?? []), availableReproductions: parseReproductionRefs(value.availableReproductions ?? []), reproductionStatuses: parseReproductionStatuses(value.reproductionStatuses ?? [], round), pendingRevisionLinks: parsePendingRevisionLinks(value.pendingRevisionLinks ?? []) } as unknown as OpinionPreviewDto;
 }
 export function decodeOpinionRevisionPreview(input: unknown): OpinionRevisionPreviewDto {
   decodeLocalJson(input, 0, STRUCTURED_CONFLICT_TEXT_LIMIT);

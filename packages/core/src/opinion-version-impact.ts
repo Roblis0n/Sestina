@@ -50,7 +50,7 @@ function requireValue<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Expected a value after validation.");
   return value;
 }
-function rangeUnchanged(before: string, after: string, start: number, end: number) {
+export function rangeUnchanged(before: string, after: string, start: number, end: number) {
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > before.length) return false;
   if (before === after) return true;
   const window = changeWindow(before, after), quote = before.slice(start, end);
@@ -167,7 +167,8 @@ export function getOpinionInvalidations(round: OpinionRound, materials: OpinionV
 function replyBasis(item: OpinionItem) {
   return { commentId: item.commentId, sourceSpan: item.sourceSpan, summary: item.summary, category: item.category,
     target: item.target, disposition: item.disposition, workStatus: item.workStatus, taskLinks: item.taskLinks,
-    changes: item.changes, evidenceRefs: item.evidenceRefs, resultRefs: item.resultRefs };
+    changes: item.changes, evidenceRefs: item.evidenceRefs, resultRefs: item.resultRefs,
+    ...(item.reproductionRefs === undefined ? {} : { reproductionRefs: item.reproductionRefs }) };
 }
 
 export function opinionResponseBasisDigest(round: Pick<OpinionRound, "items">, response: Pick<OpinionRound["responses"][number], "id" | "itemIds">) {

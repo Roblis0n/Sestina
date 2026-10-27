@@ -5,9 +5,12 @@ import {
   type MaterialSourceRef,
 } from "../artifact/managed-material.js";
 import { parseWorkflowInput, type WorkflowInput } from "./workflows.js";
+import { parseAnalysisMethod } from "./analysis-workflow.js";
 import {
   RESULTS_METRICS,
+  buildResultsBindings,
   type ResultMetricId,
+  type ResultsNumericBinding,
   type ResultsSourceProjection,
 } from "./results.js";
 
@@ -47,6 +50,7 @@ export type ReproductionJudgment =
   | "scope_uncertain"
   | "missing_material"
   | "missing_result"
+  | "not_estimable"
   | "unsupported"
   | "partial"
   | "failed_or_unknown";
@@ -218,14 +222,24 @@ export interface ReproductionTarget {
     group: string | null;
     /** Present only for the explicit null-label group bucket; absent preserves old overall mappings. */
     groupKind?: "missing";
+    /** Ordered, never implicitly reversed. Only used by the 1.1 Welch contract. */
+    contrast?: { referenceGroup: string; comparisonGroup: string };
     outputUnit: string | null;
     scopeBasis: string | null;
     conversion: { scale: number; offset: number; reason: string } | null;
   } | null;
+  /** Author's explicit statement about the paper, not an inferred method. */
+  reportedMethod?: {
+    id: "welch-two-sample" | "other" | "unknown";
+    tails: "two-sided" | "one-sided" | "unknown";
+    confidenceLevel: number | null;
+  };
+  /** A rounded display or a threshold must not be treated as an exact observation. */
+  reportedValueKind?: "exact" | "rounded" | "threshold" | "unknown";
   rule: ReproductionRule;
 }
 export interface ReproductionContract {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   title: string;
   dataOrigin:
     | "original_declared"
@@ -265,7 +279,8 @@ export function parseReproductionContract(
     "conditions",
     "confirmed",
   ]);
-  if (v.schemaVersion !== "1.0.0") agentFail("unsupported_schema");
+  if (v.schemaVersion !== "1.0.0" && v.schemaVersion !== "1.1.0") agentFail("unsupported_schema");
+  const welchContract = v.schemaVersion === "1.1.0";
   kernelText(v.title, 512);
   kernelText(v.dataOriginNote, 4096, true);
   kernelText(v.conditions, 8192, true);
@@ -300,6 +315,7 @@ export function parseReproductionContract(
       "missing",
       "mapping",
       "rule",
+      ...(welchContract ? ["reportedMethod", "reportedValueKind"] : []),
     ]);
     agentId(t.id);
     kernelText(t.metric, 512);
@@ -334,10 +350,20 @@ export function parseReproductionContract(
         "outputUnit",
         "scopeBasis",
         "conversion",
+        ...(welchContract ? ["contrast"] : []),
       ]);
       if (!(RESULTS_METRICS as readonly unknown[]).includes(m.metric))
         agentFail("invalid_record");
       if (m.groupKind !== undefined && (m.groupKind !== "missing" || m.group !== null)) agentFail("invalid_record");
+      let contrast: NonNullable<ReproductionTarget["mapping"]>["contrast"];
+      if (m.contrast !== undefined) {
+        const c = kernelRecord(m.contrast, ["referenceGroup", "comparisonGroup"]);
+        kernelText(c.referenceGroup, 512);
+        kernelText(c.comparisonGroup, 512);
+        if (!c.referenceGroup.trim() || !c.comparisonGroup.trim() || c.referenceGroup === c.comparisonGroup) agentFail("invalid_record");
+        contrast = { referenceGroup: c.referenceGroup, comparisonGroup: c.comparisonGroup };
+        if (m.group !== null || m.groupKind !== undefined || !["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"].includes(String(m.metric))) agentFail("invalid_record");
+      }
       let conversion: NonNullable<ReproductionTarget["mapping"]>["conversion"] =
         null;
       if (m.conversion !== null) {
@@ -355,10 +381,23 @@ export function parseReproductionContract(
         metric: m.metric as ResultMetricId,
         group: optionalText(m.group, 512),
         ...(m.groupKind === "missing" ? { groupKind: "missing" as const } : {}),
+        ...(contrast ? { contrast } : {}),
         outputUnit: optionalText(m.outputUnit, 128),
         scopeBasis: optionalText(m.scopeBasis),
         conversion,
       };
+    }
+    let reportedMethod: ReproductionTarget["reportedMethod"];
+    let reportedValueKind: ReproductionTarget["reportedValueKind"];
+    if (welchContract) {
+      const method = kernelRecord(t.reportedMethod, ["id", "tails", "confidenceLevel"]);
+      if (!["welch-two-sample", "other", "unknown"].includes(String(method.id)) ||
+          !["two-sided", "one-sided", "unknown"].includes(String(method.tails)) ||
+          (method.confidenceLevel !== null && (finite(method.confidenceLevel) <= 0 || Number(method.confidenceLevel) >= 1)) ||
+          !["exact", "rounded", "threshold", "unknown"].includes(String(t.reportedValueKind))) agentFail("invalid_record");
+      reportedMethod = { id: method.id as "welch-two-sample" | "other" | "unknown", tails: method.tails as "two-sided" | "one-sided" | "unknown", confidenceLevel: method.confidenceLevel === null ? null : finite(method.confidenceLevel) };
+      reportedValueKind = t.reportedValueKind as ReproductionTarget["reportedValueKind"];
+      if (reportedValueKind === "threshold" && t.value !== null) agentFail("invalid_record");
     }
     return {
       id: t.id,
@@ -376,6 +415,7 @@ export function parseReproductionContract(
       requiredCode: texts(t.requiredCode),
       missing: texts(t.missing),
       mapping,
+      ...(welchContract ? { reportedMethod, reportedValueKind } : {}),
       rule: parseReproductionRule(t.rule),
     };
   });
@@ -383,6 +423,7 @@ export function parseReproductionContract(
     agentFail("invalid_record");
   const workflow = v.workflow === null ? null : parseWorkflowInput(v.workflow);
   if (workflow && workflow.kind !== "analysis") agentFail("invalid_record");
+  if (welchContract && workflow && parseAnalysisMethod(workflow.config.method).id !== "welch-two-sample") agentFail("invalid_record");
   let patch: ReproductionContract["patch"] = null;
   if (v.patch !== null) {
     const p = kernelRecord(v.patch, [
@@ -400,7 +441,7 @@ export function parseReproductionContract(
     };
   }
   return {
-    schemaVersion: "1.0.0",
+    schemaVersion: v.schemaVersion,
     title: v.title,
     dataOrigin: v.dataOrigin as ReproductionContract["dataOrigin"],
     dataOriginNote: v.dataOriginNote,
@@ -430,6 +471,93 @@ export function parseReproductionOrigin(input: unknown): ReproductionOrigin {
   kernelSha(v.contractDigest);
   return v as unknown as ReproductionOrigin;
 }
+
+const WELCH_GROUP_METRICS: readonly ResultMetricId[] = ["nonmissingRows", "mean", "sampleStandardDeviation"];
+const WELCH_CONTRAST_METRICS: readonly ResultMetricId[] = ["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
+const WELCH_DIMENSIONLESS_METRICS: readonly ResultMetricId[] = ["degreesOfFreedom", "tStatistic", "pTwoSided"];
+
+/** Only an explicit, exactly matching interval represents a reported p threshold. */
+function thresholdIntervalMatches(target: ReproductionTarget): boolean {
+  if (target.mapping?.metric !== "pTwoSided" || target.value !== null || target.rule.kind !== "interval") return false;
+  const match = /^\s*(?:p\s*)?(<=|>=|<|>|≤|≥)\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*$/i.exec(target.reportedText);
+  if (!match) return false;
+  const bound = Number(match[2]);
+  if (!Number.isFinite(bound) || bound < 0 || bound > 1) return false;
+  const r = target.rule;
+  if (match[1] === "<" || match[1] === "<=" || match[1] === "≤")
+    return r.lower === 0 && r.lowerInclusive && r.upper === bound && r.upperInclusive === (match[1] !== "<");
+  return r.upper === 1 && r.upperInclusive && r.lower === bound && r.lowerInclusive === (match[1] !== ">");
+}
+
+interface WelchComparison extends ReproductionNumberComparison {
+  rawActual: number | null;
+  binding: ResultsNumericBinding | null;
+  undefinedReason: string | null;
+  comparisonReason: string | null;
+}
+function compareWelchTarget(target: ReproductionTarget, source: ResultsSourceProjection | null): WelchComparison {
+  const empty: ReproductionNumberComparison = { actual: null, absoluteDifference: null, relativeDifference: null, judgment: "failed_or_unknown" };
+  const result = (judgment: ReproductionJudgment, comparisonReason: string, extras: Partial<WelchComparison> = {}): WelchComparison => ({
+    ...empty, judgment, rawActual: null, binding: null, undefinedReason: null, comparisonReason, ...extras,
+  });
+  if (target.kind !== "numeric") return result("unsupported", "non_numeric_target");
+  if (target.missing.length || !target.source) return result("missing_material", "target_material_missing");
+  if (!source) return result("failed_or_unknown", "verified_result_unavailable");
+  if (source.method.id !== "welch-two-sample") return result("unsupported", "source_method_not_welch");
+  const m = target.mapping;
+  if (!m || m.groupKind || (!WELCH_GROUP_METRICS.includes(m.metric) && !WELCH_CONTRAST_METRICS.includes(m.metric)))
+    return result("mapping_uncertain", "unsupported_metric_or_group");
+  const isContrast = WELCH_CONTRAST_METRICS.includes(m.metric);
+  const comparison = source.method.comparison;
+  if (isContrast) {
+    if (m.group !== null || m.contrast?.referenceGroup !== comparison.referenceGroup || m.contrast.comparisonGroup !== comparison.comparisonGroup)
+      return result("mapping_uncertain", "contrast_direction_or_groups_unconfirmed");
+  } else if (m.contrast || m.group === null || ![comparison.referenceGroup, comparison.comparisonGroup].includes(m.group)) {
+    return result("mapping_uncertain", "group_unconfirmed");
+  }
+  if (!isContrast && !source.statistics.groups.some((group) => group.group === m.group)) return result("missing_result", "selected_group_not_observed");
+  const binding = buildResultsBindings(source, [m.metric], isContrast || m.group === null ? [] : [m.group])
+    .find((item) => isContrast ? item.contrast !== undefined : item.group === m.group && item.contrast === undefined);
+  if (!binding) return result("mapping_uncertain", "binding_unavailable");
+  const rawActual = binding.rawValue;
+  if (rawActual === null) return result(binding.undefinedReason ? "not_estimable" : "missing_result", "result_not_available", { binding, undefinedReason: binding.undefinedReason ?? null });
+
+  // Results uses null for dimensionless measures; reproduction demands an explicit
+  // unit so a variable unit can never accidentally be applied to t, df, or p.
+  const outputUnit = m.metric === "nonmissingRows" ? "records" : WELCH_DIMENSIONLESS_METRICS.includes(m.metric) ? "dimensionless" : binding.unit;
+  if (!outputUnit || !target.unit || m.outputUnit !== outputUnit || (target.unit !== outputUnit && !m.conversion))
+    return result("unit_uncertain", "output_or_target_unit_unconfirmed", { rawActual, actual: rawActual, binding });
+  if (m.conversion && (m.conversion.scale <= 0 ||
+      (m.metric !== "mean" && m.conversion.offset !== 0) ||
+      (WELCH_DIMENSIONLESS_METRICS.includes(m.metric) || m.metric === "nonmissingRows") ||
+      (target.unit === outputUnit && (m.conversion.scale !== 1 || m.conversion.offset !== 0))))
+    return result("unit_uncertain", "unsupported_unit_conversion", { rawActual, actual: rawActual, binding });
+  const actual = m.conversion ? rawActual * m.conversion.scale + m.conversion.offset : rawActual;
+  if (!Number.isFinite(actual)) return result("unsupported", "conversion_not_finite", { rawActual, binding });
+  const details = { rawActual, binding, undefinedReason: null };
+  const method = target.reportedMethod;
+  if (method?.id !== "welch-two-sample")
+    return result("scope_uncertain", "reported_method_mismatch_or_unknown", { ...details, actual });
+  if (method.tails !== "two-sided")
+    return result("scope_uncertain", "reported_test_tail_mismatch_or_unknown", { ...details, actual });
+  if (method.confidenceLevel !== 0.95)
+    return result("scope_uncertain", "reported_confidence_mismatch_or_unknown", { ...details, actual });
+  if (!m.scopeBasis || !target.definition || !target.sample)
+    return result("scope_uncertain", "sample_or_definition_unconfirmed", { ...details, actual });
+  if (!target.reportedValueKind || target.reportedValueKind === "unknown" ||
+      (target.reportedValueKind === "rounded" && !target.precision?.trim()) ||
+      (target.reportedValueKind !== "threshold" && /[<>≤≥]/.test(target.reportedText)))
+    return result("rule_unconfirmed", "reported_precision_or_threshold_unconfirmed", { ...details, actual });
+  if (target.reportedValueKind === "threshold") {
+    if (!thresholdIntervalMatches(target)) return result("rule_unconfirmed", "threshold_interval_mismatch", { ...details, actual });
+    const r = target.rule as Extract<ReproductionRule, { kind: "interval" }>;
+    const pass = (r.lowerInclusive ? actual >= r.lower : actual > r.lower) && (r.upperInclusive ? actual <= r.upper : actual < r.upper);
+    return { ...empty, actual, ...details, judgment: source.status === "partial" ? "partial" as const : pass ? "within_tolerance" as const : "outside_tolerance" as const, comparisonReason: source.status === "partial" ? "partial_result" : null };
+  }
+  const compared = compareReproductionNumber(target.value, actual, target.rule);
+  return { ...compared, ...details, judgment: source.status === "partial" ? "partial" as const : compared.judgment, comparisonReason: source.status === "partial" ? "partial_result" : null };
+}
+
 export function compareReproductionTarget(
   target: ReproductionTarget,
   source: ResultsSourceProjection | null,
@@ -442,6 +570,7 @@ export function compareReproductionTarget(
   };
   if (target.kind !== "numeric")
     return { ...empty, judgment: "unsupported" as const, rawActual: null };
+  if (target.reportedMethod !== undefined) return compareWelchTarget(target, source);
   const sourceMethod: unknown = source ? Reflect.get(source, "method") : null;
   if (sourceMethod !== null && typeof sourceMethod === "object" && Reflect.get(sourceMethod, "id") === "welch-two-sample")
     return { ...empty, judgment: "unsupported" as const, rawActual: null };

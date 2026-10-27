@@ -34,6 +34,7 @@ import {
 } from "../../api/reproduction-dto.js";
 import type {
   AnalysisMethodDto,
+  AnalysisWelchMethodDto,
   WorkflowInputDto,
 } from "../../api/workflow-dto.js";
 import { Button } from "../primitives/Button.js";
@@ -67,15 +68,39 @@ export function exactV2WorkflowForSave(
   workflow: WorkflowInputDto | null,
   method: AnalysisMethodDto,
 ): AnalysisWorkflowInputDto | null {
-  if (method.id === "welch-two-sample") throw Error("welch_reproduction_unsupported");
-  if (method.version !== "2.0.0") return null;
+  if (method.id !== "welch-two-sample" && method.version !== "2.0.0") return null;
   if (
     workflow?.kind !== "analysis" ||
-    workflow.config.method.version !== "2.0.0" ||
+    JSON.stringify(workflow.config.method) !== JSON.stringify(method) ||
     !workflow.config.preparation
   )
     throw Error("exact_analysis_workflow_required");
   return structuredClone(workflow);
+}
+/** Copy a saved preparation snapshot. This is a local edit and never starts a run. */
+export function copyPreparedAnalysisWorkflow(
+  run: WorkflowSourceRunDto | undefined,
+): AnalysisWorkflowInputDto | null {
+  const workflow = run?.scope.workflow;
+  return run && ["draft", "ready", "completed"].includes(run.status) &&
+    workflow?.kind === "analysis" &&
+    (workflow.config.method.id === "welch-two-sample" || workflow.config.method.version === "2.0.0") &&
+    workflow.config.preparation
+    ? structuredClone(workflow) : null;
+}
+
+const welchContrastMetrics = new Set(["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"]);
+const welchMetrics = ["nonmissingRows", "mean", "sampleStandardDeviation", "meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
+export function reproductionMetricsForWorkflow(method: AnalysisMethodDto): string[] {
+  return method.id === "welch-two-sample" ? welchMetrics : resultsMetricsForMethod(method);
+}
+export function newWelchReproductionMapping(metric: string, method: AnalysisWelchMethodDto): ReproductionResultMapping {
+  const outputUnit = metric === "nonmissingRows" ? "records" :
+    ["degreesOfFreedom", "tStatistic", "pTwoSided"].includes(metric) ? "dimensionless" : method.preparation.dictionary.unit;
+  return {
+    ...newReproductionMapping(metric), outputUnit,
+    ...(welchContrastMetrics.has(metric) ? { contrast: { referenceGroup: "", comparisonGroup: "" } } : {}),
+  };
 }
 export function reproductionWorkflowEditorState(
   workflow: WorkflowInputDto | null | undefined,
@@ -173,6 +198,11 @@ const emptyTarget = (): ReproductionTarget => ({
   mapping: null,
   rule: { kind: "unconfirmed" },
 });
+const targetWithReportedConditions = (target: ReproductionTarget): ReproductionTarget => ({
+  ...target,
+  reportedMethod: target.reportedMethod ?? { id: "unknown", tails: "unknown", confidenceLevel: null },
+  reportedValueKind: target.reportedValueKind ?? "unknown",
+});
 const emptyContract = (): ReproductionContract => ({
   schemaVersion: "1.0.0",
   title: "",
@@ -213,6 +243,7 @@ const judgments: Record<string, [string, string]> = {
   scope_uncertain: ["定义或口径待确认", "Definition or scope uncertain"],
   missing_material: ["缺资料", "Missing material"],
   missing_result: ["缺少实际数值", "Missing actual value"],
+  not_estimable: ["不可估计", "Not estimable"],
   unsupported: ["本次数值比较不支持", "Unsupported numerical comparison"],
   partial: ["部分覆盖，未判定符合", "Partial coverage, no pass judgment"],
   failed_or_unknown: [
@@ -261,6 +292,7 @@ export function ReproductionPanel({
     [allRuns, setAllRuns] = useState<AgentRunDto[]>([]),
     [timing, setTiming] = useState<"prospective" | "post_hoc">("prospective");
   const [workflowSourceRunId, setWorkflowSourceRunId] = useState<string | null>(null);
+  const [preparedRunId, setPreparedRunId] = useState("");
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
     [sourceId, setSourceId] = useState("");
   const [comparison, setComparison] = useState<ReproductionComparison>(),
@@ -275,7 +307,8 @@ export function ReproductionPanel({
   const target =
     contract.targets[targetIndex] ?? contract.targets[0] ?? emptyTarget();
   const metricSource = sources.find((source) => source.sourceId === sourceId);
-  const reproductionMetrics = metricSource && metricSource.method.id !== "welch-two-sample" ? resultsMetricsForMethod(metricSource.method) : [];
+  const mappingMethod = metricSource?.method ?? (contract.workflow?.kind === "analysis" ? contract.workflow.config.method : null);
+  const reproductionMetrics = mappingMethod ? reproductionMetricsForWorkflow(mappingMethod) : [];
   const pendingSavedMetric = pendingSavedReproductionMetric(
     reproductionMetrics,
     target.mapping,
@@ -285,10 +318,10 @@ export function ReproductionPanel({
     metricSource.method.variables.group !== null &&
     metricSource.statistics.groups.some((group) => group.group === null);
   const selectedPostHocRun = allRuns.find((run) => run.id === runId);
-  const selectedPostHocWorkflow = copyExactV2AnalysisWorkflow(selectedPostHocRun);
+  const selectedPostHocWorkflow = selectedPostHocRun?.status === "completed" ? copyPreparedAnalysisWorkflow(selectedPostHocRun) : null;
   const frozenV2Workflow =
     contract.workflow?.kind === "analysis" &&
-    contract.workflow.config.method.version === "2.0.0"
+    (contract.workflow.config.method.id === "welch-two-sample" || contract.workflow.config.method.version === "2.0.0")
       ? contract.workflow
       : null;
   const requests = useRef(new Map<string, { key: string; id: string }>()),
@@ -345,6 +378,7 @@ export function ReproductionPanel({
     setAuthor(emptyAuthor());
     setExported(undefined);
     setWorkflowSourceRunId(null);
+    setPreparedRunId("");
     const editor = reproductionWorkflowEditorState(v.contract.workflow);
     setDataKey(editor.dataKey);
     setMethod(editor.method);
@@ -369,13 +403,15 @@ export function ReproductionPanel({
     setDirty(true);
     setPrefill(undefined);
   };
-  const adoptSelectedRunWorkflow = () => {
-    if (timing !== "post_hoc" || !selectedPostHocRun || !selectedPostHocWorkflow)
-      throw Error("completed_v2_analysis_run_required");
-    const workflow = selectedPostHocWorkflow,
-      editor = reproductionWorkflowEditorState(workflow);
-    change({ workflow });
-    setWorkflowSourceRunId(selectedPostHocRun.id);
+  const adoptPreparedWorkflow = (selectedRun: WorkflowSourceRunDto & { id: string }) => {
+    const workflow = copyPreparedAnalysisWorkflow(selectedRun);
+    if (!workflow) throw Error("prepared_analysis_workflow_required");
+    const editor = reproductionWorkflowEditorState(workflow);
+    change({ workflow, ...(workflow.config.method.id === "welch-two-sample" ? {
+      schemaVersion: "1.1.0" as const,
+      targets: contract.targets.map(targetWithReportedConditions),
+    } : {}) });
+    setWorkflowSourceRunId(selectedRun.id);
     setMethod(editor.method);
     setDataKey(editor.dataKey);
     setFormat(editor.format);
@@ -389,6 +425,11 @@ export function ReproductionPanel({
     setReport(undefined);
     setPrefill(undefined);
     setExported(undefined);
+  };
+  const adoptSelectedRunWorkflow = () => {
+    if (timing !== "post_hoc" || !selectedPostHocRun || !selectedPostHocWorkflow)
+      throw Error("completed_analysis_run_required");
+    adoptPreparedWorkflow(selectedPostHocRun);
   };
   const sourceStatus = !dirty
     ? view?.sourceChecks.find((s) => s.targetId === target.id)?.status
@@ -447,8 +488,7 @@ export function ReproductionPanel({
   };
   const save = async () => {
     let workflow: WorkflowInputDto | null = null;
-    if (method.id === "welch-two-sample") throw Error("welch_reproduction_unsupported");
-    if (method.version === "2.0.0") {
+    if (method.id === "welch-two-sample" || method.version === "2.0.0") {
       workflow = exactV2WorkflowForSave(contract.workflow, method);
     } else if (dataKey) {
       const [artifactId, revisionId] = dataKey.split(":"),
@@ -734,6 +774,25 @@ export function ReproductionPanel({
     changeTarget({ rule: { ...rule, ...patch } });
   };
   const judgment = (code: string) => judgments[code]?.[en ? 1 : 0] ?? code;
+  const comparisonReason = (code: string) => ({
+    contrast_direction_or_groups_unconfirmed: say("对比方向或组别不一致，待确认", "Contrast direction or groups do not match; confirmation required"),
+    group_unconfirmed: say("具体组别待确认", "Specific group not confirmed"),
+    selected_group_not_observed: say("结果中未找到所选组", "Selected group is absent from the result"),
+    reported_method_mismatch_or_unknown: say("论文方法不同或未知", "Paper method differs or is unknown"),
+    reported_test_tail_mismatch_or_unknown: say("论文检验方向不同或未知", "Paper test tails differ or are unknown"),
+    reported_confidence_mismatch_or_unknown: say("论文置信水平不同或未知", "Paper confidence level differs or is unknown"),
+    sample_or_definition_unconfirmed: say("样本或指标定义待确认", "Sample or metric definition is unconfirmed"),
+    reported_precision_or_threshold_unconfirmed: say("报告精度或阈值待确认", "Reported precision or threshold is unconfirmed"),
+    threshold_interval_mismatch: say("阈值与区间规则不一致", "Threshold and interval rule differ"),
+    output_or_target_unit_unconfirmed: say("目标或结果单位待确认", "Target or output unit is unconfirmed"),
+    unsupported_unit_conversion: say("不支持此单位换算", "This unit conversion is unsupported"),
+    target_material_missing: say("缺少目标来源或所需资料", "Target source or required material is missing"),
+    verified_result_unavailable: say("没有可核验的实际结果", "No verified actual result is available"),
+    result_not_available: say("实际数值缺失或不可估计", "Actual value is missing or not estimable"),
+    insufficient_sample: say("有效样本不足", "Insufficient valid sample"),
+    both_zero_variance: say("两组样本方差均为零", "Both sample variances are zero"),
+    numerical_failure: say("数值无法可靠估计", "Numerical estimation failed"),
+  } as Record<string, string>)[code] ?? code;
   return (
     <section
       className="kernel-panel reproduction-panel"
@@ -920,7 +979,7 @@ export function ReproductionPanel({
         <div className="kernel-actions">
           <Button
             onClick={() => {
-              change({ targets: [...contract.targets, emptyTarget()] });
+              change({ targets: [...contract.targets, contract.schemaVersion === "1.1.0" ? targetWithReportedConditions(emptyTarget()) : emptyTarget()] });
               setTargetIndex(contract.targets.length);
             }}
           >
@@ -1118,7 +1177,42 @@ export function ReproductionPanel({
             changeTarget({ reportedText });
           },
         )}
-        {numberInput(
+        {contract.schemaVersion === "1.1.0" && target.reportedMethod && <>
+          <label>{say("论文报告的方法", "Method reported in the paper")}
+            <select aria-label={say("论文报告的方法", "Method reported in the paper")} value={target.reportedMethod.id} onChange={(event) => {
+              if (target.reportedMethod) changeTarget({ reportedMethod: { ...target.reportedMethod, id: event.target.value as NonNullable<ReproductionTarget["reportedMethod"]>["id"] } });
+            }}>
+              <option value="unknown">{say("未知／待确认", "Unknown / unconfirmed")}</option>
+              <option value="welch-two-sample">{say("Welch 两独立组", "Welch two independent groups")}</option>
+              <option value="other">{say("其他方法", "Other method")}</option>
+            </select>
+          </label>
+          <label>{say("论文报告的检验方向", "Test tails reported in the paper")}
+            <select aria-label={say("论文报告的检验方向", "Test tails reported in the paper")} value={target.reportedMethod.tails} onChange={(event) => {
+              if (target.reportedMethod) changeTarget({ reportedMethod: { ...target.reportedMethod, tails: event.target.value as NonNullable<ReproductionTarget["reportedMethod"]>["tails"] } });
+            }}>
+              <option value="unknown">{say("未知／待确认", "Unknown / unconfirmed")}</option>
+              <option value="two-sided">{say("双侧", "Two-sided")}</option>
+              <option value="one-sided">{say("单侧", "One-sided")}</option>
+            </select>
+          </label>
+          {numberInput(say("论文报告的置信水平（例如 0.95；空白为未知）", "Reported confidence level (e.g. 0.95; blank if unknown)"), target.reportedMethod.confidenceLevel, (confidenceLevel) => {
+            if (target.reportedMethod) changeTarget({ reportedMethod: { ...target.reportedMethod, confidenceLevel } });
+          })}
+          <label>{say("论文数值的报告方式", "How the paper reports this value")}
+            <select aria-label={say("论文数值的报告方式", "How the paper reports this value")} value={target.reportedValueKind ?? "unknown"} onChange={(event) => {
+              const reportedValueKind = event.target.value as NonNullable<ReproductionTarget["reportedValueKind"]>;
+              changeTarget({ reportedValueKind, ...(reportedValueKind === "threshold" || reportedValueKind === "unknown" ? { value: null } : {}) });
+            }}>
+              <option value="unknown">{say("未知／待确认", "Unknown / unconfirmed")}</option>
+              <option value="exact">{say("明确精确值", "Explicit exact value")}</option>
+              <option value="rounded">{say("舍入显示值", "Rounded displayed value")}</option>
+              <option value="threshold">{say("仅阈值，例如 p < 0.05", "Threshold only, e.g. p < 0.05")}</option>
+            </select>
+          </label>
+          <p>{say("阈值不是精确数值：保留原文并使用明确区间规则。舍入值须保留报告精度和作者选择的比较规则。", "A threshold is not an exact value: preserve the text and specify an interval rule. For rounded values, record reported precision and the author's comparison rule.")}</p>
+        </>}
+        {target.reportedValueKind !== "threshold" && numberInput(
           say(
             "可计算目标值（空白为未知）",
             "Computable target (blank means unknown)",
@@ -1163,13 +1257,14 @@ export function ReproductionPanel({
         <label>
           {say("结果字段映射", "Output metric mapping")}
           <select
-            disabled={metricSource?.method.id === "welch-two-sample"}
             aria-label={say("结果字段映射", "Output metric mapping")}
             value={target.mapping?.metric ?? ""}
             onChange={(e) => {
               changeTarget({
                 mapping: e.target.value
-                  ? newReproductionMapping(e.target.value)
+                  ? mappingMethod?.id === "welch-two-sample"
+                    ? newWelchReproductionMapping(e.target.value, mappingMethod)
+                    : newReproductionMapping(e.target.value)
                   : null,
               });
             }}
@@ -1186,10 +1281,27 @@ export function ReproductionPanel({
             ))}
           </select>
         </label>
-        {metricSource?.method.id === "welch-two-sample" && <p role="status">{say("Welch 两组差值尚不支持复现字段映射。", "Reproduction field mapping for a Welch two-group contrast is not supported yet.")}</p>}
         {target.mapping && (
           <>
-            {textInput(
+            {mappingMethod?.id === "welch-two-sample" && welchContrastMetrics.has(target.mapping.metric) && target.mapping.contrast ? <>
+              <p>{say("明确论文对比方向：比较组减参照组。方向不同须复核，系统不会交换或取绝对值。", "Specify the paper's direction: comparison group minus reference group. A different direction needs review; groups and signs are not silently changed.")}</p>
+              {(["referenceGroup", "comparisonGroup"] as const).map((key) => <label key={key}>
+                {key === "referenceGroup" ? say("论文参照组", "Paper reference group") : say("论文比较组", "Paper comparison group")}
+                <select aria-label={key === "referenceGroup" ? say("论文参照组", "Paper reference group") : say("论文比较组", "Paper comparison group")} value={target.mapping?.contrast?.[key] ?? ""} onChange={(event) => {
+                  if (target.mapping?.contrast) changeTarget({ mapping: { ...target.mapping, contrast: { ...target.mapping.contrast, [key]: event.target.value } } });
+                }}>
+                  <option value="">{say("明确选择组", "Choose a group explicitly")}</option>
+                  {[mappingMethod.comparison.referenceGroup, mappingMethod.comparison.comparisonGroup].map((group) => <option key={group} value={group}>{group}</option>)}
+                </select>
+              </label>)}
+            </> : mappingMethod?.id === "welch-two-sample" ? <label>{say("论文中的具体组", "Specific group in the paper")}
+              <select aria-label={say("论文中的具体组", "Specific group in the paper")} value={target.mapping.group ?? ""} onChange={(event) => {
+                if (target.mapping) changeTarget({ mapping: reproductionMappingWithGroup(target.mapping, optional(event.target.value)) });
+              }}>
+                <option value="">{say("明确选择组", "Choose a group explicitly")}</option>
+                {[mappingMethod.comparison.referenceGroup, mappingMethod.comparison.comparisonGroup].map((group) => <option key={group} value={group}>{group}</option>)}
+              </select>
+            </label> : textInput(
               say(
                 "确切分组值（空白为总体；缺失分组单独选择）",
                 "Exact group value (blank means overall; select missing group separately)",
@@ -1205,7 +1317,7 @@ export function ReproductionPanel({
                   });
               },
             )}
-            {metricSourceHasMissingGroup && (
+            {mappingMethod?.id !== "welch-two-sample" && metricSourceHasMissingGroup && (
               <label data-testid="reproduction-missing-group">
                 <input
                   type="checkbox"
@@ -1233,6 +1345,8 @@ export function ReproductionPanel({
                   });
               },
             )}
+            {mappingMethod?.id === "welch-two-sample" && <p>{say("输出单位按冻结方法确定：有效 n 为 records，t、df、p 为 dimensionless；均值、SD、差值、SE 和区间端点使用变量单位。论文单位未知时留空。", "Output units follow the frozen method: valid n uses records; t, df and p use dimensionless; means, SD, differences, SE and interval bounds use the variable unit. Leave the paper's unit blank when unknown.")}</p>}
+            {mappingMethod?.id === "welch-two-sample" && <p>{say("差值、SD、SE 和区间端点的换算不允许使用偏移量；计数和无量纲指标不做单位换算。", "Do not apply an offset to a difference, SD, SE or interval bound; count and dimensionless metrics are not unit-converted.")}</p>}
             {textInput(
               say(
                 "口径与定义一致的依据",
@@ -1361,7 +1475,7 @@ export function ReproductionPanel({
               ["absolute", "绝对误差", "Absolute error"],
               ["relative", "相对误差", "Relative error"],
               ["combined", "组合判据", "Combined criteria"],
-              ["interval", "明确舍入区间", "Explicit rounding interval"],
+              ["interval", contract.schemaVersion === "1.1.0" ? "明确区间（包括阈值）" : "明确舍入区间", contract.schemaVersion === "1.1.0" ? "Explicit interval (including thresholds)" : "Explicit rounding interval"],
             ].map(([id, zh, english]) => (
               <option key={id} value={id}>
                 {en ? english : zh}
@@ -1484,17 +1598,28 @@ export function ReproductionPanel({
           <summary>
             {say("确切数据、方法与代码", "Exact data, method and code")}
           </summary>
+          <p>{say("先在分析工作流中准备并保存任务，再在这里复制已确认的准备快照。复制和保存目标不会执行分析；本合同可在事前冻结，之后由研究者明确授权运行。", "First prepare and save an analysis task, then copy its confirmed preparation snapshot here. Copying and saving targets does not execute analysis; freeze this contract in advance and authorize execution separately.")}</p>
+          <label>{say("选择已准备的分析任务设置", "Choose prepared analysis task settings")}
+            <select aria-label={say("选择已准备的分析任务设置", "Choose prepared analysis task settings")} value={preparedRunId} onChange={(event) => { setPreparedRunId(event.target.value); }}>
+              <option value="">{say("选择已准备任务", "Choose a prepared task")}</option>
+              {allRuns.filter((run) => copyPreparedAnalysisWorkflow(run)).map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status} · {run.scope.workflow?.kind === "analysis" ? run.scope.workflow.config.method.id : ""}</option>)}
+            </select>
+          </label>
+          <Button disabled={busy || readOnly || !preparedRunId} onClick={() => {
+            const selected = allRuns.find((run) => run.id === preparedRunId);
+            if (selected) perform(() => { adoptPreparedWorkflow(selected); return Promise.resolve(); });
+          }}>{say("复制所选任务的确切准备设置", "Copy the selected task's exact preparation settings")}</Button>
           {frozenV2Workflow && (
             <section data-testid="reproduction-exact-analysis-settings">
               <p>
                 {workflowSourceRunId
                   ? say(
-                      `已从后验运行 ${workflowSourceRunId} 复制。保存合同只记录新的复现版本，不会采纳稿件、批准任务或执行分析。修改准备规则请回到分析工作流创建新准备版本与新 Run。`,
-                      `Copied from post-hoc run ${workflowSourceRunId}. Saving records a new reproduction contract version only; it does not adopt a manuscript, approve a task or execute analysis. To change preparation rules, create a new preparation version and Run in the analysis workflow.`,
+                      `已从任务 ${workflowSourceRunId} 复制。保存合同只记录新的复现版本，不会采纳稿件、批准任务或执行分析。修改准备规则请回到分析工作流创建新准备版本与新任务。`,
+                      `Copied from task ${workflowSourceRunId}. Saving records a new reproduction contract version only; it does not adopt a manuscript, approve a task or execute analysis. To change preparation rules, create a new preparation version and task in the analysis workflow.`,
                     )
                   : say(
-                      "本版保留已保存的 v2 分析设置。修改准备规则请回到分析工作流创建新准备版本与新 Run。",
-                      "This version retains its saved v2 analysis settings. To change preparation rules, create a new preparation version and Run in the analysis workflow.",
+                      "本版保留已保存的确切分析设置。修改准备规则请回到分析工作流创建新准备版本与新任务。",
+                      "This version retains its exact saved analysis settings. To change preparation rules, create a new preparation version and task in the analysis workflow.",
                     )}
               </p>
               <details>
@@ -1503,7 +1628,6 @@ export function ReproductionPanel({
               </details>
             </section>
           )}
-          {method.id === "welch-two-sample" && <p role="status">{say("此复现映射暂不支持 Welch 两组差值；不会套用描述统计映射。", "This reproduction mapping does not yet support Welch two-group contrasts; descriptive mappings are not substituted.")}</p>}
           <fieldset disabled={Boolean(frozenV2Workflow) || method.id === "welch-two-sample"} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
           <label>
             {say("分析数据版本", "Analysis data revision")}
@@ -1544,12 +1668,12 @@ export function ReproductionPanel({
           <p>
             {say(
               method.id === "welch-two-sample"
-                ? "当前 Welch 两组差值尚不支持复现映射；不能使用描述统计映射替代。"
+                ? "冻结的 Welch 方法为双侧、95% 置信区间，方向为比较组减参照组。研究者仍须核对论文的方法、组别、样本口径和单位。"
                 : method.version === "2.0.0"
                 ? "当前精确方法：descriptive-statistics/2.0.0。后验比较沿用所选运行冻结的输入版本、准备规则、字段字典、执行后端与代码；这些设置只读。"
                 : "当前可比较方法：descriptive-statistics/1.0.0。隔离 Python / Notebook，网络与子进程禁止；运行时重新探测环境与固定资源上限。其他方法保存为待补条件。",
               method.id === "welch-two-sample"
-                ? "Reproduction mappings do not yet support this Welch two-group contrast; descriptive mappings cannot substitute for it."
+                ? "The frozen Welch method is two-sided, with a 95% confidence interval and comparison minus reference direction. The researcher must still check the paper's method, groups, sample and units."
                 : method.version === "2.0.0"
                 ? "Exact method: descriptive-statistics/2.0.0. A post-hoc comparison retains the selected run's frozen input revision, preparation rules, field dictionary, execution backend and code; these settings are read-only."
                 : "Comparable output: descriptive-statistics/1.0.0. Isolated Python / Notebook, no network or subprocesses. Environment and fixed resource limits are checked at execution. Record other methods as unmet conditions.",
@@ -1856,8 +1980,8 @@ export function ReproductionPanel({
             <div className="inline-warning">
               <p>
                 {say(
-                  "后验复现需把已完成运行中的 v2 分析设置明确写入本版目标合同。此操作只创建待确认草稿，不会改动原合同或启动运行。",
-                  "Post-hoc reproduction must explicitly copy the completed run's v2 analysis settings into this contract version. This creates an unconfirmed draft only; it does not change the saved contract or start a run.",
+                  "后验复现需把已完成运行中的确切分析设置明确写入本版目标合同。此操作只创建待确认草稿，不会改动原合同或启动运行。",
+                  "Post-hoc reproduction must explicitly copy the completed run's exact analysis settings into this contract version. This creates an unconfirmed draft only; it does not change the saved contract or start a run.",
                 )}
               </p>
               <Button
@@ -2009,9 +2133,17 @@ export function ReproductionPanel({
                           {comparedContract.targets.find(
                             (t) => t.id === r.targetId,
                           )?.sample ?? say("未知", "Unknown")}
+                          {(() => {
+                            const comparedTarget = comparedContract.targets.find((t) => t.id === r.targetId), mapping = comparedTarget?.mapping;
+                            return <>
+                              {mapping?.contrast && <><br />{mapping.contrast.comparisonGroup} − {mapping.contrast.referenceGroup}</>}
+                              {mapping?.group && <><br />{say("组", "Group")}: {mapping.group}</>}
+                              {comparedTarget?.reportedMethod && <><br />{say("论文方法", "Paper method")}: {comparedTarget.reportedMethod.id} · {comparedTarget.reportedMethod.tails} · {comparedTarget.reportedMethod.confidenceLevel ?? say("置信水平未知", "confidence level unknown")}</>}
+                            </>;
+                          })()}
                         </td>
                         <td>{ruleText(r.targetId)}</td>
-                        <td>{judgment(r.judgment)}</td>
+                        <td>{judgment(r.judgment)}{r.comparisonReason && <><br />{comparisonReason(r.comparisonReason)}</>}{r.undefinedReason && <><br />{comparisonReason(r.undefinedReason)}</>}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -1,4 +1,22 @@
-# 2026-10-27 W03／A04 受管 Welch 分析与区间图：当前唯一接续入口
+# 2026-10-27 W04／W06 Welch 复现与具体比较项回复依据：当前唯一接续入口
+
+**A→B 连续实现已完成，Windows 本机功能定向验收通过；整体未通过验收：公共门在既有 Research Room 构建错误处停止。** 从 `a0b4ea47a5752b4c4fdb4d3f885b9366199e6c8c`、格式50接续，最高项目格式为51。不将整个 W04、W06、ST-029／ST-031 或执行包标为完成；未调用真实外部模型、增加隔离后端、制作安装器、执行全平台门、推送或发布。
+
+- Welch 复现合同1.1.0复用 Results 的组 n／mean／样本SD及有序 contrast 差值／SE／df／t／双侧p／95%CI端点。明确比较组减参照组；反向保持待确认。论文方法、单双侧、置信水平、报告值性质、精度、样本口径、单位及容差分别冻结。有效n用records，t／df／p用dimensionless；差值、SD、SE和区间不套用偏移换算。缺资料、缺结果、不可估计、未执行、失败和未知分别保留，不补0；p阈值只在原文与显式区间及端点完全匹配时比较。
+- 事前入口可复制已准备但未执行的完整分析设置，先冻结合同，再单独批准和启动 Run。事后明确选择真实Run；只改规则后复用结果保持post_hoc。保存、复制、读取、比较和导出不启动分析。合同1.0.0、旧报告和已有执行身份保留；新报告的 `presentationVersion: welch-readable/1` 使用逐目标两列表，完整冻结合同与比较仍在机器清单，旧报告无字段时继续原字节。
+- 意见项可绑定多个已采纳报告的具体目标；Kernel生成并重新核验报告／合同／目标、摘要、正式artifact／revision／真实receipt、冻结比较与实际Run／Results。未采纳、跨项目、错目标及伪造字段被拒绝。未比较项能说明未完成，不能证明复现成功；回复采纳不证明科学解释、正式改稿或意见关闭。手写回复走同一路径，无模型依赖。
+- 相关变化按所选目标、原文范围、输入、方法、规则、方向及实际比较传播；历史仍可核验、相关新版本需复核和来源无法核验分别呈现。作者明确更换并逐条复核，保留旧快照、未选意见和正文。正式矩阵与回复按所选意见核对依据一致性。带复现依据的矩阵导出重新核验，JSON使用版本化wrapper保存round与reproductionStatuses，旧无绑定JSON保持原形状。损坏的最新意见快照明确阻断，不能静默退回旧草稿；损坏直接依赖时原材料完整性检查可阻断整轮读取。
+- 格式51追加 `051-welch-reproduction-opinion-evidence`，无DDL和历史改写；50→51、旧复现及意见前向升级、旧writer拒绝、备份／恢复／只读上下文定向检查通过。修复两处稿件入口把来源目录显示ID误当报告候选ID的问题；没有扩建Office往返、书目或通用稿件更新系统。接口说明维护于 `docs/migrations/SCHEMA-045-PAPER-RESULT-REPRODUCTION.md` 与 `SCHEMA-043-OPINION-REVISION-REPLIES.md`。
+- 连续验收项目为 `.tmp/agent-cycle/welch-reproduction-opinions-20261027/合成 Welch 论文复现与意见回复`；驱动 `tests/agent-cycle/electron-welch-reproduction-opinions.mjs`，只读重开用 `--smoke`。`report.json` 为passed且reopened。项目只有一个未执行的设置模板Run及一个真实分析Run `run_adac34b2-7a28-448d-a0aa-78ac29cbe3e7`；真实LPAC清单与原始 `交付样例/真实Welch-statistics.json` SHA-256 `e80e59f89888b99616a928268ef3e13b2bd44dc3bff4a6328c06be5edb888a41`已核对。两组有效n=3／4，输入9、所选8、未选1、所选缺失1；差值4.916666666666666 points，双侧p=0.07522917585441818，95%CI=[-0.7830647568564402,10.616398090189772]。模型请求为0，不把合成技术演示当作原论文或科研有效性验证。
+- 事前报告 `mat_971351379a47f3db734f24840b823ad8` 保留符合、差异和缺资料三项；只将首项目标容差0.0001改为0后，复用同一Run得到事后报告 `mat_3f1b0cdaf393977330eb0c662ce5238c`，仅相关回复提示复核。选择更新保留未选回复、原作者文字及原稿；随后通过作者编辑明确说明新旧规则并重新Review采纳。可读报告 `mat_79d6d44678d2d9e64838d862eb6772d2` 不改比较快照。可读稿件从既有新建入口另存独立稿，原意见稿件基线保持，未宣称既有稿件支持原地替换复现块。
+- 最终实物在该目录 `交付样例/`：`最终可读论文结果复现说明.md`、`最终可读目标与比较清单.json`、`最终可读复现稿件.docx／pdf／zip`、`最终已采纳逐条回复.md` 和 `最终意见处置矩阵.md／json`。最终稿件 `rman_5MTN8DJNGH1KWKQYVZ88DZZTA8`，正式revision `rrev_77N7RNMYQ04MMWNTM09VNKK2ZA`／receipt `rrcp_7A1D3NVTSGFY913WSESFNFG7V1`；回复revision `rrev_67NRVN9J4HFK5JREY8N0MZMEDJ`。ZIP内5项及其中DOCX、PDF、Markdown与独立交付字节一致；`final-delivery-integrity.json`保存摘要。最终DOCX SHA-256为 `9a4f131e61f2ea6fe4080576950fdfc08b38f9e8feaca0dbb0f46ce9427e1cb8`，PDF为 `d1d9c8b0141db424b7f859421c47fba935a6899d6678c119a1072b4772cf136e`。原生Word11页与产品PDF10页均目视，关键数值、方向和状态清晰，原件摘要不变；默认渲染器缺LibreOffice，使用独立、只读Word实例生成渲染证据，已退出。
+- 实际built界面完成中英×浅／深／高对比×1100／1440×200%共72组合，另补中间换算值、单位／完整方向及第三项目的6张细节取景；实际Tab／Shift-Tab、可见焦点和表格ArrowRight横滚已检查。无Renderer错误及应用HTTP外部请求。最终桌面构建日志 `.tmp/agent-cycle/welch-reproduction-desktop-build-5-final.log` 退出0，可运行入口 `apps/desktop/dist/启动Sestina.cmd`；既有chunk和CJS import.meta告警保留。
+- 新增及相邻复现、意见、稿件入口、DTO、版本影响、迁移恢复定向回归通过；受影响Research／Core／client／agent-cycle类型和修改文件lint通过。`pnpm verify:public`已运行：生产lint、所列14个包类型通过；public-unit 457通过、1失败，在 `apps/research-room/test/production-entry.test.ts` 调用未修改的 `scripts/build-research-room.mjs` 时因既有 `@napi-rs/canvas` 原生 `.node` 未外部化而构建失败，后续公共步骤未执行。日志 `.tmp/agent-cycle/welch-reproduction-public.log` 和 `public/public-unit.json` 保留；不弱化公共门、不扩成独立构建修复工程。后补可读报告及导出改动均完成相应类型、lint、定向测试与最终桌面重建。
+- 收尾按报告的确切PID／启动时间／专用profile及Word独立实例检查；`cleanup-verification.json`记录专属进程和监听核查。删除专用profile、空渲染探测目录及确认重复的任务输出，保留构建、合成项目、历史和最终实物、必要恢复证据。不处理共享MCP、其他会话或用户程序。受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` SHA-256仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，不修改、不暂存；已有和未跟踪用户材料保留。
+
+---
+
+# 2026-10-27 W03／A04 受管 Welch 分析与区间图：历史记录
 
 **本轮 A→B 连续实现，Windows 本机定向验收通过。** 从 `00247876798843542bf9ef7c275ac81a719f2152`、格式49接续，完成一个有边界的 Welch 两独立组均值差方法，以及确切 Results、95% CI 图、稿件、选择更新与本地交付。最高项目格式为50。本记录不将整个 W03／A04／ST-025、W04 或通用方法包平台标为完成。
 

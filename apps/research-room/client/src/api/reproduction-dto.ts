@@ -48,6 +48,13 @@ export interface ReproductionTarget {
   value: number | null;
   unit: string | null;
   precision: string | null;
+  /** Present on versioned contracts; absence preserves legacy report semantics. */
+  reportedMethod?: {
+    id: "welch-two-sample" | "other" | "unknown";
+    tails: "two-sided" | "one-sided" | "unknown";
+    confidenceLevel: number | null;
+  };
+  reportedValueKind?: "exact" | "rounded" | "threshold" | "unknown";
   requiredData: string[];
   requiredCode: string[];
   missing: string[];
@@ -55,6 +62,7 @@ export interface ReproductionTarget {
     metric: string;
     group: string | null;
     groupKind?: "missing";
+    contrast?: { referenceGroup: string; comparisonGroup: string };
     outputUnit: string | null;
     scopeBasis: string | null;
     conversion: { scale: number; offset: number; reason: string } | null;
@@ -62,7 +70,7 @@ export interface ReproductionTarget {
   rule: ReproductionRule;
 }
 export interface ReproductionContract {
-  schemaVersion: "1.0.0";
+  schemaVersion: "1.0.0" | "1.1.0";
   title: string;
   dataOrigin:
     | "original_declared"
@@ -134,6 +142,8 @@ export interface ReproductionComparison {
     absoluteDifference: number | null;
     relativeDifference: number | null;
     judgment: string;
+    comparisonReason?: string | null;
+    undefinedReason?: string | null;
   }[];
   counts: {
     total: number;
@@ -172,6 +182,7 @@ export interface ReproductionReport {
   markdown: string;
   contract: { id: string; contract: ReproductionContract };
   value: {
+    presentationVersion?: "welch-readable/1";
     contractId: string;
     runId: string | null;
     timing: "prospective" | "post_hoc";
@@ -198,7 +209,7 @@ export function decodeReproductionView(input: unknown): ReproductionView {
   if (
     typeof v.id !== "string" ||
     typeof v.groupId !== "string" ||
-    c.schemaVersion !== "1.0.0" ||
+    !["1.0.0", "1.1.0"].includes(String(c.schemaVersion)) ||
     typeof c.title !== "string" ||
     !Array.isArray(c.targets) ||
     !Array.isArray(v.runs) ||
@@ -216,6 +227,17 @@ export function decodeReproductionView(input: unknown): ReproductionView {
       !Array.isArray(t.missing)
     )
       throw Error("invalid_reproduction_projection");
+    if (c.schemaVersion === "1.1.0") {
+      const reportedMethod = object(t.reportedMethod);
+      if (!['welch-two-sample', 'other', 'unknown'].includes(String(reportedMethod.id)) ||
+          !['two-sided', 'one-sided', 'unknown'].includes(String(reportedMethod.tails)) ||
+          !(reportedMethod.confidenceLevel === null || typeof reportedMethod.confidenceLevel === "number" &&
+            Number.isFinite(reportedMethod.confidenceLevel) && reportedMethod.confidenceLevel > 0 && reportedMethod.confidenceLevel < 1) ||
+          !['exact', 'rounded', 'threshold', 'unknown'].includes(String(t.reportedValueKind)))
+        throw Error("invalid_reproduction_projection");
+    } else if (t.reportedMethod !== undefined || t.reportedValueKind !== undefined) {
+      throw Error("invalid_reproduction_projection");
+    }
     if (t.mapping !== null && t.mapping !== undefined) {
       const mapping = object(t.mapping);
       if (typeof mapping.metric !== "string" ||
@@ -223,6 +245,15 @@ export function decodeReproductionView(input: unknown): ReproductionView {
         !(mapping.groupKind === undefined || mapping.groupKind === "missing") ||
         (mapping.groupKind === "missing" && mapping.group !== null))
         throw Error("invalid_reproduction_projection");
+      if (mapping.contrast !== undefined) {
+        const contrast = object(mapping.contrast);
+        if (c.schemaVersion !== "1.1.0" || mapping.group !== null || mapping.groupKind !== undefined ||
+            typeof contrast.referenceGroup !== "string" || !contrast.referenceGroup.trim() ||
+            typeof contrast.comparisonGroup !== "string" || !contrast.comparisonGroup.trim() ||
+            contrast.referenceGroup === contrast.comparisonGroup ||
+            !["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"].includes(mapping.metric))
+          throw Error("invalid_reproduction_projection");
+      }
     }
     object(t.rule);
   }
@@ -261,6 +292,8 @@ export function decodeReproductionComparison(
     const r = object(raw);
     if (typeof r.targetId !== "string" || typeof r.judgment !== "string")
       throw Error("invalid_reproduction_projection");
+    if (![r.comparisonReason, r.undefinedReason].every((value) => value === undefined || value === null || typeof value === "string"))
+      throw Error("invalid_reproduction_projection");
     for (const k of [
       "rawActual",
       "actual",
@@ -283,6 +316,8 @@ export function decodeReproductionReport(input: unknown): ReproductionReport {
   )
     throw Error("invalid_reproduction_projection");
   decodeReproductionComparison(r.comparison);
+  if (r.presentationVersion !== undefined && r.presentationVersion !== "welch-readable/1")
+    throw Error("invalid_reproduction_projection");
   object(r.author);
   return v as unknown as ReproductionReport;
 }
