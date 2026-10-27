@@ -275,8 +275,8 @@ export class KernelManuscripts {
       agentFail("result_unproven");
     const sourceRef = parseResultsSourceRef(figure.spec.source.ref), projection = resolveResultsSource(new KernelResults(this.db, this.projectId).runs, sourceRef);
     if (kernelHash(projection) !== kernelHash(figure.spec.source.projection)) agentFail("result_unproven");
-    const bindings = uniq(figure.plotData.points.flatMap((point: { binding: ResultsNumericBinding; standardDeviationBinding: ResultsNumericBinding | null }) =>
-      [point.binding, point.standardDeviationBinding].filter((binding): binding is ResultsNumericBinding => binding !== null)), binding => binding.id);
+    const bindings = uniq(figure.plotData.points.flatMap(point =>
+      [point.binding, point.standardDeviationBinding, ...(point.contrastInterval ? [point.contrastInterval.lowerBinding, point.contrastInterval.upperBinding] : [])].filter((binding): binding is ResultsNumericBinding => binding !== null)), binding => binding.id);
     for (const binding of bindings) {
       const canonical = buildResultsBindings(projection, [binding.metric], binding.group === null ? [] : [binding.group], binding.groupKind === "missing").find(candidate => candidate.id === binding.id);
       if (!canonical || kernelHash(canonical) !== kernelHash(binding)) agentFail("result_unproven");
@@ -289,10 +289,10 @@ export class KernelManuscripts {
     return {
       figureRef: { artifactId: ref.artifactId, revisionId: ref.revisionId }, title: figure.spec.title, metric: figure.spec.metric,
       groups: figure.spec.groups, sourceRef: figure.spec.source.ref,
-      source: { sourceId: figure.spec.source.sourceId, method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates },
+      source: { sourceId: figure.spec.source.sourceId, method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates, ...(method.id === "welch-two-sample" ? { comparison: method.comparison, independence: method.independence, algorithm: method.algorithm } : {}) },
         preparation: preparation ? { numericConversion: preparation.numericConversion, missingMarkers: preparation.missingMarkers, dictionary: preparation.dictionary } : null,
         preparationCommitment: figure.spec.source.projection.preparationCommitment ?? null, projectionDigest: figure.spec.source.projectionDigest },
-      values: figure.plotData.points.map(point => ({ label: point.label, rawValue: point.rawValue, valueDisplay: point.valueDisplay, effectiveN: point.effectiveN, unit: point.unit, undefinedReason: point.undefinedReason })),
+      values: figure.plotData.points.map(point => ({ label: point.label, rawValue: point.rawValue, valueDisplay: point.valueDisplay, effectiveN: point.effectiveN, unit: point.unit, undefinedReason: point.undefinedReason, ...(point.contrastInterval ? { confidenceLevel: point.contrastInterval.confidenceLevel, lower: point.contrastInterval.lower, upper: point.contrastInterval.upper } : {}) })),
       plotDataDigest: figure.plotData.plotDataDigest, specDigest: kernelHash(figure.spec), svgDigest: figure.assets.svg.digest, svgBytes: figure.assets.svg.bytes,
       pngDigest: figure.assets.png.digest, pngBytes: figure.assets.png.bytes, pngWidth: figure.assets.png.width, pngHeight: figure.assets.png.height,
     };
@@ -1318,16 +1318,21 @@ export class KernelManuscripts {
       const result = new KernelResults(this.db, this.projectId).readDraft({ runId: provenance.runId, candidateId: provenance.candidateId, draftId: provenance.draftCandidateId }), doc = result.document;
       const executedMethods = sectionFor("methods");
       for (const source of doc.sources) {
-        if (source.method.version !== "2.0.0") continue;
+        if (source.method.id !== "welch-two-sample" && source.method.version !== "2.0.0") continue;
         const method = source.method;
         const preparation = method.preparation;
         const commitment = source.preparationCommitment ?? agentFail("result_unproven");
         const text = [
-          `实际描述统计方法：${method.id}/${method.version}。`,
+          `实际${method.id === "welch-two-sample" ? "Welch 两独立组均值差分析" : "描述统计"}方法：${method.id}/${method.version}。`,
           `变量：${method.variables.value}；含义：${preparation.dictionary.valueMeaning ?? "未知"}；单位：${preparation.dictionary.unit ?? "未知"}。`,
+          ...(method.id === "welch-two-sample" ? [`分组变量含义：${source.dataDictionary[method.variables.group] ?? "未提供 / Not provided in this historical Run"}。`] : []),
           `观察单位：${preparation.dictionary.observationUnit ?? "未知"}；样本单位：${preparation.dictionary.sampleUnit ?? "未知"}。主体标识：${method.variables.subject ?? "未指定"}；分组：${method.variables.group ?? "无分组"}。技术行号仅用于定位，不证明样本独立。`,
-          `准备规则：数值转换 ${preparation.numericConversion}；缺失标记 ${JSON.stringify(preparation.missingMarkers)}；缺失值按规则保留记录并排除在数值统计之外；重复处理 ${method.duplicates}。`,
-          `统计包括计数、总和、均值、最小值、最大值、中位数，以及样本标准差（分母 n−1）。无法定义的统计量保持未知并保留原因。`,
+          `准备规则：数值转换 ${preparation.numericConversion}；缺失标记 ${method.id === "welch-two-sample" ? JSON.stringify(preparation.missingMarkers).replaceAll("[", "\\[").replaceAll("]", "\\]") : JSON.stringify(preparation.missingMarkers)}；缺失值按规则保留记录并排除在数值统计之外；重复处理 ${method.duplicates}。`,
+          ...(method.id === "welch-two-sample" ? [
+            `方向：${method.comparison.comparisonGroup} − ${method.comparison.referenceGroup}；两独立样本、无权重、双侧检验、零假设差值为0、固定95%置信区间；未先检验方差齐性或切换 pooled t-test。`,
+            `研究者适用性判断：${method.independence.rationale}。该说明不构成系统已证明独立性。算法 ${method.algorithm}；Student-t 概率和分位数使用冻结代码中的 jStat 1.9.6 MIT 来源实现。`,
+            `统计包括每组有效n、均值、样本标准差、样本流，以及有方向差值、标准误、Welch–Satterthwaite自由度、t、双侧p和95%置信区间；不可估计保持原因。数值核验不证明代表性、分布条件、实际意义或因果效应。`,
+          ] : [`统计包括计数、总和、均值、最小值、最大值、中位数，以及样本标准差（分母 n−1）。无法定义的统计量保持未知并保留原因。`]),
           `来源数据：${source.ref.input.artifactId}/${source.ref.input.revisionId}；原始文件摘要 ${source.ref.input.originalDigest}；受管内容摘要 ${source.ref.input.digest}；执行输入快照摘要 ${source.ref.inputSnapshotDigest}；准备规则确认摘要 ${commitment.confirmationDigest}；准备源摘要 ${commitment.sourceDigest}；准备后快照摘要 ${commitment.snapshotDigest}；方法摘要 ${source.ref.methodDigest}。`,
         ].join("\n\n");
         (executedMethods.blocks as ManuscriptBlock[]).push({
@@ -1348,7 +1353,7 @@ export class KernelManuscripts {
       for (const resultBlock of doc.blocks.filter((block) => block.selected)) {
         const sources = doc.sources.filter((source) => resultBlock.sourceIds.includes(source.sourceId)), bindings = doc.bindings.filter((binding) => resultBlock.bindingIds.includes(binding.id)), resultRefs = uniq(sources.map((source) => source.ref), (ref) => kernelHash(ref));
         const hasBindings = bindings.length > 0, interpretive = resultBlock.kind === "interpretation" || resultBlock.kind === "limitations" || resultBlock.bindingStatus === "unverified";
-        (section.blocks as ManuscriptBlock[]).push({ id: id("mb_", { manuscriptId, results: selection.results, block: resultBlock.id }), kind: resultBlock.kind === "table" ? "table" : hasBindings ? "results" : "prose", text: resultBlock.text, basis: interpretive ? "model_candidate" : "executed_fact", sourceRefs: [], citations: [], resultRefs, resultSources: sources, bindings, bindingStatus: resultBlock.bindingStatus, updateStatus: resultBlock.bindingStatus === "needs_calibration" ? "needs_calibration" : resultBlock.updateStatus === "current" ? "current" : "review_required", sourceBlockId: resultBlock.id, resultMaterialRef: selection.results, modelText: resultBlock.modelText });
+        (section.blocks as ManuscriptBlock[]).push({ id: id("mb_", { manuscriptId, results: selection.results, block: resultBlock.id }), kind: resultBlock.kind === "table" ? "table" : hasBindings ? "results" : "prose", text: resultBlock.text, basis: interpretive ? (doc.candidateId.startsWith("local-results_") ? "author_claim" : "model_candidate") : "executed_fact", sourceRefs: [], citations: [], resultRefs, resultSources: sources, bindings, bindingStatus: resultBlock.bindingStatus, updateStatus: resultBlock.bindingStatus === "needs_calibration" ? "needs_calibration" : resultBlock.updateStatus === "current" ? "current" : "review_required", sourceBlockId: resultBlock.id, resultMaterialRef: selection.results, modelText: resultBlock.modelText });
       }
     } else missing("results", "待补：本稿没有选择已采纳的 Results 版本；未生成或推测研究发现。 / Pending: no adopted Results revision was selected; no findings were generated or inferred.");
     if (selection.reproductionReportId) {

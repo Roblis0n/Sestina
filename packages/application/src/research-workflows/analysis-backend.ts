@@ -108,6 +108,7 @@ export async function runTrustedAnalysis(input: {
         ],
       };
     const method = parseAnalysisMethod(input.method);
+    if (method.id === "welch-two-sample") return { ...result, reason:"isolated_python_required", safeLog:["Welch analysis requires the managed isolated Python method."] };
     if (Buffer.byteLength(input.text, "utf8") > limits.maxInputBytes)
       throw new AnalysisWorkflowError("input_limit_exceeded");
     const rows = parseAnalysisDataset(input.text, input.format, method);
@@ -238,6 +239,7 @@ export async function runIsolatedAnalysis(input: {
     if (input.code !== undefined && input.notebook !== undefined)
       return { ...empty, reason: "ambiguous_execution_source" };
     const method = parseAnalysisMethod(input.method);
+    if (method.id === "welch-two-sample" && (input.code !== undefined || input.notebook !== undefined)) return {...empty,reason:"custom_source_unsupported"};
     const limits = { ...ANALYSIS_LIMITS, ...input.limits };
     for (const [key, value] of Object.entries(limits)) {
       if (
@@ -262,7 +264,7 @@ export async function runIsolatedAnalysis(input: {
     if (Buffer.byteLength(code) > ANALYSIS_ISOLATION_PROFILE.maxCodeBytes)
       return { ...empty, reason: "code_limit_exceeded" };
     // Parsing the data for the known algorithm is independent of process success.
-    const expected = custom && method.version === "1.0.0"
+    const expected = custom && method.id === "descriptive-statistics" && method.version === "1.0.0"
       ? null
       : computeAnalysisStatistics(
           parseAnalysisDataset(input.text, input.format, method),
@@ -306,14 +308,19 @@ export async function runIsolatedAnalysis(input: {
     };
     if (executed.status !== "completed" || expected === null)
       return result;
-    const artifacts = executed.artifacts.filter((item) => item.name === "statistics.json" || (method.version === "2.0.0" && item.name === "result.json"));
+    const artifacts = executed.artifacts.filter((item) => item.name === "statistics.json" || (method.id === "descriptive-statistics" && method.version === "2.0.0" && item.name === "result.json"));
     const artifact = artifacts[0];
     if (!artifact)
       return { ...result, status: "failed", reason: "expected_output_missing" };
-    const observed: unknown = JSON.parse(artifact.text);
+    let parsedOutputs: unknown[];
+    try { parsedOutputs = artifacts.map(item => JSON.parse(item.text) as unknown); }
+    catch {
+      return { ...result, status: "failed", reason: "invalid_analysis_output", safeLog: [...result.safeLog, "Process output was not valid JSON; its original bounded artifact bytes are retained without statistical acceptance."] };
+    }
+    const observed = parsedOutputs[0];
     // Compare the actual subprocess result to an independently computed fixed
     // algorithm, without replacing or fabricating the subprocess's output.
-    if (artifacts.some(item => !analysisStatisticsMatch(JSON.parse(item.text), expected, method)))
+    if (parsedOutputs.some(item => !analysisStatisticsMatch(item, expected, method)))
       return {...result,status:"failed",reason:"analysis_result_mismatch",safeLog:[...result.safeLog,"Process output did not match the independent method check."]};
     // A custom-source Job retains its existing observation shape; its real
     // artifact bytes have still passed the independent v2 method check above.

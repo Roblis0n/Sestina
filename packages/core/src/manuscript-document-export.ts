@@ -48,9 +48,9 @@ import {
 } from "@sestina/research";
 
 export const MANUSCRIPT_EXPORT_SCHEMA = "1.0.0" as const;
-export const MANUSCRIPT_DOCX_GENERATOR_VERSION = "1.0.1" as const;
-export type ManuscriptDocxGeneratorVersion = "1.0.0" | typeof MANUSCRIPT_DOCX_GENERATOR_VERSION;
-const SUPPORTED_MANUSCRIPT_DOCX_GENERATOR_VERSIONS: readonly ManuscriptDocxGeneratorVersion[] = Object.freeze(["1.0.0", MANUSCRIPT_DOCX_GENERATOR_VERSION]);
+export const MANUSCRIPT_DOCX_GENERATOR_VERSION = "1.0.2" as const;
+export type ManuscriptDocxGeneratorVersion = "1.0.0" | "1.0.1" | typeof MANUSCRIPT_DOCX_GENERATOR_VERSION;
+const SUPPORTED_MANUSCRIPT_DOCX_GENERATOR_VERSIONS: readonly ManuscriptDocxGeneratorVersion[] = Object.freeze(["1.0.0", "1.0.1", MANUSCRIPT_DOCX_GENERATOR_VERSION]);
 export const MANUSCRIPT_EXPORT_LIMITS = Object.freeze({
   projectionBytes: 32 * 1024 * 1024,
   blockTextBytes: 2 * 1024 * 1024,
@@ -1198,6 +1198,15 @@ export async function createManuscriptDocx(input: unknown): Promise<Uint8Array> 
       children.push(generated(node.message, `export-warning:${contentIndex}`, node.sectionId ?? null, node.blockId ?? null, { indent: { left: 240 }, spacing: { after: 100 } }, [new TextRun({ text, font: FONT, size: 20, color: "000000" })]));
     }
   }
+  // Word merges adjacent native tables into a single table, including when the
+  // original Markdown tables have different column counts. A small empty
+  // paragraph keeps the independently anchored tables editable as two tables.
+  const wordChildren: (Paragraph | Table)[] = [];
+  for (const child of children) {
+    if (child instanceof Table && wordChildren.at(-1) instanceof Table)
+      wordChildren.push(paragraph([], { spacing: { before: 0, after: 0, line: 60 }, run: { size: 2 } }));
+    wordChildren.push(child);
+  }
   const footer = new Footer({ children: [paragraph([new TextRun({ children: ["— ", PageNumber.CURRENT, " —"], font: FONT, size: 18, color: "000000" })], { alignment: AlignmentType.CENTER, spacing: { before: 80, after: 0 } })] });
   const document = new Document({
     creator: "",
@@ -1216,7 +1225,7 @@ export async function createManuscriptDocx(input: unknown): Promise<Uint8Array> 
         },
       },
       footers: { default: footer },
-      children,
+      children: wordChildren,
     }],
   });
   return addDocxReflowManifest(await Packer.toBuffer(document), manifest);

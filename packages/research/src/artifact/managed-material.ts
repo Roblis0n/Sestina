@@ -112,7 +112,7 @@ export interface ManagedMaterial {
   readonly opinions?: ManagedOpinionProvenance;
   /** Exact generated assets and verified Results provenance; only the figure Kernel writes this marker. */
   readonly figure?: {
-    readonly kind: "descriptive_summary_point";
+    readonly kind: "descriptive_summary_point" | "welch_mean_difference_ci";
     readonly figureId: string;
     readonly draftId: string;
     readonly documentDigest: string;
@@ -359,7 +359,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   let normalizedFigure: ManagedMaterial["figure"];
   if (v.figure !== undefined) {
     const p = kernelRecord(v.figure, ["kind", "figureId", "draftId", "documentDigest", "specDigest", "plotDataDigest", "sourceRefs", "target"]);
-    if (p.kind !== "descriptive_summary_point") throw new KernelFault("invalid_record");
+    if (p.kind !== "descriptive_summary_point" && p.kind !== "welch_mean_difference_ci") throw new KernelFault("invalid_record");
     kernelText(p.figureId, 160); kernelText(p.draftId, 160);
     for (const key of ["documentDigest", "specDigest", "plotDataDigest"]) kernelSha(p[key]);
     if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length !== 1) throw new KernelFault("invalid_record");

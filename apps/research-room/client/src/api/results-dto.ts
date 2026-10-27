@@ -18,7 +18,9 @@ export const resultsMetrics = [
   "maximum",
   "median",
   "sampleStandardDeviation",
+  "meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper",
 ] as const;
+const contrastMetrics = new Set<string>(["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"]);
 const v2OnlyMetrics = new Set<string>([
   "minimum",
   "maximum",
@@ -26,7 +28,9 @@ const v2OnlyMetrics = new Set<string>([
   "sampleStandardDeviation",
 ]);
 export const resultsMetricsForMethod = (method: AnalysisMethodDto) =>
-  resultsMetrics.filter((metric) => method.version === "2.0.0" || !v2OnlyMetrics.has(metric));
+  resultsMetrics.filter((metric) => method.id === "welch-two-sample"
+    ? !["minimum", "maximum", "median"].includes(metric)
+    : !contrastMetrics.has(metric) && (method.version === "2.0.0" || !v2OnlyMetrics.has(metric)));
 export type ResultsSourceRefDto = Record<string, unknown> & {
   sourceKind: "analysis-job" | "pi-analysis-job";
   runId: string;
@@ -51,6 +55,7 @@ export interface ResultsSourceDto {
   dataDictionary: Record<string, string>;
   statistics: Record<string, unknown> & {
     groups: { group: string | null; [key: string]: unknown }[];
+    welch?: WelchStatisticsDto;
   };
   coverage: {
     processedRows: number;
@@ -59,8 +64,25 @@ export interface ResultsSourceDto {
   };
   notes: string[];
 }
+export interface WelchStatisticsDto {
+  schemaVersion: "1.0.0";
+  algorithm: "sestina-welch/1.0.0";
+  referenceGroup: string;
+  comparisonGroup: string;
+  status: "estimable" | "not_estimable";
+  reason: "insufficient_sample" | "both_zero_variance" | "numerical_failure" | null;
+  estimate: number | null;
+  standardError: number | null;
+  degreesOfFreedom: number | null;
+  t: number | null;
+  pTwoSided: number | null;
+  ci95: { lower: number | null; upper: number | null };
+  sampleFlow: { inputRows: number; selectedRows: number; unselectedRows: number; missingValueRows: number; referenceValidRows: number; comparisonValidRows: number; unitCheck: "checked" | "not_provided" };
+}
 export interface ResultsSourcesDto {
   sources: ResultsSourceDto[];
+  localDrafts?: { runId: string; candidateId: string; draftId: string | null; sourceId: string; writingGoal: string; version: number }[];
+  unavailableLocalDrafts?: { runId: string; candidateId: string | null; reason: string }[];
 }
 export interface ResultsInputDto {
   workflow: WorkflowInputDto;
@@ -84,9 +106,15 @@ export interface ResultsBindingDto {
   metric: string;
   group: string | null;
   groupKind?: "missing";
+  contrast?: { referenceGroup: string; comparisonGroup: string };
   rawValue: number | null;
   displayValue: string | null;
   [key: string]: unknown;
+}
+export function resultsBindingRowKey(binding: ResultsBindingDto): string {
+  return binding.contrast
+    ? JSON.stringify(["contrast", binding.contrast.referenceGroup, binding.contrast.comparisonGroup])
+    : JSON.stringify([binding.groupKind === "missing" ? "missing" : binding.group === null ? "overall" : "group", binding.group]);
 }
 export interface ResultsViewDto {
   format: "sestina-results-draft";
@@ -155,6 +183,33 @@ const decodeStatistics = (raw: unknown, method: AnalysisMethodDto) => {
     stats.methodVersion !== method.version ||
     !Array.isArray(stats.groups)
   ) throw Error("invalid_results_projection");
+  if (method.id === "welch-two-sample") {
+    const w = record(stats.welch), ci = record(w.ci95), flow = record(w.sampleFlow);
+    const groups = stats.groups.map(record);
+    const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+    const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+    const values = [w.estimate, w.standardError, w.degreesOfFreedom, w.t, w.pTwoSided, ci.lower, ci.upper];
+    if (w.schemaVersion !== "1.0.0" || w.algorithm !== method.algorithm || w.referenceGroup !== method.comparison.referenceGroup ||
+      w.comparisonGroup !== method.comparison.comparisonGroup || groups.length !== 2 || groups[0]?.group !== w.referenceGroup || groups[1]?.group !== w.comparisonGroup ||
+      !["estimable", "not_estimable"].includes(String(w.status)) ||
+      ![flow.inputRows, flow.selectedRows, flow.unselectedRows, flow.missingValueRows, flow.referenceValidRows, flow.comparisonValidRows].every(count) ||
+      Number(flow.selectedRows) + Number(flow.unselectedRows) !== Number(flow.inputRows) ||
+      Number(flow.referenceValidRows) + Number(flow.comparisonValidRows) + Number(flow.missingValueRows) !== Number(flow.selectedRows) ||
+      !["checked", "not_provided"].includes(String(flow.unitCheck)) ||
+      (method.variables.subject === null) !== (flow.unitCheck === "not_provided") ||
+      groups.some((group, index) => !count(group.nonmissingRows) || Number(group.nonmissingRows) !== Number(index === 0 ? flow.referenceValidRows : flow.comparisonValidRows) ||
+        !(group.mean === null || finite(group.mean)) || !(group.sampleStandardDeviation === null || (finite(group.sampleStandardDeviation) && group.sampleStandardDeviation >= 0)))
+    ) throw Error("invalid_results_projection");
+    if (w.status === "estimable") {
+      if (w.reason !== null || !values.every(finite) || Number(w.standardError) <= 0 || Number(w.degreesOfFreedom) <= 0 ||
+        Number(w.pTwoSided) <= 0 || Number(w.pTwoSided) > 1 || Number(ci.lower) > Number(w.estimate) || Number(ci.upper) < Number(w.estimate))
+        throw Error("invalid_results_projection");
+    } else if (!["insufficient_sample", "both_zero_variance", "numerical_failure"].includes(String(w.reason)) || values.some((value) => value !== null)) {
+      throw Error("invalid_results_projection");
+    }
+    return stats;
+  }
+  if (stats.welch !== undefined) throw Error("invalid_results_projection");
   const checkMetrics = (item: Record<string, unknown>) => {
     const undefinedMetrics = item.undefinedMetrics === undefined
       ? {}
@@ -214,7 +269,7 @@ const source = (raw: unknown) => {
     !Array.isArray(v.notes)
   )
     throw Error("invalid_results_projection");
-  if (method.version === "2.0.0") {
+  if (method.id === "welch-two-sample" || method.version === "2.0.0") {
     const input = record(ref.input), commitment = record(v.preparationCommitment);
     if (
       commitment.version !== "1.0.0" ||
@@ -236,6 +291,23 @@ export function decodeResultsSources(input: unknown): ResultsSourcesDto {
   const v = record(input);
   if (!Array.isArray(v.sources)) throw Error("invalid_results_projection");
   v.sources.forEach(source);
+  if (v.localDrafts !== undefined) {
+    if (!Array.isArray(v.localDrafts)) throw Error("invalid_results_projection");
+    const sources = new Set(v.sources.map((item) => String(record(item).sourceId)));
+    for (const raw of v.localDrafts) {
+      const item = record(raw);
+      if (![item.runId, item.candidateId, item.sourceId, item.writingGoal].every((value) => typeof value === "string" && value.length > 0) ||
+        !(item.draftId === null || typeof item.draftId === "string" && item.draftId.length > 0) ||
+        !Number.isSafeInteger(item.version) || Number(item.version) < 1 || !sources.has(String(item.sourceId))) throw Error("invalid_results_projection");
+    }
+  }
+  if (v.unavailableLocalDrafts !== undefined) {
+    if (!Array.isArray(v.unavailableLocalDrafts)) throw Error("invalid_results_projection");
+    for (const raw of v.unavailableLocalDrafts) {
+      const item = record(raw);
+      if (typeof item.runId !== "string" || !item.runId || !(item.candidateId === null || typeof item.candidateId === "string" && item.candidateId.length > 0) || typeof item.reason !== "string" || !item.reason) throw Error("invalid_results_projection");
+    }
+  }
   return v as unknown as ResultsSourcesDto;
 }
 export function decodeResults(input: unknown): ResultsViewDto {
@@ -285,6 +357,14 @@ export function decodeResults(input: unknown): ResultsViewDto {
       !(b.displayValue === null || typeof b.displayValue === "string")
     )
       throw Error("invalid_results_projection");
+    if (contrastMetrics.has(String(b.metric))) {
+      if (bindingMethod?.id !== "welch-two-sample" || b.group !== null || b.groupKind !== undefined || !bindingStatistics)
+        throw Error("invalid_results_projection");
+      const contrast = record(b.contrast), w = record(bindingStatistics.welch), ci = record(w.ci95);
+      const expected: Record<string, unknown> = { meanDifference: w.estimate, standardError: w.standardError, degreesOfFreedom: w.degreesOfFreedom, tStatistic: w.t, pTwoSided: w.pTwoSided, ci95Lower: ci.lower, ci95Upper: ci.upper };
+      if (contrast.referenceGroup !== bindingMethod.comparison.referenceGroup || contrast.comparisonGroup !== bindingMethod.comparison.comparisonGroup || b.rawValue !== expected[String(b.metric)])
+        throw Error("invalid_results_projection");
+    } else if (b.contrast !== undefined) throw Error("invalid_results_projection");
     bindingIds.add(b.id);
   });
   v.blocks.forEach((raw) => {

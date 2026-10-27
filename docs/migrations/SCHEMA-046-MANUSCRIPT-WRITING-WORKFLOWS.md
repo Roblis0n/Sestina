@@ -199,8 +199,8 @@ items are retained in existing managed candidates. No watcher, synchronization,
 remote fetch or new canonical ledger is introduced.
 
 Parser version participates in new snapshot identity. Selecting the same bytes
-again under parser `1.0.7` creates a separate candidate from stored `1.0.0`,
-`1.0.1`, `1.0.2`, `1.0.3`, `1.0.4`, `1.0.5` or `1.0.6` snapshots; reading or resuming an old candidate never reparses or replaces it.
+again under parser `1.0.8` creates a separate candidate from stored `1.0.0`,
+`1.0.1`, `1.0.2`, `1.0.3`, `1.0.4`, `1.0.5`, `1.0.6` or `1.0.7` snapshots; reading or resuming an old candidate never reparses or replaces it.
 Repeating a selection under the same parser, baseline and file identity reuses
 the frozen candidate.
 DOCX block locations use the part and stable section/block identity rather than
@@ -215,6 +215,12 @@ from the local project. File names, document properties and embedded manifests
 cannot grant identity, verified bindings or collaborator authority. Older files
 without these locators require an explicit, bounded mapping to an existing block;
 the importer does not infer identity from title, position or similar text.
+
+DOCX generator `1.0.2` separates consecutive native tables with an empty Word
+paragraph, so Word preserves their distinct column grids. Parser `1.0.8`
+recognizes this manifest while continuing to read `1.0.0` and `1.0.1` DOCX
+locators. Its version change prevents reuse of earlier parser snapshots; old
+frozen files, locators and snapshots are not regenerated or rewritten.
 
 Parser `1.0.7` also reads ordinary DOCX comments as a separate source in the
 same frozen external snapshot. It verifies the comments relationship and the

@@ -18,7 +18,7 @@ import {
 import type { ResultsSourceDto } from "../../api/results-dto.js";
 import { Button } from "../primitives/Button.js";
 import { FigureAssetImage } from "./FigureAssetImage.js";
-import { defaultFigureSettings, figureGroupIdentityKey, moveFigureGroup } from "./figure-ui-model.js";
+import { figureSettingsForSource, figureGroupIdentityKey, figureEmptyMessage, moveFigureGroup } from "./figure-ui-model.js";
 
 function exactGroup(figure: FigureDocumentDto, key: string) {
   return figure.plotData.points.find((point) => figureGroupIdentityKey(point.identity) === key);
@@ -34,8 +34,8 @@ function displayReason(reason: string | null, en: boolean) {
 }
 
 function settingsFrom(document: FigureDocumentDto): FigureSettings {
-  const { sourceId, metric, groups, showSampleStandardDeviation, precision, title, caption, altText, authorExplanation } = document.spec;
-  return { sourceId, metric, groups: structuredClone(groups), showSampleStandardDeviation, precision, title, caption, altText, authorExplanation };
+  const { sourceId, metric, layoutVersion, groups, showSampleStandardDeviation, precision, title, caption, altText, authorExplanation } = document.spec;
+  return { sourceId, metric, ...(layoutVersion ? { layoutVersion } : {}), groups: structuredClone(groups), showSampleStandardDeviation, precision, title, caption, altText, authorExplanation };
 }
 
 function previewFromDocument(document: FigureDocumentDto): FigurePreviewResultDto {
@@ -72,9 +72,10 @@ export function ResultsFigurePanel({
   const saveOperation = useRef<{ key: string; requestId: string } | null>(null);
   const adoptedChoiceKey = (item: FigureListDto["adopted"][number]) => `${item.artifactId}\u001f${item.revisionId}`;
   const source = sources.find((item) => item.sourceId === settings?.sourceId);
-  const metricSupported = useMemo(() => new Set(source ? (source.method.version === "1.0.0" ? ["mean"] : ["mean", "median"]) : []), [source]);
+  const metricSupported = useMemo(() => new Set(source ? (source.method.id === "welch-two-sample" ? ["meanDifference"] : source.method.version === "1.0.0" ? ["mean"] : ["mean", "median"]) : []), [source]);
   const availableGroups = useMemo<FigureGroupSelection[]>(() => {
     if (!source) return [];
+    if (source.method.id === "welch-two-sample") return [{ identity: { kind: "overall" }, label: `${source.method.comparison.comparisonGroup} − ${source.method.comparison.referenceGroup}` }];
     if (source.method.variables.group === null) return [{ identity: { kind: "overall" }, label: en ? "Overall" : "总体" }];
     return source.statistics.groups.map((item) => item.group === null
       ? { identity: { kind: "missing" }, label: en ? "Missing group" : "分组缺失" }
@@ -97,17 +98,7 @@ export function ResultsFigurePanel({
   const chooseSource = (sourceId: string) => {
     const next = sources.find((item) => item.sourceId === sourceId);
     if (!next) { setSettings(undefined); setPreview(undefined); return; }
-    const defaults = defaultFigureSettings(next, en);
-    setSettings((current) => current ? {
-      ...defaults,
-      metric: next.method.version === "1.0.0" && current.metric === "median" ? "mean" : current.metric,
-      showSampleStandardDeviation: current.metric === "mean" && current.showSampleStandardDeviation && next.method.version === "2.0.0",
-      precision: current.precision,
-      title: current.title,
-      caption: current.caption,
-      altText: current.altText,
-      authorExplanation: current.authorExplanation,
-    } : defaults);
+    setSettings((current) => figureSettingsForSource(current, next, en));
     setPreview(undefined); setExported("");
   };
   const loadFigures = () => perform(async () => {
@@ -171,9 +162,9 @@ export function ResultsFigurePanel({
   const comparisonKeys = oldFigure && preview?.plotData
     ? [...new Set([...oldFigure.plotData.points.map((point) => figureGroupIdentityKey(point.identity)), ...preview.plotData.points.map((point) => figureGroupIdentityKey(point.identity))])]
     : [];
-  return <section className="results-figure-panel" aria-label={say("描述性汇总图形", "Descriptive summary figures")}>
-    <h2>{say("描述性汇总点图", "Descriptive summary point plot")}</h2>
-    <p>{say("仅使用已核验 Results 投影中的现成均值／中位数和样本标准差，不读取原始文件、不重跑分析。未选组与分析排除记录分开处理；点表保留未定义组和原因。", "Uses existing verified Results means/medians and sample standard deviations only. It does not reread raw files or rerun analysis. Unselected groups remain distinct from records excluded by analysis; the point table preserves undefined groups and reasons.")}</p>
+  return <section className="results-figure-panel" aria-label={say("科研结果图形", "Research result figures")}>
+    <h2>{say("科研结果图形", "Research result figures")}</h2>
+    <p>{say("使用已核验 Results 投影绘制描述性汇总或 Welch 均值差及 95% 置信区间，不读取原始文件、不重跑分析。点表保留未定义状态及原因。", "Draw a descriptive summary or a Welch mean difference and 95% confidence interval from a verified Results projection without rereading raw files or rerunning the analysis. The value table preserves undefined states and reasons.")}</p>
     <div className="action-row">
       <Button variant="quiet" disabled={busy} onClick={() => void loadFigures()}>{say("读取图形草稿与已采纳版本", "Load figure drafts and adopted versions")}</Button>
       {saved?.adoption && <span role="status">{say("确切图形版本已采纳", "Exact figure revision adopted")} · {saved.adoption.artifactId}@{saved.adoption.revisionId}</span>}
@@ -189,18 +180,20 @@ export function ResultsFigurePanel({
       {source && settings && <>
         <p>{say("来源摘要", "Source identity")}: {source.ref.runId} · {source.ref.jobAttemptId} · {source.ref.output.candidateId} · {source.ref.output.digest} · {source.ref.output.bytes} bytes</p>
         {source.ref.input && <p>{say("输入摘要", "Input digest")}: {source.ref.input.digest}</p>}
-        <details><summary>{say("查看完整方法与准备依据", "Inspect full method and preparation evidence")}</summary><pre>{JSON.stringify({ id: source.method.id, version: source.method.version, variables: source.method.variables, missing: source.method.missing, duplicates: source.method.duplicates, preparation: source.method.version === "2.0.0" ? source.method.preparation : null, preparationCommitment: source.preparationCommitment ?? null, coverage: source.coverage, notes: source.notes }, null, 2)}</pre></details>
+        <details><summary>{say("查看完整方法与准备依据", "Inspect full method and preparation evidence")}</summary><pre>{JSON.stringify({ method: source.method, preparationCommitment: source.preparationCommitment ?? null, coverage: source.coverage, notes: source.notes }, null, 2)}</pre></details>
         {source.preparationCommitment && <p>{say("准备承诺", "Preparation commitment")}: {source.preparationCommitment.confirmationDigest} · {source.preparationCommitment.sourceDigest} · {source.preparationCommitment.snapshotDigest}</p>}
-        <label>{say("指标", "Metric")}<select aria-label={say("图形指标", "Figure metric")} value={settings.metric} onChange={(event) => { const metric = event.target.value as FigureSettings["metric"]; update({ metric, showSampleStandardDeviation: metric === "mean" && settings.showSampleStandardDeviation }); }}><option value="mean">{say("均值", "Mean")}</option>{metricSupported.has("median") && <option value="median">{say("中位数", "Median")}</option>}</select></label>
+        <label>{say("指标", "Metric")}<select aria-label={say("图形指标", "Figure metric")} value={settings.metric} onChange={(event) => { const metric = event.target.value as FigureSettings["metric"]; update({ metric, showSampleStandardDeviation: metric === "mean" && settings.showSampleStandardDeviation }); }}>{metricSupported.has("meanDifference") ? <option value="meanDifference">{say("均值差及 95% 置信区间", "Mean difference and 95% confidence interval")}</option> : <><option value="mean">{say("均值", "Mean")}</option>{metricSupported.has("median") && <option value="median">{say("中位数", "Median")}</option>}</>}</select></label>
         {settings.metric === "mean" && source.method.version === "2.0.0" && <label><input type="checkbox" checked={settings.showSampleStandardDeviation} onChange={(event) => { update({ showSampleStandardDeviation: event.target.checked }); }} />{say("显示 ±1 样本标准差（描述离散程度；不是标准误、置信区间或显著性）", "Show ±1 sample standard deviation (describes dispersion; not a standard error, confidence interval or significance)")}</label>}
-        <fieldset><legend>{say("选择分组与显示顺序", "Select groups and display order")}</legend>
+        {settings.metric === "meanDifference" && source.method.id === "welch-two-sample" && <p>{say("固定方向", "Fixed direction")}: {source.method.comparison.comparisonGroup} − {source.method.comparison.referenceGroup} · {say("区间：95% 置信区间；零线为参考", "Interval: 95% confidence interval; the zero line is the reference")}</p>}
+        {settings.metric === "meanDifference" && <label>{say("图形版式", "Figure layout")}<select aria-label={say("图形版式", "Figure layout")} value={settings.layoutVersion ?? "legacy"} onChange={(event) => { update({ layoutVersion: event.target.value === "welch-publication/1" ? "welch-publication/1" : undefined }); }}><option value="welch-publication/1">{say("稿件可读版（960 px）", "Manuscript-readable layout (960 px)")}</option><option value="legacy">{say("原有版式（1440 px）", "Original layout (1440 px)")}</option></select></label>}
+        {settings.metric !== "meanDifference" && <fieldset><legend>{say("选择分组与显示顺序", "Select groups and display order")}</legend>
           {availableGroups.map((group) => {
             const key = figureGroupIdentityKey(group.identity), selected = settings.groups.some((item) => figureGroupIdentityKey(item.identity) === key), index = settings.groups.findIndex((item) => figureGroupIdentityKey(item.identity) === key);
             return <div className="results-figure-group" key={key}><label><input type="checkbox" checked={selected} onChange={(event) => { update({ groups: event.target.checked ? [...settings.groups, group] : settings.groups.filter((item) => figureGroupIdentityKey(item.identity) !== key) }); }} />{group.label} <small>{JSON.stringify(group.identity)}</small></label>{selected && <span className="action-row"><Button type="button" variant="quiet" disabled={index <= 0} aria-label={say(`上移分组 ${group.label}`, `Move group ${group.label} up`)} onClick={() => { update({ groups: moveFigureGroup(settings.groups, key, -1) }); }}>↑</Button><Button type="button" variant="quiet" disabled={index >= settings.groups.length - 1} aria-label={say(`下移分组 ${group.label}`, `Move group ${group.label} down`)} onClick={() => { update({ groups: moveFigureGroup(settings.groups, key, 1) }); }}>↓</Button></span>}</div>;
           })}
           {settings.groups.map((group) => <label key={figureGroupIdentityKey(group.identity)}>{say("显示标签", "Display label")} · {JSON.stringify(group.identity)}<input aria-label={say(`图形显示标签 ${group.label}`, `Figure display label ${group.label}`)} value={group.label} onChange={(event) => { update({ groups: settings.groups.map((item) => figureGroupIdentityKey(item.identity) === figureGroupIdentityKey(group.identity) ? { ...item, label: event.target.value } : item) }); }} /></label>)}
           {!availableGroups.length && <p role="status">{say("此来源没有可用分组身份。", "This source has no available group identities.")}</p>}
-        </fieldset>
+        </fieldset>}
         <label>{say("显示精度（小数位）", "Display precision (decimal places)")}<input aria-label={say("图形显示精度", "Figure display precision")} type="number" min={0} max={12} step={1} value={settings.precision} onChange={(event) => { const precision = Number(event.target.value); if (Number.isInteger(precision) && precision >= 0 && precision <= 12) update({ precision }); }} /></label>
         <label>{say("标题", "Title")}<input aria-label={say("图形标题", "Figure title")} value={settings.title} onChange={(event) => { update({ title: event.target.value }); }} /></label>
         <label>{say("图注（作者撰写；未由数值核验）", "Caption (author-written; not validated by numeric data)")}<textarea aria-label={say("图形图注", "Figure caption")} rows={2} value={settings.caption} onChange={(event) => { update({ caption: event.target.value }); }} /></label>
@@ -220,8 +213,10 @@ export function ResultsFigurePanel({
       {preview.assets && <p>{say("冻结渲染版本", "Frozen render version")}: {preview.assets.renderVersion}{preview.assets.fontFamily ? ` · ${say("字体", "Font")}: ${preview.assets.fontFamily}` : ""}</p>}
       {preview.plotData && <>
         <p>{say("方法版本", "Method version")}: {preview.plotData.methodVersion} · {say("线性轴", "Linear axis")}: {displayRaw(preview.plotData.axis.minimum, en)} – {displayRaw(preview.plotData.axis.maximum, en)} · {say("绘图数据摘要", "Plot data digest")}: {preview.plotData.plotDataDigest}</p>
-        {preview.plotData.status === "no_valid_values" && <p role="status">{say("所选组没有可绘制的有效值；各组仍保留在点表中。", "No selected group has a valid value to plot; all groups remain in the point table.")}</p>}
+        {preview.plotData.status === "no_valid_values" && <p role="status">{figureEmptyMessage(preview.plotData.kind, en)}</p>}
         <div className="manuscript-preview-table-wrap results-figure-values" tabIndex={0} role="region" aria-label={say("图形绘图数值（可横向浏览）", "Figure plotting values (horizontally scrollable)")}><table><thead><tr><th>{say("组别／身份", "Group / identity")}</th><th>{say("数值绑定 ID", "Numeric binding ID")}</th><th>{say("原始值（完整精度）", "Raw value (full precision)")}</th><th>{say("图中显示", "Displayed in figure")}</th><th>n</th><th>{say("单位", "Unit")}</th><th>{say("样本口径", "Sample basis")}</th><th>{say("标准差", "Standard deviation")}</th><th>{say("状态／原因", "Status / reason")}</th></tr></thead><tbody>{pointRows.map((point) => <tr key={point.id}><th scope="row">{point.label} · {JSON.stringify(point.identity)}</th><td>{point.binding.id}{point.standardDeviationBinding ? ` · SD ${point.standardDeviationBinding.id}` : ""}</td><td>{displayRaw(point.rawValue, en)}</td><td>{point.valueDisplay ?? say("未定义", "undefined")}</td><td>{point.effectiveN}</td><td>{point.unit ?? say("未知", "unknown")}</td><td>{point.sampleDefinition}</td><td>{settings?.showSampleStandardDeviation ? point.sampleStandardDeviation === null ? say("不可定义", "undefined") : `±${point.sampleStandardDeviation.toString()}` : say("未显示", "not shown")}{point.standardDeviationReason ? ` · ${point.standardDeviationReason}` : ""}</td><td>{displayReason(point.undefinedReason, en)}</td></tr>)}</tbody></table></div>
+        {preview.plotData.kind === "welch-mean-difference-ci" && <div className="manuscript-preview-table-wrap welch-contrast-values" role="region" tabIndex={0} aria-label={say("均值差及置信区间原始数值", "Raw mean difference and confidence interval values")}><table><thead><tr><th>{say("方向", "Direction")}</th><th>{say("均值差", "Mean difference")}</th><th>{say("95% CI 下界", "95% CI lower")}</th><th>{say("95% CI 上界", "95% CI upper")}</th><th>{say("单位", "Unit")}</th><th>{say("状态", "Status")}</th></tr></thead><tbody>{pointRows.map((point) => <tr key={point.id}><th scope="row">{point.label}</th><td>{displayRaw(point.rawValue, en)}</td><td>{displayRaw(point.contrastInterval?.lower ?? null, en)}</td><td>{displayRaw(point.contrastInterval?.upper ?? null, en)}</td><td>{point.unit ?? say("未知", "unknown")}</td><td>{displayReason(point.undefinedReason, en)}</td></tr>)}</tbody></table></div>}
+        {preview.plotData.kind === "welch-mean-difference-ci" && preview.spec?.source.projection.statistics.welch && (() => { const flow = preview.spec.source.projection.statistics.welch.sampleFlow; return <p>{say("参照组 n", "Reference n")}: {flow.referenceValidRows} · {say("比较组 n", "Comparison n")}: {flow.comparisonValidRows} · {say("所选记录 / 其他组 / 所选组缺失值", "Selected records / other groups / missing selected values")}: {flow.selectedRows} / {flow.unselectedRows} / {flow.missingValueRows} · {flow.unitCheck === "checked" ? say("单位标识已检查", "Unit identifiers checked") : say("未提供单位标识，无法检查重复单位", "No unit identifier supplied; repeated units cannot be checked")}</p>; })()}
         {preview.spec?.authorExplanation && <p><strong>{say("作者解释（未评估）", "Author explanation (not assessed)")}:</strong> {preview.spec.authorExplanation}</p>}
         {preview.spec?.caption && <p><strong>{say("作者图注", "Author caption")}:</strong> {preview.spec.caption}</p>}
       </>}

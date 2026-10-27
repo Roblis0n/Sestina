@@ -18,6 +18,7 @@ import {
   type MaterialSourceRef,
 } from "../artifact/managed-material.js";
 import {
+  RESULTS_METRICS,
   parseResultsSourceProjection,
   parseResultsSourceRef,
   resultsSourceId,
@@ -343,13 +344,13 @@ export function manuscriptReferenceId(refInput: MaterialSourceRef) {
   return `mref_${kernelHash({ artifactId: ref.artifactId, revisionId: ref.revisionId }).slice(0, 24)}`;
 }
 function parseBinding(input: unknown): ResultsNumericBinding {
-  const b = kernelRecord(input, ["id", "sourceId", "fieldPath", "metric", "group", "groupKind", "rawValue", "displayValue", "displayRule", "denominator", "sampleDefinition", "variable", "meaning", "unit", "methodConditions", "observationUnit", "sampleUnit", "undefinedReason"]);
+  const b = kernelRecord(input, ["id", "sourceId", "fieldPath", "metric", "group", "groupKind", "contrast", "rawValue", "displayValue", "displayRule", "denominator", "sampleDefinition", "variable", "meaning", "unit", "methodConditions", "observationUnit", "sampleUnit", "undefinedReason"]);
   agentId(b.id); agentId(b.sourceId); kernelText(b.fieldPath, 512);
-  if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean", "minimum", "maximum", "median", "sampleStandardDeviation"].includes(String(b.metric)) ||
+  if (!(RESULTS_METRICS as readonly unknown[]).includes(b.metric) ||
       (b.group !== null && typeof b.group !== "string") ||
       (b.rawValue !== null && (typeof b.rawValue !== "number" || !Number.isFinite(b.rawValue))) ||
       (b.displayValue !== null && typeof b.displayValue !== "string") ||
-      !["integer", "decimal-2", "unknown"].includes(String(b.displayRule)) ||
+      !["integer", "decimal-2", "scientific", "unknown"].includes(String(b.displayRule)) ||
       (b.unit !== null && typeof b.unit !== "string"))
     agentFail("invalid_record");
   if (b.group !== null) kernelText(b.group, 1024);
@@ -359,18 +360,27 @@ function parseBinding(input: unknown): ResultsNumericBinding {
   if (b.meaning !== null) kernelText(b.meaning, 2048);
   if (b.unit !== null) kernelText(b.unit, 128);
   for (const key of ["observationUnit", "sampleUnit"]) if (b[key] !== undefined && b[key] !== null) kernelText(b[key], 128);
-  if (b.undefinedReason !== undefined && b.undefinedReason !== null && b.undefinedReason !== "no_valid_values" && b.undefinedReason !== "requires_at_least_two_values") agentFail("invalid_record");
+  if (b.undefinedReason !== undefined && b.undefinedReason !== null && (typeof b.undefinedReason !== "string" || !["no_valid_values", "requires_at_least_two_values", "insufficient_sample", "both_zero_variance", "numerical_failure"].includes(b.undefinedReason))) agentFail("invalid_record");
   kernelText(b.sampleDefinition, 4096);
   if (b.denominator !== null) {
     const d = kernelRecord(b.denominator, ["metric", "value"]);
-    if (!["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows", "sum", "mean", "minimum", "maximum", "median", "sampleStandardDeviation"].includes(String(d.metric))) agentFail("invalid_record");
+    if (!(RESULTS_METRICS as readonly unknown[]).includes(d.metric)) agentFail("invalid_record");
     agentInt(d.value, ANALYSIS_LIMITS.maxRows);
   }
   const conditions = kernelRecord(b.methodConditions, ["methodId", "methodVersion", "missing", "duplicates"]);
   kernelText(conditions.methodId, 256); kernelText(conditions.methodVersion, 32);
   if (conditions.missing !== "exclude_value_keep_record" || !["subject_group_value_keep_first", "keep_all"].includes(String(conditions.duplicates))) agentFail("invalid_record");
-  if (conditions.methodVersion === "1.0.0" && ["observationUnit", "sampleUnit", "undefinedReason", "groupKind"].some((key) => b[key] !== undefined)) agentFail("invalid_record");
-  if (conditions.methodVersion === "2.0.0" && (b.observationUnit === undefined || b.sampleUnit === undefined || b.undefinedReason === undefined)) agentFail("invalid_record");
+  const welch = conditions.methodId === "welch-two-sample";
+  if (welch && (conditions.methodVersion !== "1.0.0" || conditions.duplicates !== "keep_all")) agentFail("invalid_record");
+  if (!welch && conditions.methodVersion === "1.0.0" && ["observationUnit", "sampleUnit", "undefinedReason", "groupKind", "contrast"].some((key) => b[key] !== undefined)) agentFail("invalid_record");
+  if ((welch || conditions.methodVersion === "2.0.0") && (b.observationUnit === undefined || b.sampleUnit === undefined || b.undefinedReason === undefined)) agentFail("invalid_record");
+  const contrastMetric = ["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"].includes(String(b.metric));
+  if (contrastMetric !== (b.contrast !== undefined) || contrastMetric && !welch) agentFail("invalid_record");
+  if (b.contrast !== undefined) {
+    const contrast = kernelRecord(b.contrast, ["referenceGroup", "comparisonGroup"]);
+    kernelText(contrast.referenceGroup, 512); kernelText(contrast.comparisonGroup, 512);
+    if (contrast.referenceGroup === contrast.comparisonGroup || b.group !== null || b.groupKind !== undefined) agentFail("invalid_record");
+  }
   return b as unknown as ResultsNumericBinding;
 }
 function parseEditOrigin(input: unknown): ManuscriptEditOrigin {
@@ -423,7 +433,7 @@ function parseBlock(input: unknown): ManuscriptBlock {
   let figureFields: Pick<ManuscriptBlock, "figureRef" | "figureCaption" | "figureAltText" | "figureAuthorExplanation"> | undefined;
   if (b.kind === "figure") {
     if (!figureRef || typeof b.figureCaption !== "string" || typeof b.figureAltText !== "string" || typeof b.figureAuthorExplanation !== "string") agentFail("invalid_record");
-    kernelText(b.figureCaption, 4096); kernelText(b.figureAltText, 4096); kernelText(b.figureAuthorExplanation, 8192, true);
+    kernelText(b.figureCaption, 4096, true); kernelText(b.figureAltText, 4096); kernelText(b.figureAuthorExplanation, 8192, true);
     if (basis !== "executed_fact" || !resultRefs.length || !resultSources.length || !bindings.length || sourceRefs.length || citations.length || b.sourceBlockId !== undefined || b.resultMaterialRef !== undefined || b.literatureMaterialRef !== undefined || planRef !== undefined || citationRemaps !== undefined || derivedFromBlocks !== undefined || b.modelText !== undefined || b.reproductionReportId !== undefined) agentFail("result_unproven");
     figureFields = { figureRef, figureCaption: b.figureCaption, figureAltText: b.figureAltText, figureAuthorExplanation: b.figureAuthorExplanation };
   } else if (figureRef || b.figureCaption !== undefined || b.figureAltText !== undefined || b.figureAuthorExplanation !== undefined) agentFail("relation_mismatch");

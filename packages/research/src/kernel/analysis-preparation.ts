@@ -9,6 +9,7 @@ import {
   type AnalysisMethod,
   type AnalysisRow,
 } from "./analysis-workflow.js";
+import { checkWelchUnits } from "./welch-analysis.js";
 
 export type AnalysisObservedType = "number" | "string" | "mixed" | "empty" | "boolean" | "other";
 export interface AnalysisDataPreview {
@@ -33,7 +34,7 @@ export interface AnalysisDataPreview {
 }
 export interface PreparedAnalysisData {
   schemaVersion: "1.0.0";
-  methodVersion: "2.0.0";
+  methodVersion: "1.0.0" | "2.0.0";
   status: "ready" | "invalid";
   reason: string | null;
   sourceDigest: string;
@@ -47,6 +48,12 @@ export interface PreparedAnalysisData {
     excludedDuplicateRecords: number;
     retainedValidValues: number;
     retainedMissingValues: number;
+    selectedRows?: number;
+    unselectedRows?: number;
+    selectedMissingValueRows?: number;
+    referenceValidRows?: number;
+    comparisonValidRows?: number;
+    unitCheck?: "checked" | "not_provided";
   } | null;
   retainedRows: readonly { preparedRecord: number; sourceRecord: number; subject: string | null; group: string | null; value: number | null }[];
   excludedDuplicates: readonly { sourceRecord: number; firstSourceRecord: number }[];
@@ -134,13 +141,13 @@ export function previewAnalysisData(text: string, format: string): AnalysisDataP
 /** Rebuilds the exact analyzed rows from a frozen rule set without changing source bytes. */
 export function prepareAnalysisData(text: string, format: string, inputMethod: AnalysisMethod): PreparedAnalysisData {
   const method = parseAnalysisMethod(inputMethod);
-  if (method.version !== "2.0.0") throw new AnalysisWorkflowError("invalid_method");
+  if (method.id !== "welch-two-sample" && method.version !== "2.0.0") throw new AnalysisWorkflowError("invalid_method");
   const methodDigest = kernelHash(method), sourceDigest = digest(text);
   let rows: AnalysisRow[];
-  try { rows = parseAnalysisDataset(text, format, method); }
+  try { rows = parseAnalysisDataset(text, format, method); if (method.id === "welch-two-sample") checkWelchUnits(rows,method); }
   catch (error) {
     const fault = error instanceof AnalysisWorkflowError ? error : new AnalysisWorkflowError("invalid_dataset");
-    return { schemaVersion:"1.0.0", methodVersion:"2.0.0", status:"invalid", reason:fault.reason, sourceDigest, methodDigest, snapshotDigest:null, snapshotText:null, confirmationDigest:null, counts:null, retainedRows:[], excludedDuplicates:[], failureLocations:[{sourceRecord:fault.location?.record ?? fault.processedRows ?? null,field:fault.location?.field ?? null,reason:fault.reason}] };
+    return { schemaVersion:"1.0.0", methodVersion:method.version, status:"invalid", reason:fault.reason, sourceDigest, methodDigest, snapshotDigest:null, snapshotText:null, confirmationDigest:null, counts:null, retainedRows:[], excludedDuplicates:[], failureLocations:[{sourceRecord:fault.location?.record ?? fault.processedRows ?? null,field:fault.location?.field ?? null,reason:fault.reason}] };
   }
   const seen = new Map<string,number>(), retainedRows: {preparedRecord:number;sourceRecord:number;subject:string|null;group:string|null;value:number|null}[] = [], excludedDuplicates: {sourceRecord:number;firstSourceRecord:number}[] = [];
   for (const [index,row] of rows.entries()) {
@@ -152,12 +159,16 @@ export function prepareAnalysisData(text: string, format: string, inputMethod: A
       retainedRows.push({preparedRecord:retainedRows.length+1,sourceRecord,subject:row.subject,group:row.group,value:row.value});
     }
   }
-  const snapshotText = JSON.stringify({schemaVersion:"1.0.0",methodVersion:"2.0.0",sourceDigest,methodDigest,rows:retainedRows});
+  const welchFlow = method.id === "welch-two-sample" ? (() => {
+    const selected = retainedRows.filter(row=>row.group===method.comparison.referenceGroup || row.group===method.comparison.comparisonGroup);
+    return {selectedRows:selected.length,unselectedRows:retainedRows.length-selected.length,selectedMissingValueRows:selected.filter(row=>row.value===null).length,referenceValidRows:selected.filter(row=>row.group===method.comparison.referenceGroup && row.value!==null).length,comparisonValidRows:selected.filter(row=>row.group===method.comparison.comparisonGroup && row.value!==null).length,unitCheck:method.variables.subject===null?"not_provided" as const:"checked" as const};
+  })() : null;
+  const snapshotText = JSON.stringify({schemaVersion:"1.0.0",methodVersion:method.version,sourceDigest,methodDigest,rows:retainedRows,...(method.id === "welch-two-sample" ? {methodId:method.id,comparison:method.comparison,preparation:method.preparation,independence:method.independence,missing:method.missing,duplicates:method.duplicates,sampleFlow:welchFlow} : {})});
   const snapshotDigest = digest(snapshotText), confirmationDigest = kernelHash({sourceDigest,methodDigest,snapshotDigest});
   const retainedMissingValues = retainedRows.filter((row)=>row.value===null).length;
   return {
-    schemaVersion:"1.0.0",methodVersion:"2.0.0",status:"ready",reason:null,sourceDigest,methodDigest,snapshotDigest,snapshotText,confirmationDigest,
-    counts:{originalRecords:rows.length,retainedRecords:retainedRows.length,excludedDuplicateRecords:excludedDuplicates.length,retainedValidValues:retainedRows.length-retainedMissingValues,retainedMissingValues},
+    schemaVersion:"1.0.0",methodVersion:method.version,status:"ready",reason:null,sourceDigest,methodDigest,snapshotDigest,snapshotText,confirmationDigest,
+    counts:{originalRecords:rows.length,retainedRecords:retainedRows.length,excludedDuplicateRecords:excludedDuplicates.length,retainedValidValues:retainedRows.length-retainedMissingValues,retainedMissingValues,...(welchFlow ?? {})},
     retainedRows,excludedDuplicates,failureLocations:[],
   };
 }

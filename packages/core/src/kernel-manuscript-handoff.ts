@@ -287,7 +287,7 @@ export class KernelManuscriptHandoff {
       figureIndex.push({ figureRef: ref, figureId: figure.figureId, draftId: figure.draftId, adoption: figureAdoption,
         title: figure.spec.title, metric: figure.spec.metric, groups: figure.spec.groups, specDigest: kernelHash(figure.spec), plotDataDigest: figure.plotData.plotDataDigest,
         source: { sourceId: figure.spec.source.sourceId, ref: figure.spec.source.ref, projectionDigest: figure.spec.source.projectionDigest,
-          method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates },
+          method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates, ...(method.id === "welch-two-sample" ? { comparison: method.comparison, independence: method.independence, algorithm: method.algorithm } : {}) },
           preparation: preparation ? { numericConversion: preparation.numericConversion, missingMarkers: preparation.missingMarkers, dictionary: preparation.dictionary } : null,
           preparationCommitment: sourceProjection.preparationCommitment ?? null },
         assets: { svg: { path: paths.svg, mediaType: figure.assets.svg.mediaType, digest: figure.assets.svg.digest, bytes: figure.assets.svg.bytes },

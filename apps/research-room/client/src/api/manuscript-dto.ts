@@ -173,7 +173,7 @@ export interface ManuscriptUpdatePreviewDto {
 export interface ManuscriptFigureUpdateDto {
   figureRef: { artifactId: string; revisionId: string };
   title: string;
-  metric: "mean" | "median";
+  metric: "mean" | "median" | "meanDifference";
   groups: { identity: { kind: "overall" } | { kind: "value"; value: string } | { kind: "missing" }; label: string }[];
   sourceRef: ResultsSourceRefDto;
   source: {
@@ -183,7 +183,7 @@ export interface ManuscriptFigureUpdateDto {
     preparationCommitment: Record<string, unknown> | null;
     projectionDigest: string;
   };
-  values: { label: string; rawValue: number | null; valueDisplay: string | null; effectiveN: number; unit: string | null; undefinedReason: string | null }[];
+  values: { label: string; rawValue: number | null; valueDisplay: string | null; effectiveN: number; unit: string | null; undefinedReason: string | null; confidenceLevel?: 0.95; lower?: number | null; upper?: number | null }[];
   plotDataDigest: string;
   specDigest: string;
   svgDigest: string;
@@ -332,10 +332,10 @@ function decodeBlock(value: unknown): ManuscriptBlockDto {
   return v as unknown as ManuscriptBlockDto;
 }
 
-function decodeFigureUpdate(value: unknown): ManuscriptFigureUpdateDto | null {
+export function decodeFigureUpdate(value: unknown): ManuscriptFigureUpdateDto | null {
   if (value === null) return null;
   const v = object(value), ref = object(v.figureRef), sourceRef = object(v.sourceRef), source = object(v.source);
-  if (!str(ref.artifactId) || !str(ref.revisionId) || !str(v.title) || !["mean", "median"].includes(String(v.metric)) || !Array.isArray(v.groups) ||
+  if (!str(ref.artifactId) || !str(ref.revisionId) || !str(v.title) || !["mean", "median", "meanDifference"].includes(String(v.metric)) || !Array.isArray(v.groups) ||
       !str(source.sourceId) || !str(source.projectionDigest) || !/^[a-f0-9]{64}$/.test(source.projectionDigest) || !Array.isArray(v.values) ||
       !str(v.plotDataDigest) || !/^[a-f0-9]{64}$/.test(v.plotDataDigest) || !str(v.specDigest) || !/^[a-f0-9]{64}$/.test(v.specDigest) ||
       !str(v.svgDigest) || !/^[a-f0-9]{64}$/.test(v.svgDigest) || !Number.isSafeInteger(v.svgBytes) || Number(v.svgBytes) < 0 ||
@@ -354,7 +354,17 @@ function decodeFigureUpdate(value: unknown): ManuscriptFigureUpdateDto | null {
     const item = object(rawValue);
     if (!str(item.label) || !(item.rawValue === null || typeof item.rawValue === "number" && Number.isFinite(item.rawValue)) || !(item.valueDisplay === null || str(item.valueDisplay)) ||
         !Number.isSafeInteger(item.effectiveN) || Number(item.effectiveN) < 0 || !(item.unit === null || str(item.unit)) || !(item.undefinedReason === null || str(item.undefinedReason))) throw Error("invalid_manuscript_update_preview");
+    if (v.metric === "meanDifference") {
+      const method = object(source.method), comparison = object(method.comparison);
+      const finiteOrNull = (value: unknown) => value === null || typeof value === "number" && Number.isFinite(value);
+      if (method.id !== "welch-two-sample" || method.version !== "1.0.0" || method.algorithm !== "sestina-welch/1.0.0" ||
+        !str(comparison.referenceGroup) || !str(comparison.comparisonGroup) || comparison.referenceGroup === comparison.comparisonGroup ||
+        item.label !== `${comparison.comparisonGroup} − ${comparison.referenceGroup}` || item.confidenceLevel !== 0.95 ||
+        !finiteOrNull(item.lower) || !finiteOrNull(item.upper) ||
+        (item.rawValue === null ? item.lower !== null || item.upper !== null : item.lower === null || item.upper === null || Number(item.lower) > item.rawValue || Number(item.upper) < item.rawValue)) throw Error("invalid_manuscript_update_preview");
+    } else if (item.confidenceLevel !== undefined || item.lower !== undefined || item.upper !== undefined) throw Error("invalid_manuscript_update_preview");
   }
+  if (v.metric === "meanDifference" && (v.values.length !== 1 || v.groups.length !== 1 || object(object(v.groups[0]).identity).kind !== "overall")) throw Error("invalid_manuscript_update_preview");
   return v as unknown as ManuscriptFigureUpdateDto;
 }
 export function decodeManuscriptDocument(value: unknown): ManuscriptDocumentDto {

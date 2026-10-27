@@ -48,7 +48,30 @@ export interface AnalysisMethodV2Dto extends AnalysisMethodBaseDto {
   variables: { subject: string | null; group: string | null; value: string };
   preparation: AnalysisPreparationDefinitionDto;
 }
-export type AnalysisMethodDto = AnalysisMethodV1Dto | AnalysisMethodV2Dto;
+export interface AnalysisWelchMethodDto {
+  schemaVersion: "1.0.0";
+  id: "welch-two-sample";
+  version: "1.0.0";
+  variables: { subject: string | null; group: string; value: string };
+  missing: "exclude_value_keep_record";
+  duplicates: "keep_all";
+  seed: 0;
+  preparation: AnalysisPreparationDefinitionDto & {
+    dictionary: { valueMeaning: string; unit: string; observationUnit: string; sampleUnit: string };
+  };
+  comparison: { referenceGroup: string; comparisonGroup: string };
+  independence: { design: "independent"; rationale: string };
+  algorithm: "sestina-welch/1.0.0";
+}
+export type AnalysisMethodDto = AnalysisMethodV1Dto | AnalysisMethodV2Dto | AnalysisWelchMethodDto;
+/** The dictionary is carried into the execution identity and must explain the
+ * selected grouping field for a newly created Welch analysis. */
+export function analysisDictionaryForSave(method: AnalysisMethodDto, groupMeaning: string, existing: Record<string, string>): Record<string, string> {
+  if (method.id !== "welch-two-sample") return { ...existing };
+  if (!method.variables.group || !groupMeaning.trim()) throw Error("group_meaning_required");
+  if (new TextEncoder().encode(groupMeaning.trim()).byteLength > 2048) throw Error("group_meaning_too_long");
+  return { ...existing, [method.variables.group]: groupMeaning.trim() };
+}
 export interface AnalysisPreparationProvenanceDto {
   version: "1.0.0";
   confirmationDigest: string;
@@ -82,7 +105,7 @@ export interface AnalysisDataPreviewDto {
 }
 export interface AnalysisPreparationResultDto {
   schemaVersion: "1.0.0";
-  methodVersion: "2.0.0";
+  methodVersion: "1.0.0" | "2.0.0";
   status: "ready" | "invalid";
   reason: string | null;
   sourceDigest: string;
@@ -96,6 +119,12 @@ export interface AnalysisPreparationResultDto {
     excludedDuplicateRecords: number;
     retainedValidValues: number;
     retainedMissingValues: number;
+    selectedRows?: number;
+    unselectedRows?: number;
+    selectedMissingValueRows?: number;
+    referenceValidRows?: number;
+    comparisonValidRows?: number;
+    unitCheck?: "checked" | "not_provided";
   } | null;
   retainedRows: {
     preparedRecord: number;
@@ -122,6 +151,24 @@ export interface AnalysisPreparationPreviewDto {
 }
 export function decodeAnalysisMethod(input: unknown): AnalysisMethodDto {
   const method = record(input), variables = record(method.variables);
+  if (method.id === "welch-two-sample") {
+    const preparation = record(method.preparation), markers = record(preparation.missingMarkers),
+      dictionary = record(preparation.dictionary), comparison = record(method.comparison), independence = record(method.independence);
+    const nonempty = (value: unknown) => typeof value === "string" && value.trim().length > 0;
+    if (
+      method.schemaVersion !== "1.0.0" || method.version !== "1.0.0" || method.missing !== "exclude_value_keep_record" ||
+      method.duplicates !== "keep_all" || method.seed !== 0 || method.algorithm !== "sestina-welch/1.0.0" ||
+      !(variables.subject === null || nonempty(variables.subject)) || !nonempty(variables.group) || !nonempty(variables.value) ||
+      new Set([variables.subject, variables.group, variables.value].filter((value) => value !== null)).size !==
+        [variables.subject, variables.group, variables.value].filter((value) => value !== null).length ||
+      preparation.version !== "1.0.0" || preparation.numericConversion !== "strict_decimal" ||
+      Object.keys(dictionary).length !== 4 || !["valueMeaning", "unit", "observationUnit", "sampleUnit"].every((key) => nonempty(dictionary[key])) ||
+      Object.values(markers).some((values) => !Array.isArray(values) || values.length > 32 || values.some((value) => typeof value !== "string")) ||
+      !nonempty(comparison.referenceGroup) || !nonempty(comparison.comparisonGroup) || comparison.referenceGroup === comparison.comparisonGroup ||
+      independence.design !== "independent" || !nonempty(independence.rationale)
+    ) throw Error("invalid_workflow_projection");
+    return method as unknown as AnalysisWelchMethodDto;
+  }
   if (
     method.schemaVersion !== "1.0.0" ||
     method.id !== "descriptive-statistics" ||
@@ -224,7 +271,7 @@ export function decodeAnalysisPreparationPreview(
   if (value.prepared !== null) {
     const p = record(value.prepared), counts = p.counts === null ? null : record(p.counts);
     if (
-      p.schemaVersion !== "1.0.0" || p.methodVersion !== "2.0.0" ||
+      p.schemaVersion !== "1.0.0" || !["1.0.0", "2.0.0"].includes(String(p.methodVersion)) ||
       !["ready", "invalid"].includes(String(p.status)) ||
       !(p.reason === null || typeof p.reason === "string") ||
       !isDigest(p.sourceDigest) || !isDigest(p.methodDigest) ||
@@ -237,6 +284,12 @@ export function decodeAnalysisPreparationPreview(
     ) throw Error("invalid_workflow_projection");
     if (p.sourceDigest !== preview.sourceDigest) throw Error("invalid_workflow_projection");
     if (counts && !["originalRecords", "retainedRecords", "excludedDuplicateRecords", "retainedValidValues", "retainedMissingValues"].every((key) => Number.isSafeInteger(counts[key]) && Number(counts[key]) >= 0)) throw Error("invalid_workflow_projection");
+    if (p.methodVersion === "1.0.0" && counts && (
+      !["selectedRows", "unselectedRows", "selectedMissingValueRows", "referenceValidRows", "comparisonValidRows"].every((key) => Number.isSafeInteger(counts[key]) && Number(counts[key]) >= 0) ||
+      !["checked", "not_provided"].includes(String(counts.unitCheck)) ||
+      Number(counts.selectedRows) + Number(counts.unselectedRows) !== Number(counts.originalRecords) ||
+      Number(counts.selectedMissingValueRows) + Number(counts.referenceValidRows) + Number(counts.comparisonValidRows) !== Number(counts.selectedRows)
+    )) throw Error("invalid_workflow_projection");
     for (const raw of p.retainedRows) {
       const row = record(raw);
       if (![row.preparedRecord, row.sourceRecord].every((n) => Number.isSafeInteger(n) && Number(n) >= 1) ||
@@ -377,7 +430,7 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     throw Error("invalid_workflow_projection");
   if (v.kind === "analysis") {
     const method = decodeAnalysisMethod(config.method);
-    if (method.version === "2.0.0") {
+    if (method.id === "welch-two-sample" || method.version === "2.0.0") {
       if (!config.preparation) throw Error("invalid_workflow_projection");
       const provenance = record(config.preparation);
       if (

@@ -153,6 +153,16 @@ export function AnalysisPreparationReview({
               )}
             </p>
           )}
+          {prepared.counts?.selectedRows !== undefined && (
+            <section aria-label={say("两组样本流", "Two-group sample flow")}>
+              <h5>{say("两组样本流", "Two-group sample flow")}</h5>
+              <p>{say("选择的两组记录", "Records in the two selected groups")}: {prepared.counts.selectedRows} · {say("其他或缺失组别记录，不进入检验", "Other or missing-group records, excluded from the test")}: {prepared.counts.unselectedRows}</p>
+              <p>{say("参照组有效值", "Reference valid values")}: {prepared.counts.referenceValidRows} · {say("比较组有效值", "Comparison valid values")}: {prepared.counts.comparisonValidRows} · {say("所选组缺失数值", "Missing values in selected groups")}: {prepared.counts.selectedMissingValueRows}</p>
+              <p>{prepared.counts.unitCheck === "checked"
+                ? say("已对最终纳入记录检查所提供的单位标识；这不证明观察独立。", "Supplied unit identifiers were checked among included records; this does not prove independence.")
+                : say("未提供单位标识，无法检查重复或跨组单位。", "No unit identifier was supplied; repeated or cross-group units cannot be checked.")}</p>
+            </section>
+          )}
           {prepared.failureLocations.length > 0 && (
             <ul>
               {prepared.failureLocations.map((failure, index) => (

@@ -12,6 +12,7 @@ import {
   agentId,
   agentInt,
   parseAgentScope,
+  parseAnalysisMethod,
   parseAgentCandidateInput,
   isAgentScopeSubset,
   kernelRecord,
@@ -346,6 +347,14 @@ export class KernelRuns {
     if(existing){
       const retryHash = scope.reproductionOrigin ? kernelHash({ ...v, projectSessionId: existing.projectSessionId }) : inputHash;
       if(existing.inputHash!==retryHash)agentFail("idempotency_conflict");return existing;
+    }
+    if (scope.workflow?.kind === "analysis") {
+      const method = parseAnalysisMethod(scope.workflow.config.method);
+      if (method.id === "welch-two-sample") {
+        const dictionary = scope.workflow.config.dataDictionary as Record<string, unknown>;
+        const meaning = dictionary[method.variables.group];
+        if (typeof meaning !== "string" || !meaning.trim()) agentFail("invalid_record");
+      }
     }
     verifyDesignOrigin(this.db, this.projectId, v.requestId, v.goal, scope);
     verifyReproductionOrigin(this.db, this.projectId, v.requestId, v.goal, scope);

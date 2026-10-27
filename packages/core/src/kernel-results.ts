@@ -8,10 +8,14 @@ import {
   kernelSha,
   kernelText,
   parseAnalysisMethod,
+  parseAnalysisDataset,
+  computeAnalysisStatistics,
+  analysisStatisticsMatch,
   approvedAnalysisCode,
   analysisGeneratedCodeDigestMatches,
   createAnalysisExecutionManifest,
   parseResultsDraftConfig,
+  RESULTS_METRICS,
   parseResultsDraftOutput,
   parseResultsSourceRef,
   parseResultsSourceProjection,
@@ -39,6 +43,7 @@ import {
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelMaterials } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
+import { executionSnapshot, previewAnalysisPreparationSource } from "./kernel-analysis-preparation.js";
 
 const sourceLimit = 1_048_576;
 const pageLimit = 6000;
@@ -532,7 +537,7 @@ function verifySource(
     agentFail("source_changed");
   const method = parseAnalysisMethod(identity.method),
     input = inputRefOf(identity);
-  if ((method.version === "2.0.0") !== (identity.preparation !== undefined))
+  if ((method.version === "2.0.0" || method.id === "welch-two-sample") !== (identity.preparation !== undefined))
     agentFail("source_changed");
   if (kernelHash(input) !== kernelHash(ref.input)) agentFail("source_changed");
   verifyInputAndReads(runs, run, job, identity, input);
@@ -549,7 +554,7 @@ function verifySource(
     )
       agentFail("source_changed");
     if (
-      method.version === "2.0.0" &&
+      (method.version === "2.0.0" || method.id === "welch-two-sample") &&
       kernelHash(expectedPlan.request.preparation) !==
         kernelHash(identity.preparation)
     )
@@ -564,7 +569,7 @@ function verifySource(
     )
       agentFail("result_unproven");
     const configuredPreparation = workflow.config.preparation;
-    if (method.version === "2.0.0") {
+    if (method.version === "2.0.0" || method.id === "welch-two-sample") {
       const configured = kernelRecord(configuredPreparation, [
         "version",
         "confirmationDigest",
@@ -622,6 +627,19 @@ function verifySource(
   if (ref.output.digest !== out.digest || ref.output.bytes !== out.bytes)
     agentFail("source_changed");
   const stats = parseResultsStatisticsFromText(out.text);
+  if (method.id === "welch-two-sample") {
+    const workflow = run.scope.workflow;
+    if (workflow?.kind !== "analysis" || workflow.config.backend !== "isolated_python" || workflow.config.execution !== undefined || ref.sourceKind !== "analysis-job" || !["sestina-windows-lpac/1.0.0", "sestina-linux-single-process/1.0.0"].includes(identity.backend) || identity.environment.runtime !== "python" || identity.environment.dependencies !== "standard_library_only") agentFail("result_unproven");
+    const source = runs.workflowMaterial(run.id, input.artifactId), format = String(workflow.config.format);
+    const snapshot = executionSnapshot(source, format);
+    if (kernelBytesHash(snapshot) !== identity.inputSnapshotDigest) agentFail("source_changed");
+    const preparation = previewAnalysisPreparationSource(source, { artifactId: input.artifactId, revisionId: input.revisionId, format, method });
+    if (preparation.prepared?.status !== "ready" || preparation.confirmationDigest !== (identity.preparation as { confirmationDigest?: string } | undefined)?.confirmationDigest || preparation.preparedSnapshotDigest !== (identity.preparation as { snapshotDigest?: string } | undefined)?.snapshotDigest) agentFail("source_changed");
+    let expected: ReturnType<typeof computeAnalysisStatistics>;
+    try { expected = computeAnalysisStatistics(parseAnalysisDataset(snapshot, format, method), method); }
+    catch { return agentFail("result_unproven"); }
+    if (!analysisStatisticsMatch(stats, expected, method)) agentFail("result_unproven");
+  }
   const fixedStatistics = identity.backend === "sestina-fixed-statistics/1.0.0";
   const completed =
     outcome.status === "completed" &&
@@ -681,7 +699,9 @@ function verifySource(
         ...parentRunNotes,
       ]
     : [
-        "本项执行已完成；描述统计不证明科学解释或总体代表性。Execution completed; descriptive statistics do not establish scientific validity or representativeness.",
+        method.id === "welch-two-sample"
+          ? "本项执行已完成；独立性是研究者判断。计算结果不证明代表性、实际意义或因果关系。Execution completed; independence is a researcher judgment. The calculation does not establish representativeness, practical importance, or causation."
+          : "本项执行已完成；描述统计不证明科学解释或总体代表性。Execution completed; descriptive statistics do not establish scientific validity or representativeness.",
         ...parentRunNotes,
       ];
   return parseResultsSourceProjection({
@@ -689,7 +709,7 @@ function verifySource(
     ref,
     status: completed ? "completed" : "partial",
     method,
-    ...(method.version === "2.0.0" ? { preparationCommitment: identity.preparation } : {}),
+    ...(method.version === "2.0.0" || method.id === "welch-two-sample" ? { preparationCommitment: identity.preparation } : {}),
     dataDictionary: dictionary,
     statistics: stats,
     coverage: {
@@ -1282,21 +1302,7 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
   if (kernelHash(sources) !== kernelHash(v.sources))
     agentFail("source_changed");
   const metrics = v.metrics.map((m) => {
-    if (
-      ![
-        "inputRows",
-        "uniqueRows",
-        "duplicateRows",
-        "missingValueRows",
-        "nonmissingRows",
-        "sum",
-        "mean",
-        "minimum",
-        "maximum",
-        "median",
-        "sampleStandardDeviation",
-      ].includes(String(m))
-    )
+    if (!(RESULTS_METRICS as readonly unknown[]).includes(m))
       agentFail("invalid_record");
     return m as ResultMetricId;
   });
@@ -1495,7 +1501,7 @@ function renderMarkdown(doc: ResultsDocument) {
   const refs = doc.sources
     .map((source) => {
       const ref = source.ref;
-      const preparation = source.method.version === "2.0.0" ? source.method.preparation : null;
+      const preparation = source.method.version === "2.0.0" || source.method.id === "welch-two-sample" ? source.method.preparation : null;
       const commitment = source.preparationCommitment;
       const snapshotRef = preparation && commitment ? `; original file ${ref.input.originalDigest}; managed source ${ref.input.digest}; execution input snapshot ${ref.inputSnapshotDigest}; prepared snapshot ${commitment.snapshotDigest}; preparation confirmation ${commitment.confirmationDigest}` : "";
       const semantics = preparation
@@ -1503,11 +1509,16 @@ function renderMarkdown(doc: ResultsDocument) {
         : ` Dictionary: ${JSON.stringify(source.dataDictionary)}; Unit: unknown.`;
       const legacyDetails = preparation ? "" : ` 字典 / Dictionary: ${JSON.stringify(source.dataDictionary)}; 单位 / Unit: 未提供 / unknown.`;
       const preparationDetails = preparation ? semantics : legacyDetails;
-      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest})${snapshotRef}; execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)};${preparationDetails}\n  ${source.notes.join("; ")}`;
+      const welchDetails = source.method.id === "welch-two-sample" && source.statistics.welch
+        ? `\n  比较方向 / Direction: ${source.method.comparison.comparisonGroup} − ${source.method.comparison.referenceGroup}; 双侧 / Two-sided; 95% confidence interval; null difference 0; algorithm ${source.method.algorithm}. 样本流 / Sample flow: ${JSON.stringify(source.statistics.welch.sampleFlow)}. 独立性为研究者判断 / Independence judgment: ${source.method.independence.rationale}` : "";
+      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest})${snapshotRef}; execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)};${preparationDetails}${welchDetails}\n  ${source.notes.join("; ")}`;
     })
     .join("\n");
   const v2 = doc.sources.some((source) => source.method.version === "2.0.0");
-  const displayNotes = v2
+  const hasWelch = doc.sources.some((source) => source.method.id === "welch-two-sample");
+  const displayNotes = hasWelch
+    ? "显示规则：计数保留整数；数值通常显示两位小数，极小的有序差值统计采用科学计数法，原始精度保存在受管绑定；未定义的统计量保留未知值和原因。 Display: counts remain integers; numeric statistics usually show two decimal places, with scientific notation for small contrast statistics; original precision remains in managed bindings and undefined metrics retain their reason."
+    : v2
     ? "显示规则：计数保留整数；数值统计最多显示两位小数，原始精度保存在受管绑定；未定义的统计量保留未知值和原因。 Display: counts remain integers; numeric statistics are shown to at most two decimal places with original precision retained in managed bindings; undefined metrics remain unknown with their reason."
     : "显示规则：计数保留整数；总和与均值最多显示两位小数，原始精度保存在受管绑定。缺失为未知，不替换为零。 Display: integer counts; sums and means rounded to two decimal places, with original precision retained in managed bindings. Missing values remain unknown.";
   return `# Results / 结果\n\n${blocks}\n\n## 来源与运行依据 / Sources and execution provenance\n\n${refs}\n\n${displayNotes}\n\n数值及引用关系核验不证明科学解释、因果、显著性或总体代表性成立。 Numerical and reference checks do not establish scientific interpretation, causality, significance or population representativeness.\n`;
@@ -1554,6 +1565,10 @@ class KernelMaterialsForRuns {
       (runs as unknown as { db: StorageDatabase }).db,
       runs.projectId,
     );
+  }
+  candidateJson(candidateId: string) {
+    const parsed = this.materials.candidate(candidateId).material.parsed;
+    return json(this.materials.blob(parsed.digest, parsed.bytes).toString("utf8"));
   }
   adopted(doc: ResultsDocument) {
     const list = this.materials.list();
@@ -1713,6 +1728,15 @@ class KernelMaterialsForRuns {
 }
 function getDoc(runs: KernelRuns, runId: string, candidateId: string) {
   const run = runs.read(runId);
+  if (!run.forgotten && run.scope.workflow?.kind === "analysis" && candidateId.startsWith("local-results_")) {
+    const pointer = runs.textRevisionDraft(runId, candidateId, "results-local-base") ?? agentFail("source_missing");
+    const body = kernelRecord(json(pointer.payload.body), ["candidateId", "draftId"]);
+    if (body.candidateId !== candidateId) agentFail("result_unproven");
+    const doc = parseDocument(new KernelMaterialsForRuns(runs).candidateJson(String(body.draftId)), runs);
+    const source = doc.sources.at(0) ?? agentFail("result_unproven");
+    if (doc.runId !== runId || doc.candidateId !== candidateId || doc.sources.length !== 1 || source.ref.runId !== runId || source.method.id !== "welch-two-sample" || doc.version !== 1 || doc.previousDraftId !== null || doc.comparison !== undefined || doc.saveInputHash !== undefined || doc.resultDigest !== kernelHash({ producer: "sestina-local-welch-results/1.0.0", source, blocks: doc.blocks })) agentFail("result_unproven");
+    return doc;
+  }
   if (run.forgotten || run.scope.workflow?.kind !== "results_draft")
     agentFail("source_missing");
   const candidate =
@@ -1769,7 +1793,69 @@ export class KernelResults {
   }
   sources(input: unknown = {}) {
     kernelRecord(input, []);
-    return { sources: sourceProjections(this.runs) };
+    const sources = sourceProjections(this.runs);
+    const localDrafts: { runId: string; candidateId: string; draftId: string | null; sourceId: string; writingGoal: string; version: number }[] = [];
+    const unavailableLocalDrafts: { runId: string; candidateId: string | null; reason: string }[] = [];
+    for (const run of this.runs.list().filter(item => !item.forgotten && item.scope.workflow?.kind === "analysis")) {
+      for (const record of this.runs.repository.records(run.id, "message").filter(item => item.actorKind === "user" && String(item.payload.messageId).startsWith("results-local-base:"))) {
+        let candidateId: string | null = null;
+        try {
+          const body = kernelRecord(json(record.payload.body), ["candidateId", "draftId"]);
+          agentId(body.candidateId);
+          candidateId = body.candidateId;
+          const doc = getDoc(this.runs, run.id, candidateId), saved = this.runs.textRevisionDraft(run.id, candidateId, "results");
+          const draftId = saved ? (json(saved.payload.body) as { draftId: string }).draftId : null;
+          const current = draftId ? parseDocument(new KernelMaterialsForRuns(this.runs).candidateJson(draftId), this.runs) : doc;
+          localDrafts.push({ runId: run.id, candidateId, draftId, sourceId: doc.sources[0]?.sourceId ?? agentFail("result_unproven"), writingGoal: doc.writingGoal, version: current.version });
+        } catch (error) {
+          const code = error && typeof error === "object" && "code" in error && typeof error.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? error.code : "source_unavailable";
+          unavailableLocalDrafts.push({ runId: run.id, candidateId, reason: code });
+        }
+      }
+    }
+    return { sources, localDrafts, unavailableLocalDrafts };
+  }
+  /** A fixed local observation template over a verified Welch output. No model,
+   * execution, grant or canonical adoption is performed by this operation. */
+  async createLocal(input: unknown) {
+    const v = kernelRecord(input, ["requestId", "sourceRef", "writingGoal"]);
+    agentId(v.requestId); kernelText(v.writingGoal, 8192);
+    const source = verifySource(this.runs, parseResultsSourceRef(v.sourceRef));
+    if (source.method.id !== "welch-two-sample" || source.ref.sourceKind !== "analysis-job") agentFail("unsupported_schema");
+    const runId = source.ref.runId, candidateId = `local-results_${kernelHash({ runId, requestId: v.requestId }).slice(0, 32)}`;
+    const existing = this.runs.textRevisionDraft(runId, candidateId, "results-local-base");
+    if (existing) {
+      const old = getDoc(this.runs, runId, candidateId);
+      if (old.writingGoal !== v.writingGoal || kernelHash(old.sources[0]?.ref) !== kernelHash(source.ref)) agentFail("idempotency_conflict");
+      // A crash can happen after the immutable base pointer is committed but
+      // before the first editable draft is recorded. Resume the same request
+      // using the frozen base, never invent a new source or repeat analysis.
+      if (!this.runs.textRevisionDraft(runId, candidateId, "results"))
+        return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: old.blocks.map(block => ({ blockId: block.id, text: block.text })) });
+      return this.read({ runId, candidateId });
+    }
+    const metrics: ResultMetricId[] = ["inputRows", "uniqueRows", "missingValueRows", "nonmissingRows", "mean", "sampleStandardDeviation", "meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
+    const groups = [source.method.comparison.referenceGroup, source.method.comparison.comparisonGroup], bindings = buildResultsBindings(source, metrics, groups);
+    const slot = (metric: ResultMetricId) => `{{result:${bindings.find(binding => binding.metric === metric && binding.contrast)?.id ?? agentFail("result_unproven")}}}`;
+    const direction = `${source.method.comparison.comparisonGroup} − ${source.method.comparison.referenceGroup}`;
+    const observation = `均值差 / Mean difference（${direction}）为 ${slot("meanDifference")}；95% CI \\[${slot("ci95Lower")}, ${slot("ci95Upper")}\\], SE = ${slot("standardError")}, t = ${slot("tStatistic")}, df = ${slot("degreesOfFreedom")}, 双侧 p / two-sided p = ${slot("pTwoSided")}。单位 / Unit: ${source.method.preparation.dictionary.unit}。`;
+    const table = resultsTableMarkdown(bindings, groups);
+    const limitations = "研究者独立样本判断 / Researcher independence judgment: " + source.method.independence.rationale + "。数值核验不证明独立性、代表性、分布条件、实际意义或因果效应；未自动作显著性结论。 / Numerical verification does not establish independence, representativeness, distributional conditions, practical importance or causality; no significance conclusion is generated.";
+    const blocks: ResultsTextBlock[] = [
+      { id: "results-table", kind: "table", text: table, modelText: table, selected: true, bindingIds: bindings.map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" },
+      { id: "welch-observation", kind: "observation", text: renderResultsText(observation, bindings), modelText: observation, selected: true, bindingIds: bindings.filter(binding => binding.contrast).map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" },
+      { id: "welch-limitations", kind: "limitations", text: limitations, modelText: limitations, selected: true, bindingIds: [], sourceIds: [source.sourceId], bindingStatus: "unverified", updateStatus: "current" },
+    ];
+    const doc: ResultsDocument = {
+      format: "sestina-results-draft", schemaVersion: "1.0.0", projectId: this.projectId, runId, candidateId,
+      resultDigest: kernelHash({ producer: "sestina-local-welch-results/1.0.0", source, blocks }), writingGoal: v.writingGoal,
+      metrics, groups, sources: [source], bindings, conditions: [{ inputDigest: source.ref.input.digest, inputSnapshotDigest: source.ref.inputSnapshotDigest, methodDigest: source.ref.methodDigest, method: source.method, dataDictionary: source.dataDictionary, coverage: source.coverage }],
+      blocks, version: 1, previousDraftId: null,
+    };
+    parseDocument(doc, this.runs);
+    const base = await this.materials.intake({ requestId: `results-local:${kernelHash({ runId, requestId: v.requestId })}`, name: "Welch 本地结果候选.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: [this.materials.read({ artifactId: source.ref.input.artifactId, revisionId: source.ref.input.revisionId }).material.candidateId] });
+    this.runs.saveTextRevisionDraft(runId, candidateId, base.id, null, v.requestId, "research-owner", [], "results-local-base");
+    return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: blocks.map(block => ({ blockId: block.id, text: block.text })) });
   }
   input(input: unknown) {
     const v = kernelRecord(input, [
@@ -1847,7 +1933,7 @@ export class KernelResults {
         this.materials.blob(parsed.digest, parsed.bytes).toString("utf8"),
       ),
       draft = parseDocument(content, this.runs);
-    if (draft.runId !== doc.runId || draft.candidateId !== doc.candidateId)
+    if (draft.runId !== doc.runId || draft.candidateId !== doc.candidateId || draft.resultDigest !== doc.resultDigest)
       agentFail("source_changed");
     return projection(
       draft,
@@ -2299,10 +2385,15 @@ export class KernelResults {
     add("variables", old.method.variables, newSource.method.variables);
     add("duplicateRule", old.method.duplicates, newSource.method.duplicates);
     add("missingRule", old.method.missing, newSource.method.missing);
-    if (old.method.version === "2.0.0" || newSource.method.version === "2.0.0")
-      add("preparation", old.method.version === "2.0.0" ? old.method.preparation : null, newSource.method.version === "2.0.0" ? newSource.method.preparation : null);
-    if (old.method.version === "2.0.0" || newSource.method.version === "2.0.0")
+    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample")
+      add("preparation", old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation : null, newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation : null);
+    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample")
       add("preparationCommitment", old.preparationCommitment ?? null, newSource.preparationCommitment ?? null);
+    if (old.method.id === "welch-two-sample" || newSource.method.id === "welch-two-sample") {
+      add("comparison", old.method.id === "welch-two-sample" ? old.method.comparison : null, newSource.method.id === "welch-two-sample" ? newSource.method.comparison : null);
+      add("independence", old.method.id === "welch-two-sample" ? old.method.independence : null, newSource.method.id === "welch-two-sample" ? newSource.method.independence : null);
+      add("algorithm", old.method.id === "welch-two-sample" ? old.method.algorithm : null, newSource.method.id === "welch-two-sample" ? newSource.method.algorithm : null);
+    }
     add("seed", old.method.seed, newSource.method.seed);
     add("dataDictionary", old.dataDictionary, newSource.dataDictionary);
     add(
@@ -2310,13 +2401,15 @@ export class KernelResults {
       old.statistics.groups.map((g) => g.group),
       newSource.statistics.groups.map((g) => g.group),
     );
-    add("unit", null, null);
+    add("unit", old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation.dictionary.unit : null, newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation.dictionary.unit : null);
     const mappingCertain =
       old.ref.input.artifactId === newSource.ref.input.artifactId &&
+      old.method.id === newSource.method.id && old.method.version === newSource.method.version &&
+      kernelHash(old.method.id === "welch-two-sample" ? old.method.comparison : null) === kernelHash(newSource.method.id === "welch-two-sample" ? newSource.method.comparison : null) &&
       kernelHash(old.method.variables) ===
         kernelHash(newSource.method.variables) &&
       kernelHash(old.dataDictionary) === kernelHash(newSource.dataDictionary) &&
-      kernelHash(old.method.version === "2.0.0" ? old.method.preparation.dictionary : null) === kernelHash(newSource.method.version === "2.0.0" ? newSource.method.preparation.dictionary : null) &&
+      kernelHash(old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation.dictionary : null) === kernelHash(newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation.dictionary : null) &&
       kernelHash(old.statistics.groups.map((g) => g.group)) ===
         kernelHash(newSource.statistics.groups.map((g) => g.group));
     const conditionsChanged = conditionDiffs.some(

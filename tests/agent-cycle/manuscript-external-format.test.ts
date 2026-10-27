@@ -74,6 +74,19 @@ function fixture() {
   return { document, projection, markdown: renderManuscriptMarkdown(document) };
 }
 
+it("keeps consecutive result tables separate in Word while preserving their editable anchors and reflow", async () => {
+  const source = fixture().document, section = source.sections[0];
+  if (!section) throw Error("synthetic_results_section_missing");
+  const text = "| Group | n | Mean |\n| --- | --- | --- |\n| A | 3 | 2.33 |\n| B | 4 | 7.25 |\n\n| Contrast | Metric | Value | Unit |\n| --- | --- | --- | --- |\n| B − A | meanDifference | 4.92 | points |\n| B − A | ci95Lower | -0.78 | points |";
+  const document = { ...source, sections: [{ ...section, blocks: [block("block-table", "table", text)] }] } as unknown as ManuscriptDocument;
+  const projection = createManuscriptExportProjection(document, identity, new Map()), bytes = await createManuscriptDocx(projection);
+  const xml = Buffer.from(unzipSync(bytes)["word/document.xml"] ?? []).toString("utf8");
+  expect(xml).toMatch(/<\/w:tbl>\s*<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>\s*<w:tbl(?:\s|>)/);
+  const parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection });
+  expect(parsed.blocks.find(item => item.blockId === "block-table")).toMatchObject({ anchorStatus: "verified" });
+  expect(parsed.unmapped).toEqual([]);
+});
+
 function docxWithDocumentXml(bytes: Uint8Array, update: (xml: string) => string) {
   const archive = unzipSync(bytes), files: Record<string, Uint8Array> = {};
   for (const [name, content] of Object.entries(archive)) {
@@ -184,7 +197,7 @@ it("keeps Markdown body and figure locators in their actual rendered order", () 
     ["figure", "verified"],
     ["after-figure", "verified"],
   ]);
-  expect(parsed.parserVersion).toBe("1.0.7");
+  expect(parsed.parserVersion).toBe("1.0.8");
   expect(parsed.unsupported).toEqual([]);
 });
 
@@ -262,7 +275,7 @@ it("keeps a 60-row DOCX table locator inside the research format contract", asyn
     projection = createManuscriptExportProjection(longDocument, identity, new Map()),
     bytes = await createManuscriptDocx(projection), parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }),
     result = parseManuscriptExternalFormatResult(parsed), table = result.blocks[0];
-  expect(parsed.parserVersion).toBe("1.0.7");
+  expect(parsed.parserVersion).toBe("1.0.8");
   expect(createManuscriptDocxReflowManifest(projection).anchors.filter(anchor => anchor.nodeKind === "table_cell")).toHaveLength(244);
   expect(table).toEqual(expect.objectContaining({
     blockId: "block-60-row-table",
@@ -274,9 +287,21 @@ it("keeps a 60-row DOCX table locator inside the research format contract", asyn
 
 it("keeps DOCX locator names within Word's 40-character bookmark limit", () => {
   const manifest = createManuscriptDocxReflowManifest(fixture().projection), names = manifest.anchors.map(anchor => anchor.bookmark);
-  expect(manifest.generatorVersion).toBe("1.0.1");
+  expect(manifest.generatorVersion).toBe("1.0.2");
   expect(names.every(name => name.length <= 40 && /^[A-Za-z][A-Za-z0-9_]*$/.test(name))).toBe(true);
   expect(new Set(names).size).toBe(names.length);
+});
+
+it("continues to read existing version 1.0.1 DOCX reflow manifests", async () => {
+  const { projection } = fixture(), bytes = await createManuscriptDocx(projection), archive = unzipSync(bytes), files: Record<string, Uint8Array> = { ...archive };
+  const oldManifest = createManuscriptDocxReflowManifest(projection, "1.0.1");
+  const escapeXml = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const customXml = Buffer.from(files["docProps/custom.xml"] ?? []).toString("utf8")
+    .replace(/<vt:lpwstr>[\s\S]*?<\/vt:lpwstr>/, `<vt:lpwstr>${escapeXml(JSON.stringify(oldManifest))}</vt:lpwstr>`);
+  files["docProps/custom.xml"] = Buffer.from(customXml, "utf8");
+  const parsed = parseExternalManuscriptSnapshot({ bytes: zipSync(files), format: "docx", projection });
+  expect(parsed.blocks.find(item => item.blockId === "block-table")).toMatchObject({ anchorStatus: "verified" });
+  expect(parsed.unmapped).toEqual([]);
 });
 
 it("reads exact version 1.0.0 DOCX locators and leaves Word-truncated legacy names unresolved", async () => {

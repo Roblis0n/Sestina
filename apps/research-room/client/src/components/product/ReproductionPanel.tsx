@@ -67,6 +67,7 @@ export function exactV2WorkflowForSave(
   workflow: WorkflowInputDto | null,
   method: AnalysisMethodDto,
 ): AnalysisWorkflowInputDto | null {
+  if (method.id === "welch-two-sample") throw Error("welch_reproduction_unsupported");
   if (method.version !== "2.0.0") return null;
   if (
     workflow?.kind !== "analysis" ||
@@ -274,7 +275,7 @@ export function ReproductionPanel({
   const target =
     contract.targets[targetIndex] ?? contract.targets[0] ?? emptyTarget();
   const metricSource = sources.find((source) => source.sourceId === sourceId);
-  const reproductionMetrics = metricSource ? resultsMetricsForMethod(metricSource.method) : [];
+  const reproductionMetrics = metricSource && metricSource.method.id !== "welch-two-sample" ? resultsMetricsForMethod(metricSource.method) : [];
   const pendingSavedMetric = pendingSavedReproductionMetric(
     reproductionMetrics,
     target.mapping,
@@ -446,6 +447,7 @@ export function ReproductionPanel({
   };
   const save = async () => {
     let workflow: WorkflowInputDto | null = null;
+    if (method.id === "welch-two-sample") throw Error("welch_reproduction_unsupported");
     if (method.version === "2.0.0") {
       workflow = exactV2WorkflowForSave(contract.workflow, method);
     } else if (dataKey) {
@@ -1161,6 +1163,7 @@ export function ReproductionPanel({
         <label>
           {say("结果字段映射", "Output metric mapping")}
           <select
+            disabled={metricSource?.method.id === "welch-two-sample"}
             aria-label={say("结果字段映射", "Output metric mapping")}
             value={target.mapping?.metric ?? ""}
             onChange={(e) => {
@@ -1183,6 +1186,7 @@ export function ReproductionPanel({
             ))}
           </select>
         </label>
+        {metricSource?.method.id === "welch-two-sample" && <p role="status">{say("Welch 两组差值尚不支持复现字段映射。", "Reproduction field mapping for a Welch two-group contrast is not supported yet.")}</p>}
         {target.mapping && (
           <>
             {textInput(
@@ -1499,7 +1503,8 @@ export function ReproductionPanel({
               </details>
             </section>
           )}
-          <fieldset disabled={Boolean(frozenV2Workflow)} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
+          {method.id === "welch-two-sample" && <p role="status">{say("此复现映射暂不支持 Welch 两组差值；不会套用描述统计映射。", "This reproduction mapping does not yet support Welch two-group contrasts; descriptive mappings are not substituted.")}</p>}
+          <fieldset disabled={Boolean(frozenV2Workflow) || method.id === "welch-two-sample"} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
           <label>
             {say("分析数据版本", "Analysis data revision")}
             <select
@@ -1538,10 +1543,14 @@ export function ReproductionPanel({
           </label>
           <p>
             {say(
-              method.version === "2.0.0"
+              method.id === "welch-two-sample"
+                ? "当前 Welch 两组差值尚不支持复现映射；不能使用描述统计映射替代。"
+                : method.version === "2.0.0"
                 ? "当前精确方法：descriptive-statistics/2.0.0。后验比较沿用所选运行冻结的输入版本、准备规则、字段字典、执行后端与代码；这些设置只读。"
                 : "当前可比较方法：descriptive-statistics/1.0.0。隔离 Python / Notebook，网络与子进程禁止；运行时重新探测环境与固定资源上限。其他方法保存为待补条件。",
-              method.version === "2.0.0"
+              method.id === "welch-two-sample"
+                ? "Reproduction mappings do not yet support this Welch two-group contrast; descriptive mappings cannot substitute for it."
+                : method.version === "2.0.0"
                 ? "Exact method: descriptive-statistics/2.0.0. A post-hoc comparison retains the selected run's frozen input revision, preparation rules, field dictionary, execution backend and code; these settings are read-only."
                 : "Comparable output: descriptive-statistics/1.0.0. Isolated Python / Notebook, no network or subprocesses. Environment and fixed resource limits are checked at execution. Record other methods as unmet conditions.",
             )}
@@ -1553,6 +1562,7 @@ export function ReproductionPanel({
                 method.variables[key] ?? "",
                 (s) => {
                   executionChange(() => {
+                    if (method.id === "welch-two-sample") return;
                     setMethod(method.version === "2.0.0"
                       ? { ...method, variables: { ...method.variables, [key]: key !== "value" && !s.trim() ? null : s } }
                       : { ...method, variables: { ...method.variables, [key]: s } });
@@ -1577,6 +1587,7 @@ export function ReproductionPanel({
               aria-label={say("去重规则", "Duplicate rule")}
               onChange={(e) => {
                 executionChange(() => {
+                  if (method.id === "welch-two-sample") return;
                   setMethod({
                     ...method,
                     duplicates: e.target
@@ -1595,6 +1606,7 @@ export function ReproductionPanel({
           {numberInput(say("随机种子", "Seed"), method.seed, (seed) => {
             if (seed !== null)
               executionChange(() => {
+                if (method.id === "welch-two-sample") return;
                 setMethod({ ...method, seed });
               });
           })}

@@ -498,6 +498,7 @@ export class ResearchDeliberationKernel {
   }
   resultsSources(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).sources(input);}
   resultsInput(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).input(input);}
+  async createLocalResults(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelResults(this.database,this.projectId).createLocal(input);}
   resultsRead(input:unknown,capability:unknown){this.user(capability);return new KernelResults(this.database,this.projectId).read(input);}
   compareResults(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelResults(this.database,this.projectId).compare(input);}
   async saveResults(input:unknown,capability:unknown){this.user(capability);if(this.options.readOnly)throw new KernelFault("authority_required");return new KernelResults(this.database,this.projectId).save(input);}
@@ -639,7 +640,10 @@ export class ResearchDeliberationKernel {
     const candidate=await service.prepareCandidate(s);this.user(capability);
     const envelope={schemaVersion:"1.0.0",projectId:this.projectId,suggestion:JSON.stringify({kind:"results_draft",runId:doc.runId,candidateId:doc.candidateId,draftCandidateId:s.preview.draftId,preparedMaterialId:candidate.id,previewHash:s.preview.previewHash,sourceRefs:doc.sources.map(source=>source.ref),comparisonId:doc.comparison?.comparisonId??null,reason:s.reason,scientificValidity:"not_established"}),source:{kind:"host",hostId:"sestina-results",invocationId:s.key},createdAt:service.materials.candidate(s.preview.draftId??agentFail("invalid_record")).createdAt};
     let review=this.importReviewEnvelope({...envelope,envelopeHash:kernelHash(envelope)},`agent:${doc.runId}`);
-    service.runs.linkWorkflowReview(doc.runId,doc.candidateId,kernelHash(s.key),review.id);
+    // Local fixed Results have immutable user-owned material pointers. Their
+    // Review is durably linked by the exact host envelope above; they are not
+    // runtime-produced Run candidates and must not masquerade as one.
+    if(service.runs.read(doc.runId).scope.workflow?.kind==="results_draft")service.runs.linkWorkflowReview(doc.runId,doc.candidateId,kernelHash(s.key),review.id);
     if(review.status==="draft")review=await this.skipAssessment(review.id,review.version,capability);
     const target=s.target;
     if(!review.effectDraft)review=this.prepareEffect(review.id,review.version,target?{kind:"append_revision",candidateId:candidate.id,artifactId:target.artifactId,expectedCurrentRevision:target.revisionId,reason:s.reason}:{kind:"register_material",candidateId:candidate.id,reason:s.reason},capability);

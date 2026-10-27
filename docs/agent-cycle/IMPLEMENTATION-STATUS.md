@@ -1,4 +1,27 @@
-# 2026-10-26 W02／W05 书目条目与稿件引用：当前唯一接续入口
+# 2026-10-27 W03／A04 受管 Welch 分析与区间图：当前唯一接续入口
+
+**本轮 A→B 连续实现，Windows 本机定向验收通过。** 从 `00247876798843542bf9ef7c275ac81a719f2152`、格式49接续，完成一个有边界的 Welch 两独立组均值差方法，以及确切 Results、95% CI 图、稿件、选择更新与本地交付。最高项目格式为50。本记录不将整个 W03／A04／ST-025、W04 或通用方法包平台标为完成。
+
+- 新内建方法为 `welch-two-sample/1.0.0`，算法 `sestina-welch/1.0.0`。固定比较组减参照组、两独立样本、无权重、双侧、零假设差值0、95% Student-t CI；不做方差预检或 pooled 切换。数值变量含义／单位、观察／样本单位、分组变量解释与研究者独立性判断显式冻结。新 Run 缺分组解释时 Kernel 拒绝创建；历史 Run 的空字典不补写、不改身份。
+- 复用准备与授权链：原始记录完整保留，选择／未选组、缺失、各组有效 n、方向及准备规则进入冻结快照。已提供单位标识时，最终有效样本中缺失、重复或跨组单位标识阻断执行；未提供时明确 `not_provided`，技术行号及完全重复行不是独立性证明。
+- 真实执行复用 Windows LPAC／纯标准库 Python，未增加运行依赖或隔离后端。Student-t 概率采用注明 jStat1.9.6 MIT 来源的受限不完全 Beta 实现与有界分位数反解；近零 t 使用稳定互补计算。方法来源、固定参数、输入／输出合同、数值实现版本、代码和运行环境进入既有执行身份。Kernel 重新计算并核验真实产物，保存原字节；无效 JSON 和数值不匹配保留受限原产物并明确失败，不替换成预期输出。按 id＋version 分派，旧描述统计分支保持。
+- 每组有效 n／均值／样本 SD、有方向差值／SE／Welch–Satterthwaite df／t／双侧 p／CI 和样本流均有严格类型。样本不足、双方零方差和数值无法可靠估计保持不同原因及 null；单方零方差可估计。非有限或超出既有输入界限的值被拒绝，概率下溢不写成精确 p=0。独立性、代表性、实际意义和因果解释仍由研究者判断。
+- Results 对比绑定带完整 `contrast:{referenceGroup,comparisonGroup}`，不是单组 mean。新本地确定性结果表／观察稿入口不调用 Pi 或模型，不新增分析 Run；其不可变基线摘要、用户指针、编辑和真实 Review／receipt 共用原材料管线。支持中断恢复、无效来源单独列示与重开；本地研究者说明入稿为 `author_claim`，不伪称模型生成。W04 的新方法复现映射明确不支持。
+- 专用规格／绘图类型为 `welch-mean-difference-ci`，材料标记为 `welch_mean_difference_ci`。点与95%区间及零线只来自确切核验的 Welch 投影；原始表提供方向、单位、两组 n 和区间端点绑定。新版明确选择 `welch-publication/1`，960px画布、20px组名及18px数值／轴／说明适合稿件缩放；缺省仍严格读取旧1440布局。标题／精度变更生成新图版本，不重跑分析；旧图资产与身份保持。
+- 旧／新输入、准备、方法、组方向、字典、运行环境和数值均可比较。主验收分别选择 Results 表、稿件图块及结果块更新，经真实 Review 采纳；未选块和作者长说明逐块保持。另在观察稿中实际改写作者文字后只更新表格，原文逐字保持且仍 `needs_calibration`。反向组别为 `mapping_uncertain`，不能静默替换。旧 Run／稿／图继续读取，不后台改写。
+- 最高格式50追加 `050-welch-two-sample`，无 DDL 或历史改写。格式49／48升级、旧 writer 拒绝、备份恢复、只读上下文及原账本保持已验证。方法、Results、图形和恢复说明维护在 `docs/migrations/SCHEMA-047-ANALYSIS-PREPARATION-STATISTICS.md`，许可补入既有 THIRD-PARTY-NOTICES。早期实际合成 Run 的两种精确旧生成代码摘要及环境身份保持可核验，未放宽任意代码。
+- 最终主验收项目为 `.tmp/agent-cycle/welch-20261027/final/合成 Welch 研究项目`，恢复驱动 `tests/agent-cycle/electron-welch.mjs`，只读恢复可加 `--area=.tmp/agent-cycle/welch-20261027/final --smoke`。第一真实 Run `run_c426bc8f-5ba7-479c-a9c8-d54c19c0ff66`，第二 `run_7e13f2ec-e9b8-43f2-bcf7-4fa4082d1334`；两次均9输入、选8、其他组1、所选缺失1、参照 n=3／比较 n=4。实际输出独立留存为 `真实分析-1-statistics.json`／`真实分析-2-statistics.json`，摘要及 attempt 在 report.executionProof 内；模型 attempt 和请求预算均为0。
+- 两次差值分别为4.916666666666666／5.416666666666666 points，95% CI分别为[-0.7830647568564402,10.616398090189772]／[0.6960355656183213,10.137297767715012]，双侧p分别为0.07522917585441818／0.032497588977722。这些数字不自动成为显著性或因果结论。独立 SciPy1.18.1／NumPy2.4.6 用 `equal_var=False, alternative="two-sided"` 和95% CI重算两份真实输入，7个输出量全部通过，最大相对误差3.828159638269825e-15；记录为 `final/数值参考核对.json`。冻结参考还覆盖非整数df、交换组、df=1／9998、单方零方差、极小p／下溢、近零t及不同数值尺度；测试标准 t／df／p相对误差2e-10、CI端点2e-9，不当作全部输入的全局误差保证。参考环境不是产品 Python。
+- 独立边界项目 `.tmp/agent-cycle/welch-20261027/boundary/合成 Welch 研究项目` 实际执行 `run_c1011ac7-abe1-489a-b190-9d61778c5805`：两组 n=3／4、SD=0／0，明确 `not_estimable/both_zero_variance`，差值、SE、df、t、p与CI均null；Results及图形没有伪造点、零差或区间。主项目始终只有上述两次分析，边界运行独立记录；较早过渡合成项目及失败诊断保留，不重跑用户历史研究。
+- Markdown／DOCX／PDF／ZIP从同一核验投影交付。实物在 `final/交付样例/`；最终稿 `rman_7JH4DC6P79NKXGG31NDTM1W8J5`，正式 revision `rrev_3PJRQP3N8Z1KNE8PMRQB27KFD9`／receipt `rrcp_2ARJPFQAMXK3HD7VQT1M6NWK6H`。图 revision `rrev_2NB371ZS41MJ10EAJFQ4H0MM1N` 绑定第二次实际输出 `b2ed056b14dc71c25f1a31c0b0f26288e294863a3f246b7aa51b4882164b8b2b`；DOCX内嵌960×554 PNG与ZIP确切图资产字节一致，8项索引全部大小／SHA通过。
+- 真实 Word16.0与产品PDF各8页均逐页目视；两张独立原生表在副本分别编辑、保存、重开，原DOCX SHA256保持 `34b6f901bf2c915e4d85dc1f87434d7180d75c1f28fe25de11bacc88b9c5ca06`。最终PDF SHA256为 `7de6f94a0085e9da9e5127db2aef7075c4dddf107cad122508b0e57616a617ad`，ZIP为 `9a4a7775847bdac933ec6d0279b0a7b65b07ca05fb4f984539b8af52941d61b8`。Word第3页有95%跨行拆成9／5%的自然换行小瑕疵，数值未丢，表与图的置信水平完整。Word／产品页无裁切、重叠或缺字。默认文档渲染器缺LibreOffice，实物依据为实际Word与PDF渲染，见 `word-final-current-report.json`、`final/word-final-current-integrity.json` 和 `pdf-final-current/`。
+- 两张新结果表暴露的Word自动合并问题已通过最小空段分隔修正；DOCX生成器1.0.2，外改解析器1.0.8保留旧生成文件及解析快照。相邻文档／书目28项及旧快照回归通过，不重建Office或外改系统。受影响Research／Core／storage／research-store／application／ports／Room server／client／Desktop及agent-cycle类型、修改文件lint通过。Welch数值9项、图形边界9项、真实隔离与综合Review／入稿／篡改／恢复／方向／选择更新、相邻描述统计及旧图形定向回归通过，批次重叠不累计。
+- 主报告 `final/report.json` 为 `passed=true`、`reopened=true`；五类受影响界面覆盖中英×浅／深／高对比×1100／1440×200%共60组合，另在最终build8对两张Welch表完成24组合，核对数字不拆行、间距、焦点与方向键横滚。边界报告 `boundary/report.json` 为passed，含24组合。均无Renderer错误或应用外部请求；只读重开复核实际输出、三版冻结图形与完整正式稿。最后构建为 `apps/desktop/dist`，入口 `apps/desktop/dist/启动Sestina.cmd`，日志 `desktop-build-8-final.log` 退出0；既有chunk及CJS import.meta告警保留。未运行全仓verify／verify:public／verify:platform，未制作安装器、推送、发布或调用真实外部模型。
+- 收尾依据各报告的PID／启动时间／专用profile与子进程记录，正常关闭桌面、测试和Word实例，复查任务进程及监听端口为0；删除专用profile、诊断临时脚本及空渲染探测目录，保留构建、合成项目、实物及必要证据。PID14320后被Codex node_repl复用，核实不同启动时间和命令行后未操作；未处理共享MCP、其他会话或用户程序。根复核为 `cleanup-verification.json`。受保护测试原SHA256 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`保持，不修改、不暂存；用户其他已有和未跟踪材料保留。
+
+---
+
+# 2026-10-26 W02／W05 书目条目与稿件引用：历史记录
 
 **本轮 A→B 两阶段连续实现，Windows 本机定向验收通过。** 从 `497b41006a27af1282c5396add7e86d1fb31e3f2`、格式48接续，完成用户授权的 A（确切已采纳书目条目与实际原文来源绑定）和 B（统一交付与选择性元数据更新）。最高项目格式为49。不将整个 W02／W05、A02／A10、ST-024／ST-034／ST-063 或规划包标为完成。
 

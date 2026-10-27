@@ -8,9 +8,22 @@ import {
   kernelSha,
   kernelText,
 } from "./records.js";
+import { computeWelchStatistics, createWelchPythonScript } from "./welch-analysis.js";
 
 export const ANALYSIS_METHOD_VERSION = "1.0.0" as const;
 export const ANALYSIS_METHOD_VERSION_V2 = "2.0.0" as const;
+/** Fixed terms are recorded in the Run identity, together with the exact code hash. */
+export const WELCH_EXECUTION_CONTRACT = Object.freeze({
+  methodReference: "NIST two-sample t-test, Welch-Satterthwaite: https://www.itl.nist.gov/div898/handbook/eda/section3/eda353.htm",
+  methodParameters: "two-independent-samples; two-sided; null-difference=0; confidence=0.95; no-weights; comparison-minus-reference",
+  numericalImplementation: "sestina-welch/1.0.0+jStat-incomplete-beta/1.9.6+stdlib-lgamma+stable-near-zero-tail/1+bounded-bisection/1",
+  inputContract: "sestina-welch-preparation/1.0.0",
+  outputContract: "sestina-welch-statistics/1.0.0",
+});
+const WELCH_PREVIOUS_EXECUTION_CONTRACT = Object.freeze({
+  ...WELCH_EXECUTION_CONTRACT,
+  numericalImplementation: "sestina-welch/1.0.0+jStat-incomplete-beta/1.9.6+stdlib-lgamma+bounded-bisection/1",
+});
 export interface AnalysisResourceLimits {
   maxInputBytes: number;
   maxRows: number;
@@ -55,7 +68,39 @@ export interface AnalysisMethodV2 {
   seed: number;
   preparation: AnalysisPreparationV2;
 }
-export type AnalysisMethod = AnalysisMethodV1 | AnalysisMethodV2;
+export interface AnalysisMethodWelch {
+  schemaVersion: "1.0.0";
+  id: "welch-two-sample";
+  version: "1.0.0";
+  variables: { subject: string | null; group: string; value: string };
+  missing: "exclude_value_keep_record";
+  duplicates: "keep_all";
+  seed: 0;
+  preparation: AnalysisPreparationV2;
+  comparison: { referenceGroup: string; comparisonGroup: string };
+  independence: { design: "independent"; rationale: string };
+  algorithm: "sestina-welch/1.0.0";
+}
+export interface AnalysisWelchStatistics {
+  schemaVersion: "1.0.0";
+  algorithm: "sestina-welch/1.0.0";
+  referenceGroup: string;
+  comparisonGroup: string;
+  status: "estimable" | "not_estimable";
+  reason: "insufficient_sample" | "both_zero_variance" | "numerical_failure" | null;
+  estimate: number | null;
+  standardError: number | null;
+  degreesOfFreedom: number | null;
+  t: number | null;
+  pTwoSided: number | null;
+  ci95: { lower: number | null; upper: number | null };
+  sampleFlow: {
+    inputRows: number; selectedRows: number; unselectedRows: number;
+    missingValueRows: number; referenceValidRows: number; comparisonValidRows: number;
+    unitCheck: "checked" | "not_provided";
+  };
+}
+export type AnalysisMethod = AnalysisMethodV1 | AnalysisMethodV2 | AnalysisMethodWelch;
 export interface AnalysisRow {
   subject: string | null;
   group: string | null;
@@ -88,6 +133,13 @@ export function analysisStatisticsMatch(observed: unknown, expected: AnalysisSta
     if (typeof actual === "number" || typeof wanted === "number") {
       if (typeof actual !== "number" || typeof wanted !== "number" || !Number.isFinite(actual) || !Number.isFinite(wanted)) return false;
       if (actual === wanted) return true;
+      if (method.id === "welch-two-sample") {
+        if (["inputRows","uniqueRows","duplicateRows","missingValueRows","nonmissingRows","processedRows","unprocessedRows","selectedRows","unselectedRows","referenceValidRows","comparisonValidRows"].includes(key)) return false;
+        if (actual === 0 || wanted === 0) return false;
+        if (key === "pTwoSided" && (actual <= 0 || wanted <= 0)) return false;
+        const tolerance = 2e-10 * Math.max(Math.abs(actual), Math.abs(wanted)) + 8 * Number.MIN_VALUE;
+        return Math.abs(actual - wanted) <= tolerance;
+      }
       if (method.version === "2.0.0" && key === "sampleStandardDeviation") {
         if (actual === 0 || wanted === 0) return false;
         // Relative error scales with the statistic. The additive subnormal
@@ -127,6 +179,7 @@ export interface AnalysisStatistics {
   undefinedMetrics?: Partial<Record<AnalysisMetricV2, AnalysisMetricUndefinedReason>>;
   processedRows: number;
   unprocessedRows: number;
+  welch?: AnalysisWelchStatistics;
 }
 export class AnalysisWorkflowError extends Error {
   constructor(
@@ -140,7 +193,10 @@ export class AnalysisWorkflowError extends Error {
       | "group_limit_exceeded"
       | "invalid_notebook"
       | "unsupported_notebook_version"
-      | "output_limit_exceeded",
+      | "output_limit_exceeded"
+      | "unit_missing"
+      | "unit_duplicate"
+      | "unit_cross_group",
     readonly processedRows?: number,
     readonly location?: { record: number; field: string },
   ) {
@@ -158,7 +214,26 @@ export function parseAnalysisMethod(input: unknown): AnalysisMethod {
     "duplicates",
     "seed",
     "preparation",
+    "comparison",
+    "independence",
+    "algorithm",
   ]);
+  if (m.id === "welch-two-sample") {
+    if (m.version !== "1.0.0" || m.algorithm !== "sestina-welch/1.0.0" || m.seed !== 0 || m.duplicates !== "keep_all")
+      throw new AnalysisWorkflowError("invalid_method");
+    const normalized = parseAnalysisMethod({schemaVersion:m.schemaVersion,id:"descriptive-statistics",version:"2.0.0",variables:m.variables,missing:m.missing,duplicates:m.duplicates,seed:m.seed,preparation:m.preparation});
+    if (normalized.id !== "descriptive-statistics" || normalized.version !== "2.0.0" || normalized.variables.group === null)
+      throw new AnalysisWorkflowError("invalid_method");
+    for (const value of Object.values(normalized.preparation.dictionary)) kernelText(value, 2048);
+    const comparison = kernelRecord(m.comparison, ["referenceGroup", "comparisonGroup"]);
+    kernelText(comparison.referenceGroup, 512); kernelText(comparison.comparisonGroup, 512);
+    if (comparison.referenceGroup === comparison.comparisonGroup) throw new AnalysisWorkflowError("invalid_method");
+    const independence = kernelRecord(m.independence, ["design", "rationale"]);
+    kernelText(independence.rationale, 2048);
+    if (independence.design !== "independent") throw new AnalysisWorkflowError("invalid_method");
+    return { ...normalized, id:"welch-two-sample", version:"1.0.0", variables:{...normalized.variables,group:normalized.variables.group}, duplicates:"keep_all", seed:0, comparison:{referenceGroup:comparison.referenceGroup,comparisonGroup:comparison.comparisonGroup},independence:{design:"independent",rationale:independence.rationale},algorithm:"sestina-welch/1.0.0" };
+  }
+  if (m.comparison !== undefined || m.independence !== undefined || m.algorithm !== undefined) throw new AnalysisWorkflowError("invalid_method");
   const version = m.version;
   if (
     m.schemaVersion !== "1.0.0" ||
@@ -365,11 +440,11 @@ export function parseAnalysisDataset(
   let raw: AnalysisRecords;
   try { raw = parseAnalysisRecords(text, format); }
   catch (error) {
-    if (method.version === "1.0.0" && error instanceof AnalysisWorkflowError && error.reason === "malformed_syntax")
+    if (method.id === "descriptive-statistics" && method.version === "1.0.0" && error instanceof AnalysisWorkflowError && error.reason === "malformed_syntax")
       throw new AnalysisWorkflowError("invalid_dataset");
     throw error;
   }
-  if (method.version === "2.0.0") {
+  if (method.id === "welch-two-sample" || method.version === "2.0.0") {
     if (raw.columns.length > 128) throw new AnalysisWorkflowError("column_limit_exceeded");
     const markers = method.preparation.missingMarkers;
     const mapped = [method.variables.subject, method.variables.group, method.variables.value].filter((key): key is string => key !== null);
@@ -431,6 +506,7 @@ export function* iterateAnalysisStatistics(
   input: AnalysisMethod,
 ): Generator<number, AnalysisStatistics> {
   const method = parseAnalysisMethod(input);
+  if (method.id === "welch-two-sample") return computeWelchStatistics(rows, method);
   if (method.version === "2.0.0") return yield* iterateAnalysisStatisticsV2(rows, method);
   if (rows.length > ANALYSIS_LIMITS.maxRows)
     throw new AnalysisWorkflowError("row_limit_exceeded");
@@ -690,7 +766,14 @@ export function analysisExecutionIdentity(
   kernelInteger(input.goalRevision, 0);
   kernelSha(input.codeDigest);
   const method = parseAnalysisMethod(input.method);
-  if ((method.version === "2.0.0") !== (input.preparation !== undefined)) throw new KernelFault("invalid_record");
+  if ((method.id === "welch-two-sample" || method.version === "2.0.0") !== (input.preparation !== undefined)) throw new KernelFault("invalid_record");
+  if (method.id === "welch-two-sample") {
+    const entries = Object.entries(WELCH_EXECUTION_CONTRACT);
+    const current = entries.every(([key,value]) => input.environment[key] === value);
+    const previous = Object.entries(WELCH_PREVIOUS_EXECUTION_CONTRACT).every(([key,value]) => input.environment[key] === value) && previousWelchCodeDigestMatches(method,input.codeDigest,true);
+    const legacy = entries.every(([key]) => input.environment[key] === undefined) && legacyWelchCodeDigestMatches(method,input.codeDigest,true);
+    if (!current && !previous && !legacy) throw new KernelFault("invalid_record");
+  }
   if (input.preparation !== undefined) {
     const preparation = kernelRecord(input.preparation, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
     if (preparation.version !== "1.0.0") throw new KernelFault("invalid_record");
@@ -816,6 +899,7 @@ export function createAnalysisExecutionManifest(
 
 export function createAnalysisPythonScript(input: AnalysisMethod): string {
   const method = parseAnalysisMethod(input);
+  if (method.id === "welch-two-sample") return createWelchPythonScript(method, createAnalysisPythonScriptV2({...method,id:"descriptive-statistics",version:"2.0.0"}));
   if (method.version === "2.0.0") return createAnalysisPythonScriptV2(method);
   // Standard-library reproduction only. This script is never executed by this module.
   return `# Sestina descriptive-statistics/1.0.0; candidate reproduction, not executed.\n# Run explicitly in your own reviewed environment: python analysis.py input.json result.json\n# JSON input: array of records or {"rows": [...]}; CSV uses UTF-8 with unique headers.\nimport csv, json, math, pathlib, sys\nMETHOD = json.loads(${JSON.stringify(JSON.stringify(method))})\n\ndef analyze(path):\n    text = pathlib.Path(path).read_text(encoding="utf-8-sig")\n    if len(text.encode("utf-8")) > 2097152:\n        raise ValueError("input_limit_exceeded")\n    is_csv = str(path).lower().endswith(".csv")\n    if is_csv:\n        import io\n        reader = csv.DictReader(io.StringIO(text), strict=True)\n        if not reader.fieldnames or len(set(reader.fieldnames)) != len(reader.fieldnames):\n            raise ValueError("invalid_dataset")\n        records = list(reader)\n    else:\n        records = json.loads(text)\n        if isinstance(records, dict):\n            if set(records) != {"rows"}:\n                raise ValueError("invalid_dataset")\n            records = records["rows"]\n    if not isinstance(records, list) or len(records) > 10000:\n        raise ValueError("row_limit_exceeded")\n    result = dict(schemaVersion="1.0.0", methodVersion="1.0.0", inputRows=len(records), uniqueRows=0, duplicateRows=0, missingValueRows=0, nonmissingRows=0, sum=0.0, mean=None, groups=[], processedRows=len(records), unprocessedRows=0)\n    seen, groups = set(), {}\n    for record in records:\n        subject, group, value = [record[METHOD["variables"][key]] for key in ("subject", "group", "value")]\n        if not isinstance(subject, str) or not subject or len(subject) > 512 or not isinstance(group, str) or not group or len(group) > 512:\n            raise ValueError("invalid_dataset")\n        if value is None or value == "":\n            value = None\n        else:\n            if not is_csv and (isinstance(value, bool) or not isinstance(value, (int, float))):\n                raise ValueError("invalid_dataset")\n            value = float(value)\n            if not math.isfinite(value) or abs(value) > 1000000000:\n                raise ValueError("invalid_dataset")\n        key = (subject, group, value)\n        if METHOD["duplicates"] != "keep_all" and key in seen:\n            result["duplicateRows"] += 1\n            continue\n        seen.add(key)\n        if group not in groups:\n            if len(groups) >= 1000:\n                raise ValueError("group_limit_exceeded")\n            groups[group] = dict(group=group, uniqueRows=0, nonmissingRows=0, missingValueRows=0, sum=0.0, mean=None)\n        current = groups[group]\n        for target in (result, current):\n            target["uniqueRows"] += 1\n            if value is None:\n                target["missingValueRows"] += 1\n            else:\n                target["nonmissingRows"] += 1\n                target["sum"] += value\n    for target in [result, *groups.values()]:\n        target["mean"] = target["sum"] / target["nonmissingRows"] if target["nonmissingRows"] else None\n    result["groups"] = list(groups.values())\n    return result\n\nif __name__ == "__main__":\n    if len(sys.argv) != 3:\n        raise SystemExit("Usage: python analysis.py input.json|input.csv result.json")\n    output = json.dumps(analyze(sys.argv[1]), ensure_ascii=False, indent=2, allow_nan=False)\n    if len(output.encode("utf-8")) > 1048576:\n        raise ValueError("output_limit_exceeded")\n    with open(sys.argv[2], "x", encoding="utf-8") as destination:\n        destination.write(output + "\\n")\n`;
@@ -1273,6 +1357,33 @@ function replaceGeneratedSegment(source: string, current: string, historical: st
   if (start < 0 || source.slice(start + current.length).includes(current)) return null;
   return `${source.slice(0, start)}${historical}${source.slice(start + current.length)}`;
 }
+/** Read the exact first Welch script already executed before its header and
+ * explicit execution-contract fields were corrected; never emit it for a new Run. */
+function initialWelchGeneratedCode(method: AnalysisMethodWelch): string | null {
+  const prior = previousWelchGeneratedCode(method);
+  if (prior === null) return null;
+  return replaceGeneratedSegment(prior,
+    "# Sestina welch-two-sample/1.0.0\n# Welch-Satterthwaite two-sided test; comparison minus reference; H0=0; 95% CI.\n# Source: https://www.itl.nist.gov/div898/handbook/eda/section3/eda353.htm\n# Numeric implementation: jStat incomplete beta/1.9.6, stdlib lgamma and bounded bisection.",
+    "# Sestina descriptive-statistics/2.0.0\n# Sample standard deviation uses n-1. Median averages the two middle values for even n.");
+}
+/** The second exact script fixed the header but preceded the small-t stability repair. */
+function previousWelchGeneratedCode(method: AnalysisMethodWelch): string | null {
+  return replaceGeneratedSegment(createAnalysisPythonScript(method),
+    "def two_sided(t, df):\n    if abs(t) < 1:\n        square = t*t\n        return 1-beta_i(square/(df+square), 0.5, df/2)\n    return beta_i(df/(df+t*t), df/2, 0.5)",
+    "def two_sided(t, df):\n    return beta_i(df/(df+t*t), df/2, 0.5)");
+}
+function legacyWelchCodeDigestMatches(method: AnalysisMethodWelch, codeDigest: string, isolated: boolean): boolean {
+  const source = initialWelchGeneratedCode(method);
+  if (source === null) return false;
+  const code = isolated ? source.replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",') : source;
+  return createHash("sha256").update(code,"utf8").digest("hex") === codeDigest;
+}
+function previousWelchCodeDigestMatches(method: AnalysisMethodWelch, codeDigest: string, isolated: boolean): boolean {
+  const source = previousWelchGeneratedCode(method);
+  if (source === null) return false;
+  const code = isolated ? source.replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",') : source;
+  return createHash("sha256").update(code,"utf8").digest("hex") === codeDigest;
+}
 function initialV2GeneratedCode(method: AnalysisMethodV2): string | null {
   const current = createAnalysisPythonScriptV2(method),
     withInitialMedian = replaceGeneratedSegment(
@@ -1298,6 +1409,10 @@ export function analysisGeneratedCodeDigestMatches(methodInput: AnalysisMethod, 
     digest = (code: string) => createHash("sha256").update(code, "utf8").digest("hex"),
     current = isolated ? createIsolatedAnalysisCode(method) : createAnalysisPythonScript(method);
   if (digest(current) === codeDigest) return true;
+  if (method.id === "welch-two-sample") {
+    if (legacyWelchCodeDigestMatches(method,codeDigest,isolated)) return true;
+    return previousWelchCodeDigestMatches(method,codeDigest,isolated);
+  }
   if (method.version !== "2.0.0") return false;
   const initial = initialV2GeneratedCode(method);
   if (initial === null) return false;

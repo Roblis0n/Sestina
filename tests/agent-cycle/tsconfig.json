@@ -47,6 +47,8 @@
     "./recovery/figures-format.test.ts",
     "./recovery/bibliography-bindings-format.test.ts",
     "./analysis-workflow.test.ts",
+    "./welch*.test.ts",
+    "./recovery/welch-format.test.ts",
     "./analysis-job.test.ts",
     "./analysis-preparation-integration.test.ts",
     "./analysis-statistics-windows.test.ts",

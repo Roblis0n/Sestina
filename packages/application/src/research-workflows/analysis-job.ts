@@ -8,6 +8,7 @@ import {
   createAnalysisExecutionManifest,
   parseAnalysisMethod,
   ANALYSIS_LIMITS,
+  WELCH_EXECUTION_CONTRACT,
   executionSnapshot,
   previewAnalysisPreparationSource,
   type KernelRuns,
@@ -52,7 +53,7 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
       : createAnalysisPythonScript(method);
   return {
     method,
-    ...(method.version === "2.0.0" ? {preparation:workflow.config.preparation} : {}),
+    ...(method.id === "welch-two-sample" || method.version === "2.0.0" ? {preparation:workflow.config.preparation} : {}),
     code,
     codeDigest: kernelBytesHash(code),
     capabilities: workflow.config.backend === "isolated_python" ? {backend:isolatedAnalysisBackendId(),arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:`${process.platform}/${process.arch}`} : analysisBackendCapabilities(),
@@ -63,7 +64,7 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     expectedArtifacts: [
       "analysis.py",
       "analysis.ipynb",
-      ...(method.version === "2.0.0" ? ["preparation.json"] : []),
+      ...(method.id === "welch-two-sample" || method.version === "2.0.0" ? ["preparation.json"] : []),
       ...(workflow.config.execution ? (workflow.config.execution as {expectedArtifacts:string[]}).expectedArtifacts : workflow.config.backend === "trusted_statistics" || workflow.config.backend === "isolated_python" ? ["statistics.json"] : []),
     ],
     reproductionPackage: "reproduction.json",
@@ -189,7 +190,7 @@ export class AnalysisJobService {
     this.runs.assertFence(f);
     signal.throwIfAborted();
     const snapshot = executionSnapshot(source, String(workflow.config.format));
-    const preparation = plan.method.version === "2.0.0" ? previewAnalysisPreparationSource(source, {artifactId, revisionId, format:String(workflow.config.format),method:plan.method}) : null;
+    const preparation = plan.method.id === "welch-two-sample" || plan.method.version === "2.0.0" ? previewAnalysisPreparationSource(source, {artifactId, revisionId, format:String(workflow.config.format),method:plan.method}) : null;
     if (preparation && (preparation.confirmationDigest !== (workflow.config.preparation as {confirmationDigest:string}).confirmationDigest || preparation.prepared?.status !== "ready")) agentFail("source_changed");
     const isolation = workflow.config.backend === "isolated_python" ? await probeAnalysisIsolation({signal}) : null;
     signal.throwIfAborted(); this.runs.assertFence(f);
@@ -220,6 +221,7 @@ export class AnalysisJobService {
         runtime: isolation ? "python" : "node",
         version: isolation?.environment.version ?? process.versions.node,
         dependencies: isolation ? "standard_library_only" : "none",
+        ...(plan.method.id === "welch-two-sample" ? WELCH_EXECUTION_CONTRACT : {}),
         python: isolation?.environment.version ?? "not_executed",
         selectedSourceDigest: (workflow.config.execution as {digest?:string}|undefined)?.digest ?? plan.codeDigest,
         inputRepresentation:

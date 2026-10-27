@@ -35,6 +35,16 @@ archive contains only the native secret-storage packages for that target.
 
 ## Agent-cycle material parser additions (local development)
 
+The managed `welch-two-sample/1.0.0` method adapts the incomplete-beta continued
+fraction and log-gamma implementation from jStat 1.9.6 (MIT), Copyright (c) 2013
+jStat, [versioned source](https://github.com/jstat/jstat/blob/1.9.6/src/special.js).
+The source module and generated isolated Python carry the complete MIT notice.
+Sestina adds explicit convergence limits, stable complementary tails near zero,
+bounded Student-t quantile inversion and separately verified execution output.
+No jStat runtime package, SciPy, NumPy or runtime installer is added to the
+product's standard-library-only Python snapshot. The MIT terms below also apply
+to this adapted implementation.
+
 The S01/S02 build additionally bundles PDF.js (`pdfjs-dist` 5.4.296,
 Apache-2.0), fflate 0.8.3 (MIT), saxes 6.0.0 (ISC), xmlchars 2.2.0 (MIT),
 and csv-parse 6.1.0 (MIT). The lockfile fixes PDF.js's Node dependency

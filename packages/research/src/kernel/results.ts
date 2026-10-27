@@ -5,7 +5,7 @@ import {
   kernelText,
 } from "./records.js";
 import { agentFail, agentId, agentInt } from "./agent.js";
-import { parseAnalysisMethod, type AnalysisMethod, type AnalysisMethodV1, type AnalysisMethodV2, type AnalysisStatistics } from "./analysis-workflow.js";
+import { parseAnalysisMethod, type AnalysisMethod, type AnalysisMethodV1, type AnalysisMethodV2, type AnalysisMethodWelch, type AnalysisStatistics } from "./analysis-workflow.js";
 
 export const RESULTS_SCHEMA = "1.0.0" as const;
 export const RESULTS_METRICS = [
@@ -20,6 +20,13 @@ export const RESULTS_METRICS = [
   "maximum",
   "median",
   "sampleStandardDeviation",
+  "meanDifference",
+  "standardError",
+  "degreesOfFreedom",
+  "tStatistic",
+  "pTwoSided",
+  "ci95Lower",
+  "ci95Upper",
 ] as const;
 export type ResultMetricId = (typeof RESULTS_METRICS)[number];
 export type ResultSourceKind = "analysis-job" | "pi-analysis-job";
@@ -86,6 +93,11 @@ export type ResultsSourceProjection =
       statistics: AnalysisStatistics & { methodVersion: "2.0.0" };
       /** Execution-manifest commitment for the exact prepared snapshot used by v2. */
       preparationCommitment: ResultsPreparationCommitment;
+    })
+  | (Omit<ResultsSourceProjectionBase, "method" | "statistics"> & {
+      method: AnalysisMethodWelch;
+      statistics: AnalysisStatistics & { methodVersion: "1.0.0"; welch: NonNullable<AnalysisStatistics["welch"]> };
+      preparationCommitment: ResultsPreparationCommitment;
     });
 
 export interface ResultsSourceState {
@@ -107,9 +119,11 @@ export interface ResultsNumericBinding {
   group: string | null;
   /** Present only when the binding targets the explicit missing-label group bucket. */
   groupKind?: "missing";
+  /** Ordered comparison identity for a two-group contrast, absent for group statistics. */
+  contrast?: { referenceGroup: string; comparisonGroup: string };
   rawValue: number | null;
   displayValue: string | null;
-  displayRule: "integer" | "decimal-2" | "unknown";
+  displayRule: "integer" | "decimal-2" | "scientific" | "unknown";
   denominator: { metric: ResultMetricId; value: number } | null;
   sampleDefinition: string;
   variable: string | null;
@@ -221,10 +235,11 @@ function finite(value: unknown): value is number {
 export function parseResultsStatistics(input: unknown): AnalysisStatistics {
   if (!input || typeof input !== "object" || Array.isArray(input)) agentFail("invalid_record");
   const v2 = (input as Record<string, unknown>).methodVersion === "2.0.0";
+  const isWelch = (input as Record<string, unknown>).welch !== undefined;
   const fields = [
     "schemaVersion", "methodVersion", "inputRows", "uniqueRows", "duplicateRows",
     "missingValueRows", "nonmissingRows", "sum", "mean", "groups", "processedRows", "unprocessedRows",
-    ...(v2 ? ["minimum", "maximum", "median", "sampleStandardDeviation", "undefinedMetrics"] : []),
+    ...(v2 ? ["minimum", "maximum", "median", "sampleStandardDeviation", "undefinedMetrics"] : []), ...(isWelch ? ["welch"] : []),
   ];
   const s = kernelRecord(input, fields);
   if (s.schemaVersion !== "1.0.0" || !["1.0.0", "2.0.0"].includes(String(s.methodVersion))) agentFail("unsupported_schema");
@@ -269,12 +284,12 @@ export function parseResultsStatistics(input: unknown): AnalysisStatistics {
   const inputRows = Number(s.inputRows), uniqueRows = Number(s.uniqueRows), duplicateRows = Number(s.duplicateRows);
   const missingValueRows = Number(s.missingValueRows), nonmissingRows = Number(s.nonmissingRows);
   const processedRows = Number(s.processedRows), unprocessedRows = Number(s.unprocessedRows);
-  if (inputRows !== processedRows + unprocessedRows || processedRows !== uniqueRows + duplicateRows ||
+  if (inputRows !== processedRows + unprocessedRows || (!isWelch && processedRows !== uniqueRows + duplicateRows) ||
       uniqueRows !== nonmissingRows + missingValueRows ||
       (nonmissingRows === 0 ? s.mean !== null || s.sum !== 0 : s.mean === null || !closeEnough(s.mean, s.sum / nonmissingRows)))
     agentFail("result_unproven");
   const groups = s.groups.map((raw) => {
-    const g = kernelRecord(raw, ["group", "uniqueRows", "nonmissingRows", "missingValueRows", "sum", "mean", ...(v2 ? ["minimum", "maximum", "median", "sampleStandardDeviation", "undefinedMetrics"] : [])]);
+    const g = kernelRecord(raw, ["group", "uniqueRows", "nonmissingRows", "missingValueRows", "sum", "mean", ...(v2 ? ["minimum", "maximum", "median", "sampleStandardDeviation", "undefinedMetrics"] : isWelch ? ["sampleStandardDeviation", "undefinedMetrics"] : [])]);
     if (g.group !== null) kernelText(g.group, 512);
     agentInt(g.uniqueRows, 10000);
     agentInt(g.nonmissingRows, 10000);
@@ -285,6 +300,14 @@ export function parseResultsStatistics(input: unknown): AnalysisStatistics {
     if (groupUniqueRows !== groupNonmissingRows + groupMissingRows ||
         (groupNonmissingRows === 0 ? g.mean !== null || g.sum !== 0 : g.mean === null || !closeEnough(g.mean, g.sum / groupNonmissingRows)))
       agentFail("result_unproven");
+    if (isWelch) {
+      const undefinedMetrics = kernelRecord(g.undefinedMetrics, ["sampleStandardDeviation"]);
+      if (groupNonmissingRows < 2) {
+        const expected = groupNonmissingRows === 0 ? "no_valid_values" : "requires_at_least_two_values";
+        if (g.sampleStandardDeviation !== null || undefinedMetrics.sampleStandardDeviation !== expected) agentFail("result_unproven");
+      } else if (!finite(g.sampleStandardDeviation) || g.sampleStandardDeviation < 0 || g.sampleStandardDeviation > 2e9 || undefinedMetrics.sampleStandardDeviation !== undefined) agentFail("result_unproven");
+      return { group: g.group, uniqueRows: groupUniqueRows, nonmissingRows: groupNonmissingRows, missingValueRows: groupMissingRows, sum: g.sum, mean: g.mean, sampleStandardDeviation: g.sampleStandardDeviation, undefinedMetrics };
+    }
     return { group: g.group, uniqueRows: groupUniqueRows, nonmissingRows: groupNonmissingRows, missingValueRows: groupMissingRows, sum: g.sum, mean: g.mean, ...parseV2Fields(g, g.nonmissingRows) };
   });
   if (new Set(groups.map((g) => g.group)).size !== groups.length ||
@@ -293,10 +316,42 @@ export function parseResultsStatistics(input: unknown): AnalysisStatistics {
       groups.reduce((n, g) => n + g.missingValueRows, 0) !== missingValueRows ||
       !closeEnough(groups.reduce((n, g) => n + g.sum, 0), s.sum)))) agentFail("result_unproven");
   if (!v2 && groups.some((g) => g.group === null)) agentFail("result_unproven");
-  return { schemaVersion: "1.0.0", methodVersion: v2 ? "2.0.0" : "1.0.0", inputRows, uniqueRows, duplicateRows, missingValueRows, nonmissingRows, sum: s.sum, mean: s.mean, ...v2Overall, groups, processedRows, unprocessedRows };
+  let welch: AnalysisStatistics["welch"];
+  if (isWelch) {
+    if (v2 || duplicateRows !== 0 || groups.length !== 2) agentFail("result_unproven");
+    const w = kernelRecord(s.welch, ["schemaVersion", "algorithm", "referenceGroup", "comparisonGroup", "status", "reason", "estimate", "standardError", "degreesOfFreedom", "t", "pTwoSided", "ci95", "sampleFlow"]);
+    if (w.schemaVersion !== "1.0.0" || w.algorithm !== "sestina-welch/1.0.0" || !["estimable", "not_estimable"].includes(String(w.status))) agentFail("result_unproven");
+    kernelText(w.referenceGroup, 512); kernelText(w.comparisonGroup, 512);
+    if (w.referenceGroup === w.comparisonGroup || groups[0]?.group !== w.referenceGroup || groups[1]?.group !== w.comparisonGroup) agentFail("result_unproven");
+    const flow = kernelRecord(w.sampleFlow, ["inputRows", "selectedRows", "unselectedRows", "missingValueRows", "referenceValidRows", "comparisonValidRows", "unitCheck"]);
+    for (const key of ["inputRows", "selectedRows", "unselectedRows", "missingValueRows", "referenceValidRows", "comparisonValidRows"]) agentInt(flow[key], 10000);
+    if (flow.inputRows !== inputRows || flow.selectedRows !== uniqueRows || Number(flow.unselectedRows) + uniqueRows !== processedRows || flow.missingValueRows !== missingValueRows || flow.referenceValidRows !== groups[0].nonmissingRows || flow.comparisonValidRows !== groups[1].nonmissingRows || !["checked", "not_provided"].includes(String(flow.unitCheck))) agentFail("result_unproven");
+    const ci = kernelRecord(w.ci95, ["lower", "upper"]);
+    const numericFields = ["estimate", "standardError", "degreesOfFreedom", "t", "pTwoSided"] as const;
+    if (w.status === "estimable") {
+      if (w.reason !== null || numericFields.some((key) => !finite(w[key])) || !finite(ci.lower) || !finite(ci.upper) || Number(w.standardError) <= 0 || Number(w.degreesOfFreedom) <= 0 || Number(w.pTwoSided) <= 0 || Number(w.pTwoSided) > 1 || ci.lower > Number(w.estimate) || ci.upper < Number(w.estimate) || ci.lower > ci.upper) agentFail("result_unproven");
+      const a = groups[0], b = groups[1];
+      if (a.nonmissingRows < 2 || b.nonmissingRows < 2 || a.mean === null || b.mean === null || typeof a.sampleStandardDeviation !== "number" || typeof b.sampleStandardDeviation !== "number") agentFail("result_unproven");
+      const scaledA = a.sampleStandardDeviation / Math.sqrt(a.nonmissingRows), scaledB = b.sampleStandardDeviation / Math.sqrt(b.nonmissingRows);
+      const se = Math.hypot(scaledA, scaledB), wa = scaledA / se, wb = scaledB / se;
+      const df = 1 / (wa ** 4 / (a.nonmissingRows - 1) + wb ** 4 / (b.nonmissingRows - 1));
+      const symmetricError = Math.abs((Number(w.estimate) - ci.lower) - (ci.upper - Number(w.estimate)));
+      const symmetryTolerance = 16 * Number.EPSILON * Math.max(Math.abs(Number(w.estimate)), Math.abs(ci.lower), Math.abs(ci.upper)) + 16 * Number.MIN_VALUE;
+      if (!closeWelch(Number(w.estimate), b.mean - a.mean) || !closeWelch(Number(w.standardError), se) || !closeWelch(Number(w.degreesOfFreedom), df) || !closeWelch(Number(w.t), Number(w.estimate) / se) || symmetricError > symmetryTolerance) agentFail("result_unproven");
+    } else {
+      if (!["insufficient_sample", "both_zero_variance", "numerical_failure"].includes(String(w.reason)) || numericFields.some((key) => w[key] !== null) || ci.lower !== null || ci.upper !== null) agentFail("result_unproven");
+    }
+    welch = { ...w, ci95: ci, sampleFlow: flow } as AnalysisStatistics["welch"];
+  }
+  return { schemaVersion: "1.0.0", methodVersion: v2 ? "2.0.0" : "1.0.0", inputRows, uniqueRows, duplicateRows, missingValueRows, nonmissingRows, sum: s.sum, mean: s.mean, ...v2Overall, groups, processedRows, unprocessedRows, ...(welch ? { welch } : {}) };
 }
 function closeEnough(actual: number, expected: number) {
   return Math.abs(actual - expected) <= 1e-12 * Math.max(1, Math.abs(expected));
+}
+function closeWelch(actual: number, expected: number) {
+  if (actual === expected) return true;
+  if (actual === 0 || expected === 0) return false;
+  return Math.abs(actual - expected) <= 2e-10 * Math.max(Math.abs(actual), Math.abs(expected)) + 16 * Number.MIN_VALUE;
 }
 
 export function parseResultsSourceRef(input: unknown): ResultsSourceRef {
@@ -333,19 +388,34 @@ export function resultsBindingId(sourceId: string, metric: ResultMetricId, group
 }
 const countMetrics: readonly ResultMetricId[] = ["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows"];
 const valueMetrics: readonly ResultMetricId[] = ["sum", "mean", "minimum", "maximum", "median", "sampleStandardDeviation"];
+const contrastMetrics: readonly ResultMetricId[] = ["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
 export function resultMetricSupported(method: AnalysisMethod, metric: ResultMetricId) {
+  if (contrastMetrics.includes(metric)) return method.id === "welch-two-sample";
+  if (method.id === "welch-two-sample") return !["minimum", "maximum", "median"].includes(metric);
   return !["minimum", "maximum", "median", "sampleStandardDeviation"].includes(metric) || method.version === "2.0.0";
 }
 function display(raw: number | null, metric: ResultMetricId) {
   if (raw === null) return { value: null, rule: "unknown" as const };
   if (["inputRows", "uniqueRows", "duplicateRows", "missingValueRows", "nonmissingRows"].includes(metric))
     return { value: String(raw), rule: "integer" as const };
+  if (contrastMetrics.includes(metric) && raw !== 0 && Math.abs(raw) < 0.005) return { value: raw.toExponential(3), rule: "scientific" as const };
   return { value: raw.toFixed(2).replace(/\.00$/, "").replace(/(\.\d*[1-9])0+$/, "$1"), rule: "decimal-2" as const };
 }
 function metricContext(metric: ResultMetricId, group: string | null, stats: AnalysisStatistics, method: AnalysisMethod, groupKind?: "missing"): { path: string; value: number | null; denominator: ResultsNumericBinding["denominator"]; sample: string; variable: string | null; undefinedReason: string | null } {
+  if (contrastMetrics.includes(metric)) {
+    if (method.id !== "welch-two-sample" || group !== null || groupKind || !stats.welch) agentFail("invalid_record");
+    const w = stats.welch;
+    const values: Record<string, { path: string; value: number | null }> = {
+      meanDifference: { path: "welch.estimate", value: w.estimate }, standardError: { path: "welch.standardError", value: w.standardError },
+      degreesOfFreedom: { path: "welch.degreesOfFreedom", value: w.degreesOfFreedom }, tStatistic: { path: "welch.t", value: w.t },
+      pTwoSided: { path: "welch.pTwoSided", value: w.pTwoSided }, ci95Lower: { path: "welch.ci95.lower", value: w.ci95.lower }, ci95Upper: { path: "welch.ci95.upper", value: w.ci95.upper },
+    };
+    const result = values[metric] ?? agentFail("invalid_record");
+    return { ...result, denominator: null, sample: `Comparison ${JSON.stringify(w.comparisonGroup)} minus reference ${JSON.stringify(w.referenceGroup)}; independent samples as judged by the researcher`, variable: method.variables.value, undefinedReason: result.value === null ? w.reason : null };
+  }
   const groupStats = groupKind === "missing" ? stats.groups.find((g) => g.group === null) ?? agentFail("invalid_record") : group === null ? null : stats.groups.find((g) => g.group === group) ?? agentFail("invalid_record");
   const source = groupStats ?? stats;
-  const groupField: Record<ResultMetricId, string | undefined> = {
+  const groupField: Partial<Record<ResultMetricId, string | undefined>> = {
     inputRows: group === null ? "inputRows" : undefined,
     uniqueRows: "uniqueRows",
     duplicateRows: group === null ? "duplicateRows" : undefined,
@@ -367,7 +437,7 @@ function metricContext(metric: ResultMetricId, group: string | null, stats: Anal
     : metric === "nonmissingRows" ? { metric: "uniqueRows" as const, value: groupStats?.uniqueRows ?? stats.uniqueRows } : null;
   const variable = [...valueMetrics, "missingValueRows", "nonmissingRows"].includes(metric) ? method.variables.value : null;
   const groupPrefix = groupKind === "missing" ? "Missing group; " : group === null ? "" : `Group ${JSON.stringify(group)}; `;
-  const sample: Record<ResultMetricId, string> = {
+  const sample: Partial<Record<ResultMetricId, string>> = {
     inputRows: "Input records included in the execution snapshot",
     uniqueRows: "Records retained after the declared duplicate rule",
     duplicateRows: "Records excluded by the declared duplicate rule",
@@ -382,7 +452,7 @@ function metricContext(metric: ResultMetricId, group: string | null, stats: Anal
   };
   const undefinedMetrics = (source as unknown as { undefinedMetrics?: Partial<Record<string, string>> }).undefinedMetrics;
   const undefinedReason = value === null ? undefinedMetrics?.[metric] ?? (metric === "mean" && (groupStats?.nonmissingRows ?? stats.nonmissingRows) === 0 ? "no_valid_values" : null) : null;
-  return { path, value: value ?? null, denominator, sample: `${groupPrefix}${sample[metric]}`, variable, undefinedReason };
+  return { path, value: value ?? null, denominator, sample: `${groupPrefix}${sample[metric] ?? ""}`, variable, undefinedReason };
 }
 export function buildResultsBindings(source: ResultsSourceProjection, metrics: readonly ResultMetricId[], groups: readonly string[], includeMissingGroup = false) {
   if (includeMissingGroup && (source.method.version !== "2.0.0" || source.method.variables.group === null || !source.statistics.groups.some((g) => g.group === null))) agentFail("invalid_record");
@@ -390,12 +460,14 @@ export function buildResultsBindings(source: ResultsSourceProjection, metrics: r
   for (const metric of metrics) {
     if (!resultMetricSupported(source.method, metric)) agentFail("unsupported_schema");
     const overall = metricContext(metric, null, source.statistics, source.method), shown = display(overall.value, metric);
-    const dictionary = source.method.version === "2.0.0" ? source.method.preparation.dictionary : null;
+    const dictionary = source.method.version === "2.0.0" || source.method.id === "welch-two-sample" ? source.method.preparation.dictionary : null;
     const v2 = dictionary !== null;
-    const createBinding = (group: string | null, context: ReturnType<typeof metricContext>, value: ReturnType<typeof display>, groupKind?: "missing"): ResultsNumericBinding => ({ id: resultsBindingId(source.sourceId, metric, group, groupKind), sourceId: source.sourceId, fieldPath: context.path, metric, group, ...(groupKind ? { groupKind } : {}), rawValue: context.value, displayValue: value.value, displayRule: value.rule, denominator: context.denominator, sampleDefinition: context.sample, variable: context.variable, meaning: v2 ? (valueMetrics.includes(metric) ? dictionary.valueMeaning : null) : context.variable ? source.dataDictionary[context.variable] ?? null : null, unit: v2 ? (countMetrics.includes(metric) ? "records" : valueMetrics.includes(metric) ? dictionary.unit : null) : null, methodConditions: { methodId: source.method.id, methodVersion: source.method.version, missing: source.method.missing, duplicates: source.method.duplicates }, ...(v2 ? { observationUnit: dictionary.observationUnit, sampleUnit: dictionary.sampleUnit, undefinedReason: context.undefinedReason } : {}) });
-    bindings.push(createBinding(null, overall, shown));
+    const createBinding = (group: string | null, context: ReturnType<typeof metricContext>, value: ReturnType<typeof display>, groupKind?: "missing"): ResultsNumericBinding => ({ id: resultsBindingId(source.sourceId, metric, group, groupKind), sourceId: source.sourceId, fieldPath: context.path, metric, group, ...(groupKind ? { groupKind } : {}), ...(contrastMetrics.includes(metric) && source.method.id === "welch-two-sample" ? { contrast: { ...source.method.comparison } } : {}), rawValue: context.value, displayValue: value.value, displayRule: value.rule, denominator: context.denominator, sampleDefinition: context.sample, variable: context.variable, meaning: v2 ? (valueMetrics.includes(metric) || contrastMetrics.includes(metric) ? dictionary.valueMeaning : null) : context.variable ? source.dataDictionary[context.variable] ?? null : null, unit: v2 ? (countMetrics.includes(metric) ? "records" : [...valueMetrics, "meanDifference", "standardError", "ci95Lower", "ci95Upper"].includes(metric) ? dictionary.unit : null) : null, methodConditions: { methodId: source.method.id, methodVersion: source.method.version, missing: source.method.missing, duplicates: source.method.duplicates }, ...(v2 ? { observationUnit: dictionary.observationUnit, sampleUnit: dictionary.sampleUnit, undefinedReason: context.undefinedReason } : {}) });
+    // Welch reports within-group sample standard deviations, not a pooled
+    // or overall standard deviation; do not manufacture an overall value.
+    if (!(source.method.id === "welch-two-sample" && metric === "sampleStandardDeviation")) bindings.push(createBinding(null, overall, shown));
     for (const group of groups) {
-      if (["inputRows", "duplicateRows"].includes(metric)) continue;
+      if (["inputRows", "duplicateRows"].includes(metric) || contrastMetrics.includes(metric)) continue;
       const context = metricContext(metric, group, source.statistics, source.method), value = display(context.value, metric);
       bindings.push(createBinding(group, context, value));
     }
@@ -413,7 +485,7 @@ export function parseResultsSourceProjection(input: unknown): ResultsSourceProje
   const dictionary = v.dataDictionary && typeof v.dataDictionary === "object" && !Array.isArray(v.dataDictionary) ? v.dataDictionary as Record<string, unknown> : agentFail("invalid_record");
   const method = parseAnalysisMethod(v.method), statistics = parseResultsStatistics(v.statistics), dict = kernelRecord(dictionary, Object.keys(dictionary));
   let preparationCommitment: ResultsSourceProjection["preparationCommitment"];
-  if (method.version === "2.0.0") {
+  if (method.version === "2.0.0" || method.id === "welch-two-sample") {
     const commitment = kernelRecord(v.preparationCommitment, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
     if (commitment.version !== "1.0.0") agentFail("result_unproven");
     kernelSha(commitment.confirmationDigest);
@@ -424,6 +496,10 @@ export function parseResultsSourceProjection(input: unknown): ResultsSourceProje
   } else if (v.preparationCommitment !== undefined) agentFail("invalid_record");
   if (kernelHash(method) !== ref.methodDigest || statistics.methodVersion !== method.version ||
       (method.version === "2.0.0" && (method.variables.group === null ? statistics.groups.length !== 0 : statistics.uniqueRows > 0 && statistics.groups.length === 0))) agentFail("result_unproven");
+  if (method.id === "welch-two-sample") {
+    const w = statistics.welch;
+    if (!w || ref.sourceKind !== "analysis-job" || v.status !== "completed" || w.referenceGroup !== method.comparison.referenceGroup || w.comparisonGroup !== method.comparison.comparisonGroup || w.sampleFlow.unitCheck !== (method.variables.subject === null ? "not_provided" : "checked")) agentFail("result_unproven");
+  } else if (statistics.welch !== undefined) agentFail("result_unproven");
   for (const value of Object.values(dict)) kernelText(value, 2048);
   const coverage = kernelRecord(v.coverage, ["inputRows", "processedRows", "unprocessedRows"]);
   for (const key of ["inputRows", "processedRows", "unprocessedRows"]) { agentInt(coverage[key], 10000); if (!Number.isSafeInteger(coverage[key])) agentFail("result_unproven"); }
@@ -490,6 +566,23 @@ export function parseResultsDraftOutput(input: unknown, expectedRevision: number
 }
 
 export function resultsTableMarkdown(bindings: readonly ResultsNumericBinding[], groups: readonly string[]) {
+  const contrasts = bindings.filter((binding) => binding.contrast !== undefined);
+  if (bindings.some((binding) => binding.methodConditions.methodId === "welch-two-sample")) {
+    const cell = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+    const groupMetrics = [...new Set(bindings.filter((binding) => !binding.contrast && binding.group !== null).map((binding) => binding.metric))];
+    const lines = groupMetrics.length ? [
+      `| 分组 / Group | ${groupMetrics.join(" | ")} |`,
+      `| ${["---", ...groupMetrics.map(() => "---")].join(" | ")} |`,
+      ...groups.map((group) => `| ${cell(group)} | ${groupMetrics.map((metric) => cell(bindings.find((binding) => binding.group === group && binding.metric === metric)?.displayValue ?? "未知 / Unknown")).join(" | ")} |`),
+    ] : [];
+    if (contrasts.length) lines.push(
+      ...(lines.length ? [""] : []),
+      "| 有序比较 / Ordered contrast | 指标 / Metric | 数值 / Value | 单位 / Unit |",
+      "| --- | --- | --- | --- |",
+      ...contrasts.map((binding) => `| ${cell(`${binding.contrast?.comparisonGroup ?? ""} − ${binding.contrast?.referenceGroup ?? ""}`)} | ${binding.metric} | ${cell(binding.displayValue ?? `不可估计 / Not estimable (${binding.undefinedReason ?? "unknown"})`)} | ${cell(binding.unit ?? "—")} |`),
+    );
+    return lines.join("\n");
+  }
   const metrics = [...new Set(bindings.filter((b) => b.group === null).map((b) => b.metric))];
   const cell = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
   const rows = [

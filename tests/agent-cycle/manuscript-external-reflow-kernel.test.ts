@@ -354,11 +354,20 @@ it("preserves legacy 1.0.0 snapshots while assigning the same bytes a new identi
       legacyCandidate = await manuscripts.materials.intake({ requestId: `manuscript:external:snapshot:${legacySnapshotId}`, name: "外部稿件候选快照.json", mode: "text",
         text: JSON.stringify(legacySnapshot), derivedFromCandidateIds: [rawCandidate.id, baselineCandidateId] });
     expect(manuscripts.externalRead({ candidateId: legacyCandidate.id }).parserVersion).toBe("1.0.0");
+    const previousSnapshotId = kernelHash({ projectId: f.k.projectId, manuscriptId: baseline.manuscript.manuscriptId, format: "markdown", name, rawDigest,
+      parserVersion: "1.0.7", baseline: baselineIdentity });
+    const previousRaw = await manuscripts.materials.intake({ requestId: `manuscript:external:raw:${previousSnapshotId}`, name, mode: "copy", derivedFromCandidateIds: [baselineCandidateId] }, bytes);
+    const previousSnapshot = { ...legacySnapshot, snapshotId: previousSnapshotId, rawCandidateId: previousRaw.id, parserVersion: "1.0.7", comments: [] };
+    const previousCandidate = await manuscripts.materials.intake({ requestId: `manuscript:external:snapshot:${previousSnapshotId}`, name: "外部稿件候选快照.json", mode: "text",
+      text: JSON.stringify(previousSnapshot), derivedFromCandidateIds: [previousRaw.id, baselineCandidateId] });
+    expect(manuscripts.externalRead({ candidateId: previousCandidate.id }).parserVersion).toBe("1.0.7");
     const imported = await manuscripts.externalImport({ manuscriptId: baseline.manuscript.manuscriptId, baselineDraftId: baseline.manuscript.draftId,
       baselineReceiptId: adoption.receiptId, format: "markdown", name, requestId: "external-reflow-parser-version-import" }, bytes);
     expect(imported.snapshot.parserVersion).toBe(MANUSCRIPT_EXTERNAL_PARSER_VERSION);
     expect(imported.snapshot.candidateId).not.toBe(legacyCandidate.id);
+    expect(imported.snapshot.candidateId).not.toBe(previousCandidate.id);
     expect(manuscripts.externalRead({ candidateId: legacyCandidate.id }).parserVersion).toBe("1.0.0");
+    expect(manuscripts.externalRead({ candidateId: previousCandidate.id }).parserVersion).toBe("1.0.7");
     const repeated = await manuscripts.externalImport({ manuscriptId: baseline.manuscript.manuscriptId, baselineDraftId: baseline.manuscript.draftId,
       baselineReceiptId: adoption.receiptId, format: "markdown", name, requestId: "external-reflow-parser-version-import" }, bytes);
     expect(repeated.snapshot.candidateId).toBe(imported.snapshot.candidateId);

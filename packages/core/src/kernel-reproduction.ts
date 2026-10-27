@@ -244,6 +244,7 @@ export class KernelReproduction {
     if (!contract.workflow) reasons.push("data_or_analysis_missing");
     else if (contract.workflow.config.backend !== "isolated_python")
       reasons.push("isolated_python_required");
+    if (contract.workflow && parseAnalysisMethod(contract.workflow.config.method).id === "welch-two-sample") reasons.push("welch_reproduction_unsupported");
     const execution = contract.workflow?.config.execution as
       { expectedArtifacts?: string[] } | undefined;
     if (

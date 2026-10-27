@@ -4,8 +4,25 @@ import type { ResultsSourceDto } from "../../api/results-dto.js";
 export function figureGroupIdentityKey(identity: FigureGroupIdentity): string {
   return JSON.stringify(identity);
 }
+export function figureEmptyMessage(kind: "descriptive-summary-point" | "welch-mean-difference-ci", en: boolean): string {
+  return kind === "welch-mean-difference-ci"
+    ? en ? "The contrast is not estimable; inspect the reason in the value table." : "本次差值不可估计；请查看数值表中的原因。"
+    : en ? "No selected group has a valid value to plot; all groups remain in the point table." : "所选组没有可绘制的有效值；各组仍保留在点表中。";
+}
 
 export function defaultFigureSettings(source: ResultsSourceDto, en: boolean): FigureSettings {
+  if (source.method.id === "welch-two-sample") {
+    const { comparisonGroup, referenceGroup } = source.method.comparison;
+    return {
+      sourceId: source.sourceId, metric: "meanDifference", layoutVersion: "welch-publication/1",
+      groups: [{ identity: { kind: "overall" }, label: `${comparisonGroup} − ${referenceGroup}` }],
+      showSampleStandardDeviation: false, precision: 2,
+      title: en ? "Mean difference and 95% confidence interval" : "均值差及 95% 置信区间",
+      caption: "",
+      altText: en ? "Comparison minus reference mean difference and its 95% confidence interval." : "比较组减参照组的均值差和 95% 置信区间。",
+      authorExplanation: "",
+    };
+  }
   const groupVariable = source.method.variables.group;
   const groups: FigureGroupSelection[] = groupVariable === null
     ? [{ identity: { kind: "overall" }, label: en ? "Overall" : "总体" }]
@@ -22,6 +39,26 @@ export function defaultFigureSettings(source: ResultsSourceDto, en: boolean): Fi
     caption: "",
     altText: en ? "Descriptive summary point plot." : "描述性汇总点图。",
     authorExplanation: "",
+  };
+}
+
+/** Keep an explicitly loaded Welch figure's layout when changing its source;
+ * only a newly created Welch figure receives the publication default. */
+export function figureSettingsForSource(current: FigureSettings | undefined, source: ResultsSourceDto, en: boolean): FigureSettings {
+  const defaults = defaultFigureSettings(source, en);
+  if (!current) return defaults;
+  const { layoutVersion: defaultLayout, ...base } = defaults;
+  const layoutVersion = source.method.id === "welch-two-sample" && current.metric === "meanDifference" ? current.layoutVersion : defaultLayout;
+  return {
+    ...base,
+    ...(layoutVersion ? { layoutVersion } : {}),
+    metric: source.method.id === "welch-two-sample" || current.metric === "meanDifference" ? defaults.metric : source.method.version === "1.0.0" && current.metric === "median" ? "mean" : current.metric,
+    showSampleStandardDeviation: source.method.id !== "welch-two-sample" && current.metric === "mean" && current.showSampleStandardDeviation && source.method.version === "2.0.0",
+    precision: current.precision,
+    title: current.title,
+    caption: current.caption,
+    altText: current.altText,
+    authorExplanation: current.authorExplanation,
   };
 }
 

@@ -13,7 +13,7 @@ import {
   parseManuscriptMarkdown,
 } from "./manuscript-document-export.js";
 
-export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.7" as const;
+export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.8" as const;
 export const MANUSCRIPT_EXTERNAL_LIMITS = Object.freeze({
   sourceBytes: 32 * 1024 * 1024,
   zipEntries: 4096,
@@ -830,8 +830,8 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
   if (commentParts.some(part => part !== selectedCommentsPart))
     result.unsupported.push({ code: "comments_part_unrelated", message: "An additional DOCX comments part is preserved but not merged because it is not the uniquely related comments source.", locator: commentParts.find(part => part !== selectedCommentsPart) });
   const manifest = readCustomManifest(get("docProps/custom.xml"), budget),
-    knownGenerator = manifest?.generatorVersion === "1.0.0" || manifest?.generatorVersion === "1.0.1",
-    expected = createManuscriptDocxReflowManifest(projection, manifest?.generatorVersion === "1.0.0" ? "1.0.0" : "1.0.1");
+    knownGenerator = manifest?.generatorVersion === "1.0.0" || manifest?.generatorVersion === "1.0.1" || manifest?.generatorVersion === "1.0.2",
+    expected = createManuscriptDocxReflowManifest(projection, manifest?.generatorVersion === "1.0.0" ? "1.0.0" : manifest?.generatorVersion === "1.0.1" ? "1.0.1" : "1.0.2");
   const scan = scanDocumentXml(get("word/document.xml"), budget);
   result.unsupported.push(...scan.issues);
   for (const id of scan.usedRelationshipIds) if (!documentRels.some(relationship => relationship.id === id)) throw new Error(`word/document.xml references missing relationship ${id}`);

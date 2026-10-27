@@ -442,6 +442,9 @@ export function compareReproductionTarget(
   };
   if (target.kind !== "numeric")
     return { ...empty, judgment: "unsupported" as const, rawActual: null };
+  const sourceMethod: unknown = source ? Reflect.get(source, "method") : null;
+  if (sourceMethod !== null && typeof sourceMethod === "object" && Reflect.get(sourceMethod, "id") === "welch-two-sample")
+    return { ...empty, judgment: "unsupported" as const, rawActual: null };
   if (target.missing.length || !target.source)
     return { ...empty, judgment: "missing_material" as const, rawActual: null };
   if (!source) return { ...empty, rawActual: null };

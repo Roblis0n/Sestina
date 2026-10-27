@@ -11,6 +11,7 @@ import {
   decodeResultsComparison,
   decodeResultsSources,
   type ResultsBlockDto,
+  resultsBindingRowKey,
   type ResultsComparisonDto,
   type ResultsSourceDto,
   type ResultsViewDto,
@@ -53,6 +54,7 @@ export function ResultsDraftPanel({
   readOnly,
   materials,
   onReview,
+  initialView,
 }: {
   projectId: string;
   runId: string;
@@ -61,10 +63,11 @@ export function ResultsDraftPanel({
   readOnly: boolean;
   materials: MaterialListDto;
   onReview: (r: KernelReviewDto) => void;
+  initialView?: ResultsViewDto;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
-  const [view, setView] = useState<ResultsViewDto>(),
-    [blocks, setBlocks] = useState<ResultsBlockDto[]>([]),
+  const [view, setView] = useState<ResultsViewDto | undefined>(initialView),
+    [blocks, setBlocks] = useState<ResultsBlockDto[]>(initialView?.blocks ?? []),
     [dirty, setDirty] = useState(false),
     [reason, setReason] = useState(""),
     [target, setTarget] = useState(""),
@@ -369,16 +372,21 @@ export function ResultsDraftPanel({
                         </tr>
                       </thead>
                       <tbody>
-                        {[
+                          {[
                           ...new Set(
                             view.bindings
                               .filter((v) => b.bindingIds.includes(v.id))
-                              .map((v) => v.group),
+                              .map(resultsBindingRowKey),
                           ),
-                        ].map((group) => (
-                          <tr key={group ?? "overall"}>
+                        ].map((groupKey) => (
+                          <tr key={groupKey}>
                             <th scope="row">
-                              {group ?? say("总体", "Overall")}
+                              {(() => {
+                                const binding = view.bindings.find((v) => resultsBindingRowKey(v) === groupKey);
+                                return binding?.contrast
+                                  ? `${binding.contrast.comparisonGroup} − ${binding.contrast.referenceGroup}`
+                                  : binding?.groupKind === "missing" ? say("分组缺失", "Missing group") : binding?.group ?? say("总体", "Overall");
+                              })()}
                             </th>
                             {[
                               ...new Set(
@@ -391,7 +399,7 @@ export function ResultsDraftPanel({
                                 (v) =>
                                   b.bindingIds.includes(v.id) &&
                                   v.metric === metric &&
-                                  v.group === group,
+                                  resultsBindingRowKey(v) === groupKey,
                               );
                               return (
                                 <td key={metric}>

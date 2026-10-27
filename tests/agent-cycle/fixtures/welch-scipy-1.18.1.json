@@ -1,0 +1,268 @@
+{
+  "reference": "scipy.stats.ttest_ind",
+  "scipyVersion": "1.18.1",
+  "numpyVersion": "2.4.6",
+  "parameters": {
+    "equal_var": false,
+    "alternative": "two-sided",
+    "confidence_level": 0.95
+  },
+  "note": "small_units and large_units are calculated in normalized units with SciPy; estimates and CI are transformed by the specified scale, while t, df and p are scale invariant. p=0 records SciPy binary64 underflow, not an exact probability.",
+  "cases": [
+    {
+      "name": "unequal_fractional_df",
+      "comparison": [
+        6,
+        7,
+        8,
+        11,
+        12
+      ],
+      "reference": [
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "estimate": 4.800000000000001,
+        "t": 3.7106501186165275,
+        "degreesOfFreedom": 5.550626638179775,
+        "pTwoSided": 0.011465997258064102,
+        "ci95": {
+          "lower": 1.5715713867354557,
+          "upper": 8.028428613264545
+        }
+      }
+    },
+    {
+      "name": "swapped_fractional_df",
+      "comparison": [
+        3,
+        4,
+        5
+      ],
+      "reference": [
+        6,
+        7,
+        8,
+        11,
+        12
+      ],
+      "expected": {
+        "estimate": -4.800000000000001,
+        "t": -3.7106501186165275,
+        "degreesOfFreedom": 5.550626638179775,
+        "pTwoSided": 0.011465997258064102,
+        "ci95": {
+          "lower": -8.028428613264545,
+          "upper": -1.5715713867354557
+        }
+      }
+    },
+    {
+      "name": "df_one_single_zero",
+      "comparison": [
+        1,
+        3
+      ],
+      "reference": [
+        1,
+        1
+      ],
+      "expected": {
+        "estimate": 1.0,
+        "t": 1.0,
+        "degreesOfFreedom": 1.0,
+        "pTwoSided": 0.5000000000000001,
+        "ci95": {
+          "lower": -11.706204736174694,
+          "upper": 13.706204736174694
+        }
+      }
+    },
+    {
+      "name": "single_zero",
+      "comparison": [
+        3,
+        3
+      ],
+      "reference": [
+        1,
+        2,
+        4
+      ],
+      "expected": {
+        "estimate": 0.6666666666666665,
+        "t": 0.7559289460184544,
+        "degreesOfFreedom": 2.0,
+        "pTwoSided": 0.5285954792089683,
+        "ci95": {
+          "lower": -3.1279163669300925,
+          "upper": 4.4612497002634255
+        }
+      }
+    },
+    {
+      "name": "small_p",
+      "comparison": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "reference": [
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49
+      ],
+      "expected": {
+        "estimate": -40.0,
+        "t": -29.541957835039852,
+        "degreesOfFreedom": 18.0,
+        "pTwoSided": 1.0519887321783006e-16,
+        "ci95": {
+          "lower": -42.84466189001072,
+          "upper": -37.15533810998928
+        }
+      }
+    },
+    {
+      "name": "large_df",
+      "comparison": {
+        "alternating": [
+          0.04,
+          2.04
+        ],
+        "count": 5000
+      },
+      "reference": {
+        "alternating": [
+          0,
+          2
+        ],
+        "count": 5000
+      },
+      "expected": {
+        "estimate": 0.03999999999999959,
+        "t": 1.9997999899989796,
+        "degreesOfFreedom": 9998.0,
+        "pTwoSided": 0.045548871627464294,
+        "ci95": {
+          "lower": 0.0007920532621297355,
+          "upper": 0.07920794673786945
+        }
+      }
+    },
+    {
+      "name": "p_underflow",
+      "comparison": {
+        "alternating": [
+          100,
+          102
+        ],
+        "count": 200
+      },
+      "reference": {
+        "alternating": [
+          0,
+          2
+        ],
+        "count": 200
+      },
+      "expected": {
+        "estimate": 100.0,
+        "t": 997.4968671630003,
+        "degreesOfFreedom": 398.0,
+        "pTwoSided": 0.0,
+        "ci95": {
+          "lower": 99.80291243123725,
+          "upper": 100.19708756876275
+        }
+      }
+    },
+    {
+      "name": "small_units",
+      "comparison": [
+        2,
+        3,
+        5,
+        8
+      ],
+      "reference": [
+        0,
+        1,
+        2
+      ],
+      "scale": 1e-200,
+      "expected": {
+        "estimate": 3.4999999999999996e-200,
+        "t": 2.424871130596428,
+        "degreesOfFreedom": 4.03225806451613,
+        "pTwoSided": 0.07187154542998751,
+        "ci95": {
+          "lower": -4.948412529575856e-201,
+          "upper": 7.494841252957585e-200
+        }
+      }
+    },
+    {
+      "name": "large_units",
+      "comparison": [
+        2,
+        3,
+        5,
+        8
+      ],
+      "reference": [
+        0,
+        1,
+        2
+      ],
+      "scale": 100000000.0,
+      "expected": {
+        "estimate": 350000000.0,
+        "t": 2.424871130596428,
+        "degreesOfFreedom": 4.03225806451613,
+        "pTwoSided": 0.07187154542998751,
+        "ci95": {
+          "lower": -49484125.29575856,
+          "upper": 749484125.2957586
+        }
+      }
+    },
+    {
+      "name": "near_zero_t",
+      "comparison": [
+        1e-08,
+        2.00000001
+      ],
+      "reference": [
+        0,
+        2
+      ],
+      "expected": {
+        "estimate": 9.99999993922529e-09,
+        "t": 7.071067768891265e-09,
+        "degreesOfFreedom": 2.0000000000000004,
+        "pTwoSided": 0.999999995,
+        "ci95": {
+          "lower": -6.084869834593305,
+          "upper": 6.084869854593305
+        }
+      }
+    }
+  ]
+}

@@ -13,8 +13,10 @@ import {
 } from "../../api/material-dto.js";
 import {
   extractClaimMappings,
+  analysisDictionaryForSave,
   type AnalysisMethodDto,
   type AnalysisMethodV2Dto,
+  type AnalysisWelchMethodDto,
   type AnalysisPreparationPreviewDto,
   decodeAnalysisPreparationPreview,
   type ClaimMappingDto,
@@ -64,6 +66,7 @@ const v2AnalysisMethod = (method: AnalysisMethodDto): AnalysisMethodV2Dto =>
         variables: { ...method.variables },
         duplicates: method.duplicates,
         seed: method.seed,
+        ...(method.id === "welch-two-sample" ? { preparation: method.preparation } : {}),
       };
 
 export function ResearchWorkflowPanel({
@@ -121,6 +124,12 @@ export function ResearchWorkflowPanel({
   const [executionOutput,setExecutionOutput] = useState("result.txt");
   const [executionSource,setExecutionSource] = useState("");
   const [method, setMethod] = useState<AnalysisMethodDto>(blankAnalysisMethod);
+  const [analysisMethodKind, setAnalysisMethodKind] = useState<"descriptive-statistics" | "welch-two-sample">("descriptive-statistics");
+  const [referenceGroup, setReferenceGroup] = useState("");
+  const [comparisonGroup, setComparisonGroup] = useState("");
+  const [independenceRationale, setIndependenceRationale] = useState("");
+  const [groupMeaning, setGroupMeaning] = useState("");
+  const [independenceConfirmed, setIndependenceConfirmed] = useState(false);
   const [legacyDictionary, setLegacyDictionary] = useState<Record<string, string>>({});
   const [datasetInspection, setDatasetInspection] = useState<AnalysisPreparationPreviewDto>();
   const [datasetInspectionKey, setDatasetInspectionKey] = useState("");
@@ -178,6 +187,14 @@ export function ResearchWorkflowPanel({
           setDocument(config.sourceKey.split(":")[1] ?? "");
           setFormat(config.format);
           setMethod(v2AnalysisMethod(config.method));
+          setAnalysisMethodKind(config.method.id);
+          if (config.method.id === "welch-two-sample") {
+            setReferenceGroup(config.method.comparison.referenceGroup);
+            setComparisonGroup(config.method.comparison.comparisonGroup);
+            setIndependenceRationale(config.method.independence.rationale);
+            setGroupMeaning(config.dataDictionary[config.method.variables.group] ?? "");
+            setIndependenceConfirmed(true);
+          }
           setBackend(config.backend);
           setLegacyDictionary(config.dataDictionary);
           setDatasetInspection(undefined);
@@ -194,7 +211,7 @@ export function ResearchWorkflowPanel({
       setKind("claim_check");setGoal(p.question??"");setDocument(p.workflow.config.document.split(":")[1]??"");setSelected(p.materials.slice(1).map(m=>m.revisionId));setLoaded(sources);setMappings(p.workflow.config.mappings);setIncluded(p.workflow.config.mappings.map(m=>m.id));setOutbound(false);setConfirmed(false);setMappingPage(0);
       if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}
     })().catch((e:unknown)=>{ setError(`${say("预填核查未完成，请检查来源依赖。","Claim prefill failed; check source dependencies.")} (${e instanceof Error?e.message:"operation_failed"})`); });};
-    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setMethod(blankAnalysisMethod());setLegacyDictionary({});setDatasetInspection(undefined);setPreparationInspection(undefined);setConfirmed(false);setExecutionSource("");if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
+    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setMethod(blankAnalysisMethod());setAnalysisMethodKind("descriptive-statistics");setLegacyDictionary({});setDatasetInspection(undefined);setPreparationInspection(undefined);setConfirmed(false);setExecutionSource("");if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
     window.addEventListener("sestina-workflow-prefill",prefill);
     window.addEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);
     return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);window.removeEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);};
@@ -238,14 +255,37 @@ export function ResearchWorkflowPanel({
     ? datasetInspection
     : undefined;
   const currentAnalysisMethod = v2AnalysisMethod(method);
+  const welch = analysisMethodKind === "welch-two-sample";
+  const dictionary = currentAnalysisMethod.preparation.dictionary;
+  const welchConditionsReady = Boolean(
+    currentAnalysisMethod.variables.group &&
+    referenceGroup.trim() && comparisonGroup.trim() && referenceGroup !== comparisonGroup &&
+    dictionary.valueMeaning?.trim() && dictionary.unit?.trim() && dictionary.observationUnit?.trim() && dictionary.sampleUnit?.trim() &&
+    groupMeaning.trim() && new TextEncoder().encode(groupMeaning.trim()).byteLength <= 2048 && independenceConfirmed && independenceRationale.trim(),
+  );
+  const effectiveAnalysisMethod: AnalysisMethodV2Dto | AnalysisWelchMethodDto = welch
+    ? {
+        ...currentAnalysisMethod,
+        id: "welch-two-sample", version: "1.0.0", duplicates: "keep_all", seed: 0,
+        variables: { ...currentAnalysisMethod.variables, group: currentAnalysisMethod.variables.group ?? "" },
+        preparation: { ...currentAnalysisMethod.preparation, dictionary: {
+          valueMeaning: dictionary.valueMeaning ?? "", unit: dictionary.unit ?? "",
+          observationUnit: dictionary.observationUnit ?? "", sampleUnit: dictionary.sampleUnit ?? "",
+        } },
+        comparison: { referenceGroup, comparisonGroup },
+        independence: { design: "independent", rationale: independenceRationale },
+        algorithm: "sestina-welch/1.0.0",
+      }
+    : currentAnalysisMethod;
   const currentPreparationKey = analysisDatasetKey
-    ? JSON.stringify({ dataset: analysisDatasetKey, method: currentAnalysisMethod })
+    ? JSON.stringify({ dataset: analysisDatasetKey, method: effectiveAnalysisMethod })
     : "";
   const currentPreparationInspection = preparationInspectionKey === currentPreparationKey
     ? preparationInspection
     : undefined;
   const prepared = currentPreparationInspection?.prepared;
   const preparationReady = Boolean(
+    (!welch || welchConditionsReady) &&
     prepared?.status === "ready" &&
     typeof prepared.counts?.retainedRecords === "number" &&
     currentPreparationInspection?.preview.status === "ready" &&
@@ -284,7 +324,7 @@ export function ResearchWorkflowPanel({
   const inspectAnalysisPreparation = () => run(async () => {
     const choice = choices.find((item) => item.id === document);
     if (!choice) throw Error("analysis_source_required");
-    const selectedMethod = v2AnalysisMethod(method),
+    const selectedMethod = effectiveAnalysisMethod,
       requestKey = JSON.stringify({
         dataset: JSON.stringify({ artifactId: choice.artifactId, revisionId: choice.id, format }),
         method: selectedMethod,
@@ -367,7 +407,7 @@ export function ResearchWorkflowPanel({
       let workflow: WorkflowInputDto;
       if (kind === "analysis") {
         const inspection = currentPreparationInspection,
-          methodV2 = currentAnalysisMethod,
+          methodV2 = effectiveAnalysisMethod,
           preparedWorkflow = designStepPrefill?.prefill.workflow;
         if (!primary || !key || !preparationConfirmed || inspection?.prepared?.status !== "ready" ||
           inspection.source.artifactId !== primary.artifactId ||
@@ -397,10 +437,10 @@ export function ResearchWorkflowPanel({
               sourceDigest: inspection.source.digest,
               snapshotDigest: inspection.preparedSnapshotDigest,
             },
-            ...((backend === "isolated_python" && executionSource.trim())
+            ...((!welch && backend === "isolated_python" && executionSource.trim())
               ? {execution:{kind:executionKind,source:executionSource,expectedArtifacts:[executionOutput],digest:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(executionSource)))).map(byte=>byte.toString(16).padStart(2,"0")).join("")}}
-              : oldConfig?.execution ? { execution: oldConfig.execution } : {}),
-            dataDictionary: oldConfig?.dataDictionary ?? legacyDictionary,
+              : !welch && oldConfig?.execution ? { execution: oldConfig.execution } : {}),
+            dataDictionary: analysisDictionaryForSave(methodV2, groupMeaning, oldConfig?.dataDictionary ?? legacyDictionary),
           },
         };
       } else if (designStepPrefill) {
@@ -1076,8 +1116,28 @@ export function ResearchWorkflowPanel({
         )}
         {kind === "analysis" && (
           <>
+            <label>
+              {say("分析方法", "Analysis method")}
+              <select aria-label={say("分析方法", "Analysis method")} value={analysisMethodKind} onChange={(event) => {
+                const next = event.target.value as typeof analysisMethodKind;
+                setAnalysisMethodKind(next);
+                setPreparationInspection(undefined);
+                setConfirmed(false);
+                if (next === "welch-two-sample") {
+                  setBackend("isolated_python");
+                  setExecutionSource("");
+                  setMethod((old) => ({ ...v2AnalysisMethod(old), duplicates: "keep_all" }));
+                }
+              }}>
+                <option value="descriptive-statistics">{say("描述统计", "Descriptive statistics")}</option>
+                <option value="welch-two-sample">{say("Welch 两独立组均值差", "Welch independent two-group mean difference")}</option>
+              </select>
+            </label>
             <p>
-              {say(
+              {welch ? say(
+                "本方法固定比较组 − 参照组，双侧检验零差值，报告 95% 置信区间；不加权、不自动切换检验。先预览数据，再明确选择组别与研究适用性。",
+                "This method reports comparison minus reference, a two-sided zero-difference test and a 95% confidence interval. It is unweighted and does not switch tests automatically. Inspect the data, then explicitly choose groups and assess suitability.",
+              ) : say(
                 "描述统计 v2 在均值、总和与计数外，提供最小值、最大值、中位数和按 n−1 定义的样本标准差。先完整预览所选数据版本，再映射实际字段、查看准备影响并确认。预览仅在本机进行；正式运行仍由既有 Run、Grant 与批准流程控制。",
                 "Descriptive statistics v2 adds minimum, maximum, median and sample standard deviation using n−1 to counts, sum and mean. Fully preview the selected data revision, map its actual columns, review preparation impact and confirm. Preview stays local; execution still follows the existing Run, Grant and approval flow.",
               )}
@@ -1143,7 +1203,7 @@ export function ResearchWorkflowPanel({
                       [
                         ["value", "数值变量", "Value variable"],
                         ["subject", "主体标识（可选）", "Subject identifier (optional)"],
-                        ["group", "分组变量（可选）", "Group variable (optional)"],
+                        ["group", welch ? "分组变量（必选）" : "分组变量（可选）", welch ? "Group variable (required)" : "Group variable (optional)"],
                       ] as const
                     ).map(([key, zh, english]) => (
                       <label key={key}>
@@ -1158,6 +1218,7 @@ export function ResearchWorkflowPanel({
                               return;
                             }
                             setDuplicateRuleError("");
+                            if (welch && key === "group" && value !== currentAnalysisMethod.variables.group) setGroupMeaning("");
                             updateAnalysisMethod((current) => ({
                               ...current,
                               variables: { ...current.variables, [key]: value },
@@ -1168,7 +1229,7 @@ export function ResearchWorkflowPanel({
                             <option value="">
                               {key === "subject"
                                 ? say("无主体标识", "No subject identifier")
-                                : say("无分组", "No group")}
+                                : welch ? say("请选择分组变量", "Select a group variable") : say("无分组", "No group")}
                             </option>
                           )}
                           {currentDatasetInspection.preview.columns.map((column) => (
@@ -1188,7 +1249,7 @@ export function ResearchWorkflowPanel({
                       </label>
                     ))}
                     <label>
-                      {say("变量含义（未知可留空）", "Variable meaning (leave blank if unknown)")}
+                      {welch ? say("变量含义（必填）", "Variable meaning (required)") : say("变量含义（未知可留空）", "Variable meaning (leave blank if unknown)")}
                       <input
                         aria-label={say("数值变量含义", "Value variable meaning")}
                         value={currentAnalysisMethod.preparation.dictionary.valueMeaning ?? ""}
@@ -1199,7 +1260,7 @@ export function ResearchWorkflowPanel({
                       />
                     </label>
                     <label>
-                      {say("数值单位（未知可留空）", "Value unit (leave blank if unknown)")}
+                      {welch ? say("数值单位（必填）", "Value unit (required)") : say("数值单位（未知可留空）", "Value unit (leave blank if unknown)")}
                       <input
                         aria-label={say("数值单位", "Value unit")}
                         value={currentAnalysisMethod.preparation.dictionary.unit ?? ""}
@@ -1210,7 +1271,7 @@ export function ResearchWorkflowPanel({
                       />
                     </label>
                     <label>
-                      {say("观察单位（未知可留空）", "Observation unit (leave blank if unknown)")}
+                      {welch ? say("观察单位（必填）", "Observation unit (required)") : say("观察单位（未知可留空）", "Observation unit (leave blank if unknown)")}
                       <input
                         aria-label={say("观察单位", "Observation unit")}
                         value={currentAnalysisMethod.preparation.dictionary.observationUnit ?? ""}
@@ -1221,7 +1282,7 @@ export function ResearchWorkflowPanel({
                       />
                     </label>
                     <label>
-                      {say("样本单位（未知可留空）", "Sample unit (leave blank if unknown)")}
+                      {welch ? say("样本单位（必填）", "Sample unit (required)") : say("样本单位（未知可留空）", "Sample unit (leave blank if unknown)")}
                       <input
                         aria-label={say("样本单位", "Sample unit")}
                         value={currentAnalysisMethod.preparation.dictionary.sampleUnit ?? ""}
@@ -1234,6 +1295,17 @@ export function ResearchWorkflowPanel({
                   </>
                 )}
             </div>
+            {welch && <fieldset>
+              <legend>{say("两组方向与适用性", "Two-group direction and suitability")}</legend>
+              <label>{say("分组变量含义（必填）", "Group variable meaning (required)")}<textarea aria-label={say("分组变量含义", "Group variable meaning")} value={groupMeaning} maxLength={2048} onChange={(event) => { setGroupMeaning(event.target.value); setConfirmed(false); }} rows={2} /></label>
+              {new TextEncoder().encode(groupMeaning.trim()).byteLength > 2048 && <p role="alert">{say("分组变量含义不能超过 2048 个 UTF-8 字节。", "Group variable meaning must fit within 2048 UTF-8 bytes.")}</p>}
+              <p>{say("输入数据中的确切组别值；未选择的组将列入排除计数。结果方向固定为比较组减参照组。", "Enter the exact group values from the data. Other groups are counted as excluded. The direction is comparison minus reference.")}</p>
+              <label>{say("参照组（确切值）", "Reference group (exact value)")}<input aria-label={say("参照组（确切值）", "Reference group (exact value)")} value={referenceGroup} onChange={(event) => { setReferenceGroup(event.target.value); setConfirmed(false); }} /></label>
+              <label>{say("比较组（确切值）", "Comparison group (exact value)")}<input aria-label={say("比较组（确切值）", "Comparison group (exact value)")} value={comparisonGroup} onChange={(event) => { setComparisonGroup(event.target.value); setConfirmed(false); }} /></label>
+              <label>{say("独立性判断依据（研究者填写）", "Independence assessment rationale (researcher)")}<textarea aria-label={say("独立性判断依据", "Independence assessment rationale")} value={independenceRationale} onChange={(event) => { setIndependenceRationale(event.target.value); setConfirmed(false); }} rows={3} /></label>
+              <label><input type="checkbox" checked={independenceConfirmed} onChange={(event) => { setIndependenceConfirmed(event.target.checked); setConfirmed(false); }} />{say("我判断两个样本相互独立，且没有已知配对、重复测量或聚类设计。", "I judge the two samples independent, with no known pairing, repeated measurements or clustering.")}</label>
+              <p>{say("这是研究者判断，不是系统证明。提供主体标识时将检查最终纳入样本中的重复或跨组单位；不提供时无法检查重复单位。完整重复行检查不证明独立性。", "This is a researcher judgment, not a system proof. A supplied subject identifier is checked for repeated or cross-group units among included observations; without one, repeated units cannot be checked. Exact-row checks do not establish independence.")}</p>
+            </fieldset>}
             {Object.keys(legacyDictionary).length > 0 && (
               <details>
                 <summary>{say("查看旧数据字典文本（保留原文，未确认单位）", "Review legacy data dictionary text (preserved, units not inferred)")}</summary>
@@ -1264,7 +1336,7 @@ export function ResearchWorkflowPanel({
                 ))}
               </fieldset>
             )}
-            <label>
+            {!welch && <label>
               {say("重复记录处理", "Duplicate handling")}
               <select
                 aria-label={say("重复记录处理", "Duplicate handling")}
@@ -1282,10 +1354,13 @@ export function ResearchWorkflowPanel({
                   {say("主体、分组、数值相同：保留第一条", "Same subject, group and value: keep first")}
                 </option>
               </select>
-            </label>
+            </label>}
             {duplicateRuleError && <p role="alert">{duplicateRuleError}</p>}
             <p>
-              {say(
+              {welch ? say(
+                "所选两组中缺失数值不参与检验；未选组计入准备影响。无法解析的数值会阻断准备。样本独立性和研究解释仍由研究者判断。",
+                "Missing values in the selected groups are excluded from the test; other groups are counted in preparation impact. Invalid numbers block preparation. Independence and interpretation remain researcher judgments.",
+              ) : say(
                 "普通缺失保留在记录数中，但不参与数值统计。严格转换无法解析的值会定位并阻止准备；本方法不进行插补、因果推断或显著性检验。",
                 "Ordinary missing values remain in record counts but do not enter numeric statistics. Unparseable values block preparation with locations; this method does not impute, infer causality or perform significance tests.",
               )}
@@ -1293,7 +1368,7 @@ export function ResearchWorkflowPanel({
             <div className="kernel-actions">
               <Button
                 data-testid="analysis-preview-preparation"
-                disabled={!analysisChoice || currentDatasetInspection?.preview.status !== "ready" || currentDatasetInspection.preview.readStatus !== "complete" || !currentAnalysisMethod.variables.value || busy}
+                disabled={!analysisChoice || currentDatasetInspection?.preview.status !== "ready" || currentDatasetInspection.preview.readStatus !== "complete" || !currentAnalysisMethod.variables.value || (welch && !welchConditionsReady) || busy}
                 onClick={() => void inspectAnalysisPreparation()}
               >
                 {say("预览准备影响", "Preview preparation impact")}
@@ -1311,7 +1386,10 @@ export function ResearchWorkflowPanel({
                   checked={preparationConfirmed}
                   onChange={(event) => { setConfirmed(event.target.checked); }}
                 />
-                {say(
+                {welch ? say(
+                  `我已核对两组方向、准备规则及排除数量：选择 ${prepared?.counts?.selectedRows ?? 0} 条，其他组 ${prepared?.counts?.unselectedRows ?? 0} 条。`,
+                  `I reviewed the group direction, preparation rules and exclusions: ${prepared?.counts?.selectedRows ?? 0} selected records and ${prepared?.counts?.unselectedRows ?? 0} other-group records.`,
+                ) : say(
                   `我已核对实际数据、字段映射、缺失与重复处理，并确认保留 ${prepared?.counts?.retainedRecords ?? 0} 条、排除 ${prepared?.counts?.excludedDuplicateRecords ?? 0} 条。`,
                   `I reviewed the actual data, field mapping, missing-value and duplicate rules, and confirm retaining ${prepared?.counts?.retainedRecords ?? 0} records and excluding ${prepared?.counts?.excludedDuplicateRecords ?? 0}.`,
                 )}
@@ -1322,6 +1400,7 @@ export function ResearchWorkflowPanel({
               <select
                 aria-label={say("执行方式", "Execution mode")}
                 value={backend}
+                disabled={welch}
                 onChange={(e) => {
                   setBackend(e.target.value as typeof backend);
                   setConfirmed(false);
@@ -1342,7 +1421,8 @@ export function ResearchWorkflowPanel({
                 </option>
               </select>
             </label>
-            {backend === "isolated_python" && <section aria-label={say("已选执行代码", "Selected execution code")}>
+            {welch && <p>{say("此受管方法只在验证隔离的 Python 环境中执行固定代码；无法替换为任意代码。", "This managed method runs fixed code only in a verified isolated Python environment; arbitrary code cannot replace it.")}</p>}
+            {backend === "isolated_python" && !welch && <section aria-label={say("已选执行代码", "Selected execution code")}>
               <p>{say("执行前实测 Windows / Linux x64 单进程隔离；禁止网络、子进程和临时文件，仅提供 Python 标准库。输出限于 /output 下 statistics.json、result.json、result.csv、result.txt 四个槽。Windows 使用 open、io.open 或 pathlib 写入内存输出槽，不支持直接文件系统写入。隔离不可用时拒绝执行。留空则运行上方方法的生成代码。", "Windows / Linux x64 isolation is verified before execution. No network, subprocesses or temporary files; Python standard library only. Output slots under /output: statistics.json, result.json, result.csv, result.txt. On Windows, use open, io.open or pathlib for memory output slots; direct filesystem writes are unavailable. Unavailable isolation refuses execution. Leave blank for the generated method code.")}</p>
               <label>{say("必需输出文件", "Required output file")}<select value={executionOutput} onChange={e=>{setExecutionOutput(e.target.value);setConfirmed(false);}}>{["result.txt","result.json","result.csv","statistics.json"].map(name=><option key={name} value={name}>{name}</option>)}</select></label>
               <label>{say("代码类型", "Code type")}<select value={executionKind} onChange={e=>{setExecutionKind(e.target.value as typeof executionKind);setConfirmed(false);}}><option value="python">Python</option><option value="notebook">Notebook JSON</option></select></label>

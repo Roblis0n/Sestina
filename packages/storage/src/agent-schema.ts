@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 49;
+export const AGENT_SCHEMA_VERSION = 50;
 export const AGENT_TABLE_SQL = {
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -164,5 +164,11 @@ export const migration048: Migration = {
 /** Exact adopted bibliography-entry bindings and generated manuscript metadata. */
 export const migration049: Migration = {
   version: 49, name: "049-manuscript-bibliography-bindings",
+  up() { /* Format gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Managed Welch inference, ordered contrast bindings and frozen CI figures. */
+export const migration050: Migration = {
+  version: 50, name: "050-welch-two-sample",
   up() { /* Format gate only; no DDL or historical record rewrite. */ },
 };

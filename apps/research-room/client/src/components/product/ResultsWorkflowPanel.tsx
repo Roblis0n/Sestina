@@ -9,12 +9,17 @@ import { decodeLocalJson } from "../../api/kernel-dto.js";
 import type { KernelReviewDto } from "../../api/kernel-dto.js";
 import {
   decodeResultsSources,
+  decodeResults,
   resultsMetricsForMethod,
   type ResultsInputDto,
   type ResultsSourceDto,
+  type ResultsViewDto,
+  type ResultsSourcesDto,
 } from "../../api/results-dto.js";
+import type { MaterialListDto } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
 import { ResultsFigurePanel } from "./ResultsFigurePanel.js";
+import { ResultsDraftPanel } from "./ResultsDraftPanel.js";
 
 export const resultMetricLabel = (id: string, en: boolean) =>
   ({
@@ -29,7 +34,18 @@ export const resultMetricLabel = (id: string, en: boolean) =>
     maximum: ["最大值", "Maximum"],
     median: ["中位数", "Median"],
     sampleStandardDeviation: ["样本标准差（n−1）", "Sample standard deviation (n−1)"],
+    meanDifference: ["均值差（比较组 − 参照组）", "Mean difference (comparison − reference)"],
+    standardError: ["标准误", "Standard error"],
+    degreesOfFreedom: ["Welch 自由度", "Welch degrees of freedom"],
+    tStatistic: ["t 值", "t statistic"],
+    pTwoSided: ["双侧 p 值", "Two-sided p value"],
+    ci95Lower: ["95% CI 下界", "95% CI lower"],
+    ci95Upper: ["95% CI 上界", "95% CI upper"],
   })[id]?.[en ? 1 : 0] ?? id;
+
+function displayStatistic(value: unknown, en: boolean) {
+  return typeof value === "number" && Number.isFinite(value) ? value.toPrecision(8).replace(/(\.\d*?[1-9])0+(?=e|$)/, "$1").replace(/\.0+(?=e|$)/, "") : en ? "Not estimable" : "不可估计";
+}
 
 export function ResultsWorkflowPanel({
   projectId,
@@ -37,6 +53,7 @@ export function ResultsWorkflowPanel({
   readOnly,
   executionHost,
   managedPi,
+  materials,
   runs,
   onCreated,
   onReview,
@@ -46,12 +63,16 @@ export function ResultsWorkflowPanel({
   readOnly: boolean;
   executionHost: string;
   managedPi: AgentScopeDto["managedPi"] | undefined;
+  materials: MaterialListDto;
   runs: AgentRunDto[];
   onCreated: (r: AgentRunDto) => void;
   onReview: (review: KernelReviewDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
+    [localDrafts, setLocalDrafts] = useState<NonNullable<ResultsSourcesDto["localDrafts"]>>([]),
+    [unavailableDrafts, setUnavailableDrafts] = useState<NonNullable<ResultsSourcesDto["unavailableLocalDrafts"]>>([]),
+    [localChoice, setLocalChoice] = useState(""),
     [selected, setSelected] = useState(""),
     [metrics, setMetrics] = useState<string[]>([]),
     [groups, setGroups] = useState<string[]>([]),
@@ -59,6 +80,7 @@ export function ResultsWorkflowPanel({
     [goal, setGoal] = useState(""),
     [outbound, setOutbound] = useState(false),
     [preview, setPreview] = useState<ResultsInputDto>(),
+    [localResult, setLocalResult] = useState<ResultsViewDto>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const root = useRef<HTMLDetailsElement>(null),
@@ -67,7 +89,8 @@ export function ResultsWorkflowPanel({
       requestId: string;
       validUntil: string;
     } | null>(null),
-    dirty = useRef(false);
+    dirty = useRef(false),
+    localPending = useRef<{ key: string; requestId: string } | null>(null);
   dirty.current = Boolean(selected || goal);
   const reset = () => {
     setPreview(undefined);
@@ -93,6 +116,8 @@ export function ResultsWorkflowPanel({
       decodeResultsSources,
     );
     setSources(v.sources);
+    setLocalDrafts(v.localDrafts ?? []);
+    setUnavailableDrafts(v.unavailableLocalDrafts ?? []);
     return v.sources;
   };
   useEffect(() => {
@@ -172,8 +197,8 @@ export function ResultsWorkflowPanel({
       </summary>
       <p>
         {say(
-          "选择真实已执行的描述统计产物。表格与受管数字来自实际输出；观察、解释候选和局限分开，数值一致不证明科学解释成立。",
-          "Select an actual executed descriptive statistics output. Tables and managed numbers come from that output. Observations, proposed interpretations and limitations remain separate; numerical agreement does not establish scientific validity.",
+          "选择真实已执行的受管分析产物。表格与受管数字来自实际输出；观察、解释候选和局限分开，数值一致不证明科学解释成立。",
+          "Select an actual executed managed analysis output. Tables and managed numbers come from that output. Observations, proposed interpretations and limitations remain separate; numerical agreement does not establish scientific validity.",
         )}
       </p>
       <fieldset disabled={busy || readOnly}>
@@ -226,6 +251,16 @@ export function ResultsWorkflowPanel({
             )}
           </p>
         )}
+        {localDrafts.length > 0 && <div className="kernel-actions">
+          <label>{say("恢复本地 Results 草稿", "Restore a local Results draft")}<select aria-label={say("恢复本地 Results 草稿", "Restore a local Results draft")} value={localChoice} onChange={(event) => { setLocalChoice(event.target.value); }}><option value="">{say("选择草稿", "Choose a draft")}</option>{localDrafts.map((draft) => <option key={`${draft.runId}\u001f${draft.candidateId}`} value={`${draft.runId}\u001f${draft.candidateId}`}>{draft.writingGoal} · {draft.draftId === null ? say("尚未保存", "Not saved") : `v${draft.version}`} · {draft.runId} · {draft.candidateId}</option>)}</select></label>
+          <Button disabled={!localChoice} onClick={() => void act(async () => {
+            const draft = localDrafts.find((item) => `${item.runId}\u001f${item.candidateId}` === localChoice);
+            if (!draft) throw Error("local_results_draft_unavailable");
+            const result = await researchRoomApi.kernel(projectId, "workflow_results_read", { input: { runId: draft.runId, candidateId: draft.candidateId } }, decodeResults);
+            setLocalResult(result);
+          })}>{say("打开所选本地草稿", "Open selected local draft")}</Button>
+        </div>}
+        {unavailableDrafts.length > 0 && <section aria-label={say("不可用的本地 Results 草稿", "Unavailable local Results drafts")}><p role="status">{say("以下草稿无法恢复，请核对其来源与原因；其他可用草稿仍可打开。", "These drafts cannot be restored; check their sources and reasons. Other available drafts can still be opened.")}</p><ul>{unavailableDrafts.map((draft) => <li key={`${draft.runId}:${draft.candidateId ?? "unknown"}`}>{draft.runId} · {draft.candidateId ?? say("候选身份未知", "candidate identity unknown")} · {draft.reason}</li>)}</ul></section>}
         {chosen && (
           <>
             <p>
@@ -239,7 +274,7 @@ export function ResultsWorkflowPanel({
             {chosen.notes.map((n, i) => (
               <p key={i}>{n}</p>
             ))}
-            <fieldset>
+            {chosen.method.id !== "welch-two-sample" && <fieldset>
               <legend>{say("选择指标", "Select metrics")}</legend>
               {availableMetrics.map((m) => (
                 <label key={m}>
@@ -258,8 +293,8 @@ export function ResultsWorkflowPanel({
                   {resultMetricLabel(m, en)}
                 </label>
               ))}
-            </fieldset>
-            <fieldset>
+            </fieldset>}
+            {chosen.method.id !== "welch-two-sample" && <fieldset>
               <legend>{say("选择分组", "Select groups")}</legend>
               {hasMissingGroupBucket && (
                 <label data-testid="results-missing-group">
@@ -291,7 +326,17 @@ export function ResultsWorkflowPanel({
                   {group}
                 </label>
               ))}
-            </fieldset>
+            </fieldset>}
+            {chosen.method.id === "welch-two-sample" && <p>{say("有序差值", "Ordered contrast")}: {chosen.method.comparison.comparisonGroup} − {chosen.method.comparison.referenceGroup} · {say("分组变量含义", "Group variable meaning")}: {chosen.dataDictionary[chosen.method.variables.group] ?? say("未提供", "not provided")} · {say("单位", "Unit")}: {chosen.method.preparation.dictionary.unit}. {say("数值核验不证明代表性、独立性、分布条件、实际意义或因果关系。", "Numerical verification does not establish representativeness, independence, distributional assumptions, practical importance or causation.")}</p>}
+            {chosen.method.id === "welch-two-sample" && chosen.statistics.welch && <section aria-label={say("Welch 已核验结果", "Verified Welch results")}>
+              <div className="workflow-table-scroll welch-group-table" role="region" tabIndex={0} aria-label={say("两组统计表", "Two-group statistics table")}><table><thead><tr><th>{say("组别", "Group")}</th><th>n</th><th>{say("均值", "Mean")}</th><th>{say("样本标准差", "Sample standard deviation")}</th></tr></thead><tbody>{chosen.statistics.groups.map((group) => <tr key={group.group}><th scope="row">{group.group}</th><td>{displayStatistic(group.nonmissingRows, en)}</td><td>{displayStatistic(group.mean, en)}</td><td>{displayStatistic(group.sampleStandardDeviation, en)}</td></tr>)}</tbody></table></div>
+              <dl className="workflow-counts">{([
+                ["meanDifference", chosen.statistics.welch.estimate], ["standardError", chosen.statistics.welch.standardError], ["degreesOfFreedom", chosen.statistics.welch.degreesOfFreedom], ["tStatistic", chosen.statistics.welch.t], ["pTwoSided", chosen.statistics.welch.pTwoSided], ["ci95Lower", chosen.statistics.welch.ci95.lower], ["ci95Upper", chosen.statistics.welch.ci95.upper],
+              ] as const).map(([metric, value]) => <div key={metric}><dt>{resultMetricLabel(metric, en)}</dt><dd>{displayStatistic(value, en)}</dd></div>)}</dl>
+              <p>{say("可估计状态", "Estimability")}: {chosen.statistics.welch.status}{chosen.statistics.welch.reason ? ` · ${chosen.statistics.welch.reason}` : ""}</p>
+              <p>{say("样本流：输入 / 所选两组 / 其他组 / 所选组缺失 / 参照组有效 / 比较组有效", "Sample flow: input / selected groups / other groups / missing selected-group values / valid reference / valid comparison")}: {chosen.statistics.welch.sampleFlow.inputRows} / {chosen.statistics.welch.sampleFlow.selectedRows} / {chosen.statistics.welch.sampleFlow.unselectedRows} / {chosen.statistics.welch.sampleFlow.missingValueRows} / {chosen.statistics.welch.sampleFlow.referenceValidRows} / {chosen.statistics.welch.sampleFlow.comparisonValidRows}.</p>
+              <p>{chosen.statistics.welch.sampleFlow.unitCheck === "checked" ? say("提供的单位标识已检查；这不证明独立性。", "Supplied unit identifiers were checked; this does not prove independence.") : say("未提供单位标识，无法检查重复或跨组单位。", "No unit identifier was supplied; repeated or cross-group units cannot be checked.")}</p>
+            </section>}
             <details>
               <summary>
                 {say(
@@ -317,7 +362,7 @@ export function ResultsWorkflowPanel({
             }}
           />
         </label>
-        <label>
+        {chosen?.method.id !== "welch-two-sample" && <label>
           <input
             type="checkbox"
             checked={outbound}
@@ -330,14 +375,14 @@ export function ResultsWorkflowPanel({
             "允许将所选统计结果、方法条件和字典用于本次写作外发",
             "Allow the selected statistics, method conditions and dictionary in this writing task's outbound context",
           )}
-        </label>
-        <p>
+        </label>}
+        {chosen?.method.id !== "welch-two-sample" && <p>
           {say(
             "原始数据、完整代码和 reproduction 包不随结果写作自动外发。下一步仍需查看任务外发范围并经原生确认。",
             "Raw data, full code and reproduction packages are not automatically sent for writing. Inspect the task's outbound scope and confirm it in the native dialog next.",
           )}
-        </p>
-        <Button
+        </p>}
+        {chosen?.method.id !== "welch-two-sample" && <Button
           disabled={!chosen || !metrics.length || !goal.trim() || !outbound}
           onClick={() =>
             void act(async () => {
@@ -362,7 +407,20 @@ export function ResultsWorkflowPanel({
           }
         >
           {say("核对结果写作外发内容", "Inspect Results writing context")}
-        </Button>
+        </Button>}
+        {chosen?.method.id === "welch-two-sample" && <Button
+          disabled={!goal.trim()}
+          onClick={() => void act(async () => {
+            const key = JSON.stringify({ sourceRef: chosen.ref, writingGoal: goal });
+            if (localPending.current?.key !== key) localPending.current = { key, requestId: crypto.randomUUID() };
+            const result = await researchRoomApi.kernel(projectId, "workflow_results_local", {
+              input: { requestId: localPending.current.requestId, sourceRef: chosen.ref, writingGoal: goal },
+            }, decodeResults);
+            setLocalResult(result);
+            localPending.current = null;
+            await load();
+          })}
+        >{say("生成本地结果表与观察稿", "Generate local results table and observations")}</Button>}
         {preview && (
           <section
             aria-label={say("结果写作外发预览", "Results outbound preview")}
@@ -424,7 +482,7 @@ export function ResultsWorkflowPanel({
             </Button>
           </section>
         )}
-        {(executionHost !== "pi-cli" || !managedPi) && (
+        {chosen?.method.id !== "welch-two-sample" && (executionHost !== "pi-cli" || !managedPi) && (
           <p>
             {say(
               "请在上方选择 Windows 独立 Pi 和受管多步，使用单 Agent 生成候选。",
@@ -433,6 +491,7 @@ export function ResultsWorkflowPanel({
           </p>
         )}
       </fieldset>
+      {localResult && <ResultsDraftPanel key={`${localResult.runId}:${localResult.candidateId}`} projectId={projectId} runId={localResult.runId} candidateId={localResult.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} initialView={localResult} />}
       <ResultsFigurePanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} onReview={onReview} />
       {error && (
         <p className="inline-error" role="alert">

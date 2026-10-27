@@ -27,6 +27,8 @@ import {
 export const FIGURE_SCHEMA = "1.0.0" as const;
 export const FIGURE_FORMAT = "sestina-figure-draft" as const;
 export const FIGURE_KIND = "descriptive-summary-point" as const;
+export const FIGURE_WELCH_KIND = "welch-mean-difference-ci" as const;
+export const FIGURE_WELCH_PUBLICATION_LAYOUT = "welch-publication/1" as const;
 export const FIGURE_RENDER_VERSION_V1 = "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100" as const;
 export const FIGURE_RENDER_VERSION = "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100+root-font-family/2" as const;
 export const FIGURE_FONT_FAMILIES = Object.freeze([
@@ -55,7 +57,7 @@ export const FIGURE_LIMITS = Object.freeze({
   pngBytes: 1024 * 1024,
   documentBytes: 2 * 1024 * 1024,
 });
-export type FigureMetric = "mean" | "median";
+export type FigureMetric = "mean" | "median" | "meanDifference";
 export type FigureGroupIdentity =
   | { readonly kind: "overall" }
   | { readonly kind: "value"; readonly value: string }
@@ -74,10 +76,12 @@ export interface FigureSettings {
   readonly caption: string;
   readonly altText: string;
   readonly authorExplanation: string;
+  /** Explicit opt-in; omission retains the original frozen 1440px layout. */
+  readonly layoutVersion?: typeof FIGURE_WELCH_PUBLICATION_LAYOUT;
 }
 export interface FigureSpec extends FigureSettings {
   readonly schemaVersion: typeof FIGURE_SCHEMA;
-  readonly kind: typeof FIGURE_KIND;
+  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND;
   readonly source: {
     readonly sourceId: string;
     readonly ref: ResultsSourceRef;
@@ -142,6 +146,13 @@ export interface FigurePlotPoint {
   readonly sampleStandardDeviation: number | null;
   readonly standardDeviationReason: string | null;
   readonly standardDeviationBinding: ResultsNumericBinding | null;
+  readonly contrastInterval?: {
+    readonly lower: number | null;
+    readonly upper: number | null;
+    readonly confidenceLevel: 0.95;
+    readonly lowerBinding: ResultsNumericBinding;
+    readonly upperBinding: ResultsNumericBinding;
+  };
   readonly x: number | null;
   readonly lowerRangeX: number | null;
   readonly upperRangeX: number | null;
@@ -149,7 +160,7 @@ export interface FigurePlotPoint {
 }
 export interface FigurePlotData {
   readonly schemaVersion: typeof FIGURE_SCHEMA;
-  readonly kind: typeof FIGURE_KIND;
+  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND;
   readonly sourceId: string;
   readonly sourceRef: ResultsSourceRef;
   readonly projectionDigest: string;
@@ -249,14 +260,15 @@ function parseGroups(input: unknown): FigureGroupSelection[] {
 export function parseFigureSettings(input: unknown): FigureSettings {
   const v = kernelRecord(input, [
     "sourceId", "metric", "groups", "showSampleStandardDeviation", "precision",
-    "title", "caption", "altText", "authorExplanation",
+    "title", "caption", "altText", "authorExplanation", "layoutVersion",
   ]);
   kernelSha(v.sourceId);
-  if (v.metric !== "mean" && v.metric !== "median") agentFail("invalid_record");
+  if (v.metric !== "mean" && v.metric !== "median" && v.metric !== "meanDifference") agentFail("invalid_record");
   if (typeof v.showSampleStandardDeviation !== "boolean") agentFail("invalid_record");
   kernelInteger(v.precision, 0);
   if (v.precision > FIGURE_LIMITS.precision) agentFail("invalid_record");
-  if (v.metric === "median" && v.showSampleStandardDeviation) agentFail("invalid_record");
+  if (v.metric !== "mean" && v.showSampleStandardDeviation) agentFail("invalid_record");
+  if (v.layoutVersion !== undefined && (v.layoutVersion !== FIGURE_WELCH_PUBLICATION_LAYOUT || v.metric !== "meanDifference")) agentFail("invalid_record");
   kernelText(v.title, FIGURE_LIMITS.titleBytes);
   kernelText(v.caption, FIGURE_LIMITS.captionBytes, true);
   kernelText(v.altText, FIGURE_LIMITS.altTextBytes);
@@ -271,12 +283,15 @@ export function parseFigureSettings(input: unknown): FigureSettings {
     caption: v.caption,
     altText: v.altText,
     authorExplanation: v.authorExplanation,
+    ...(v.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT ? { layoutVersion: FIGURE_WELCH_PUBLICATION_LAYOUT } : {}),
   });
 }
 
 function validateSelection(source: ResultsSourceProjection, settings: FigureSettings) {
   if (source.sourceId !== settings.sourceId || resultsSourceId(source.ref) !== source.sourceId) agentFail("source_changed");
   if (!resultMetricSupported(source.method, settings.metric)) agentFail("unsupported_schema");
+  if ((settings.metric === "meanDifference") !== (source.method.id === "welch-two-sample")) agentFail("unsupported_schema");
+  if (settings.metric === "meanDifference" && (settings.groups.length !== 1 || settings.groups[0]?.identity.kind !== "overall" || settings.showSampleStandardDeviation)) agentFail("invalid_record");
   if (settings.showSampleStandardDeviation && !resultMetricSupported(source.method, "sampleStandardDeviation")) agentFail("unsupported_schema");
   const grouped = source.method.variables.group !== null;
   for (const { identity } of settings.groups) {
@@ -289,25 +304,27 @@ function validateSelection(source: ResultsSourceProjection, settings: FigureSett
 export function parseFigureSpec(input: unknown): FigureSpec {
   const v = kernelRecord(input, [
     "schemaVersion", "kind", "sourceId", "source", "metric", "groups", "showSampleStandardDeviation",
-    "precision", "title", "caption", "altText", "authorExplanation", "copyAuthorship",
+    "precision", "title", "caption", "altText", "authorExplanation", "copyAuthorship", "layoutVersion",
   ]);
-  if (v.schemaVersion !== FIGURE_SCHEMA || v.kind !== FIGURE_KIND) agentFail("unsupported_schema");
+  if (v.schemaVersion !== FIGURE_SCHEMA || ![FIGURE_KIND, FIGURE_WELCH_KIND].includes(v.kind as typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND)) agentFail("unsupported_schema");
   const source = kernelRecord(v.source, ["sourceId", "ref", "projection", "projectionDigest"]), projection = parseResultsSourceProjection(source.projection), ref = parseResultsSourceRef(source.ref), projectionDigest = source.projectionDigest;
   kernelSha(projectionDigest);
   if (source.sourceId !== resultsSourceId(ref) || projection.sourceId !== source.sourceId || projection.sourceId !== v.sourceId || kernelHash(projection) !== projectionDigest || kernelHash(projection.ref) !== kernelHash(ref)) agentFail("source_changed");
   const settings = parseFigureSettings({
     sourceId: v.sourceId, metric: v.metric, groups: v.groups, showSampleStandardDeviation: v.showSampleStandardDeviation,
     precision: v.precision, title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation,
+    ...(v.layoutVersion === undefined ? {} : { layoutVersion: v.layoutVersion }),
   });
   const authorship = kernelRecord(v.copyAuthorship, ["caption", "authorExplanation", "verification"]);
   if (authorship.caption !== "user" || authorship.authorExplanation !== "user" || authorship.verification !== "not_assessed") agentFail("invalid_record");
   const parsed: FigureSpec = {
     schemaVersion: FIGURE_SCHEMA,
-    kind: FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
     ...settings,
     source: { sourceId: source.sourceId, ref, projection, projectionDigest },
     copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" },
   };
+  if (v.kind !== parsed.kind) agentFail("result_unproven");
   validateSelection(projection, settings);
   return freezeKernel(parsed);
 }
@@ -317,7 +334,7 @@ export function createFigureSpec(sourceInput: unknown, settingsInput: unknown): 
   validateSelection(source, settings);
   return parseFigureSpec({
     schemaVersion: FIGURE_SCHEMA,
-    kind: FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
     ...settings,
     source: { sourceId: source.sourceId, ref: source.ref, projection: source, projectionDigest: kernelHash(source) },
     copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" },
@@ -327,6 +344,10 @@ export function createFigureSpec(sourceInput: unknown, settingsInput: unknown): 
 function numberDisplay(value: number, precision: number) {
   const fixed = value.toFixed(precision);
   return precision === 0 ? fixed : fixed.replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1");
+}
+function contrastNumberDisplay(value: number, precision: number) {
+  const fixed = numberDisplay(value, precision);
+  return value !== 0 && Number(fixed) === 0 ? value.toExponential(Math.min(precision + 1, 8)) : fixed;
 }
 
 /** Conservative SVG text measurement; CJK glyphs receive a full-em width budget. */
@@ -342,6 +363,26 @@ function wrapPixels(text: string, width: number, fontSize: number): string[] {
     used += glyph;
   }
   if (line || !lines.length) lines.push(line);
+  return lines;
+}
+
+/** Publication notes favor word boundaries; long unbroken labels still wrap. */
+function wrapPublicationWords(text: string, width: number, fontSize: number): string[] {
+  if (!text) return [];
+  const lines: string[] = [];
+  for (const paragraph of text.replace(/\r\n?/g, "\n").split("\n")) {
+    const tokens = paragraph.match(/\S+\s*/gu) ?? [];
+    let line = "";
+    for (const token of tokens) {
+      if (wrapPixels(line + token, width, fontSize).length === 1) { line += token; continue; }
+      if (line) lines.push(line.trimEnd());
+      const chunks = wrapPixels(token.trimEnd(), width, fontSize);
+      lines.push(...chunks.slice(0, -1));
+      line = (chunks.at(-1) ?? "") + (/\s$/u.test(token) ? " " : "");
+    }
+    if (line) lines.push(line.trimEnd());
+    else if (!tokens.length) lines.push("");
+  }
   return lines;
 }
 
@@ -442,27 +483,33 @@ function makeLayout(
   hasValues: boolean,
   noteText: readonly string[],
 ): FigureLayout {
-  const width = FIGURE_LIMITS.width, labelX = 24, plotLeft = 360, statusWidth = 224,
-    countWidth = Math.max(56, ...pointRows.map((point) => String(point.effectiveN).length * 9 + 10)),
-     valueWidth = Math.max(80, ...pointRows.map((point) => (point.valueDisplay ?? "Undefined").length * 9 + 18)),
+  const publication = spec.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT;
+  const width = publication ? 960 : FIGURE_LIMITS.width, labelX = 24, plotLeft = publication ? 240 : 360, statusWidth = publication ? 172 : 224,
+    countWidth = Math.max(56, ...pointRows.map((point) => String(point.effectiveN).length * (publication ? 11.16 : 9) + 10)),
+     valueWidth = Math.max(80, ...pointRows.map((point) => (point.valueDisplay ?? "Undefined").length * (publication ? 11.16 : 9) + 18)),
     statusX = width - 24 - statusWidth, countX = statusX - 14 - countWidth,
     valueX = countX - 14 - valueWidth, plotWidth = valueX - plotLeft - 24;
-  if (plotWidth < 160) agentFail("invalid_record");
-  const titleLines = wrapPixels(spec.title, width - 64, 28), captionLines = wrapPixels(spec.caption, width - plotLeft - 32, 15),
-    noteLines = noteText.flatMap((line) => wrapPixels(line, width - plotLeft - 32, 14));
+  if (plotWidth < (publication ? 100 : 160)) agentFail("invalid_record");
+  const titleLines = wrapPixels(spec.title, width - 64, 28), captionLines = publication ? wrapPublicationWords(spec.caption, width - plotLeft - 32, 18) : wrapPixels(spec.caption, width - plotLeft - 32, 15),
+    noteLines = noteText.flatMap((line) => publication ? wrapPublicationWords(line, width - plotLeft - 32, 18) : wrapPixels(line, width - plotLeft - 32, 14));
   const titleHeight = titleLines.length * 34, rowRecords = pointRows.map((point) => {
-    const labelLines = wrapPixels(point.label, plotLeft - labelX - 24, 16),
+    const labelLines = wrapPixels(point.label, plotLeft - labelX - 24, publication ? 20 : 16),
       statusText = point.rawValue === null
-        ? `Value undefined: ${point.undefinedReason ?? "not reported"}`
+        ? spec.kind === FIGURE_WELCH_KIND
+          ? `Not estimable: ${point.undefinedReason === "insufficient_sample" ? "at least two observations are required in each group" : point.undefinedReason === "both_zero_variance" ? "both groups have zero variance" : point.undefinedReason === "numerical_failure" ? "numerical calculation unavailable" : point.undefinedReason ?? "not reported"}`
+          : `Value undefined: ${point.undefinedReason ?? "not reported"}`
         : point.sampleStandardDeviation === null && point.standardDeviationReason
           ? reasonLabel(point.standardDeviationReason)
           : "",
-      statusLines = wrapPixels(statusText, width - statusX - 24, 14),
-      height = Math.max(42, labelLines.length * 20 + 16, statusLines.length * 18 + 16);
+      statusLines = wrapPixels(statusText, width - statusX - 24, publication ? 18 : 14),
+      height = Math.max(42, labelLines.length * (publication ? 24 : 20) + 16, statusLines.length * (publication ? 22 : 18) + 16);
     return { pointId: point.id, labelLines, statusLines, height };
   });
-  const plotTop = 104 + titleHeight, plotHeight = rowRecords.reduce((sum, row) => sum + row.height, 0), noteTop = plotTop + plotHeight + 72, captionTop = noteTop + noteLines.length * 22 + 24;
-  const height = captionTop + captionLines.length * 22 + 40;
+  const emptyMessage = hasValues ? null : spec.kind === FIGURE_WELCH_KIND ? "Mean difference and interval cannot be estimated; see status." : "No valid values are available for the selected source, metric, and groups.";
+  const extraEmptyHeight = publication && emptyMessage ? wrapPixels(emptyMessage, width - plotLeft - 32, 18).length * 22 + 12 : 0;
+  const noteSpacing = publication ? 24 : 22;
+  const plotTop = 104 + titleHeight, plotHeight = rowRecords.reduce((sum, row) => sum + row.height, 0), noteTop = plotTop + plotHeight + 72 + extraEmptyHeight, captionTop = noteTop + noteLines.length * noteSpacing + 24;
+  const height = captionTop + captionLines.length * noteSpacing + 40;
   if (height > FIGURE_LIMITS.height) agentFail("invalid_record");
   let y = plotTop;
   const rows = rowRecords.map((row) => {
@@ -470,15 +517,22 @@ function makeLayout(
     y += row.height;
     return result;
   });
-  const ticks = axis.ticks.map((value) => {
+  let ticks = axis.ticks.map((value) => {
     const x = mapX(value, axis, plotLeft, plotWidth);
     if (x === null) agentFail("invalid_record");
-    return { value, x, label: numberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) };
+    return { value, x, label: spec.kind === FIGURE_WELCH_KIND ? contrastNumberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) : numberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) };
   });
+  if (publication && ticks.length > 2) {
+    // Tick labels are formatted numbers, so their glyphs are ASCII only.
+    const longest = Math.max(...ticks.map((tick) => tick.label.length * 11.16));
+    const count = Math.min(ticks.length, Math.max(2, Math.floor((plotWidth + 12) / (longest + 12))));
+    const all = ticks;
+    ticks = Array.from({length:count},(_,index)=>all[Math.round(index * (all.length - 1) / (count - 1))] ?? agentFail("invalid_record"));
+  }
   return {
     width, height, labelX, valueX, countX, statusX, plotLeft, plotTop, plotWidth, plotHeight,
     titleLines, captionLines, rows, ticks, noteLines, noteTop,
-    emptyMessage: hasValues ? null : "No valid values are available for the selected source, metric, and groups.",
+    emptyMessage,
   };
 }
 
@@ -494,7 +548,7 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
   validateSelection(source, settings);
   const spec = createFigureSpec(source, settings), data: Omit<FigurePlotData, "layout" | "plotDataDigest"> = {
     schemaVersion: FIGURE_SCHEMA,
-    kind: FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
     sourceId: source.sourceId,
     sourceRef: source.ref,
     projectionDigest: kernelHash(source),
@@ -511,13 +565,15 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
     axis: { scale: "linear", minimum: null, maximum: null, ticks: [] },
     points: [],
   };
-  const provisional = settings.groups.map(({ identity, label }) => {
+  const provisional = settings.groups.map(({ identity, label: selectedLabel }) => {
     const binding = bindingFor(source, settings.metric, identity), effectiveN = binding.denominator?.value ?? 0;
+    const contrast = settings.metric === "meanDifference" ? source.statistics.welch ?? agentFail("result_unproven") : null;
+    const label = contrast ? `${contrast.comparisonGroup} − ${contrast.referenceGroup}` : selectedLabel;
     const sdBinding = settings.metric === "mean" && source.method.version !== "1.0.0"
       ? bindingFor(source, "sampleStandardDeviation", identity)
       : null;
     const sampleStandardDeviation = sdBinding?.rawValue ?? null;
-    const standardDeviationReason = settings.metric === "median"
+    const standardDeviationReason = contrast ? null : settings.metric === "median"
       ? "not_applicable_for_median"
       : source.method.version === "1.0.0"
         ? "metric_unavailable_in_v1"
@@ -529,24 +585,31 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
       label,
       binding,
       rawValue: binding.rawValue,
-      valueDisplay: binding.rawValue === null ? null : numberDisplay(binding.rawValue, settings.precision),
-      effectiveN,
+      valueDisplay: binding.rawValue === null ? null : contrast ? contrastNumberDisplay(binding.rawValue, settings.precision) : numberDisplay(binding.rawValue, settings.precision),
+      effectiveN: contrast ? contrast.sampleFlow.referenceValidRows + contrast.sampleFlow.comparisonValidRows : effectiveN,
       unit: binding.unit,
       sampleDefinition: binding.sampleDefinition,
       undefinedReason,
       sampleStandardDeviation,
       standardDeviationReason,
       standardDeviationBinding: sdBinding,
+      ...(contrast ? { contrastInterval: { lower: contrast.ci95.lower, upper: contrast.ci95.upper, confidenceLevel: 0.95 as const, lowerBinding: bindingFor(source, "ci95Lower", identity), upperBinding: bindingFor(source, "ci95Upper", identity) } } : {}),
     };
   });
   const rangeValues = provisional.flatMap((point) => {
     if (point.rawValue === null) return [];
+    if (point.contrastInterval) return [0, point.rawValue, point.contrastInterval.lower ?? agentFail("result_unproven"), point.contrastInterval.upper ?? agentFail("result_unproven")];
     if (settings.showSampleStandardDeviation && point.sampleStandardDeviation !== null)
       return [point.rawValue - point.sampleStandardDeviation, point.rawValue + point.sampleStandardDeviation];
     return [point.rawValue];
   });
   const axis = stableAxis(rangeValues);
-  const units = [...new Set(provisional.map((point) => point.unit))], noteLines = [
+  const units = [...new Set(provisional.map((point) => point.unit))], noteLines = settings.metric === "meanDifference" ? [
+    "Point: comparison group minus reference group. Bar: 95% confidence interval. Zero reference is shown as a dashed line when estimable.",
+    `Direction: ${source.statistics.welch?.comparisonGroup ?? ""} − ${source.statistics.welch?.referenceGroup ?? ""}; n: ${source.statistics.welch?.sampleFlow.comparisonValidRows ?? 0} and ${source.statistics.welch?.sampleFlow.referenceValidRows ?? 0}, respectively.`,
+    `Unit: ${units.filter((unit): unit is string => unit !== null).join(", ") || "not reported"}.`,
+    "Researcher judgment of independence and distributional assumptions is not established by this calculation.",
+  ] : [
     settings.showSampleStandardDeviation
       ? "Error bars show mean ± 1 sample standard deviation (n−1), a measure of sample dispersion. They are not standard errors, confidence intervals, or significance tests."
       : "Descriptive summaries only. Groups are not connected; the display does not imply time order or trend.",
@@ -558,8 +621,8 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
   const points: FigurePlotPoint[] = provisional.map((point) => {
     const y = rowById.get(point.id)?.centerY ?? agentFail("corrupt_state"),
       x = point.rawValue === null ? null : mapX(point.rawValue, axis, layout.plotLeft, layout.plotWidth),
-      lowerRangeX = settings.showSampleStandardDeviation && point.rawValue !== null && point.sampleStandardDeviation !== null ? mapX(point.rawValue - point.sampleStandardDeviation, axis, layout.plotLeft, layout.plotWidth) : null,
-      upperRangeX = settings.showSampleStandardDeviation && point.rawValue !== null && point.sampleStandardDeviation !== null ? mapX(point.rawValue + point.sampleStandardDeviation, axis, layout.plotLeft, layout.plotWidth) : null;
+      lowerRangeX = point.contrastInterval && point.contrastInterval.lower !== null ? mapX(point.contrastInterval.lower, axis, layout.plotLeft, layout.plotWidth) : settings.showSampleStandardDeviation && point.rawValue !== null && point.sampleStandardDeviation !== null ? mapX(point.rawValue - point.sampleStandardDeviation, axis, layout.plotLeft, layout.plotWidth) : null,
+      upperRangeX = point.contrastInterval && point.contrastInterval.upper !== null ? mapX(point.contrastInterval.upper, axis, layout.plotLeft, layout.plotWidth) : settings.showSampleStandardDeviation && point.rawValue !== null && point.sampleStandardDeviation !== null ? mapX(point.rawValue + point.sampleStandardDeviation, axis, layout.plotLeft, layout.plotWidth) : null;
     return { ...point, x, lowerRangeX, upperRangeX, y };
   });
   const normalized = {
@@ -596,6 +659,7 @@ export function parseFigurePlotData(input: unknown, specInput: unknown): FigureP
     caption: spec.caption,
     altText: spec.altText,
     authorExplanation: spec.authorExplanation,
+    ...(spec.layoutVersion === undefined ? {} : { layoutVersion: spec.layoutVersion }),
   });
   if (kernelHash(value) !== kernelHash(expected)) agentFail("figure_binding_changed");
   return expected;
@@ -650,29 +714,34 @@ export function renderFigureSvg(
   renderVersion: FigureRenderVersion = FIGURE_RENDER_VERSION,
   fontFamily: FigureFontFamily = FIGURE_DEFAULT_FONT_FAMILY,
 ): string {
-  if (p.layout.width !== FIGURE_LIMITS.width || p.layout.height > FIGURE_LIMITS.height || !FIGURE_KNOWN_RENDER_VERSIONS.includes(renderVersion)) agentFail("invalid_record");
+  const publication = p.kind === FIGURE_WELCH_KIND && p.layout.width === 960;
+  if ((!publication && p.layout.width !== FIGURE_LIMITS.width) || p.layout.height > FIGURE_LIMITS.height || !FIGURE_KNOWN_RENDER_VERSIONS.includes(renderVersion)) agentFail("invalid_record");
   if (renderVersion === FIGURE_RENDER_VERSION && !FIGURE_FONT_FAMILIES.includes(fontFamily)) agentFail("invalid_record");
   const layout = p.layout, titleY = 54, rowById = new Map(layout.rows.map((row) => [row.pointId, row] as const));
   const title = textLines(layout.titleLines, layout.width / 2, titleY, 28, 34, "middle", "700");
-  const headers = `<text x="${layout.plotLeft}" y="${layout.plotTop - 38}" font-size="14" font-weight="700" fill="#536273">${escapeXml(p.metric === "mean" ? "Mean" : "Median")}</text><text x="${layout.valueX}" y="${layout.plotTop - 38}" font-size="14" font-weight="700" fill="#536273">Value</text><text x="${layout.countX}" y="${layout.plotTop - 38}" font-size="14" font-weight="700" fill="#536273">n</text><text x="${layout.statusX}" y="${layout.plotTop - 38}" font-size="14" font-weight="700" fill="#536273">Status</text>`;
-  const grid = layout.ticks.map((tick) => `<line x1="${tick.x}" y1="${layout.plotTop - 12}" x2="${tick.x}" y2="${layout.plotTop + layout.plotHeight}" stroke="#d8dee5" stroke-width="1"/><text x="${tick.x}" y="${layout.plotTop - 24}" text-anchor="middle" font-size="16" fill="#283746">${escapeXml(tick.label)}</text>`).join("");
+  const headerSize = publication ? 18 : 14;
+  const headerY = layout.plotTop - (publication ? 54 : 38);
+  const headers = `<text x="${layout.plotLeft}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">${escapeXml(p.metric === "mean" ? "Mean" : p.metric === "meanDifference" ? "Mean difference" : "Median")}</text><text x="${layout.valueX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Value</text><text x="${layout.countX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">n</text><text x="${layout.statusX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Status</text>`;
+  const grid = layout.ticks.map((tick) => `<line x1="${tick.x}" y1="${layout.plotTop - 12}" x2="${tick.x}" y2="${layout.plotTop + layout.plotHeight}" stroke="#d8dee5" stroke-width="1"/><text x="${tick.x}" y="${layout.plotTop - 24}" text-anchor="middle" font-size="${publication ? 18 : 16}" fill="#283746">${escapeXml(tick.label)}</text>`).join("");
   const rows = p.points.map((point: FigurePlotPoint) => {
     const row = rowById.get(point.id) ?? agentFail("corrupt_state"),
-      label = textLines(row.labelLines, layout.plotLeft - 24, row.centerY - (row.labelLines.length - 1) * 10 + 5, 16, 20, "end"),
-      status = textLines(row.statusLines, layout.statusX, row.centerY - (row.statusLines.length - 1) * 9 + 5, 13, 18, "start", "normal", "#7a2e0e");
-    if (point.rawValue === null || point.x === null) return `${label}<text x="${layout.valueX}" y="${row.centerY + 6}" font-size="15" fill="#536273">Undefined</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="15" fill="#283746">${point.effectiveN}</text>${status}`;
-    const range = p.showSampleStandardDeviation && point.lowerRangeX !== null && point.upperRangeX !== null
+      label = textLines(row.labelLines, layout.plotLeft - 24, row.centerY - (row.labelLines.length - 1) * (publication ? 12 : 10) + 5, publication ? 20 : 16, publication ? 24 : 20, "end"),
+      status = textLines(row.statusLines, layout.statusX, row.centerY - (row.statusLines.length - 1) * (publication ? 11 : 9) + 5, publication ? 18 : 13, publication ? 22 : 18, "start", "normal", "#7a2e0e");
+    if (point.rawValue === null || point.x === null) return `${label}<text x="${layout.valueX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#536273">Undefined</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#283746">${point.effectiveN}</text>${status}`;
+    const range = (p.showSampleStandardDeviation || p.kind === FIGURE_WELCH_KIND) && point.lowerRangeX !== null && point.upperRangeX !== null
       ? `<line x1="${point.lowerRangeX}" y1="${row.centerY}" x2="${point.upperRangeX}" y2="${row.centerY}" stroke="#146c94" stroke-width="3"/><line x1="${point.lowerRangeX}" y1="${row.centerY - 8}" x2="${point.lowerRangeX}" y2="${row.centerY + 8}" stroke="#146c94" stroke-width="2"/><line x1="${point.upperRangeX}" y1="${row.centerY - 8}" x2="${point.upperRangeX}" y2="${row.centerY + 8}" stroke="#146c94" stroke-width="2"/>`
       : "";
-    return `${label}${range}<circle cx="${point.x}" cy="${row.centerY}" r="8" fill="#102a43" stroke="#ffffff" stroke-width="2"/><text x="${layout.valueX}" y="${row.centerY + 6}" font-size="15" font-weight="600" fill="#102a43">${escapeXml(point.valueDisplay ?? "")}</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="15" fill="#283746">${point.effectiveN}</text>${status}`;
+    return `${label}${range}<circle cx="${point.x}" cy="${row.centerY}" r="8" fill="#102a43" stroke="#ffffff" stroke-width="2"/><text x="${layout.valueX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" font-weight="600" fill="#102a43">${escapeXml(point.valueDisplay ?? "")}</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#283746">${point.effectiveN}</text>${status}`;
   }).join("");
   const axisLine = `<line x1="${layout.plotLeft}" y1="${layout.plotTop - 12}" x2="${layout.plotLeft + layout.plotWidth}" y2="${layout.plotTop - 12}" stroke="#283746" stroke-width="2"/>`;
-  const notesSvg = layout.noteLines.map((line, index) => `<text x="${layout.plotLeft}" y="${layout.noteTop + index * 22}" font-size="14" fill="#283746">${escapeXml(line)}</text>`).join("");
-  const caption = textLines(layout.captionLines, layout.plotLeft, layout.height - layout.captionLines.length * 22 - 18, 15, 22, "start", "normal", "#283746");
-  const noValues = layout.emptyMessage ? `<text x="${layout.plotLeft + layout.plotWidth / 2}" y="${layout.plotTop + 32}" text-anchor="middle" font-size="17" fill="#7a2e0e">${escapeXml(layout.emptyMessage)}</text>` : "";
+  const zeroX = p.kind === FIGURE_WELCH_KIND ? mapX(0, p.axis, layout.plotLeft, layout.plotWidth) : null;
+  const zero = zeroX === null ? "" : `<line x1="${zeroX}" y1="${layout.plotTop - 12}" x2="${zeroX}" y2="${layout.plotTop + layout.plotHeight}" stroke="#6a7380" stroke-width="2" stroke-dasharray="6 4"><title>Zero reference</title></line>`;
+  const notesSvg = layout.noteLines.map((line, index) => `<text x="${layout.plotLeft}" y="${layout.noteTop + index * (publication ? 24 : 22)}" font-size="${publication ? 18 : 14}" fill="#283746">${escapeXml(line)}</text>`).join("");
+  const caption = textLines(layout.captionLines, layout.plotLeft, layout.height - layout.captionLines.length * (publication ? 24 : 22) - 18, publication ? 18 : 15, publication ? 24 : 22, "start", "normal", "#283746");
+  const noValues = layout.emptyMessage ? publication ? textLines(wrapPixels(layout.emptyMessage, layout.width - layout.plotLeft - 32, 18),layout.plotLeft,layout.plotTop + layout.plotHeight + 30,18,22,"start","normal","#7a2e0e") : `<text x="${layout.plotLeft + layout.plotWidth / 2}" y="${layout.plotTop + 32}" text-anchor="middle" font-size="17" fill="#7a2e0e">${escapeXml(layout.emptyMessage)}</text>` : "";
   const rootFont = renderVersion === FIGURE_RENDER_VERSION ? ` font-family="${escapeXml(fontFamily)}"` : "",
     legacyStyle = renderVersion === FIGURE_RENDER_VERSION_V1 ? "<style>text{font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC','Noto Sans CJK TC',Arial,sans-serif}</style>" : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-labelledby="figure-title figure-desc"${rootFont}><title id="figure-title">${escapeXml(p.title)}</title><desc id="figure-desc">${escapeXml(p.altText)}</desc><rect width="100%" height="100%" fill="#ffffff"/>${title}${headers}${grid}${axisLine}${rows}${noValues}${notesSvg}${caption}${legacyStyle}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-labelledby="figure-title figure-desc"${rootFont}><title id="figure-title">${escapeXml(p.title)}</title><desc id="figure-desc">${escapeXml(p.altText)}</desc><rect width="100%" height="100%" fill="#ffffff"/>${title}${headers}${grid}${zero}${axisLine}${rows}${noValues}${notesSvg}${caption}${legacyStyle}</svg>`;
   if (Buffer.byteLength(svg, "utf8") > FIGURE_LIMITS.svgBytes) agentFail("invalid_record");
   return svg;
 }
@@ -683,5 +752,5 @@ export function figureSourceRefs(specInput: unknown): readonly ResultsSourceRef[
 }
 
 export function figureBindings(plot: FigurePlotData): readonly ResultsNumericBinding[] {
-  return plot.points.flatMap((point) => [point.binding, ...(point.standardDeviationBinding ? [point.standardDeviationBinding] : [])]);
+  return plot.points.flatMap((point) => [point.binding, ...(point.standardDeviationBinding ? [point.standardDeviationBinding] : []), ...(point.contrastInterval ? [point.contrastInterval.lowerBinding, point.contrastInterval.upperBinding] : [])]);
 }

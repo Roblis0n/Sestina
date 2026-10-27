@@ -306,7 +306,8 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
     )
       agentFail("invalid_record");
     const method = parseAnalysisMethod(c.method);
-    if (method.version === "2.0.0") {
+    if (method.id === "welch-two-sample" && (c.backend !== "isolated_python" || c.execution !== undefined)) agentFail("permission_denied");
+    if (method.id === "welch-two-sample" || method.version === "2.0.0") {
       const preparation = kernelRecord(c.preparation, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
       if (preparation.version !== "1.0.0") agentFail("invalid_record");
       for (const key of ["confirmationDigest", "sourceDigest", "snapshotDigest"]) kernelSha(preparation[key]);

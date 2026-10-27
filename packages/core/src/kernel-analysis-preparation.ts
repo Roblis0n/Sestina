@@ -100,7 +100,7 @@ export function previewAnalysisPreparationSource(
   const method =
     input.method === undefined ? null : parseAnalysisMethod(input.method);
   const prepared =
-    method?.version === "2.0.0" && preview.status === "ready"
+    (method?.id === "welch-two-sample" || method?.version === "2.0.0") && preview.status === "ready"
       ? prepareAnalysisData(text, input.format, method)
       : null;
   const preparedSnapshotDigest =
@@ -132,7 +132,7 @@ export function verifyAnalysisPreparation(
   if (scope.workflow?.kind !== "analysis") return;
   const config = scope.workflow.config,
     method = parseAnalysisMethod(config.method);
-  if (method.version !== "2.0.0") return;
+  if (method.id !== "welch-two-sample" && method.version !== "2.0.0") return;
   const frozen = kernelRecord(config.preparation, [
     "version",
     "confirmationDigest",
