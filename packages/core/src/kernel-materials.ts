@@ -381,13 +381,14 @@ export class KernelMaterials {
     opinions?: ManagedMaterial["opinions"],
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
+    commitGuard?: () => void,
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure));
+      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure, commitGuard));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -405,6 +406,7 @@ export class KernelMaterials {
     opinions?: ManagedMaterial["opinions"],
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
+    commitGuard?: () => void,
   ): Promise<MaterialCandidate> {
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
@@ -573,6 +575,10 @@ export class KernelMaterials {
       this.db.withKernelWrite("workflow", () => {
         // Recheck within the write transaction against concurrent forgetting.
         checkSources();
+        // The caller's synchronous check shares this write transaction with
+        // candidate publication; other project writers cannot change its baseline
+        // between the check and the INSERT.
+        commitGuard?.();
         this.db.run(
           "INSERT INTO research_material_candidates(candidate_id,project_id,request_id,input_hash,status,data) VALUES(?,?,?,?,'pending',?)",
           candidate.id,

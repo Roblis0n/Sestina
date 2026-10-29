@@ -13,6 +13,16 @@ const manuscriptExportErrors = {
   pdf_resource_failed: ["PDF 的必需资源加载失败，未生成文件。", "A required PDF resource failed to load. No file was generated."],
   print_failed: ["PDF 打印失败，未保存文件。", "PDF printing failed. No file was saved."],
   export_content_changed: ["选定稿件版本已变化，请重新读取后生成。", "The selected manuscript revision changed. Read it again before preparing the export."],
+  source_changed: ["返修组合的选择或依据已变化，请重新预览并确认。", "The revision selection or evidence changed. Preview and confirm the combination again."],
+  destination_exists: ["所选位置已有文件，请使用新的文件名；原文件保持。", "A file already exists at this location. Choose a new filename; the existing file is retained."],
+  revision_delivery_documents_required: ["返修组合须同时生成 DOCX 和 PDF，请重新读取并生成完整交付包。", "Revision delivery requires both DOCX and PDF. Reload and generate the complete package."],
+  revision_delivery_matrix_mismatch: ["所选回复实际引用的矩阵与所选矩阵不一致，请重新选择对应版本。", "The reply references a different matrix. Select the corresponding adopted matrix version."],
+  revision_delivery_manuscript_mismatch: ["所选稿件版本链或修改位置与这份回复的结构化依据不对应。", "The selected manuscript history or changed locations do not match this reply's structured evidence."],
+  revision_delivery_report_mismatch: ["所选复现报告不在这份返修组合的实际引用范围内。", "The selected report is outside this revision delivery's cited scope."],
+  receipt_mismatch: ["所选版本缺少相符的有效采纳回执，无法交付。", "The selected version has no matching valid adoption receipt and cannot be delivered."],
+  receipt_missing: ["所选版本没有有效采纳回执，无法交付。", "The selected version has no valid adoption receipt and cannot be delivered."],
+  opinion_binding_changed: ["意见范围或内容摘要与所选正式版本不一致，交付已阻止。", "The opinion scope or content digest differs from the selected adopted version. Delivery was blocked."],
+  result_unproven: ["所选依据无法核验，交付已阻止。", "The selected evidence could not be verified. Delivery was blocked."],
   destination_changed: ["保存目标已变化，原文件未替换。", "The save destination changed. The existing file was not replaced."],
 } as const;
 

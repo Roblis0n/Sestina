@@ -2,6 +2,7 @@ import { it, expect } from "vitest";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { createResearchRoomServer } from "../../../apps/research-room/src/server.js";
 import { KernelApplicationApi } from "../../../apps/research-room/src/kernel-api.js";
 import { applicationFixture, session } from "../application-fixtures.js";
@@ -61,7 +62,7 @@ it("G9: explicit candidate creation opens a real local project and never overwri
           confirmed: true,
         })
       ).body,
-    ).toMatchObject({ ok: true, value: { schema: 39 } });
+    ).toMatchObject({ ok: true, value: { schema: AGENT_SCHEMA_VERSION } });
     const unknown = join(root, "unknown");
     await mkdir(join(unknown, ".sestina"), { recursive: true });
     await writeFile(
@@ -75,8 +76,8 @@ it("G9: explicit candidate creation opens a real local project and never overwri
           title: "Do not overwrite",
           confirmed: true,
         })
-      ).body.ok,
-    ).toBe(false);
+      ).body,
+    ).toMatchObject({ ok: false });
     expect(await readFile(join(unknown, ".sestina/user-note"), "utf8")).toBe(
       "Keep this unknown state",
     );

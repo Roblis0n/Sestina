@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { parseAgentScope, kernelHash, openResearchDeliberationKernel, createProjectStateBackup, previewProjectStateRestore, restoreProjectState } from "@sestina/core";
 import { AgentRunService, HostRuntimeAdapter, ProcessHostRunConnection, configureWindowsHostRuntime,
   probeHost, releaseHostProbe, installationIdentity, type HostInstallation, type HostExecutionConfigurationProvider } from "@sestina/application";
+import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
 let installation: HostInstallation;
@@ -122,18 +123,20 @@ it.each(["completed", "resume", "budget", "unauthorized_tool", "unauthorized_sou
       if (mode === "budget") { expect(requests).toHaveLength(1); expect(result.run.lastError).toBe("budget_exhausted"); }
       if (["disconnect", "cancel", "revoke", "grant_revoke", "direction", "deadline"].includes(mode)) { expect(requests).toHaveLength(2); expect(result.budget.usageUnknown).toBe(true); }
     }
-    const count = requests.length, before = f.runs.details(run.id);
+    const count = requests.length, before = f.runs.details(run.id), projectSchemaVersion = f.k.schemaVersion;
     f.k.close();
     if (mode === "completed") {
       const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
       if (!backup.ok) throw Error("backup_failed");
-      expect(backup.value.databaseSchemaVersion).toBe(40);
+      expect(projectSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
+      expect(backup.value.databaseSchemaVersion).toBe(projectSchemaVersion);
       const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
       const preview = await previewProjectStateRestore(restore); if (!preview.ok) throw Error("restore_preview_failed");
       expect(await restoreProjectState({ ...restore, confirmed: true, expectedStateHash: preview.value.currentStateHash, expectedManifestHash: preview.value.manifestHash })).toMatchObject({ ok: true });
     }
     const reopened = await openResearchDeliberationKernel(f.root, f.options);
     try {
+      expect(reopened.schemaVersion).toBe(projectSchemaVersion);
       const runs = await reopened.agentRuns(f.cap); runs.recover(true);
       expect(runs.budget(run.id).requests).toBe(before.budget.requests);
       expect(runs.budget(run.id).networkBytes).toBe(before.budget.networkBytes);

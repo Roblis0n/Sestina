@@ -1,11 +1,13 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { cp, mkdtemp, rm, readdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { Worker } from "node:worker_threads";
 import { afterEach, describe, expect, it } from "vitest";
+import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 
 const execFileAsync = promisify(execFile);
 const children: ChildProcessWithoutNullStreams[] = [];
@@ -75,6 +77,26 @@ async function waitForOrigin(child: ChildProcessWithoutNullStreams): Promise<str
   });
 }
 
+function syntheticPdf(): Uint8Array {
+  const contents = "BT /F1 12 Tf 20 700 Td (Synthetic production evidence) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${contents.length} >>\nstream\n${contents}\nendstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(pdf));
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  }
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map((offset) => String(offset).padStart(10, "0") + " 00000 n \n").join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  return Buffer.from(pdf);
+}
+
 describe("Research Room production entry", () => {
   it("boots the built App Shell without a development server or undeclared workspace package", async () => {
     const repositoryRoot = resolve(import.meta.dirname, "../../..");
@@ -86,14 +108,41 @@ describe("Research Room production entry", () => {
 
     const testHome = await mkdtemp(join(tmpdir(), "sestina-production-home-"));
     projectRoots.push(testHome);
+    // Run a copy outside the workspace so Node cannot accidentally satisfy a
+    // missing runtime dependency through the development installation.
+    const dist = join(testHome, "dist");
+    await cp(join(repositoryRoot, "apps", "research-room", "dist"), dist, { recursive: true });
+    const canvasPath = join(dist, "node_modules", "@napi-rs", "canvas");
+    const canvas = await execFileAsync(process.execPath, ["-e", `
+      const { createCanvas } = require(process.argv[1]);
+      const image = createCanvas(2, 2);
+      image.getContext("2d").fillRect(0, 0, 2, 2);
+      if (image.toBuffer("image/png").length === 0) process.exit(1);
+    `, canvasPath], { cwd: testHome, env: { ...process.env, NODE_PATH: "" }, windowsHide: true });
+    expect(canvas.stderr).toBe("");
+    const workerPath = join(dist, "material-parser-worker.cjs");
+    const worker = new Worker(workerPath, { workerData: {
+      name: "synthetic.pdf", bytes: syntheticPdf(), nativeRequireBase: workerPath,
+      standardFontDataUrl: join(dist, "standard_fonts") + "/",
+    } });
+    try {
+      const [reply] = await once(worker, "message") as [{ ok: boolean; result?: { text: string; fragments: { locator: { kind: string; filePage: number; start: number; end: number } }[] } }];
+      expect(reply.ok).toBe(true);
+      expect(reply.result?.text).toContain("Synthetic production evidence");
+      expect(reply.result?.fragments).toHaveLength(1);
+      expect(reply.result?.fragments[0]?.locator).toMatchObject({ kind: "pdf", filePage: 1, start: 0 });
+      expect(reply.result?.fragments[0]?.locator.end).toBeGreaterThan(0);
+    } finally {
+      await worker.terminate();
+    }
     const port = await availablePort();
     const child = spawn(process.execPath, [
-      join(repositoryRoot, "apps", "research-room", "dist", "main.js"),
+      join(dist, "main.js"),
       "--port",
       String(port),
     ], {
-      cwd: repositoryRoot,
-      env: { ...process.env, HOME: testHome, USERPROFILE: testHome, XDG_CONFIG_HOME: join(testHome, "config"), LOCALAPPDATA: join(testHome, "local") },
+      cwd: testHome,
+      env: { ...process.env, NODE_PATH: "", HOME: testHome, USERPROFILE: testHome, XDG_CONFIG_HOME: join(testHome, "config"), LOCALAPPDATA: join(testHome, "local") },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -101,6 +150,9 @@ describe("Research Room production entry", () => {
 
     const origin = await waitForOrigin(child);
     expect(origin).toBe(`http://127.0.0.1:${String(port)}`);
+    const appShell = await fetch(origin);
+    expect(appShell.status).toBe(200);
+    expect(await appShell.text()).toContain("/assets/");
     const status = await fetch(`${origin}/api/status`);
     expect(status.status).toBe(200);
     const statusBody = await status.json() as {
@@ -154,9 +206,20 @@ describe("Research Room production entry", () => {
       body: JSON.stringify({ projectPath: projectRoot, title: "Explicit Kernel project", confirmed: true }),
     });
     expect(created.status).toBe(200);
-    await expect(created.json()).resolves.toMatchObject({
+    const createdBody = await created.json() as { ok: boolean; value: { projectId: string; sessionGeneration: number; schema: number } };
+    expect(createdBody).toMatchObject({
       ok: true,
-      value: { schema: 39, mode: "persistent_review", automaticSend: false },
+      value: { schema: AGENT_SCHEMA_VERSION, mode: "persistent_review", automaticSend: false },
     });
+    const intake = await fetch(`${origin}/api/kernel/reviews`, {
+      method: "POST", headers: mutationHeaders,
+      body: JSON.stringify({
+        action: "intake_material", projectId: createdBody.value.projectId,
+        sessionGeneration: createdBody.value.sessionGeneration,
+        input: { requestId: "production-worker-test", mode: "text", name: "synthetic.txt", text: "Isolated production worker evidence" },
+      }),
+    });
+    expect(intake.status).toBe(200);
+    expect(await intake.json()).toMatchObject({ ok: true, value: { material: { name: "synthetic.txt", availability: "parsed" } } });
   }, 30_000);
 });

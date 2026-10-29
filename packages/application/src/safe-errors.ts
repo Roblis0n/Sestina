@@ -1,4 +1,9 @@
 const codes = new Set([
+  "receipt_missing", "receipt_mismatch", "opinion_binding_changed",
+  "destination_exists",
+  "revision_delivery_documents_required",
+  "revision_delivery_matrix_mismatch", "revision_delivery_manuscript_mismatch", "revision_delivery_report_mismatch", "revision_delivery_change_mismatch",
+  "reproduction_conflict_resolution_required", "reproduction_relation_confirmation_required",
   "host_authentication_rejected", "host_response_rejected",
   "host_outbound_preview_required", "host_outbound_preview_changed", "host_authentication_required", "host_request_mismatch", "host_egress_rejected",
   "host_execution_boundary_unverified", "host_not_connected", "host_resume_requires_reconciliation", "host_cleanup_unconfirmed", "host_cleanup_failed", "host_execution_failed", "analysis_dependency_missing", "analysis_isolation_unavailable", "analysis_resource_limit", "context_limit_requires_selection",

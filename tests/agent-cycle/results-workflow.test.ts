@@ -364,10 +364,29 @@ it("adopts a Results draft, compares a second real execution and updates only a 
     const updatedManuscriptTable = updatedManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === manuscriptTable.id);
     if (!updatedManuscriptTable) throw Error("manuscript_updated_table_missing");
     // This adopted upstream revision still contains the deliberate manual 99.
-    // Adoption must not turn a source's unresolved numeric edit into verified prose.
+    // It may enter Review with the user's unresolved edit, but the warning and
+    // original numeric provenance must remain visible before and after adoption.
     expect(updatedManuscriptTable.bindingStatus).toBe("needs_calibration");
-    expect(() => manuscripts.prepare({ manuscriptId: updatedManuscript.manuscript.manuscriptId, draftId: updatedManuscript.manuscript.draftId })).toThrow("result_unproven");
     expect(updatedManuscriptTable.resultRefs).toEqual([second.ref]);
+    const updatedPreparation = manuscripts.prepare({ manuscriptId: updatedManuscript.manuscript.manuscriptId, draftId: updatedManuscript.manuscript.draftId });
+    expect(updatedPreparation.markdown).toContain("数值或来源语境待校准");
+    expect(updatedPreparation.markdown).toContain("99");
+    const manuscriptCalibrationReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: updatedManuscript.manuscript.manuscriptId,
+      draftId: updatedManuscript.manuscript.draftId, previewHash: updatedManuscript.previewHash, requestId: "manuscript-calibration-review",
+      target: null, reason: "Review the retained author edit and its unresolved calibration status." }, f.cap);
+    expect(manuscriptCalibrationReview.markdown).toContain("数值或来源语境待校准");
+    const manuscriptCalibrationEffect = manuscriptCalibrationReview.review.effectDraft;
+    if (!manuscriptCalibrationEffect?.authorityCommandId || !manuscriptCalibrationEffect.payload || typeof manuscriptCalibrationEffect.payload !== "object" || !("candidateId" in manuscriptCalibrationEffect.payload)) throw Error("manuscript_calibration_review_missing");
+    const materialId = manuscriptCalibrationEffect.payload.candidateId;
+    if (typeof materialId !== "string") throw Error("manuscript_calibration_material_missing");
+    const reviewMaterial = manuscripts.materials.candidate(materialId);
+    expect(manuscripts.materials.blob(reviewMaterial.material.parsed.digest, reviewMaterial.material.parsed.bytes).toString("utf8")).toContain("数值或来源语境待校准");
+    expect(manuscripts.read({ manuscriptId: updatedManuscript.manuscript.manuscriptId, draftId: updatedManuscript.manuscript.draftId }).adoption).toBeNull();
+    const manuscriptReceipt = f.k.commitEffect(manuscriptCalibrationReview.review.id, manuscriptCalibrationReview.review.version,
+      manuscriptCalibrationEffect.previewHash, manuscriptCalibrationEffect.authorityCommandId, f.cap);
+    const adoptedManuscript = manuscripts.read({ manuscriptId: updatedManuscript.manuscript.manuscriptId, draftId: updatedManuscript.manuscript.draftId });
+    expect(adoptedManuscript.adoption?.receiptId).toBe(manuscriptReceipt.id);
+    expect(adoptedManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === manuscriptTable.id)).toMatchObject({ bindingStatus: "needs_calibration", resultRefs: [second.ref] });
     expect(updatedManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.sourceBlockId === "observe")?.resultRefs).toEqual([first.ref]);
     const canonicalManuscript = await readHistoricalResults("manuscript-calibration-canonical-source");
     const canonicalTable = canonicalManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.kind === "table");
@@ -375,7 +394,9 @@ it("adopts a Results draft, compares a second real execution and updates only a 
     const manualManuscript = await manuscripts.save({ manuscriptId: canonicalManuscript.manuscript.manuscriptId, draftId: canonicalManuscript.manuscript.draftId,
       requestId: "manuscript-manual-bound-number", edits: [{ blockId: canonicalTable.id, text: `${canonicalTable.text}\nAuthor numeric replacement: 99` }] });
     expect(manualManuscript.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === canonicalTable.id)?.bindingStatus).toBe("needs_calibration");
-    expect(() => manuscripts.prepare({ manuscriptId: manualManuscript.manuscript.manuscriptId, draftId: manualManuscript.manuscript.draftId })).toThrow("result_unproven");
+    const manualPreparation = manuscripts.prepare({ manuscriptId: manualManuscript.manuscript.manuscriptId, draftId: manualManuscript.manuscript.draftId });
+    expect(manualPreparation.markdown).toContain("数值或来源语境待校准");
+    expect(manualPreparation.document.sections.flatMap(section => section.blocks).find(block => block.id === canonicalTable.id)).toMatchObject({ bindingStatus: "needs_calibration", resultRefs: [first.ref] });
     const calibrated = await manuscripts.save({ manuscriptId: manualManuscript.manuscript.manuscriptId, draftId: manualManuscript.manuscript.draftId,
       requestId: "manuscript-restore-canonical-binding", edits: [{ blockId: canonicalTable.id, text: canonicalTable.text }] });
     expect(calibrated.manuscript.sections.flatMap(section => section.blocks).find(block => block.id === canonicalTable.id)?.bindingStatus).toBe("verified");

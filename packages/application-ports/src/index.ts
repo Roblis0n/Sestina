@@ -14,6 +14,7 @@ export interface KernelSessionProjection {
   readonly readOnly?: boolean;
 }
 export const KERNEL_COMMANDS = [
+  "workflow_opinions_delivery_choices",
   "workflow_opinions_docx_preview", "workflow_opinions_docx_import",
   "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare", "manuscript_external_save",
   "workflow_analysis_preview",
@@ -81,6 +82,7 @@ export const KERNEL_COMMANDS = [
 export type KernelCommandName = (typeof KERNEL_COMMANDS)[number];
 /** Read-only desktop commands are shared by the API and native bridge boundary. */
 export const KERNEL_READ_ONLY_COMMANDS = [
+  "workflow_opinions_delivery_choices",
   "workflow_opinions_docx_preview",
   "manuscript_external_list", "manuscript_external_read", "manuscript_external_compare",
   "workflow_analysis_preview",

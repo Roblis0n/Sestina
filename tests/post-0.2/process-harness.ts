@@ -2,9 +2,18 @@ import { build } from "esbuild";
 import { spawn } from "node:child_process";
 import { readFile,readdir } from "node:fs/promises";
 import { resolve,join } from "node:path";
+import { pathToFileURL } from "node:url";
 export async function buildProcessDriver(directory:string, source = "tests/post-0.2/process-driver.ts"){
  const root=resolve("."),entry=join(directory,"process-driver.mjs");
- await build({entryPoints:[resolve(source)],outfile:entry,bundle:true,platform:"node",format:"esm",target:"node24",banner:{js:'import { createRequire as __sestinaProcessRequire } from "node:module"; const require = __sestinaProcessRequire(import.meta.url);'},nodePaths:[join(root,"node_modules"),...(await readdir(join(root,"packages"))).map(n=>join(root,"packages",n,"node_modules"))],plugins:[{name:"public-entries",setup(b){b.onResolve({filter:/^@sestina\//},async({path})=>{const name=path.slice(9);const pkg=JSON.parse(await readFile(join(root,"packages",name,"package.json"),"utf8"));return{path:resolve(root,"packages",name,(typeof pkg.exports["."] === "string" ? pkg.exports["."] : pkg.exports["."].default))};});}}]});return entry;
+ await build({entryPoints:[resolve(source)],outfile:entry,bundle:true,platform:"node",format:"esm",target:"node24",external:["@napi-rs/canvas","@napi-rs/canvas/*"],banner:{js:'import { createRequire as __sestinaProcessRequire } from "node:module"; const require = __sestinaProcessRequire(import.meta.url);'},nodePaths:[join(root,"node_modules"),...(await readdir(join(root,"packages"))).map(n=>join(root,"packages",n,"node_modules"))],plugins:[{name:"public-entries",setup(b){b.onResolve({filter:/^@sestina\//},async({path})=>{const name=path.slice(9);const pkg=JSON.parse(await readFile(join(root,"packages",name,"package.json"),"utf8"));return{path:resolve(root,"packages",name,(typeof pkg.exports["."] === "string" ? pkg.exports["."] : pkg.exports["."].default))};});}}]});
+ // Use the production native closure, so externalization does not leave a
+ // process driver depending on the workspace's node_modules at runtime.
+ const helperUrl=pathToFileURL(join(root,"scripts/lib/desktop-companion.mjs")).href;
+ const {stageNativeDependencies}=await import(/* @vite-ignore */ helperUrl) as {
+  stageNativeDependencies:(root:string,out:string)=>Promise<void>;
+ };
+ await stageNativeDependencies(root,directory);
+ return entry;
 }
 export async function killAtCheckpoint(entry:string,args:string[]){
  const child=spawn(process.execPath,[entry,...args],{windowsHide:true,stdio:["ignore","pipe","pipe"]});let out="",err="";

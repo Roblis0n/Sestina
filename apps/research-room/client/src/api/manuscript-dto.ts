@@ -1,4 +1,5 @@
 import { decodeLocalJson, decodeReview } from "./kernel-dto.js";
+import { decodeRevisionDeliveryPreview, type RevisionDeliveryPreviewDto } from "./revision-delivery-dto.js";
 import { decodeManuscriptBibliographyBinding, decodeManuscriptBibliographyProjection, type ManuscriptBibliographyBindingDto, type ManuscriptBibliographyProjectionDto } from "./manuscript-bibliography-dto.js";
 import type { KernelReviewDto } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
@@ -163,11 +164,23 @@ export interface ManuscriptUpdatePreviewDto {
     newRevisionId: string;
     state: string;
     reason: string;
-    blocks: { blockId: string; oldBlock: ManuscriptBlockDto; newBlock: ManuscriptBlockDto; changedFields: string[]; figureChangedFields?: string[]; oldFigure?: ManuscriptFigureUpdateDto | null; newFigure?: ManuscriptFigureUpdateDto | null }[];
+    candidates?: ManuscriptReproductionCandidateDto[];
+    candidateIssues?: { reportId: string; status: "not_adopted" | "unverifiable"; reason: string }[];
+    unresolvedReportCount?: number;
+    reproductionComparison?: ManuscriptReproductionComparisonDto;
+    blocks: { blockId: string; oldBlock: ManuscriptBlockDto; newBlock: ManuscriptBlockDto; changedFields: string[]; figureChangedFields?: string[]; oldFigure?: ManuscriptFigureUpdateDto | null; newFigure?: ManuscriptFigureUpdateDto | null; reproductionConflict?: { authorEdited: boolean; originalText: string; currentText: string; proposedText: string } }[];
   }[];
   affectedBlockIds: string[];
   summaryAffected: boolean;
   proposedDocument: ManuscriptDocumentDto;
+}
+
+export interface ManuscriptReproductionCandidateDto { reportId: string; contractId: string; groupId: string; relation: "related" | "uncertain"; targetIds: string[]; reason: string }
+export interface ManuscriptReproductionComparisonDto {
+  relation: "related" | "uncertain"; reason: string;
+  old: { reportId: string; contractId: string; groupId: string; contractDigest: string; receiptId: string; runId: string | null; timing: string; sourceRef: unknown; executionStatus: string; markdown: string };
+  new: ManuscriptReproductionComparisonDto["old"];
+  targets: { targetId: string; relation: "matched" | "added" | "removed"; old: {target: unknown; comparison: unknown} | null; new: {target: unknown; comparison: unknown} | null; changedFields: string[] }[];
 }
 
 export interface ManuscriptFigureUpdateDto {
@@ -245,6 +258,7 @@ export interface ManuscriptHandoffPreviewDto {
   issues: string[];
   excluded: string[];
   canRerun: false;
+  revisionDelivery?: RevisionDeliveryPreviewDto;
 }
 
 export type ManuscriptHandoffFileDto =
@@ -478,8 +492,19 @@ export function decodeManuscriptUpdatePreview(value: unknown): ManuscriptUpdateP
     const change = object(raw);
     if (!str(change.sourceKey) || !("kind" in change) || !["brief", "design", "literature", "results", "figure", "reproduction", "revision_evidence", "source"].includes(String(change.kind)) || !Array.isArray(change.blockIds) || !str(change.oldRevisionId) || !str(change.newRevisionId) || !str(change.state) || !str(change.reason) || !Array.isArray(change.blocks)) throw Error("invalid_manuscript_update_preview");
     for (const id of change.blockIds) if (!str(id)) throw Error("invalid_manuscript_update_preview");
+    if (change.candidates !== undefined) {
+      if (!Array.isArray(change.candidates)) throw Error("invalid_manuscript_update_preview");
+      for (const raw of change.candidates) { const c = object(raw); if (!str(c.reportId) || !str(c.contractId) || !str(c.groupId) || !["related", "uncertain"].includes(String(c.relation)) || !str(c.reason) || !Array.isArray(c.targetIds) || c.targetIds.some(id => !str(id))) throw Error("invalid_manuscript_update_preview"); }
+    }
+    if (change.reproductionComparison !== undefined) {
+      const c = object(change.reproductionComparison);
+      if (!["related", "uncertain"].includes(String(c.relation)) || !str(c.reason) || !Array.isArray(c.targets)) throw Error("invalid_manuscript_update_preview");
+      for (const side of [c.old, c.new]) { const s = object(side); for (const key of ["reportId", "contractId", "groupId", "contractDigest", "receiptId", "timing", "executionStatus", "markdown"]) if (!str(s[key])) throw Error("invalid_manuscript_update_preview"); if (s.runId !== null && !str(s.runId)) throw Error("invalid_manuscript_update_preview"); }
+      for (const raw of c.targets) { const t = object(raw); if (!str(t.targetId) || !["matched", "added", "removed"].includes(String(t.relation)) || !Array.isArray(t.changedFields) || t.changedFields.some(field => !str(field))) throw Error("invalid_manuscript_update_preview"); }
+    }
     for (const rawBlock of change.blocks) {
       const row = object(rawBlock);
+      if (row.reproductionConflict !== undefined) { const c = object(row.reproductionConflict); if (typeof c.authorEdited !== "boolean" || !str(c.originalText) || !str(c.currentText) || !str(c.proposedText)) throw Error("invalid_manuscript_update_preview"); }
       if (!str(row.blockId) || !Array.isArray(row.changedFields) || row.changedFields.some((field) => !str(field))) throw Error("invalid_manuscript_update_preview");
       decodeBlock(row.oldBlock); decodeBlock(row.newBlock);
       if (row.figureChangedFields !== undefined && (!Array.isArray(row.figureChangedFields) || row.figureChangedFields.some((field) => !str(field)))) throw Error("invalid_manuscript_update_preview");
@@ -514,6 +539,7 @@ export function decodeManuscriptDraftInput(value: unknown): ManuscriptDraftInput
 export function decodeManuscriptHandoffPreview(value: unknown): ManuscriptHandoffPreviewDto {
   decodeLocalJson(value);
   const v = object(value);
+  const revisionDelivery = v.revisionDelivery === undefined ? undefined : decodeRevisionDeliveryPreview(v.revisionDelivery);
   if (!str(v.manuscriptId) || !str(v.draftId) || !str(v.artifactId) || !str(v.revisionId) || !str(v.previewHash) || !Array.isArray(v.files) || !Array.isArray(v.choices) || !Array.isArray(v.issues) || !Array.isArray(v.excluded) || v.canRerun !== false) throw Error("invalid_manuscript_handoff_preview");
   for (const raw of v.files) {
     const file = object(raw);
@@ -555,7 +581,7 @@ export function decodeManuscriptHandoffPreview(value: unknown): ManuscriptHandof
     }
     if (new Set(bibliographyRecords.map((item) => item.referenceId)).size !== bibliographyRecords.length || new Set(bibliographyRecords.map((item) => item.citationNumber)).size !== bibliographyRecords.length) throw Error("invalid_manuscript_handoff_preview");
   }
-  return { ...v, bibliographyRecords } as unknown as ManuscriptHandoffPreviewDto;
+  return { ...v, bibliographyRecords, ...(revisionDelivery ? { revisionDelivery } : {}) } as unknown as ManuscriptHandoffPreviewDto;
 }
 export function decodeManuscriptReview(value: unknown): { review: KernelReviewDto } {
   const v = object(value);

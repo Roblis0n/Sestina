@@ -215,7 +215,7 @@ async function start() {
   const credentialRequests = new Set<AbortController>();
   const documentExports = new FrozenManuscriptExports<{
     projectId: string; sessionGeneration: number; projectionHash: string; previewHash: string;
-    handoffHash: string; input: { manuscriptId: unknown; draftId: unknown; artifactId: unknown; revisionId: unknown; attachments: unknown };
+    handoffHash: string; input: { manuscriptId: unknown; draftId: unknown; artifactId: unknown; revisionId: unknown; attachments: unknown; revisionDelivery?: unknown };
     files: ManuscriptHandoffFile[]; formats: ManuscriptFileFormat[];
   }>();
   function closeResources() {
@@ -569,9 +569,10 @@ async function start() {
         !Array.isArray(body.formats) || body.formats.length < 1 || body.formats.length > 2 ||
         body.formats.some(format => format !== "docx" && format !== "pdf") || new Set(body.formats).size !== body.formats.length) throw Error("invalid_payload");
       const formats = body.formats as ManuscriptFileFormat[];
+      if (body.revisionDelivery !== undefined && (!formats.includes("docx") || !formats.includes("pdf"))) throw Error("revision_delivery_documents_required");
       const pending = documentExports.begin(body.requestId);
       const checkCancellation = () => { if (pending.signal.aborted) throw Error("export_cancelled"); };
-      const input = { manuscriptId: body.manuscriptId, draftId: body.draftId, artifactId: body.artifactId, revisionId: body.revisionId, attachments: body.attachments };
+      const input = { manuscriptId: body.manuscriptId, draftId: body.draftId, artifactId: body.artifactId, revisionId: body.revisionId, attachments: body.attachments, ...(body.revisionDelivery === undefined ? {} : { revisionDelivery: body.revisionDelivery }) };
       const readProjection = async () => {
         const projection = await api.execute({ action: "manuscript_export_projection", projectId: before.projectId, sessionGeneration: before.sessionGeneration,
           input: { manuscriptId: input.manuscriptId, draftId: input.draftId, artifactId: input.artifactId, revisionId: input.revisionId } }) as ManuscriptExportProjection;
@@ -582,6 +583,7 @@ async function start() {
       try {
         const projection = await readProjection();
         const handoff = await api.execute({ action: "manuscript_handoff_preview", projectId: before.projectId, sessionGeneration: before.sessionGeneration, input }) as ManuscriptHandoffPreview;
+        if (body.handoffHash !== undefined && handoff.previewHash !== body.handoffHash || body.revisionDelivery !== undefined && body.handoffHash === undefined) throw Error("source_changed");
         checkCancellation();
         const generated: { format: ManuscriptFileFormat; bytes: Uint8Array }[] = [];
         if (formats.includes("docx")) generated.push({ format: "docx", bytes: await createManuscriptDocx(projection) });
@@ -641,7 +643,7 @@ async function start() {
       const target = join(directory, basename(selected.filePath));
       if (dirname(target) !== directory) throw Error("permission_denied");
       if (format === "zip") {
-        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate);
+        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined });
         return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
       }
       const file = frozen.files.find(value => value.name === manuscriptFileNames[format]);
@@ -649,10 +651,11 @@ async function start() {
       const result = await saveFrozenBytes(target, Buffer.from(file.base64, "base64"), revalidate, bytes => {
         if (bytes.byteLength !== file.bytes || documentByteHash(bytes) !== file.digest) throw Error("export_content_changed");
         return { bytes: bytes.byteLength, digest: file.digest };
-      });
+      }, { noOverwrite: frozen.input.revisionDelivery !== undefined });
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     exportManuscriptHandoff: async body => {
+      if (body.revisionDelivery !== undefined) throw Error("revision_delivery_documents_required");
       const before = api.status();
       if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration)
         throw Error("session_changed");
@@ -1061,8 +1064,8 @@ async function start() {
         importManuscriptExternal: ["projectId", "sessionGeneration", "manuscriptId", "baselineDraftId", "baselineReceiptId", "requestId"],
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
-        exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "previewHash"],
-        prepareManuscriptExport: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "formats", "requestId", "projectionHash"],
+        exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "revisionDelivery", "previewHash"],
+        prepareManuscriptExport: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "formats", "requestId", "projectionHash", "handoffHash", "revisionDelivery"],
         saveManuscriptExport: ["projectId", "sessionGeneration", "exportId", "previewHash", "format"],
         releaseManuscriptExport: ["projectId", "sessionGeneration", "requestId", "exportId"],
         exportFigureAsset: ["projectId", "sessionGeneration", "artifactId", "revisionId", "format", "digest"],

@@ -4,7 +4,7 @@ import { mkdir, readdir, writeFile, readFile, cp } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { join, resolve, dirname, relative } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildDesktopCompanion } from "./lib/desktop-companion.mjs";
+import { buildDesktopCompanion, pdfNativeWorkerPlugin } from "./lib/desktop-companion.mjs";
 import { buildWindowsExecution } from "./build-windows-execution.mjs";
 import { snapshotWindowsPython } from "./lib/windows-python-runtime.mjs";
 import { stageWindowsPiRuntime } from "./lib/windows-pi-package.mjs";
@@ -95,18 +95,7 @@ const runtime = await build({
   supported: { "dynamic-import": false },
   external: ["electron", "@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas"],
   plugins: [
-    {
-      name: "pdf-node-worker-module-location",
-      setup(context) {
-        context.onLoad({filter: /pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/}, async args => ({
-          // PDF.js uses createRequire(import.meta.url) for its declared Node
-          // dependency. Preserve that public loader's location in this CJS
-          // bundle, including Electron's separately shipped native resources.
-          contents: (await readFile(args.path,"utf8")).replaceAll("import.meta.url", "(process.getBuiltinModule('node:worker_threads').workerData?.nativeRequireBase ?? __filename)"),
-          loader:"js",resolveDir:dirname(args.path),
-        }));
-      },
-    },
+    pdfNativeWorkerPlugin,
     {
       name: "desktop-core-secret-adapter",
       setup(context) {

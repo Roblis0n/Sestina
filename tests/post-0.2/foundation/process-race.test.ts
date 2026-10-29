@@ -1,6 +1,7 @@
 import { beforeAll, afterAll, it, expect } from "vitest";
+import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { migrateKernelProject, openKernelProject } from "@sestina/core";
 import {
   createResearchUnitOfWork,
@@ -19,6 +20,23 @@ beforeAll(async () => {
 });
 afterAll(async () => {
   await corpus?.cleanup();
+});
+it("G3: the bundled driver carries a loadable native canvas", () => {
+  const result = JSON.parse(
+    execFileSync(process.execPath, ["-e", `
+      const local = require("node:module").createRequire(process.argv[1]);
+      const canvas = local("@napi-rs/canvas");
+      process.stdout.write(JSON.stringify({
+        modulePath: local.resolve("@napi-rs/canvas"),
+        binaryPath: Object.keys(require.cache).find((name) => name.endsWith(".node")),
+        pngBytes: canvas.createCanvas(2, 2).toBuffer("image/png").length,
+      }));
+    `, entry], { cwd: corpus.root, windowsHide: true, encoding: "utf8" }),
+  ) as { modulePath: string; binaryPath: string; pngBytes: number };
+  const nativeRoot = join(corpus.root, "node_modules") + sep;
+  expect(result.modulePath.startsWith(nativeRoot)).toBe(true);
+  expect(result.binaryPath.startsWith(nativeRoot)).toBe(true);
+  expect(result.pngBytes).toBeGreaterThan(0);
 });
 it("G3: two processes released together compete for the same Decision and exactly one commits", async () => {
   const p = await corpus.project(20);

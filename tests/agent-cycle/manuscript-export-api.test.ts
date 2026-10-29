@@ -159,6 +159,9 @@ it("accepts only a verified save matching the requested frozen format", () => {
 });
 
 it("maps only known export error codes to safe bilingual messages", () => {
+  expect(manuscriptExportErrorMessage(new Error("revision_delivery_matrix_mismatch"), false)).toContain("所选回复实际引用的矩阵");
+  expect(manuscriptExportErrorMessage(new Error("revision_delivery_manuscript_mismatch"), true)).toContain("structured evidence");
+  expect(manuscriptExportErrorMessage(new Error("destination_exists"), false)).toContain("新的文件名");
   expect(manuscriptExportErrorMessage(new Error("pdf_font_unavailable"), false)).toContain("字体");
   expect(manuscriptExportErrorMessage(new Error("private native exception"), true)).toBe("The export could not be completed. Your manuscript is unchanged.");
 });

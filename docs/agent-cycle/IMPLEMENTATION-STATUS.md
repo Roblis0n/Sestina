@@ -1,4 +1,31 @@
-# 2026-10-27 W04／W06 Welch 复现与具体比较项回复依据：当前唯一接续入口
+# 2026-10-29 同稿复现选择更新与完整返修交付：当前唯一接续入口
+
+**本轮 A→B Windows 本机功能与最终可读实物验收通过；整体未通过验收：公共门未完整通过，并有既有历史路径审计失败。** 从 `bdda863211265445421a527b742c49c27354c03c` 接续，最高项目格式继续为51，无新增持久字段、迁移或分析方法。仅在本工作树实施，不使用旧 Sestina-v1.0。
+
+- A：复现报告进入既有来源状态与逐块更新流程。Kernel 依据合同组、确切原文和目标身份列出已采纳候选；不按标题、时间或“最新”替换。预览包含新旧合同、规则、方向、实际比较、执行身份和报告原文；相关未采纳、不可核验及无法确定的关系分别说明。
+- 同一 manuscriptId 中保留章节／块身份、未选正文、Results、图形、引用与书目。作者改写须明确 keep／replace；keep 仍是待校准的作者解释，不能冒充新报告原文。选择、报告与结果来源一起校验。预览和取消不采纳；保存生成普通草稿，沿原 Review 与可信用户确认追加正式版本。
+- 预览摘要绑定确切稿件、选择和报告状态；使用既有 SQLite 候选登记写事务，在最终入库前再次同步核验。受管选择意图使重复请求和中断恢复保持同一结果，不重跑分析。所选报告和材料的真实回执、Review 终态及隐私删改证明通过公开 repository 核验。
+- B：现有交接区增加确切稿件、正式回复、其实际引用矩阵及意见范围的统一返修预览。核验项目、版本、回执、摘要和已有结构化改稿在所选稿件中的适用性；显示历史版本、未完成状态和需作者判断的自由文本，不自动关闭意见。
+- 作者可以明确选择同组、同目标、确切原文对应的可核验历史报告进行新旧规则比较。逐条依据复核绑定回复文字与当时报告状态；后来相关规则、来源或文字改变会失效。普通保存和模型候选不能创建或改写该复核。无新增持久字段，旧无复现依据回复的摘要路径保留；不开放从旧合同新建分支。
+- 返修 ZIP 从同一冻结选择生成稿件 Markdown／DOCX／PDF、正式回复 Markdown、所选范围矩阵 Markdown／JSON、明确纳入的已引用报告与比较清单以及版本索引。原始数据、完整分析输入、未选意见和无关 Run 不自动附带。生成与保存前后重核；文件名冲突使用原子不覆盖发布。最后重核失败不报告成功，可能保留发布前已完整写入和核验的目标文件，不按路径清除可能已被外部替换的用户文件。
+- 必要构建修复：独立 Research Room 与桌面复用本机原生依赖闭包，同时携带 PDF 解析 worker 与标准字体。工作区外真实加载 canvas 并绘制 PNG、解析 PDF 和打开 Kernel 文本的最小回归通过；不只是 external 打包。只声明本机 Windows x64 开发构建，未执行安装器或多平台发行验收。
+- 当前桌面入口 `apps/desktop/dist/启动Sestina.cmd`；最终构建日志 `.tmp/agent-cycle/manuscript-revision-delivery-desktop-build-final.log`。连续驱动 `tests/agent-cycle/electron-manuscript-revision-delivery.mjs`，原验收与 keep 冲突证据在 `.tmp/agent-cycle/manuscript-revision-delivery-20261029/`；最终可读副本位于其 `final/`。过渡样例的压测重复文字和旧式超宽表导致实物阅读未通过，原件保留；最终副本由作者明确编辑并 replace 已采纳可读报告，不暗改旧报告。
+- 根受保护 `tests/post-0.2/foundation/progressive-brief.test.ts` 开始 SHA-256 为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`，本任务不修改、不暂存；其他用户已有和未跟踪材料保持。未调用真实外部模型、推送、投稿、发送邮件、同步云端或发布。
+
+- 最终项目 `final/合成返修交付项目` 沿用同一 `rman_5W3C884EPJVEQYK24C7DSDDTJX`：原正式 revision `rrev_6NYXNCSX9X0FA08M4QAVSEKKG6` → keep 后 `rrev_4G3HFD9TPXR06QWX15PW1YF8C3` → 明确 replace 可读报告后 `rrev_5SP9GCZ63Z3BY6H3Q5BT19RF1P`／receipt `rrcp_14KXJ7BHGD616GHHEBR56VNCKC`。最终 draft `md_f6052e1fe46e47637b9e39874f489ae6`；正式回复 `rrev_2J144AJNH0NRYJ3SAMWY65CV3N`，对应矩阵 `rrev_17YX9G2XYR2QP89Z57CFC54GHR`。`final/report.json` 为 passed／reopened，Renderer 错误和应用外部请求均为0；副本保持原有一个设置模板和一个真实 Welch Run，不新增分析。
+- 实物在 `final/交付样例/`：15项 `完整返修交付包.zip`、`返修稿件.md／docx／pdf`、`正式逐条回复.md`、`意见处置矩阵.md／json`。ZIP SHA-256 `f954524d107321abcc90f869f69150bc6c0be9a0d083b8e5d8aa7c3c12741c6d`；DOCX `071f86282bfcf6ecc7e3ec9848f5ee32acc428718583049c69792da36950c72b`；PDF `6e516788f132e0aef3113aef846511333033678965b0557b48cd953cd2a1bbfa`。CRC、独立文件与包内对应字节、索引9项长度／摘要一致；三份报告的正文／历史比较用途明确。真实 Word16.0 11页／5张原生表、产品PDF10页均逐页目视，Word验收副本编辑／保存／重开通过，原件摘要不变；少量英文及长标识自动断行，未见裁切、重叠或数值丢失。证据 `final/word-qa-report.json`、`word-pdf-qa/`、`product-pdf-qa/`。
+- 实际 built 路径完成 keep 与 replace、旧新跨合同关系、故意错配拒绝、不同规则同目标逐条复核／矩阵和回复采纳、冻结导出、退出重开。最终界面60组截图覆盖受影响版本预览／意见表的中英×浅深高对比×1100／1440及100%／200%文本，另有原 keep 冲突12组；实际Tab／Shift-Tab和方向键检查通过，无横向页面溢出。恢复沿已有未完成矩阵 Review 继续确认，没有重复创建。
+
+- 本轮新增与相邻稿件、意见、复现、DTO、冻结导出、重复恢复和过期／并发基线回归通过；修改的生产代码 lint、公共入口所列14个包类型检查通过。实际公共入口 `node scripts/run-public-shared-gates.mjs` 的 public-unit 为458项通过、0失败，包含修复后的独立 Research Room 生产构建与工作区外原生加载。W26 离线／评分、采纳证据审计、G0 合同也通过。完整日志 `.tmp/agent-cycle/manuscript-revision-delivery-public-final.log` 和 `public-final/public-unit.json` 保留。Agent-cycle 全量日志完成53个文件后执行中断，没有生成完整 `agent-cycle.json`，不声明其余文件通过，不制作虚假的汇总通过回执。
+- 公共检查暴露的直接相关兼容问题已经修正：旧39／40／46格式预期改为真实当前格式及完整迁移链，未来格式夹具使用当前值加一；原行／字节、冻结旧 writer 拒绝、失败回滚、备份与恢复保护仍在。`host-execution-format` 完整6项及加强断言后受影响2项通过；`kernel-start` 完整2项通过；桌面恢复、Windows Pi completed／备份／重开、managed-boundary 和 Results 待校准 Review 定向回归通过。未扩改其他未执行的历史格式测试。
+- 基础门首次为350通过、3失败、43跳过，6个失败文件中的四组进程夹具仍未处理 canvas。现共用夹具复用生产原生依赖复制，独立临时目录 Node 实际加载二进制并生成 PNG；四组真实 crash／race／restore／G5 回归45通过、0跳过，证据 `public-final/process-fixture-final.json`；共用夹具的 W23 staged 中断恢复也通过。另两文件的旧格式预期已完成上述定向修正，未将原失败 JSON 改写成成功，未无依据重跑已有效通过的长时间检查。
+- 后续独立检查：固定旧源／配方、旧发行夹具输入、发现与021–025结构、脚本语法、公开仓库、111项文档链接、目录结构与架构检查通过。历史审计 `audit-public-history.mjs` 实际退出1，报告34个状态文档历史 blob 含私有工作路径；基线 HEAD 及祖先 `a6cbb94` 的 blob 已含该问题，本轮未引入，不改写历史或弱化规则。修改文件 lint 已实际运行；既有 `windows-pi-cycle`、`desktop-recovery`、`process-harness` 和 `process-race` 测试诊断仍存在，与 HEAD 对照无新增。它们不在公共生产 lint 的范围内，不能据此宣称全部修改文件 lint 通过。
+
+接口说明维护于 SCHEMA-046 与 SCHEMA-043。本轮本地提交包含实现、必要兼容修复与本段状态；最终合成项目、构建、样例和必要失败证据保留在上述入口，未提交项目状态或输出。收尾清理记录见本轮目录 `cleanup-verification.json`；仅按本任务确切启动句柄、PID／时间和专用 profile 核查，不处理共享 MCP 或其他会话进程。
+
+---
+
+# 2026-10-27 W04／W06 Welch 复现与具体比较项回复依据：历史记录
 
 **A→B 连续实现已完成，Windows 本机功能定向验收通过；整体未通过验收：公共门在既有 Research Room 构建错误处停止。** 从 `a0b4ea47a5752b4c4fdb4d3f885b9366199e6c8c`、格式50接续，最高项目格式为51。不将整个 W04、W06、ST-029／ST-031 或执行包标为完成；未调用真实外部模型、增加隔离后端、制作安装器、执行全平台门、推送或发布。
 

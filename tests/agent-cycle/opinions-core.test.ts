@@ -5,6 +5,7 @@ import { ToolBroker } from "@sestina/application";
 import { KernelMaterials } from "../../packages/core/src/kernel-materials.js";
 import { KernelOpinions } from "../../packages/core/src/kernel-opinions.js";
 import { KernelManuscripts } from "../../packages/core/src/kernel-manuscripts.js";
+import { KernelManuscriptHandoff } from "../../packages/core/src/kernel-manuscript-handoff.js";
 import { applyExactUtf8Patches, assertExpressionOnly } from "../../packages/core/src/kernel-material-revisions.js";
 import { decodeOpinionRevisionPreview, decodeOpinionWorkspace } from "../../apps/research-room/client/src/api/opinions-dto.js";
 import { agentFixture } from "./agent-fixture.js";
@@ -243,6 +244,37 @@ it("confirms a structured opinion target through the Kernel and persists its exa
     expect(replyItem?.target).toMatchObject({ status: "confirmed", quote: proposed, structured: { revisionId: adoptedRevisionId, receiptId: revisionReceipt.id } });
     expect(replyItem?.changes[0]?.structuredTargets).toContainEqual(expect.objectContaining({ itemIds: [item.id], before: "observed association", after: proposed }));
     expect(replyInput.materials).toEqual(expect.arrayContaining([expect.objectContaining({ artifactId: initialAdoption.artifactId, revisionId: adoptedRevisionId })]));
+
+    const response = { id: "delivery-structured-response", itemIds: [item.id], selected: true, text: "The wording was revised.",
+      status: "draft", staleReasons: [], claimBindings: [], unverifiedClaims: [] };
+    const withResponse = await f.k.opinionSave({ candidateId: opened.roundCandidateId, expectedDraftId: linkedTip.draftId,
+      requestId: "structured-delivery-response", items: linkedTip.round.items, unprocessed: linkedTip.round.unprocessed, responses: [response] }, f.cap);
+    const matrix = { artifactId: matrixArtifactId, revisionId: matrixRevisionId, receiptId: matrixReceipt.id };
+    const repliesReview = await f.k.prepareOpinionReplies({ candidateId: opened.roundCandidateId, draftId: withResponse.draftId,
+      matrix, scope: [item.id], requestId: "structured-delivery-reply", reason: "Adopt the scoped response." }, f.cap);
+    const repliesEffect = required(repliesReview.effectDraft, "structured-delivery-reply-effect");
+    const repliesReceipt = f.k.commitEffect(repliesReview.id, repliesReview.version, repliesEffect.previewHash,
+      required(repliesEffect.authorityCommandId, "structured-delivery-reply-command"), f.cap);
+    const replies = { artifactId: required(repliesReceipt.resultingObjects.find(object => object.kind === "artifact")?.id, "structured-delivery-reply-artifact"),
+      revisionId: required(repliesReceipt.resultingObjects.find(object => object.kind === "revision")?.id, "structured-delivery-reply-revision"), receiptId: repliesReceipt.id };
+    const handoff = new KernelManuscriptHandoff(f.k.database, f.k.projectId), delivery = { replies, matrix, reportIds: [] };
+    const beforeChange = { manuscriptId: adopted.manuscript.manuscriptId, draftId: adopted.manuscript.draftId,
+      artifactId: initialAdoption.artifactId, revisionId: initialAdoption.revisionId, attachments: [], revisionDelivery: delivery };
+    expect(() => handoff.preview(beforeChange)).toThrow("revision_delivery_manuscript_mismatch");
+    const correct = { ...beforeChange, draftId: savedManuscriptDraft.draftId, revisionId: adoptedRevisionId };
+    expect(handoff.preview(correct).revisionDelivery?.changeStatuses).toContainEqual(expect.objectContaining({
+      itemId: item.id, revisionId: adoptedRevisionId, status: "applicable" }));
+    const changed = await manuscripts.save({ manuscriptId: correct.manuscriptId, draftId: correct.draftId,
+      requestId: "structured-delivery-altered", edits: [{ blockId: block.id, text: "The author removed the previously adopted wording." }] });
+    const changedReview = await f.k.manuscriptPrepareAdoption({ manuscriptId: correct.manuscriptId, draftId: changed.manuscript.draftId,
+      previewHash: changed.previewHash, requestId: "structured-delivery-altered-review", reason: "Adopt changed wording", target: null }, f.cap);
+    const changedEffect = required(changedReview.review.effectDraft, "structured-delivery-altered-effect");
+    const changedReceipt = f.k.commitEffect(changedReview.review.id, changedReview.review.version, changedEffect.previewHash,
+      required(changedEffect.authorityCommandId, "structured-delivery-altered-command"), f.cap);
+    const changedAdoption = await f.k.manuscriptRecordAdoption({ manuscriptId: correct.manuscriptId,
+      draftId: changed.manuscript.draftId, receiptId: changedReceipt.id }, f.cap);
+    expect(() => handoff.preview({ ...correct, draftId: changed.manuscript.draftId,
+      revisionId: required(changedAdoption.adoption, "structured-delivery-altered-adoption").revisionId })).toThrow("revision_delivery_manuscript_mismatch");
   } finally { await f.close(); }
 });
 

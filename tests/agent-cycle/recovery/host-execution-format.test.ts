@@ -86,7 +86,8 @@ async function schema32Fixture() {
   f.runs.approve(oldRun.id, oldRun.revision, "synthetic-user");
   const oldDetails = f.runs.details(oldRun.id);
   f.k.close();
-  // Synthetic historical fixture only: 033 has no DDL or data backfill.
+  // Synthetic historical fixture: 033 through the current format contain no
+  // DDL or data backfill, so only the migration ledger needs to be rewound.
   const db = new DatabaseSync(databasePath(f.root));
   try {
     db.exec("DELETE FROM migrations WHERE version>=33");
@@ -116,7 +117,7 @@ function fingerprints(db: storage.StorageDatabase) {
 
 it("033 advances only the feature-format ceiling and adds no DDL", () => {
   expect(storage.KERNEL_SCHEMA_VERSION).toBe(25);
-  expect(storage.AGENT_SCHEMA_VERSION).toBe(40);
+  expect(storage.AGENT_SCHEMA_VERSION).toBe(51);
   const migration = storage.migration033;
   expect(migration).toMatchObject({
     version: 33,
@@ -138,12 +139,17 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
       immutable: true,
       migrate: false,
     });
-    const rows = fingerprints(old),
+    let rows: ReturnType<typeof fingerprints>;
+    let shape: ReturnType<typeof old.all>;
+    try {
+      rows = fingerprints(old);
       shape = old.all(
         "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name",
       );
-    expect(storage.readSchemaVersion(old)).toBe(32);
-    old.close();
+      expect(storage.readSchemaVersion(old)).toBe(32);
+    } finally {
+      old.close();
+    }
     const before = await readFile(databasePath(f.root));
     const result = await migrateAgentProject({
       projectRoot: f.root,
@@ -155,7 +161,7 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 32,
-      targetSchema: 40,
+      targetSchema: storage.AGENT_SCHEMA_VERSION,
     });
     if (!result.backupPath) throw Error("missing_backup");
     const backup = await storage.openDatabase({
@@ -197,25 +203,31 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
   }
 });
 
-it("retains existing execution JSON at current schema39 and refuses the frozen max32 writer before any write", async () => {
+it("retains existing execution JSON at the current schema and refuses the frozen max32 writer before any write", async () => {
   const f = await schema32Fixture();
   try {
     const k = await openResearchDeliberationKernel(f.root, f.options);
-    const runs = await k.agentRuns(f.cap);
-    const run = runs.create({
-      requestId: "execution-host",
-      projectSessionId: "session-1",
-      goal: "Synthetic selected Host",
-      scope: {
-        ...f.scope,
-        provider: { ...f.scope.provider, locality: "external" },
-        host: parseAgentHost({ ...host, execution }),
-      },
-    });
-    const grant = runs.approve(run.id, run.revision, "synthetic-user");
-    expect(grant.scope.host?.execution).toEqual(execution);
-    expect(storage.readSchemaVersion(k.database)).toBe(40);
-    k.close();
+    const { run, grant } = await (async () => {
+      try {
+        const runs = await k.agentRuns(f.cap);
+        const run = runs.create({
+          requestId: "execution-host",
+          projectSessionId: "session-1",
+          goal: "Synthetic selected Host",
+          scope: {
+            ...f.scope,
+            provider: { ...f.scope.provider, locality: "external" },
+            host: parseAgentHost({ ...host, execution }),
+          },
+        });
+        const grant = runs.approve(run.id, run.revision, "synthetic-user");
+        expect(grant.scope.host?.execution).toEqual(execution);
+        expect(storage.readSchemaVersion(k.database)).toBe(storage.AGENT_SCHEMA_VERSION);
+        return { run, grant };
+      } finally {
+        k.close();
+      }
+    })();
     const before = await inventory(f.root),
       writableOpen = vi.fn();
     expect(() => {
@@ -232,7 +244,9 @@ it("retains existing execution JSON at current schema39 and refuses the frozen m
       before[".sestina/state.sqlite"],
     );
     const beforeReadonly = await inventory(f.root);
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(40);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(
+      storage.AGENT_SCHEMA_VERSION,
+    );
     expect(await inventory(f.root)).toEqual(beforeReadonly);
     const reopened = await openResearchDeliberationKernel(f.root, f.options);
     try {
@@ -247,15 +261,16 @@ it("retains existing execution JSON at current schema39 and refuses the frozen m
   }
 });
 
-it("refuses future schema40 without research writes or backup creation", async () => {
+it("refuses a future schema without research writes or backup creation", async () => {
   const f = await agentFixture();
   try {
+    expect(storage.readSchemaVersion(f.k.database)).toBe(storage.AGENT_SCHEMA_VERSION);
     f.k.close();
     const db = new DatabaseSync(databasePath(f.root));
     try {
-      db.exec(
-        "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(40,'synthetic-future','completed','synthetic',1,1)",
-      );
+      db.prepare(
+        "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(?,'synthetic-future','completed','synthetic',1,1)",
+      ).run(storage.AGENT_SCHEMA_VERSION + 1);
     } finally {
       db.close();
     }
@@ -328,7 +343,10 @@ it("rolls back a failed033 transaction in staging and keeps the source bytes rec
     up.mockRestore();
     await expect(
       migrateAgentProject({ projectRoot: f.root }),
-    ).resolves.toMatchObject({ sourceSchema: 32, targetSchema: 40 });
+    ).resolves.toMatchObject({
+      sourceSchema: 32,
+      targetSchema: storage.AGENT_SCHEMA_VERSION,
+    });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     try {
       expect((await k.agentRuns(f.cap)).details(f.oldRun.id)).toEqual(
@@ -342,7 +360,7 @@ it("rolls back a failed033 transaction in staging and keeps the source bytes rec
   }
 });
 
-it("backs up schema35 and still refuses to restore an older execution ledger", async () => {
+it("backs up the current schema and still refuses to restore an older execution ledger", async () => {
   const f = await agentFixture();
   try {
     const backup = await createProjectStateBackup({
@@ -351,7 +369,7 @@ it("backs up schema35 and still refuses to restore an older execution ledger", a
     });
     expect(backup.ok).toBe(true);
     if (!backup.ok) throw Error("backup_failed");
-    expect(backup.value.databaseSchemaVersion).toBe(40);
+    expect(backup.value.databaseSchemaVersion).toBe(storage.AGENT_SCHEMA_VERSION);
     expect(
       await inspectProjectRecovery({
         projectRoot: f.root,
@@ -360,7 +378,11 @@ it("backs up schema35 and still refuses to restore an older execution ledger", a
     ).toMatchObject({
       ok: true,
       value: {
-        schema: { version: 39, supportedVersion: 39, supportedMinimum: 25 },
+        schema: {
+          version: storage.AGENT_SCHEMA_VERSION,
+          supportedVersion: storage.AGENT_SCHEMA_VERSION,
+          supportedMinimum: storage.KERNEL_SCHEMA_VERSION,
+        },
       },
     });
     f.runs.create({

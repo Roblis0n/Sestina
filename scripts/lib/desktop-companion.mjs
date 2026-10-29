@@ -12,17 +12,16 @@ import {
 import { dirname, join } from "node:path";
 import { createHash } from "node:crypto";
 import { buildMcp } from "../../integrations/mcp/build-lib.mjs";
-export async function buildDesktopCompanion(
+// Both the desktop and the standalone Research Room ship the same native
+// dependency closure. Resolve from the declared package, then copy real files
+// rather than pnpm links so the output can run outside the workspace.
+export async function stageNativeDependencies(
   root,
   out,
   platform = process.platform,
   arch = process.arch,
 ) {
-  if (out !== join(root, "apps/desktop/dist"))
-    throw Error("desktop_output_path_invalid");
   const native = join(out, "node_modules");
-  await rm(native, { recursive: true, force: true });
-  await rm(join(out, "companion"), { recursive: true, force: true });
   const secrets = createRequire(join(root, "packages/secrets/package.json"));
   async function files(name, from, names) {
     for (const namePart of names) {
@@ -82,6 +81,31 @@ export async function buildDesktopCompanion(
       ),
     );
   }
+}
+
+// The bundled CJS worker must resolve PDF.js's native dependency from its
+// runtime location (or Electron's explicitly supplied unpacked resources).
+export const pdfNativeWorkerPlugin = {
+  name: "pdf-node-worker-module-location",
+  setup(context) {
+    context.onLoad({filter: /pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.mjs$/}, async args => ({
+      contents: (await readFile(args.path, "utf8")).replaceAll("import.meta.url", "(process.getBuiltinModule('node:worker_threads').workerData?.nativeRequireBase ?? __filename)"),
+      loader: "js", resolveDir: dirname(args.path),
+    }));
+  },
+};
+
+export async function buildDesktopCompanion(
+  root,
+  out,
+  platform = process.platform,
+  arch = process.arch,
+) {
+  if (out !== join(root, "apps/desktop/dist"))
+    throw Error("desktop_output_path_invalid");
+  await rm(join(out, "node_modules"), { recursive: true, force: true });
+  await rm(join(out, "companion"), { recursive: true, force: true });
+  await stageNativeDependencies(root, out, platform, arch);
   // The companion is outside ASAR so a host can launch its own bounded Node
   // process without Electron RUN_AS_NODE or a development installation.
   const companion = join(out, "companion");

@@ -6,6 +6,7 @@ import { kernelHash, openResearchDeliberationKernel, createProjectStateBackup, p
 import { HostRuntimeAdapter, ToolBroker, RequestBroker, ProcessHostRunConnection,
   configureWindowsHostRuntime, probeHost, releaseHostProbe, installationIdentity,
   type HostInstallation, type HostExecutionConfigurationProvider } from "@sestina/application";
+import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { windowsPiOutboundPreview } from "../../packages/application/src/agent/hosts/task-prompt.js";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
@@ -114,11 +115,13 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authent
         expect(finished.lastError).toBe("host_authentication_rejected");
       } else expect(finished.lastError).toBe("operation_unknown");
     }
+    const projectSchemaVersion = f.k.schemaVersion;
     f.k.close();
     if (mode === "completed") {
       const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
       expect(backup.ok).toBe(true); if (!backup.ok) throw Error("backup_failed");
-      expect(backup.value.databaseSchemaVersion).toBe(40);
+      expect(projectSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
+      expect(backup.value.databaseSchemaVersion).toBe(projectSchemaVersion);
       const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
       const preview = await previewProjectStateRestore(restore);
       expect(preview.ok).toBe(true); if (!preview.ok) throw Error("restore_preview_failed");
@@ -126,6 +129,7 @@ it.each(["completed", "disconnect", "cancel", "revoke", "process_exit", "authent
     }
     const reopened = await openResearchDeliberationKernel(f.root, f.options);
     try {
+      expect(reopened.schemaVersion).toBe(projectSchemaVersion);
       const runs = await reopened.agentRuns(f.cap); runs.recover(true);
       expect(runs.repository.records(run.id, "candidate")).toHaveLength(mode === "completed" ? 1 : 0);
       expect(runs.read(run.id).scope.host).toEqual(identity);

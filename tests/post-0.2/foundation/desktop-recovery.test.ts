@@ -16,6 +16,8 @@ import {
 } from "../application-fixtures.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { AGENT_SCHEMA_VERSION, readSchemaVersion } from "@sestina/storage";
+import { createKernelRepositories } from "@sestina/research-store";
 import { KernelApplicationApi } from "../../../apps/research-room/src/kernel-api.js";
 it("G10: interrupted restore cleanup fences open and can finish without restoring older state", async () => {
   const f = await applicationFixture();
@@ -246,20 +248,43 @@ it("G10: schema25 recovery uses one-shot session-bound confirmation", async () =
 it("G10: an upgraded project can create and verify a managed backup without changing research revision", async () => {
   const f = await applicationFixture();
   try {
+    const receipt = commit(f, await ready(f), {
+      kind: "record_only", outcome: "reference_only", reason: "Synthetic receipt for backup verification",
+    });
     const revision = f.kernel.brief(session).projectStateRevision;
+    const schemaVersion = readSchemaVersion(f.kernel.database);
+    expect(schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     f.kernel.close();
     const backup = await createProjectStateBackup({ projectRoot: f.root });
     expect(backup.ok).toBe(true);
     if (!backup.ok) return;
     expect(backup.value).toMatchObject({
-      databaseSchemaVersion: 39,
+      databaseSchemaVersion: schemaVersion,
       networkUsed: false,
       integrity: "ok",
     });
-    const status = await inspectProjectRecovery({ projectRoot: f.root });
-    expect(status.ok && status.value.backups[0]?.valid).toBe(true);
+    const status = await inspectProjectRecovery({ projectRoot: f.root, kernelRecovery: true });
+    expect(status.ok).toBe(true);
+    if (!status.ok) return;
+    expect(status.value.schema.version).toBe(schemaVersion);
+    expect(status.value.backups).toContainEqual(expect.objectContaining({ backupId: backup.value.backupId,
+      databaseSchemaVersion: schemaVersion, verification: "verified", valid: true }));
+    const options = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true };
+    const preview = await previewProjectStateRestore(options);
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+    expect(preview.value).toMatchObject({ backupId: backup.value.backupId, projectId: backup.value.projectId,
+      databaseSchemaVersion: schemaVersion, databaseIntegrity: "ok", briefBinding: "matched", bindingHash: backup.value.bindingHash });
+    const restored = await restoreProjectState({ ...options, confirmed: true, expectedManifestHash: preview.value.manifestHash,
+      expectedStateHash: preview.value.currentStateHash });
+    expect(restored.ok).toBe(true);
+    if (!restored.ok) return;
+    expect(restored.value).toMatchObject({ restored: true, backupId: backup.value.backupId, projectId: backup.value.projectId,
+      databaseIntegrity: "ok", briefBinding: "matched", sourceManifestHash: preview.value.manifestHash, sourceBindingHash: backup.value.bindingHash });
     await f.restart();
     expect(f.kernel.brief(session).projectStateRevision).toBe(revision);
+    expect(readSchemaVersion(f.kernel.database)).toBe(schemaVersion);
+    expect(createKernelRepositories(f.kernel.database).receipts.getById(f.kernel.projectId, receipt.id)).toEqual(receipt);
   } finally {
     await f.cleanup();
   }

@@ -16,6 +16,8 @@ it("opens the typed manuscript entrance without model configuration and keeps ad
     expect(directory.manuscripts).toEqual([]);
     expect(KERNEL_COMMANDS).toContain("manuscript_handoff_preview");
     expect(KERNEL_READ_ONLY_COMMANDS).toContain("manuscript_handoff_preview");
+    expect(KERNEL_COMMANDS).toContain("workflow_opinions_delivery_choices");
+    expect(KERNEL_READ_ONLY_COMMANDS).toContain("workflow_opinions_delivery_choices");
     expect(KERNEL_COMMANDS).toContain("manuscript_bibliography_choices");
     expect(KERNEL_COMMANDS).toContain("manuscript_bibliography_preview");
     expect(KERNEL_COMMANDS).toContain("manuscript_bibliography_save");

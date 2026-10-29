@@ -13,8 +13,8 @@ import {
 import { AGENT_SCHEMA_VERSION, migration046 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades format45 to manuscript format46 without changing the ledger or SQLite shape", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(46);
+it("upgrades format45 through the manuscript format46 gate and current format without changing the ledger or SQLite shape", async () => {
+  expect(AGENT_SCHEMA_VERSION).toBe(51);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -35,13 +35,20 @@ it("upgrades format45 to manuscript format46 without changing the ledger or SQLi
         if (point === "validated") expect(await readFile(path)).toEqual(original);
       },
     });
-    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 45, targetSchema: 46 });
+    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 45, targetSchema: AGENT_SCHEMA_VERSION });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(beforeRun);
-    expect(k.schemaVersion).toBe(46);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     expect(k.database.all<{ version: number; name: string; status: string }>(
-      "SELECT version,name,status FROM migrations ORDER BY version",
-    ).at(-1)).toEqual({ version: 46, name: "046-manuscript-writing-workflows", status: "completed" });
+      "SELECT version,name,status FROM migrations WHERE version>=46 ORDER BY version",
+    )).toEqual([
+      { version: 46, name: "046-manuscript-writing-workflows", status: "completed" },
+      { version: 47, name: "047-analysis-preparation-statistics", status: "completed" },
+      { version: 48, name: "048-scientific-figures", status: "completed" },
+      { version: 49, name: "049-manuscript-bibliography-bindings", status: "completed" },
+      { version: 50, name: "050-welch-two-sample", status: "completed" },
+      { version: 51, name: "051-welch-reproduction-opinion-evidence", status: "completed" },
+    ]);
     expect(k.database.all(
       "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
     )).toEqual(schemaBefore);
@@ -62,12 +69,12 @@ it("upgrades format45 to manuscript format46 without changing the ledger or SQLi
 
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(46);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true },
       preview = await previewProjectStateRestore(restore);
     if (!preview.ok) throw Error(JSON.stringify(preview.error));
     expect(await restoreProjectState({ ...restore, confirmed: true, expectedStateHash: preview.value.currentStateHash, expectedManifestHash: preview.value.manifestHash })).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(46);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(AGENT_SCHEMA_VERSION);
 
     const exec = vi.fn();
     migration046.up({ exec } as never);

@@ -18,7 +18,10 @@ import { ManuscriptExportContentPreview } from "./ManuscriptExportContentPreview
 import { ManuscriptPdfPreview } from "./ManuscriptPdfPreview.js";
 import { manuscriptExportStatusText, type ManuscriptExportStatus } from "./manuscript-export-status.js";
 import { ManuscriptExternalPanel } from "./ManuscriptExternalPanel.js";
+import { RevisionDeliveryPreview } from "./RevisionDeliveryPreview.js";
 import { selectionFromChoices, sourceSelectionChoices } from "./manuscript-source-selection.js";
+import { decodeOpinionRoundList, type OpinionRoundListRowDto } from "../../api/opinions-dto.js";
+import { decodeRevisionDeliveryChoices, type RevisionDeliveryChoicesDto, type RevisionDeliverySelectionDto } from "../../api/revision-delivery-dto.js";
 
 const sectionKinds = [
   ["abstract", "摘要", "Abstract"],
@@ -113,9 +116,15 @@ function sourceStateLabel(state: ManuscriptReadDto["sourceStates"][number]["stat
   return en ? labels[state][1] : labels[state][0];
 }
 const isUnsafeSourceUpdate = (changedFields: string[]) => changedFields.some((field) => field.trim().toLowerCase().startsWith("unavailable"));
-function localMessage(error: unknown) {
-  if (error instanceof ResearchRoomApiError) return error.code;
-  return error instanceof Error ? error.message : "operation_failed";
+function localMessage(error: unknown, en = false) {
+  const code = error instanceof ResearchRoomApiError ? error.code : error instanceof Error ? error.message : "operation_failed";
+  const labels: Record<string, [string, string]> = {
+    revision_delivery_matrix_mismatch: ["所选回复实际引用的矩阵与所选矩阵不一致，请重新选择对应版本。", "The reply references a different matrix. Select the corresponding adopted matrix version."],
+    revision_delivery_manuscript_mismatch: ["所选稿件版本链或修改位置与这份回复的结构化依据不对应。", "The selected manuscript history or changed locations do not match this reply's structured evidence."],
+    revision_delivery_change_mismatch: ["已有结构化修改依据不适用于所选稿件，请核对确切版本。", "The structured change evidence does not apply to the selected manuscript version."],
+    revision_delivery_report_mismatch: ["所选复现报告不在这份返修组合的实际引用范围内。", "The selected report is outside this revision delivery's cited scope."],
+  };
+  return labels[code]?.[en ? 1 : 0] ?? code;
 }
 
 function FigureUpdateFacts({ value, en, title }: { value: ManuscriptFigureUpdateDto | null | undefined; en: boolean; title: string }) {
@@ -180,6 +189,8 @@ export function ManuscriptPanel({
   const [updateBlockIds, setUpdateBlockIds] = useState<string[]>([]);
   const [updateSources, setUpdateSources] = useState<Partial<Record<ManuscriptUpdateSourceKind, ManuscriptSourceChoiceDto>>>({});
   const [updateRevisionEvidence, setUpdateRevisionEvidence] = useState<ManuscriptSourceChoiceDto[]>([]);
+  const [reproductionResolution, setReproductionResolution] = useState<"" | "keep" | "replace">("");
+  const [confirmReproductionRelation, setConfirmReproductionRelation] = useState(false);
   const [bibliographyChoices, setBibliographyChoices] = useState<ManuscriptBibliographyChoicesDto>();
   const [bibliographySelections, setBibliographySelections] = useState<Record<string, ManuscriptBibliographySelectionDto>>({});
   const [bibliographyPreview, setBibliographyPreview] = useState<ManuscriptBibliographyPreviewDto>();
@@ -195,6 +206,13 @@ export function ManuscriptPanel({
   const [handoffChoices, setHandoffChoices] = useState<ManuscriptHandoffPreviewDto["choices"]>([]);
   const [selectedHandoffChoices, setSelectedHandoffChoices] = useState<string[]>([]);
   const [handoffPreview, setHandoffPreview] = useState<ManuscriptHandoffPreviewDto>();
+  const [revisionRounds, setRevisionRounds] = useState<OpinionRoundListRowDto[]>([]);
+  const [revisionRound, setRevisionRound] = useState("");
+  const [deliveryChoices, setDeliveryChoices] = useState<RevisionDeliveryChoicesDto>();
+  const [deliveryReply, setDeliveryReply] = useState("");
+  const [deliveryMatrix, setDeliveryMatrix] = useState("");
+  const [deliveryReportIds, setDeliveryReportIds] = useState<string[]>([]);
+  const [deliveryReports, setDeliveryReports] = useState<{reportId: string; contractId: string; targetIds: string[]; purposes: string[]}[]>([]);
   const [exportProjection, setExportProjection] = useState<ManuscriptExportProjectionDto>();
   const [exportPreparation, setExportPreparation] = useState<ManuscriptExportPreparationDto>();
   const [selectedExportFormats, setSelectedExportFormats] = useState<ManuscriptExportFormatDto[]>(["docx", "pdf"]);
@@ -225,7 +243,7 @@ export function ManuscriptPanel({
     if (busy) return;
     setBusy(true); setError(""); setNotice("");
     try { await work(); }
-    catch (failure) { if (alive.current) setError(safeExportError ? manuscriptExportErrorMessage(failure, en) : `${say("操作未完成。已保存的稿件和你的编辑仍保留。", "The action did not complete. The saved manuscript and your edits are retained.")} (${localMessage(failure)})`); }
+    catch (failure) { if (alive.current) setError(safeExportError ? manuscriptExportErrorMessage(failure, en) : `${say("操作未完成。已保存的稿件和你的编辑仍保留。", "The action did not complete. The saved manuscript and your edits are retained.")} (${localMessage(failure, en)})`); }
     finally { if (alive.current) setBusy(false); }
   };
   const releaseExport = () => {
@@ -529,17 +547,18 @@ export function ManuscriptPanel({
     onReview(prepared.review);
   });
 
-  const checkUpdates = () => perform(async () => {
+  const checkUpdates = (reproductionReportId?: string) => perform(async () => {
     if (!document) throw Error("manuscript_missing");
     const current = dirtyRef.current ? await save() : await read(document.manuscriptId, document.draftId);
     const [projection, refreshedCatalog] = await Promise.all([
-      researchRoomApi.kernel(projectId, "manuscript_check_updates", { input: { manuscriptId: current.manuscript.manuscriptId, draftId: current.manuscript.draftId } }, decodeManuscriptUpdatePreview),
+      researchRoomApi.kernel(projectId, "manuscript_check_updates", { input: { manuscriptId: current.manuscript.manuscriptId, draftId: current.manuscript.draftId, ...(reproductionReportId ? { reproductionReportId } : {}) } }, decodeManuscriptUpdatePreview),
       researchRoomApi.kernel(projectId, "manuscripts", {}, decodeManuscripts),
     ]);
     setView(current); setCatalog(refreshedCatalog); setUpdateCheck(projection);
     const unsafeBlocks = new Set(projection.sourceChanges.flatMap((change) => change.blocks.filter((row) => isUnsafeSourceUpdate(row.changedFields)).map((row) => row.blockId)));
     setAvailableUpdateBlockIds(projection.affectedBlockIds.filter((blockId) => !unsafeBlocks.has(blockId)));
-    setUpdateBlockIds([]); setUpdateSources({}); setUpdateRevisionEvidence([]); setCompareDraft(undefined); setHandoffPreview(undefined);
+    setUpdateBlockIds([]); if (!reproductionReportId) setUpdateSources({}); setUpdateRevisionEvidence([]); setCompareDraft(undefined); setHandoffPreview(undefined);
+    setReproductionResolution(""); setConfirmReproductionRelation(false);
   });
   const updateSourcesNow = () => perform(async () => {
     if (!document || !view) throw Error("manuscript_missing");
@@ -549,7 +568,8 @@ export function ManuscriptPanel({
     if (updateSources.figure && !updateBlockIds.some((blockId) => allBlocks.some((block) => block.id === blockId && block.kind === "figure"))) throw Error("figure_block_selection_required");
     const previewHash = updateCheck.previewHash;
     const previous = view;
-    const body = { manuscriptId: document.manuscriptId, draftId: document.draftId, previewHash, blockIds: updateBlockIds, sourceChoices: sourceSelectionChoices(updateSources, updateRevisionEvidence) };
+    const sourceChoices = sourceSelectionChoices(updateSources, updateRevisionEvidence).map(choice => choice.kind === "reproduction" ? { ...choice, ...(reproductionResolution ? { conflictResolution: reproductionResolution } : {}), ...(confirmReproductionRelation ? { confirmUncertainRelation: true } : {}) } : choice);
+    const body = { manuscriptId: document.manuscriptId, draftId: document.draftId, previewHash, blockIds: updateBlockIds, sourceChoices };
     const key = JSON.stringify(body);
     if (updateOperation.current?.key !== key) updateOperation.current = { key, requestId: id() };
     const updated = await researchRoomApi.kernel(projectId, "manuscript_update", { input: { ...body, requestId: updateOperation.current.requestId } }, decodeManuscriptRead);
@@ -591,14 +611,30 @@ export function ManuscriptPanel({
     }));
     const choices = versions.filter((item): item is ManuscriptHandoffChoice => item !== undefined);
     setHistory(choices);
+    setRevisionRounds(await researchRoomApi.kernel(projectId, "workflow_opinions_list", {}, decodeOpinionRoundList));
+    setDeliveryChoices(undefined); setRevisionRound(""); setDeliveryReply(""); setDeliveryMatrix(""); setDeliveryReportIds([]);
     setHandoffRevision((current) => choices.some((item) => item.draftId === current) ? current : choices[0]?.draftId ?? "");
     setNotice(unavailableDrafts.length ? say(`有 ${unavailableDrafts.length} 个稿件版本无法读取；交接只列出实际读取且已有采纳凭据的版本。`, `${unavailableDrafts.length} manuscript version(s) could not be read. The handoff lists only versions actually read with an adoption receipt.`) : "");
     setHandoffPreview(undefined); setHandoffChoices([]); setSelectedHandoffChoices([]); setExportState("");
   });
+  const clearDeliveryPreview = () => { releaseExport(); setHandoffPreview(undefined); setExportProjection(undefined); setExportState(""); };
+  const loadDeliveryChoices = () => perform(async () => {
+    if (!revisionRound) throw Error("opinion_round_required");
+    clearDeliveryPreview();
+    const choices = await researchRoomApi.kernel(projectId, "workflow_opinions_delivery_choices", { input: { candidateId: revisionRound } }, decodeRevisionDeliveryChoices);
+    setDeliveryChoices(choices); setDeliveryReply(""); setDeliveryMatrix(""); setDeliveryReportIds([]);
+  });
+  const revisionDeliverySelection = (): RevisionDeliverySelectionDto | undefined => {
+    if (!revisionRound) return undefined;
+    const replies = deliveryChoices?.replies.find(item => item.revisionId === deliveryReply), matrix = deliveryChoices?.matrices.find(item => item.revisionId === deliveryMatrix);
+    if (!replies || !matrix) throw Error("exact_reply_and_matrix_required");
+    return { replies: { artifactId: replies.artifactId, revisionId: replies.revisionId, receiptId: replies.receiptId }, matrix: { artifactId: matrix.artifactId, revisionId: matrix.revisionId, receiptId: matrix.receiptId }, reportIds: deliveryReportIds };
+  };
   const handoffArgs = (attachments: ManuscriptHandoffAttachmentDto[]) => {
     const selected = history.find((item) => item.draftId === handoffRevision);
     if (!activeSummary || !selected) throw Error("adopted_manuscript_revision_required");
-    return { manuscriptId: activeSummary.manuscriptId, draftId: selected.draftId, artifactId: selected.artifactId, revisionId: selected.revisionId, attachments };
+    const revisionDelivery = revisionDeliverySelection();
+    return { manuscriptId: activeSummary.manuscriptId, draftId: selected.draftId, artifactId: selected.artifactId, revisionId: selected.revisionId, attachments, ...(revisionDelivery ? { revisionDelivery } : {}) };
   };
   const previewHandoff = () => perform(async () => {
     releaseExport(); setExportProjection(undefined); setHandoffPreview(undefined);
@@ -614,6 +650,7 @@ export function ManuscriptPanel({
     const exactRefs = manuscriptFigureRefs(exactManuscript.manuscript);
     const loadedFigureAssets = await fetchFigureAssets(exactRefs);
     const preview = await researchRoomApi.kernel(projectId, "manuscript_handoff_preview", { input: args }, decodeManuscriptHandoffPreview);
+    setDeliveryReports(preview.revisionDelivery?.reports ?? []);
     setHandoffFigureRefs(exactRefs); setHandoffFigureAssetReads(loadedFigureAssets);
     setExportProjection(exportProjection); setHandoffChoices(preview.choices); setHandoffPreview(preview); setExportState("");
   }, true);
@@ -622,7 +659,7 @@ export function ManuscriptPanel({
     const bridge = desktop();
     if (!bridge) throw Error("desktop_save_dialog_unavailable");
     const session = await researchRoomApi.kernelSession();
-    const response = await bridge.methods.exportManuscriptHandoff({ projectId, sessionGeneration: session.sessionGeneration, manuscriptId: handoffPreview.manuscriptId, draftId: handoffPreview.draftId, artifactId: handoffPreview.artifactId, revisionId: handoffPreview.revisionId, attachments: handoffChoices.filter((choice) => selectedHandoffChoices.includes(choice.key)).map((choice) => choice.selection), previewHash: handoffPreview.previewHash });
+    const response = await bridge.methods.exportManuscriptHandoff({ projectId, sessionGeneration: session.sessionGeneration, ...handoffArgs(handoffChoices.filter((choice) => selectedHandoffChoices.includes(choice.key)).map((choice) => choice.selection)), previewHash: handoffPreview.previewHash });
     if (!response.ok) throw new ResearchRoomApiError(response.error?.code ?? "operation_failed", "", true, response.error?.reasons ?? []);
     const result = response.value as { cancelled?: boolean; exported?: boolean; verified?: boolean; digest?: string; files?: number; bytes?: number; externalCopy?: boolean } | undefined;
     if (result?.cancelled) { setExportState(say("已取消保存；已采纳稿件未改变。", "Save cancelled. The adopted manuscript is unchanged.")); return; }
@@ -646,6 +683,8 @@ export function ManuscriptPanel({
       artifactId: exportProjection.identity.artifactId,
       revisionId: exportProjection.identity.revisionId,
       projectionHash: exportProjection.projectionHash,
+      handoffHash: handoffPreview.previewHash,
+      ...(revisionDeliverySelection() ? { revisionDelivery: revisionDeliverySelection() } : {}),
       requestId,
       attachments,
       formats: selectedExportFormats,
@@ -692,17 +731,17 @@ export function ManuscriptPanel({
   };
   const sourceGroups = (target: "create" | "update") => <div className="manuscript-source-groups">
     {((target === "create" ? ["brief", "design", "literature", "results", "reproduction"] : ["brief", "design", "literature", "results", "figure", "reproduction", "source"]) as ManuscriptUpdateSourceKind[]).map((kind) => {
-      const items = catalog.sources.filter((item) => item.kind === kind);
+      const items = catalog.sources.filter((item) => item.kind === kind && (target !== "update" || kind !== "reproduction" || updateCheck?.sourceChanges.some(change => change.candidates?.some(candidate => candidate.reportId === item.candidateId))));
       const createKind = kind === "source" ? undefined : kind;
       return <fieldset key={kind} aria-label={sayText(en, `${sourceKindLabel(kind, false)}${kind === "source" ? "（仅更新）" : ""}`, `${sourceKindLabel(kind, true)}${kind === "source" ? " (update only)" : ""}`)}>
         <legend>{sourceKindLabel(kind, en)}{kind === "source" ? ` · ${say("仅用于所选直接来源更新", "only for selected direct-source updates")}` : ""}</legend>
         {kind === "figure" && <p>{say("仅在上方明确勾选一个或多个受影响图形块后，所选确切版本才用于替换那些块；未勾选图块保持原版本。", "Select affected figure blocks above first. The exact revision selected here replaces only those checked figure blocks; every unchecked figure stays on its existing revision.")}</p>}
         {items.length ? items.map((choice) => {
           const active = target === "create" ? Boolean(createKind && selectedSources[createKind]?.id === choice.id) : updateSources[kind]?.id === choice.id;
-          const selectedVersion = kind === "source" ? `${choice.artifactId ?? "?"}@${choice.revisionId ?? "?"}` : kind === "design" ? `${choice.candidateId ?? "?"} · ${choice.draftId ?? "?"}` : choice.revisionId ?? choice.draftId ?? choice.id;
+          const selectedVersion = kind === "reproduction" ? `${choice.candidateId ?? "?"} · ${choice.receiptId ?? "?"}` : kind === "source" ? `${choice.artifactId ?? "?"}@${choice.revisionId ?? "?"}` : kind === "design" ? `${choice.candidateId ?? "?"} · ${choice.draftId ?? "?"}` : choice.revisionId ?? choice.draftId ?? choice.id;
           return <label key={choice.id} className="manuscript-source-option">
             <input type="radio" name={`${target}-${kind}`} checked={active} disabled={busy || readOnly || !choice.available || (target === "create" && (!choice.adopted || Boolean(document) || kind === "source" || kind === "figure")) || (target === "update" && kind === "figure" && !updateBlockIds.some((blockId) => allBlocks.some((block) => block.id === blockId && block.kind === "figure")))} onChange={() => { toggleSource(kind, choice, target); }} />
-            <span><strong>{choice.title}</strong><small>{choice.adopted ? say("已采纳", "adopted") : say("候选材料", "candidate material")} · {choice.current ? say("当前版本", "current revision") : say("历史版本", "historical revision")} · {selectedVersion}</small>{!choice.available && <small>{say("来源不可用", "Source unavailable")}</small>}</span>
+            <span><strong>{choice.title}</strong><small>{choice.adopted ? say("已采纳", "adopted") : say("候选材料", "candidate material")} · {kind === "reproduction" ? say("确切报告身份", "exact report identity") : choice.current ? say("当前版本", "current revision") : say("历史版本", "historical revision")} · {selectedVersion}</small>{!choice.available && <small>{say("来源不可用", "Source unavailable")}</small>}</span>
           </label>;
         }) : <p>{say("当前没有该类来源；章节仍可手工编写。", "No source of this type is available; you can still write the section manually.")}</p>}
       </fieldset>;
@@ -944,13 +983,23 @@ export function ManuscriptPanel({
 
         <section className="manuscript-review-section">
           <h2>{say("来源变化与逐块复核", "Source changes and block review")}</h2>
-          {versionStatus.length ? <ul className="manuscript-source-status">{versionStatus.map((state, i) => <li key={`${state.key}:${i}`}><strong>{sourceKindLabel(state.kind, en)} · {sourceStateLabel(state.state, en)}</strong><p>{say("来源身份", "Source identity")}: {state.key}</p><p>{state.reason}</p><p>{say("稿件所用版本", "Version used by manuscript")}: {state.selectedRevisionId} · {say("当前可用／已采纳版本", "Current available/adopted version")}: {state.currentRevisionId ?? say("不可用", "unavailable")}</p><p>{say("直接依赖块", "Directly dependent blocks")}: {state.blockIds.length ? state.blockIds.join(", ") : say("没有正文块", "no body blocks")}</p></li>)}</ul> : <p>{say("当前稿件没有需要复核的直接依赖变更。", "No direct source changes need review for this manuscript.")}</p>}
+          {versionStatus.length ? <ul className="manuscript-source-status">{versionStatus.map((state, i) => <li key={`${state.key}:${i}`}><strong>{sourceKindLabel(state.kind, en)} · {sourceStateLabel(state.state, en)}</strong><p>{say("来源身份", "Source identity")}: {state.key}</p><p>{state.reason}</p><p>{say("稿件所用版本", "Version used by manuscript")}: {state.selectedRevisionId} · {say("当前可用／已采纳版本", "Current available/adopted version")}: {state.currentRevisionId ?? (state.kind === "reproduction" && state.state === "changed" ? say("尚未明确选择替代报告", "replacement report not selected") : say("不可用", "unavailable"))}</p><p>{say("直接依赖块", "Directly dependent blocks")}: {state.blockIds.length ? state.blockIds.join(", ") : say("没有正文块", "no body blocks")}</p></li>)}</ul> : <p>{say("当前稿件没有需要复核的直接依赖变更。", "No direct source changes need review for this manuscript.")}</p>}
           <Button variant="quiet" disabled={busy || readOnly || isHistorical} onClick={() => void checkUpdates()}>{say("检查直接来源变化", "Check direct source changes")}</Button>
           {updateCheck && <div className="manuscript-update-preview">
             <h3>{say("更新前预览：仅选择直接受影响的块", "Update preview: choose only directly affected blocks")}</h3>
             <p>{say("预览摘要", "Preview digest")}: {updateCheck.previewHash} · {say("受影响块", "Affected blocks")}: {updateCheck.affectedBlockIds.length} · {say("摘要需要复核", "Abstract needs review")}: {updateCheck.summaryAffected ? say("是", "yes") : say("否", "no")}</p>
             {updateCheck.sourceChanges.map((change) => <section className="manuscript-source-diff" key={change.sourceKey}>
               <h4>{change.kind} · {change.oldRevisionId} → {change.newRevisionId} · {change.state}</h4><p>{change.reason}</p>
+              {change.candidateIssues?.length ? <ul role="status">{change.candidateIssues.map(issue => <li key={issue.reportId}>{issue.reportId} · {issue.status === "not_adopted" ? say("尚未正式采纳，不能用于更新", "Not adopted; unavailable for update") : say("依据无法核验", "Evidence cannot be verified")} · {issue.reason}</li>)}</ul> : null}
+              {Boolean(change.unresolvedReportCount) && <p role="status">{say("另有报告无法确认与本稿的关系；此检查不证明全部报告均已覆盖。", "Some report relationships could not be established; this check does not establish complete coverage.")} {change.unresolvedReportCount}</p>}
+              {change.candidates?.length ? <details><summary>{say("候选报告与确切目标关系", "Candidate report and exact target relationships")}</summary><ul>{change.candidates.map(candidate => <li key={candidate.reportId}>{candidate.reportId} · {candidate.contractId} · {candidate.groupId} · {candidate.relation}<p>{candidate.reason}</p><p>{candidate.targetIds.join(", ")}</p></li>)}</ul></details> : null}
+              {change.reproductionComparison && <section aria-label={say("复现报告三方对照", "Reproduction report three-way comparison")}>
+                <p>{change.reproductionComparison.reason}</p>
+                <div className="manuscript-diff-columns">{(["old", "new"] as const).map(side => { const report = change.reproductionComparison?.[side]; return report ? <section key={side}><h5>{side === "old" ? say("原报告基线", "Original report baseline") : say("拟选新报告", "Selected replacement report")}</h5><p>{report.reportId} · {report.contractId} · {report.groupId} · {report.receiptId}</p><p>{report.runId} · {report.timing} · {report.executionStatus}</p><details><summary>{say("报告原文与来源", "Report text and source")}</summary><pre>{report.markdown}</pre><pre>{stringify(report.sourceRef)}</pre></details></section> : null; })}</div>
+                {change.reproductionComparison.targets.map(target => <details key={target.targetId}><summary>{target.targetId} · {target.relation} · {target.changedFields.join(", ")}</summary><div className="manuscript-diff-columns"><section><h5>{say("旧目标、规则、方向与实际比较", "Previous target, rules, direction and actual comparison")}</h5><pre>{stringify(target.old)}</pre></section><section><h5>{say("新目标、规则、方向与实际比较", "New target, rules, direction and actual comparison")}</h5><pre>{stringify(target.new)}</pre></section></div></details>)}
+                {change.blocks.some(row => row.reproductionConflict?.authorEdited) && <label>{say("复现作者文字处理", "Handle author-edited reproduction text")}<select aria-label={say("复现作者文字处理", "Handle author-edited reproduction text")} value={reproductionResolution} onChange={event => { setReproductionResolution(event.target.value as "" | "keep" | "replace"); }}><option value="">{say("请选择冲突处理", "Choose a conflict resolution")}</option><option value="keep">{say("保留作者文字，标为待校准作者解释", "Keep author text as author interpretation needing calibration")}</option><option value="replace">{say("明确替换为新报告原文", "Explicitly replace with the new report text")}</option></select></label>}
+                {change.reproductionComparison.relation === "uncertain" && <label><input type="checkbox" checked={confirmReproductionRelation} onChange={event => { setConfirmReproductionRelation(event.target.checked); }} />{say("关系尚不明确；我确认采用这个确切报告并人工复核目标对应", "The relationship is uncertain; I choose this exact report and will review the target mapping")}</label>}
+              </section>}
               {change.blocks.map((row) => <details key={row.blockId}><summary>{row.blockId} · {row.changedFields.join(", ")}{row.figureChangedFields?.length ? ` · ${say("图形变化", "figure changes")}: ${row.figureChangedFields.join(", ")}` : ""}</summary>
                 {row.oldFigure !== undefined && <div className="manuscript-diff-columns"><FigureUpdateFacts value={row.oldFigure} en={en} title={say("旧图形版本（保留）", "Previous figure revision (retained)")} /><FigureUpdateFacts value={row.newFigure} en={en} title={say("新图形投影（待选择）", "New figure projection (pending selection)")} /></div>}
                 <div className="manuscript-diff-columns"><section><h5>{say("原稿块（保留）", "Previous block (retained)")}</h5>{row.oldBlock.kind === "figure" ? <><p>{row.oldBlock.figureRef?.artifactId}@{row.oldBlock.figureRef?.revisionId}</p><p>{say("图注", "Caption")}: {row.oldBlock.figureCaption}</p><p>{say("替代文本", "Alternative text")}: {row.oldBlock.figureAltText}</p><p>{say("作者解释（保留作者身份）", "Author explanation (retains author attribution)")}: {row.oldBlock.figureAuthorExplanation}</p></> : <pre>{row.oldBlock.text}</pre>}<p>{row.oldBlock.basis} · {row.oldBlock.updateStatus}</p></section>{isUnsafeSourceUpdate(row.changedFields) ? <p role="status">{say("无法在新版本中唯一定位原引文。稿件保留原引文与旧版本依据；此块只需人工复核，不提供替换内容。", "The original citation cannot be uniquely located in the newer revision. The manuscript keeps its citation and old-version basis; review this block manually. No replacement is offered.")}</p> : <section><h5>{say("新来源投影", "New source projection")}</h5>{row.newBlock.kind === "figure" ? <><p>{row.newBlock.figureRef?.artifactId}@{row.newBlock.figureRef?.revisionId}</p><p>{say("图注", "Caption")}: {row.newBlock.figureCaption}</p><p>{say("替代文本", "Alternative text")}: {row.newBlock.figureAltText}</p><p>{say("作者解释（保留作者身份）", "Author explanation (retains author attribution)")}: {row.newBlock.figureAuthorExplanation}</p></> : <pre>{row.newBlock.text}</pre>}<p>{row.newBlock.basis} · {row.newBlock.updateStatus}</p></section>}</div>
@@ -961,8 +1010,10 @@ export function ManuscriptPanel({
               {!availableUpdateBlockIds.length && <p>{say("没有受影响块。", "No affected blocks.")}</p>}
             </fieldset>
             {sourceGroups("update")}
+            {updateSources.reproduction?.candidateId && <Button disabled={busy || readOnly || isHistorical} onClick={() => void checkUpdates(updateSources.reproduction?.candidateId ?? undefined)}>{say("预览所选复现报告变化", "Preview selected reproduction report changes")}</Button>}
             <p>{say("更新会生成另一个可编辑稿件草稿。未选择的块和来源不会被替换。", "Updating creates another editable draft. Unselected blocks and sources are preserved.")}</p>
-            <Button disabled={busy || readOnly || isHistorical || (!updateBlockIds.length && !updateRevisionEvidence.length) || (!Object.values(updateSources).some(Boolean) && !updateRevisionEvidence.length)} onClick={() => void updateSourcesNow()}>{say("只更新所选块／凭据", "Update selected blocks/evidence only")}</Button>
+            <Button disabled={busy || readOnly || isHistorical || (!updateBlockIds.length && !updateRevisionEvidence.length) || (!Object.values(updateSources).some(Boolean) && !updateRevisionEvidence.length) || Boolean(updateSources.reproduction && !updateCheck.sourceChanges.some(change => change.reproductionComparison?.new.reportId === updateSources.reproduction?.candidateId)) || updateCheck.sourceChanges.some(change => change.blocks.some(row => row.reproductionConflict?.authorEdited) && !reproductionResolution || change.reproductionComparison?.relation === "uncertain" && !confirmReproductionRelation)} onClick={() => void updateSourcesNow()}>{say("只更新所选块／凭据", "Update selected blocks/evidence only")}</Button>
+            <Button variant="quiet" disabled={busy} onClick={() => { setUpdateCheck(undefined); setUpdateSources({}); setUpdateBlockIds([]); setReproductionResolution(""); setConfirmReproductionRelation(false); }}>{say("取消来源更新", "Cancel source update")}</Button>
           </div>}
           <label>{say("采纳理由", "Adoption reason")}<textarea aria-label={say("采纳理由", "Adoption reason")} rows={2} value={adoptionReason} disabled={busy || readOnly || isHistorical} onChange={(event) => { setAdoptionReason(event.target.value); }} /></label>
           <p>{say("正式采纳前会生成可检查的 Review。数字绑定待校准、来源不可用或引用缺失时，稿件会保留相应状态。", "Formal adoption opens an inspectable Review. Numeric bindings needing calibration, unavailable sources and missing citations keep their explicit status.")}</p>
@@ -998,11 +1049,22 @@ export function ManuscriptPanel({
           <p>{say("交接从确切已采纳的稿件版本开始。来源索引记录每条引用对应的书目版本、条目、投影字段与采纳依据；书目原始材料、代码和运行候选只有在这里明确选中后才加入。", "The handoff starts from an exact adopted manuscript revision. Its source index records the bibliography revision, entry, projected fields and adoption basis for each citation. Raw bibliography files, code and run candidates are attached only when explicitly selected here.")}</p>
           <div className="action-row"><Button variant="quiet" disabled={busy || dirty} onClick={() => void historyForHandoff()}>{say("读取已采纳版本", "Load adopted revisions")}</Button></div>
           {history.length > 0 && <>
-            <label>{say("选择稿件采纳版本", "Choose adopted manuscript revision")}<select aria-label={say("选择稿件采纳版本", "Choose adopted manuscript revision")} value={handoffRevision} disabled={busy} onChange={(event) => { releaseExport(); setHandoffRevision(event.target.value); setExportProjection(undefined); setHandoffPreview(undefined); setSelectedHandoffChoices([]); setExportState(""); }}><option value="">{say("请选择确切版本", "Choose an exact revision")}</option>{history.map((item) => <option key={item.draftId} value={item.draftId}>{item.title} · {item.draftId} · {item.revisionId} · {item.revisionDigest}</option>)}</select></label>
+            <label>{say("选择稿件采纳版本", "Choose adopted manuscript revision")}<select aria-label={say("选择稿件采纳版本", "Choose adopted manuscript revision")} value={handoffRevision} disabled={busy} onChange={(event) => { releaseExport(); setHandoffRevision(event.target.value); setDeliveryReportIds([]); setDeliveryReports([]); setExportProjection(undefined); setHandoffPreview(undefined); setSelectedHandoffChoices([]); setExportState(""); }}><option value="">{say("请选择确切版本", "Choose an exact revision")}</option>{history.map((item) => <option key={item.draftId} value={item.draftId}>{item.title} · {item.draftId} · {item.revisionId} · {item.revisionDigest}</option>)}</select></label>
           </>}
+          {history.length > 0 && <fieldset disabled={busy} aria-label={say("完整返修交付组合", "Revision delivery selection")}><legend>{say("返修交付：确切回复与矩阵", "Revision delivery: exact reply and matrix")}</legend>
+            <p>{say("明确选择已采纳版本。历史版本可以保留，Kernel 将核验实际采纳回执、意见范围及所选稿件中的结构化修改关系。", "Choose exact adopted versions. Historical versions remain selectable; the Kernel verifies receipts, opinion scope and structured changes in the selected manuscript.")}</p>
+            <label>{say("返修意见轮", "Opinion round for revision delivery")}<select aria-label={say("返修意见轮", "Opinion round for revision delivery")} value={revisionRound} onChange={event => { clearDeliveryPreview(); setRevisionRound(event.target.value); if (event.target.value) setSelectedExportFormats(["docx", "pdf"]); setDeliveryChoices(undefined); setDeliveryReply(""); setDeliveryMatrix(""); setDeliveryReportIds([]); setDeliveryReports([]); }}><option value="">{say("普通稿件交接（不组合回复）", "Manuscript handoff without replies")}</option>{revisionRounds.map(round => <option key={round.candidateId} value={round.candidateId}>{round.title} · {round.candidateId}</option>)}</select></label>
+            <Button variant="quiet" disabled={!revisionRound || busy} onClick={() => void loadDeliveryChoices()}>{say("读取正式回复与矩阵", "Load adopted replies and matrices")}</Button>
+            {deliveryChoices && <>
+              <label>{say("正式逐条回复版本", "Adopted point-by-point reply version")}<select aria-label={say("正式逐条回复版本", "Adopted point-by-point reply version")} value={deliveryReply} onChange={event => { clearDeliveryPreview(); setDeliveryReply(event.target.value); setDeliveryReportIds([]); setDeliveryReports([]); }}><option value="">{say("明确选择回复版本", "Choose an exact reply version")}</option>{deliveryChoices.replies.map(reply => <option key={reply.revisionId} value={reply.revisionId}>{reply.revisionId} · {reply.receiptId} · {reply.active ? say("当前", "current") : say("历史", "historical")} · {reply.itemIds.join(", ")}</option>)}</select></label>
+              {deliveryChoices.replies.find(reply => reply.revisionId === deliveryReply) && <p>{say("该回复实际引用的矩阵版本", "Matrix version actually referenced by this reply")}: {deliveryChoices.replies.find(reply => reply.revisionId === deliveryReply)?.matrix.revisionId}</p>}
+              <label>{say("对应意见矩阵版本", "Corresponding opinion matrix version")}<select aria-label={say("对应意见矩阵版本", "Corresponding opinion matrix version")} value={deliveryMatrix} onChange={event => { clearDeliveryPreview(); setDeliveryMatrix(event.target.value); setDeliveryReportIds([]); setDeliveryReports([]); }}><option value="">{say("明确选择矩阵版本", "Choose an exact matrix version")}</option>{deliveryChoices.matrices.map(matrix => <option key={matrix.revisionId} value={matrix.revisionId}>{matrix.revisionId} · {matrix.receiptId} · {matrix.active ? say("当前", "current") : say("历史", "historical")} · {matrix.itemIds.join(", ")}{matrix.invalidationReasons.length ? ` · ${matrix.invalidationReasons.join("; ")}` : ""}</option>)}</select></label>
+            </>}
+            {deliveryReports.length > 0 && <fieldset><legend>{say("明确纳入所引复现说明与比较清单", "Explicitly include cited reproduction reports and comparison lists")}</legend><p>{say("旧报告可用于前后比较；只纳入这里选中的报告，不附带原始数据或完整分析输入。", "Historical reports can support before/after comparisons. Only checked reports are attached; raw data and full analysis inputs are excluded.")}</p>{deliveryReports.map(report => <label key={report.reportId}><input type="checkbox" aria-label={`${say("纳入复现报告", "Include reproduction report")} ${report.reportId}`} checked={deliveryReportIds.includes(report.reportId)} onChange={event => { clearDeliveryPreview(); setDeliveryReportIds(current => event.target.checked ? [...new Set([...current, report.reportId])] : current.filter(id => id !== report.reportId)); }} />{report.reportId} · {report.contractId} · {report.targetIds.join(", ")} · {report.purposes.join("; ")}</label>)}</fieldset>}
+          </fieldset>}
           {history.length > 0 && <fieldset className="manuscript-export-format-options" disabled={busy} aria-label={say("交接中加入文档格式", "Document formats to include in handoff package")}><legend>{say("选择加入交接包的文档", "Choose documents to include in the handoff package")}</legend>
-            <label><input type="checkbox" aria-label={say("将 DOCX 加入交接包", "Include DOCX in handoff package")} checked={selectedExportFormats.includes("docx")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "docx"])) : formats.filter((format) => format !== "docx")); setExportState(""); }} />{say("将 DOCX 加入交接包", "Include DOCX in handoff package")}</label>
-            <label><input type="checkbox" aria-label={say("将 PDF 加入交接包", "Include PDF in handoff package")} checked={selectedExportFormats.includes("pdf")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "pdf"])) : formats.filter((format) => format !== "pdf")); setExportState(""); }} />{say("将 PDF 加入交接包", "Include PDF in handoff package")}</label>
+            <label><input type="checkbox" aria-label={say("将 DOCX 加入交接包", "Include DOCX in handoff package")} disabled={Boolean(revisionRound)} checked={selectedExportFormats.includes("docx")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "docx"])) : formats.filter((format) => format !== "docx")); setExportState(""); }} />{say("将 DOCX 加入交接包", "Include DOCX in handoff package")}</label>
+            <label><input type="checkbox" aria-label={say("将 PDF 加入交接包", "Include PDF in handoff package")} disabled={Boolean(revisionRound)} checked={selectedExportFormats.includes("pdf")} onChange={(event) => { const checked = event.currentTarget.checked; releaseExport(); setSelectedExportFormats((formats): ManuscriptExportFormatDto[] => checked ? Array.from(new Set<ManuscriptExportFormatDto>([...formats, "pdf"])) : formats.filter((format) => format !== "pdf")); setExportState(""); }} />{say("将 PDF 加入交接包", "Include PDF in handoff package")}</label>
             <p>{say("所选格式会从下方显示的同一冻结稿件投影生成，也可分别保存；取消两项会保留旧的 Markdown／图形交接流程。", "Selected formats are generated from the same frozen manuscript projection shown below and can also be saved separately. Clear both to use the existing Markdown/figure handoff flow.")}</p>
           </fieldset>}
           {handoffChoices.length > 0 && <fieldset disabled={busy}><legend>{say("选择附加文件", "Select optional attachments")}</legend><p>{say("可选择附加本稿实际引用的条目子集，并导出为 BibTeX、RIS 或 CSL JSON。默认不附带整个项目书目库。", "You may attach only the entries cited by this manuscript in BibTeX, RIS or CSL JSON. The full project library is never included by default.")}</p>{handoffChoices.map((choice) => <label key={choice.key}><input type="checkbox" checked={selectedHandoffChoices.includes(choice.key)} onChange={(event) => { releaseExport(); setSelectedHandoffChoices((old) => event.target.checked ? [...new Set([...old, choice.key])] : old.filter((key) => key !== choice.key)); setHandoffPreview(undefined); setExportState(""); }} />{choice.name} · {choice.bytes} bytes · {choice.digest} · {choice.relation}</label>)}</fieldset>}
@@ -1025,13 +1087,14 @@ export function ManuscriptPanel({
             <ManuscriptExportContentPreview projection={exportProjection} en={en} />
           </section>}
           {handoffPreview && <div className="manuscript-handoff-preview" aria-label={say("交接包内容预览", "Handoff package contents preview")}>
+            {handoffPreview.revisionDelivery && <RevisionDeliveryPreview delivery={handoffPreview.revisionDelivery} manuscript={{ manuscriptId: handoffPreview.manuscriptId, draftId: handoffPreview.draftId, artifactId: handoffPreview.artifactId, revisionId: handoffPreview.revisionId, receiptId: history.find(item => item.draftId === handoffPreview.draftId)?.receiptId }} en={en} />}
             <h3>{say("冻结交付内容", "Frozen package contents")}</h3>
             <p>{say("稿件草稿", "Manuscript draft")} {handoffPreview.draftId} · {handoffPreview.revisionId} · {say("预览摘要", "Preview digest")} {handoffPreview.previewHash}</p>
             <p>{say("可独立重跑", "Can rerun independently")}: {say("否", "no")}</p>
             {handoffPreview.issues.length > 0 && <section><h4>{say("未完成或需要说明", "Incomplete or needs explanation")}</h4><ul>{handoffPreview.issues.map((item, i) => <li key={i}>{item}</li>)}</ul></section>}
             {handoffPreview.excluded.length > 0 && <section><h4>{say("未包含内容", "Excluded content")}</h4><ul>{handoffPreview.excluded.map((item, i) => <li key={i}>{item}</li>)}</ul></section>}
             {handoffPreview.files.some((file) => file.name.startsWith("figures/")) && <section><h4>{say("稿件引用的图形与追溯文件", "Figures referenced by the manuscript and trace files")}</h4><ul>{handoffPreview.files.filter((file) => file.name.startsWith("figures/")).map((file) => <li key={file.name}><code>{file.name}</code> · {file.encoding} · {"mimeType" in file ? file.mimeType ?? "" : ""} · {file.bytes} bytes · {file.digest}</li>)}</ul></section>}
-            <ol>{handoffPreview.files.map((file) => <li key={file.name}><details><summary><code>{file.name}</code> · {file.encoding} · {"mimeType" in file ? file.mimeType ?? "" : ""} · {file.bytes} bytes · {file.digest}</summary>{file.name === "研究稿件.md" && file.encoding === "utf8" ? <ManuscriptMarkdownPreview markdown={file.text} en={en} figureAssets={handoffFigureAssets} /> : <p role="status">{file.encoding === "base64" ? say("二进制文件只显示编码、字节数与摘要，不按文本渲染。", "Binary file metadata is shown without rendering its contents as text.") : say("文件内容保留在冻结交接包中；此处显示文件元数据。", "File contents remain in the frozen handoff package; this view shows file metadata.")}</p>}</details></li>)}</ol>
+            <ol>{handoffPreview.files.map((file) => <li key={file.name}><details><summary><code>{file.name}</code> · {file.encoding} · {"mimeType" in file ? file.mimeType ?? "" : ""} · {file.bytes} bytes · {file.digest}</summary>{file.name.endsWith(".md") && file.encoding === "utf8" ? <ManuscriptMarkdownPreview markdown={file.text} en={en} figureAssets={handoffFigureAssets} /> : <p role="status">{file.encoding === "base64" ? say("二进制文件只显示编码、字节数与摘要，不按文本渲染。", "Binary file metadata is shown without rendering its contents as text.") : say("文件内容保留在冻结交接包中；此处显示文件元数据。", "File contents remain in the frozen handoff package; this view shows file metadata.")}</p>}</details></li>)}</ol>
             {selectedExportFormats.length === 0 && <Button disabled={busy} onClick={() => void exportHandoff()}>{say("用桌面保存对话框导出本地交接包", "Save local handoff package with desktop dialog")}</Button>}
           </div>}
           {exportProjection && handoffPreview && selectedExportFormats.length > 0 && <div className="manuscript-export-preparation-panel" data-testid="manuscript-export-preparation">

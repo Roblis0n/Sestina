@@ -8,6 +8,7 @@ import type { StorageDatabase } from "@sestina/storage";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
 import { KernelMaterials, withMaterialVerificationScope } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
+import { KernelOpinions } from "./kernel-opinions.js";
 import { resolveResultsSource } from "./kernel-results.js";
 import { createManuscriptArchive, type ManuscriptHandoffFile } from "./manuscript-archive.js";
 import { createManuscriptMarkdownReflowManifest, decorateManuscriptHandoffMarkdown, wrapManuscriptHandoffBlock } from "./manuscript-external-format.js";
@@ -37,6 +38,7 @@ export interface ManuscriptHandoffPreview {
   issues: string[];
   excluded: string[];
   canRerun: false;
+  revisionDelivery?: Omit<ReturnType<KernelOpinions["deliverySelection"]>, "replyText" | "matrixMarkdown" | "matrixJson" | "reportFiles">;
 }
 export interface ManuscriptHandoffFigureAsset {
   figureRef: { artifactId: string; revisionId: string };
@@ -106,7 +108,7 @@ export class KernelManuscriptHandoff {
     return withMaterialVerificationScope(this.db, this.projectId, () => this.previewInVerificationScope(input));
   }
   private previewInVerificationScope(input: unknown): ManuscriptHandoffPreview {
-    const v = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId", "attachments"]);
+    const v = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "revisionDelivery"]);
     for (const key of ["manuscriptId", "draftId", "artifactId", "revisionId"]) agentId(v[key]);
     if (!Array.isArray(v.attachments) || v.attachments.length > 128) agentFail("invalid_record");
     const selected = v.attachments.map(attachment);
@@ -341,10 +343,26 @@ export class KernelManuscriptHandoff {
       issues, excluded, independentlyRerunnable: "not_established", authorityTransferred: false,
     }, null, 2));
     const files = [manuscriptFile, index, notes, ...attachments.map(a => a.file), ...figureFiles];
+    let revisionDelivery: ManuscriptHandoffPreview["revisionDelivery"];
+    if (v.revisionDelivery !== undefined) {
+      const selection = kernelRecord(v.revisionDelivery, ["replies", "matrix", "reportIds"]);
+      const delivery = new KernelOpinions(this.db, this.projectId).deliverySelection({ manuscriptId: v.manuscriptId, draftId: v.draftId,
+        artifactId: v.artifactId, revisionId: v.revisionId, replies: selection.replies, matrix: selection.matrix, reportIds: selection.reportIds });
+      const { replyText, matrixMarkdown, matrixJson, reportFiles, ...projection } = delivery;
+      revisionDelivery = projection;
+      const extras = [file("逐条回复.md", replyText), file("意见处置矩阵.md", matrixMarkdown), file("意见处置矩阵.json", matrixJson),
+        ...reportFiles.map(output => file(output.name, output.text))];
+      const revisionIndex = file("返修来源与版本索引.json", JSON.stringify({ format: "sestina-revision-delivery", schemaVersion: "1.0.0",
+        manuscript: { manuscriptId: v.manuscriptId, draftId: v.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId: adoption.receiptId },
+        ...projection, files: extras.map(entry => ({ path: entry.name, bytes: entry.bytes, digest: entry.digest, mimeType: entry.mimeType })) }, null, 2));
+      files.push(...extras, revisionIndex);
+      issues.push(...projection.issues);
+    }
     // The same path and content validation is applied during preview and final archive creation.
     createManuscriptArchive(files);
     const frozen = { manuscriptId: String(v.manuscriptId), draftId: String(v.draftId), artifactId: adoption.artifactId,
-      revisionId: adoption.revisionId, files, figureAssets, issues, excluded, bibliographyRecords, canRerun: false as const };
+      revisionId: adoption.revisionId, files, figureAssets, issues, excluded, bibliographyRecords, canRerun: false as const,
+      ...(revisionDelivery ? { revisionDelivery } : {}) };
     return { ...frozen, previewHash: kernelHash(frozen), choices };
   }
 }

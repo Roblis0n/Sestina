@@ -1,5 +1,44 @@
 # Schema 46: manuscript writing workflows
 
+## Selective reproduction-report refresh (2026-10-29)
+
+This increment uses the existing manuscript document format and project format
+51; it does not rewrite historical drafts, reports, or adoption receipts. The
+manuscript source status lists verifiable adopted report candidates without
+choosing a replacement. Contract group, shared target identities and their
+exact paper sources establish a related candidate. Where those relationships
+are incomplete, the selection is marked uncertain and requires explicit author
+confirmation. Neither report title nor creation time supplies this relationship.
+Related reports that are not adopted or cannot be verified are listed as
+unavailable candidates; unreadable reports whose relationship cannot be
+established are counted as an explicit coverage limit rather than silently
+treated as proof of no change. A missing or unverifiable selected report is
+marked unavailable.
+
+`manuscript_check_updates` accepts an optional `reproductionReportId` to compare
+that exact adopted report against the current draft's report. The preview
+contains both report and contract identities, receipts, execution references,
+frozen targets and comparisons, report text, and a three-way conflict between
+the original report, current manuscript text and selected report. Candidate
+adoption, bytes, receipt and comparison are revalidated in the Kernel. A report
+may remain historically valid even if another report exists.
+
+`manuscript_update` selects the report and affected block identities. Author
+edits require an explicit `keep` or `replace` resolution. `keep` preserves the
+author text as an author claim needing calibration while the selected report and
+execution references change; `replace` uses the new report text. The existing
+manuscript, section and block identities and unrelated content remain intact.
+The resulting managed candidate is an ordinary draft, not a formal revision;
+the existing Review and user confirmation append any adopted revision.
+
+The update preview binds the exact candidate, document and report projections.
+The selected request is stored as a managed, versioned update intent so retries
+can be checked for identical parameters. Publication of the draft rechecks the
+preview and manuscript head inside the existing SQLite write transaction that
+inserts the candidate, preventing another database writer from changing that
+baseline between the final check and insertion. Interrupted publication is not
+an adoption, and re-reading or comparing reports does not execute analysis.
+
 ## Exact bibliography bindings and format 49 (2026-10-26)
 
 Format 49 adds optional, Kernel-verified `bibliographyBinding` and

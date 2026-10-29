@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import { KernelRuns, WORKFLOW_TOOL_LIMITS, createProjectStateBackup, kernelHash, parseAgentScope, previewProjectStateRestore, restoreProjectState, type AgentRun } from "@sestina/core";
 import { ToolBroker, RequestBroker, AgentRunService, HostRegistry, KernelApplicationApi } from "@sestina/application";
 import { ManagedPiBridge } from "../../packages/application/src/agent/hosts/managed-pi.js";
+import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { agentFixture, syntheticTransport } from "./agent-fixture.js";
 
 async function managedFixture(maxTokens = 200000, outbound = true) {
@@ -27,7 +28,7 @@ function workflowFor(kind: "claim_check" | "screening", scope: Awaited<ReturnTyp
 }
 
 it.each(["claim_check", "screening"] as const)("allows %s only on the fixed Windows Pi managed single-agent path without an embedded Provider", async kind => {
-  const f = await managedFixture(); f.k.close();
+  const f = await managedFixture(), initialSchema = f.k.schemaVersion; f.k.close();
   const api = new KernelApplicationApi({});
   const host = f.scope.host;
   if (!host) throw Error("fixture_host_missing");
@@ -48,7 +49,8 @@ it.each(["claim_check", "screening"] as const)("allows %s only on the fixed Wind
     await api.quiesce(); api.close();
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     expect(backup.ok).toBe(true); if (!backup.ok) throw Error("backup_failed");
-    expect(backup.value.databaseSchemaVersion).toBe(40);
+    expect(initialSchema).toBe(AGENT_SCHEMA_VERSION);
+    expect(backup.value.databaseSchemaVersion).toBe(initialSchema);
     const restore = { projectRoot: f.root, kernelRecovery: true, backupId: backup.value.backupId };
     const preview = await previewProjectStateRestore(restore);
     expect(preview.ok).toBe(true); if (!preview.ok) throw Error("restore_preview_failed");

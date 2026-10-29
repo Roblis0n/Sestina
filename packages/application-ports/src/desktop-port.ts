@@ -58,6 +58,12 @@ export interface PrepareManuscriptExportInput {
   readonly requestId: string;
   readonly attachments: readonly ManuscriptExportAttachment[];
   readonly formats: readonly ManuscriptExportFormat[];
+  readonly handoffHash?: string;
+  readonly revisionDelivery?: {
+    readonly replies: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
+    readonly matrix: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
+    readonly reportIds: readonly string[];
+  };
 }
 export interface SaveManuscriptExportInput {
   readonly projectId: string;
