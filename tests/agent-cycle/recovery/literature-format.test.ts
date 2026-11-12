@@ -21,6 +21,7 @@ it("upgrades a schema40 copy through the literature format to the current ceilin
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=41");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({

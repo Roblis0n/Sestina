@@ -516,7 +516,8 @@ async function start() {
     exportMaterial: async body => {
       const before=api.status();
       if(!before.projectId||body.projectId!==before.projectId||body.sessionGeneration!==before.sessionGeneration)throw Error("session_changed");
-      const input={artifactId:body.artifactId,revisionId:body.revisionId,part:body.part};
+      if(body.candidateId!==undefined && (body.artifactId!==undefined || body.revisionId!==undefined))throw Error("invalid_payload");
+      const input=body.candidateId!==undefined ? {candidateId:body.candidateId,part:body.part} : {artifactId:body.artifactId,revisionId:body.revisionId,part:body.part};
       const prepared=api.exportSelectedMaterial(input,before.sessionGeneration);
       const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Export a material copy — external copies require your care":"导出材料副本——外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
       if(selected.canceled||!selected.filePath)return {cancelled:true};
@@ -1063,7 +1064,7 @@ async function start() {
         pickMaterial: ["projectId", "sessionGeneration", "requestId"],
         importManuscriptExternal: ["projectId", "sessionGeneration", "manuscriptId", "baselineDraftId", "baselineReceiptId", "requestId"],
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
-        exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "part"],
+        exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "candidateId", "part"],
         exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "revisionDelivery", "previewHash"],
         prepareManuscriptExport: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "formats", "requestId", "projectionHash", "handoffHash", "revisionDelivery"],
         saveManuscriptExport: ["projectId", "sessionGeneration", "exportId", "previewHash", "format"],

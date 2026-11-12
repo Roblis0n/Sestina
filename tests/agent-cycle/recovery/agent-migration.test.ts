@@ -24,6 +24,7 @@ async function oldFixture() {
   withTransaction(f.k.database, () =>
     f.k.database.withKernelWrite("migration", () => {
       f.k.database.exec("DROP TABLE research_continuity");
+      f.k.database.exec("DROP TABLE research_literature_register_events"); f.k.database.exec("DROP TABLE research_author_matrix_events");
       f.k.database.run("DELETE FROM migrations WHERE version>=31");
     }),
   );

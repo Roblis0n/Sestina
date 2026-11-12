@@ -134,7 +134,14 @@ export function AnalysisPreparationReview({
       {prepared && (
         <section aria-label={say("准备影响预览", "Preparation impact preview")}>
           <h4>{say("准备前后影响", "Before and after preparation")}</h4>
-          {prepared.counts ? (
+          {prepared.ols ? <section aria-label={say("回归完整案例准备", "Regression complete-case preparation")}>
+            <p>{say("来源记录号从1开始，对应所选版本中的逻辑数据记录；CSV不计表头，带引号换行时不等于物理文件行号。", "Source record numbers start at 1 and identify logical data records in the selected revision. CSV headers are excluded; quoted newlines mean these are not physical file line numbers.")}</p>
+            <p>{say("原始记录 → 联合排除 → 有效完整案例", "Original records → jointly excluded → valid complete cases")}: {prepared.ols.originalRecords} → {prepared.ols.jointExcludedRows} → {prepared.ols.validRows}</p>
+            <p>{say("逐字段缺失（可重叠；联合排除每行只计一次）", "Missing by field (may overlap; joint exclusions count each row once)")}: {prepared.ols.fields.map(field => `${field}: ${prepared.ols?.missingByField[field]}`).join(" · ")}</p>
+            <p>{say("完全重复记录候选全部保留", "Exact duplicate candidates are all retained")}: {prepared.ols.duplicateCandidateCount}. {say("个体标识检查", "Identifier check")}: {prepared.ols.subjectCheck.status}; {say("缺失", "missing")}: {prepared.ols.subjectCheck.missingRows}; {say("重复", "duplicate")}: {prepared.ols.subjectCheck.duplicateRows}. {say("此检查不能证明独立性。", "This check cannot establish independence.")}</p>
+            <details><summary>{say("查看联合排除来源与原因", "Inspect jointly excluded row locations and reasons")}</summary><ul>{prepared.ols.excludedRows.map(row => <li key={row.sourceRecord}>{say("原始记录", "Source record")} {row.sourceRecord}: {say("所选字段缺失", "Missing selected fields")} {row.missingFields.join(", ")}</li>)}</ul><p>{say("界面至多显示50行，完整位置保留在冻结准备快照。", "The interface shows at most 50 rows. All locations are retained in the frozen preparation snapshot.")}</p></details>
+            <details><summary>{say("查看完整案例设计矩阵与来源", "Inspect the complete-case design matrix and sources")}</summary><div className="workflow-table-scroll" role="region" tabIndex={0} aria-label={say("回归设计矩阵", "Regression design matrix")}><table><thead><tr><th>{say("原始记录", "Source record")}</th>{prepared.ols.fields.map(field => <th key={field}>{field}</th>)}</tr></thead><tbody>{prepared.ols.completeRows.map(row => <tr key={row.sourceRecord}><th scope="row">{row.sourceRecord}</th>{[row.y, ...row.x].map((value, index) => <td key={index}>{value}</td>)}</tr>)}</tbody></table></div></details>
+          </section> : prepared.counts ? (
             <dl className="workflow-counts">
               <div><dt>{say("原始记录", "Original records")}</dt><dd>{prepared.counts.originalRecords}</dd></div>
               <div><dt>{say("保留记录", "Retained records")}</dt><dd>{prepared.counts.retainedRecords}</dd></div>

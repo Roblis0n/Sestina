@@ -153,6 +153,23 @@ describe("W06 opinion client projection", () => {
     value.reproductionStatuses = [{ itemId: "other-item", reportId: "report-1", targetId: "target-1", status: "current", reasons: [] }];
     expect(() => decodeOpinionWorkspace(value)).toThrow();
   });
+  it("requires an inspectable logarithmic probability for an OLS underflow basis", () => {
+    const ref = {
+      schemaVersion: "1.0.0", reportId: "report-1", contractId: "contract-1", contractDigest: "a".repeat(64),
+      targetId: "target-1", targetDigest: "b".repeat(64), comparisonDigest: "c".repeat(64),
+      artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1", candidateId: "candidate-2", reportDigest: "d".repeat(64),
+      runId: "run-1", timing: "post_hoc", sourceRef: { sourceKind: "analysis-job", runId: "run-1", jobAttemptId: "job-1", executionIdentity: "e".repeat(64), output: { candidateId: "candidate-3", digest: "f".repeat(64), name: "statistics.json", bytes: 42 } }, executionStatus: "completed", metric: "p", reportedText: "p < 0.05",
+      value: null, actual: null, rawActual: null, absoluteDifference: null, relativeDifference: null, unit: "dimensionless", precision: null, judgment: "scope_uncertain", comparisonReason: "conditions_or_paper_sample_unproven", undefinedReason: "probability_underflow", missing: [], rule: { kind: "unconfirmed" }, mappingSummary: "{}", scope: null,
+      ols: { termId: "field:x", metric: "pTwoSided", modelId: "model-1", numericJudgment: "within_tolerance", conditions: { identity: "matched", model: "matched", variables: "matched", units: "matched", sample: "unproven", inference: "matched" }, valueStatus: "probability_underflow", log10Probability: -400 },
+    };
+    const value = structuredClone(workspace()) as unknown as Record<string, unknown>;
+    const item = (value.round as { items: Record<string, unknown>[] }).items[0];
+    if (!item) throw Error("missing test item");
+    item.reproductionRefs = [ref]; value.availableReproductions = [ref];
+    expect(decodeOpinionWorkspace(value).availableReproductions[0]?.ols?.log10Probability).toBe(-400);
+    item.reproductionRefs = [{ ...ref, ols: { ...ref.ols, log10Probability: null } }];
+    expect(() => decodeOpinionWorkspace(value)).toThrow("invalid_opinions_projection");
+  });
   it("keeps the active adopted manuscript current when a newer saved draft is not adopted", () => {
     const manuscriptId = "rman_123456789ABCDEFGHJKMNPQRS";
     const material = (draftId: string) => ({

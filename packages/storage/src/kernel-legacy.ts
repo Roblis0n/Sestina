@@ -13,7 +13,7 @@ export function verifyKernelTargetShape(db: StorageDatabase): void {
   const materialRows = rows.filter(r => r.tbl_name === "research_material_candidates");
   for (const table of AGENT_TABLES) {
     const actual = rows.filter(r => r.tbl_name === table);
-    if (actual.length && (actual.length !== (table === "research_agent_runs" ? 3 : 2) || actual.some(r => r.type === "table" ? r.name !== table || r.sql !== AGENT_TABLE_SQL[table as keyof typeof AGENT_TABLE_SQL] : r.type !== "index" || !new RegExp(`^sqlite_autoindex_${table}_[12]$`).test(r.name) || r.sql !== null)))
+    if (actual.length && (actual.length !== (["research_agent_runs", "research_literature_register_events", "research_author_matrix_events"].includes(table) ? 3 : 2) || actual.some(r => r.type === "table" ? r.name !== table || r.sql !== AGENT_TABLE_SQL[table as keyof typeof AGENT_TABLE_SQL] : r.type !== "index" || !new RegExp(`^sqlite_autoindex_${table}_[12]$`).test(r.name) || r.sql !== null)))
       throw new SestinaError(SestinaErrorCode.database_corrupt, "Unrecognized agent schema structure");
   }
   if (materialRows.length && (materialRows.length !== 3 || materialRows.some(r => r.type === "table" ? r.name !== "research_material_candidates" || r.sql !== MATERIAL_CANDIDATE_SQL : r.type !== "index" || !["sqlite_autoindex_research_material_candidates_1", "sqlite_autoindex_research_material_candidates_2"].includes(r.name) || r.sql !== null)))

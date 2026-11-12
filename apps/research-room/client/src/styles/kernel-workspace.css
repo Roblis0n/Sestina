@@ -443,6 +443,11 @@
 .reproduction-table td:nth-child(-n+6) { white-space: nowrap; }
 .reproduction-table :is(th, td):nth-child(7), .reproduction-table :is(th, td):nth-child(8) { min-width: 18rem; white-space: pre-wrap; }
 .reproduction-table:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.ols-reproduction-table table { width: 100%; min-width: 32rem; table-layout: fixed; }
+.ols-reproduction-table :is(th, td), .ols-reproduction-table td:nth-child(-n+6) { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.ols-report-fields table { width: 100%; min-width: 0; table-layout: fixed; }
+.ols-report-fields :is(th, td), .ols-report-fields td:nth-child(-n+6) { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ols-report-fields :is(th, td):first-child { width: 32%; }
 
 .manuscript-panel { container: manuscript / inline-size; }
 .manuscript-panel :is(section, article, aside, fieldset, label, details, .manuscript-editor, .manuscript-layout) { min-width: 0; }
@@ -511,6 +516,7 @@
 .manuscript-figure-reference { overflow-wrap: anywhere; }
 .manuscript-source-diff .manuscript-figure-diff { margin-block: .75rem; padding: .75rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
 .manuscript-panel pre, .manuscript-markdown-source { max-width: 100%; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 34rem; }
+.manuscript-panel .manuscript-rendered-preview blockquote { overflow-wrap: anywhere; }
 .manuscript-preview-table-wrap { max-width: 100%; overflow-x: auto; }
 .manuscript-preview-table-wrap:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .manuscript-preview-table-wrap table { min-width: 100%; border-collapse: collapse; }

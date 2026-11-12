@@ -97,6 +97,17 @@ export interface ManagedMaterial {
     readonly candidateId: string;
     readonly target?: { readonly artifactId: string; readonly revisionId: string };
   };
+  /** An author-created matrix has its own provenance; it is never a model Run. */
+  readonly authorMatrix?: {
+    readonly kind: "evidence_matrix";
+    readonly sourceType: "local_author";
+    readonly draftCandidateId: string;
+    readonly matrixId: string;
+    readonly preparationId: string;
+    readonly preparationRevision: number;
+    readonly preparationDigest: string;
+    readonly target?: { readonly artifactId: string; readonly revisionId: string };
+  };
   /** Structured numerical provenance for an adopted Results Markdown artifact. */
   readonly results?: {
     readonly kind: "results_draft";
@@ -112,7 +123,7 @@ export interface ManagedMaterial {
   readonly opinions?: ManagedOpinionProvenance;
   /** Exact generated assets and verified Results provenance; only the figure Kernel writes this marker. */
   readonly figure?: {
-    readonly kind: "descriptive_summary_point" | "welch_mean_difference_ci";
+    readonly kind: "descriptive_summary_point" | "welch_mean_difference_ci" | "ols_coefficient_ci";
     readonly figureId: string;
     readonly draftId: string;
     readonly documentDigest: string;
@@ -224,6 +235,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "derivedFromCandidateIds",
     "textRevision",
     "literature",
+    "authorMatrix",
     "results",
     "opinions",
     "manuscript",
@@ -293,6 +305,18 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     if (!(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
     if (p.target !== undefined) { const t=kernelRecord(p.target,["artifactId","revisionId"]);kernelId(t.artifactId,"rart_");kernelId(t.revisionId,"rrev_"); }
   }
+  if (v.authorMatrix !== undefined) {
+    const p = kernelRecord(v.authorMatrix, ["kind", "sourceType", "draftCandidateId", "matrixId", "preparationId", "preparationRevision", "preparationDigest", "target"]);
+    if (p.kind !== "evidence_matrix" || p.sourceType !== "local_author" || v.literature !== undefined ||
+      !/^mat_[a-f0-9]{32}$/.test(String(p.draftCandidateId)) ||
+      !(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
+    for (const field of ["matrixId", "preparationId"]) {
+      kernelText(p[field], 160);
+      if (!/^[a-zA-Z0-9_.:-]+$/.test(p[field])) throw new KernelFault("invalid_record");
+    }
+    kernelInteger(p.preparationRevision, 1); kernelSha(p.preparationDigest);
+    if (p.target !== undefined) { const target = kernelRecord(p.target, ["artifactId", "revisionId"]); kernelId(target.artifactId, "rart_"); kernelId(target.revisionId, "rrev_"); }
+  }
   if (v.results !== undefined) {
     const p = kernelRecord(v.results, ["kind", "draftCandidateId", "runId", "candidateId", "sourceRefs", "comparisonId", "updateBlockIds", "target"]);
     if (p.kind !== "results_draft" || !(v.derivedFromCandidateIds as string[] | undefined)?.includes(String(p.draftCandidateId))) throw new KernelFault("invalid_record");
@@ -359,7 +383,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   let normalizedFigure: ManagedMaterial["figure"];
   if (v.figure !== undefined) {
     const p = kernelRecord(v.figure, ["kind", "figureId", "draftId", "documentDigest", "specDigest", "plotDataDigest", "sourceRefs", "target"]);
-    if (p.kind !== "descriptive_summary_point" && p.kind !== "welch_mean_difference_ci") throw new KernelFault("invalid_record");
+    if (p.kind !== "descriptive_summary_point" && p.kind !== "welch_mean_difference_ci" && p.kind !== "ols_coefficient_ci") throw new KernelFault("invalid_record");
     kernelText(p.figureId, 160); kernelText(p.draftId, 160);
     for (const key of ["documentDigest", "specDigest", "plotDataDigest"]) kernelSha(p[key]);
     if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length !== 1) throw new KernelFault("invalid_record");

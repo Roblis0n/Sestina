@@ -239,14 +239,14 @@ export class StorageDatabase {
             ? constants.SQLITE_OK
             : constants.SQLITE_DENY;
         }
-        const workflow =
+        const workflow = ["research_literature_register_events", "research_author_matrix_events"].includes(table ?? "") || (
           (KERNEL_WORKFLOW_TABLES as readonly string[]).includes(table ?? "") &&
-          table !== "research_projection_outbox";
+          table !== "research_projection_outbox");
         const canonical =
           (KERNEL_CANONICAL_TABLES as readonly string[]).includes(
             table ?? "",
           ) || table === "research_projection_outbox";
-        const run = AGENT_TABLES.includes(table ?? "");
+        const run = !["research_literature_register_events", "research_author_matrix_events"].includes(table ?? "") && AGENT_TABLES.includes(table ?? "");
         return (this.kernelMode === "canonical" && (canonical || workflow || run)) ||
           (this.kernelMode === "run" && run) ||
           (this.kernelMode === "workflow" && workflow)

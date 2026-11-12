@@ -19,11 +19,12 @@ import {
   type WorkflowResultsDto,
   type WorkflowInputDto,
 } from "../../api/workflow-dto.js";
-import type {
-  LiteratureEntryDto,
+import { decodeMatrixSelection, type MatrixSelectionRowDto, type
   LiteratureInputDto,
 } from "../../api/literature-dto.js";
 import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+import { decodeLiteratureRegister, type RegisterPreparationDto } from "../../api/literature-register-dto.js";
+import { LiteraturePreparationSummary } from "./LiteraturePreparationSummary.js";
 import { Button } from "../primitives/Button.js";
 
 export function LiteratureWorkflowPanel({
@@ -58,12 +59,13 @@ export function LiteratureWorkflowPanel({
     [screening, setScreening] = useState(""),
     [screened, setScreened] = useState<WorkflowResultsDto>(),
     [matrix, setMatrix] = useState(""),
-    [entries, setEntries] = useState<LiteratureEntryDto[]>([]),
+    [entries, setEntries] = useState<MatrixSelectionRowDto[]>([]),
     [entryIds, setEntryIds] = useState<string[]>([]),
     [confirmed, setConfirmed] = useState(false),
     [outbound, setOutbound] = useState(false),
     [briefContextOutbound, setBriefContextOutbound] = useState(false),
     [preview, setPreview] = useState<LiteratureInputDto>(),
+    [registerPreparation, setRegisterPreparation] = useState<RegisterPreparationDto>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [requests, setRequests] = useState(16);
@@ -114,6 +116,7 @@ export function LiteratureWorkflowPanel({
     const workflow = designStepPrefill.prefill.workflow;
     const config = workflow.config as Record<string, unknown>;
     setKind(workflow.kind as "evidence_matrix" | "literature_draft");
+    setRegisterPreparation(undefined);
     setQuestion(typeof config.question === "string" ? config.question : "");
     setPurpose(typeof config.extractionGoal === "string" ? config.extractionGoal : designStepPrefill.prefill.goal);
     setSelected([...new Set(designStepPrefill.prefill.materials.map((material) => material.revisionId))]);
@@ -141,7 +144,12 @@ export function LiteratureWorkflowPanel({
       const ref = (
         event as CustomEvent<{ artifactId: string; revisionId: string }>
       ).detail;
+      if (designStepPrefill && choices.some((choice) => choice.artifactId === ref.artifactId && choice.revisionId === ref.revisionId && choice.material.authorMatrix)) {
+        setError(say("作者矩阵综述仅接收所选行及必要来源；请返回普通文献入口准备，不能附加设计步骤的额外上下文。", "Author-matrix synthesis accepts selected rows and necessary sources only. Use the regular literature entry; additional design-step context cannot be attached."));
+        return;
+      }
       setKind("literature_draft");
+      setRegisterPreparation(undefined);
       setMatrix(ref.revisionId);
       setEntries([]);
       setPreview(undefined);
@@ -165,18 +173,39 @@ export function LiteratureWorkflowPanel({
     const opinionPrefill = (event: Event) => {
       const detail = (event as CustomEvent<{ question?: string; evidence?: { artifactId: string; revisionId: string }[] }>).detail;
       const revisions = (detail.evidence ?? []).filter((ref) => choices.some((choice) => choice.artifactId === ref.artifactId && choice.revisionId === ref.revisionId)).map((ref) => ref.revisionId);
-      setKind("evidence_matrix"); setQuestion(detail.question ?? ""); setPurpose(say("根据作者确认的意见补充文献证据；开始前核对范围。", "Add literature evidence for the author-confirmed opinion; verify scope before starting.")); setSelected(revisions); setScreening(""); setMatrix(""); setEntries([]); setPreview(undefined); setConfirmed(false); setOutbound(false);
+      setRegisterPreparation(undefined); setKind("evidence_matrix"); setQuestion(detail.question ?? ""); setPurpose(say("根据作者确认的意见补充文献证据；开始前核对范围。", "Add literature evidence for the author-confirmed opinion; verify scope before starting.")); setSelected(revisions); setScreening(""); setMatrix(""); setEntries([]); setPreview(undefined); setConfirmed(false); setOutbound(false);
       if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+    };
+    const registerPrefill = (event: Event) => {
+      const id = (event as CustomEvent<{ preparationId?: string }>).detail.preparationId;
+      if (!id) return;
+      if (designStepPrefill) {
+        setError(say("当前为已采纳设计的绑定步骤；请返回普通文献入口后接续清单准备。", "This is a bound step from an adopted design. Return to the regular literature entry to continue a register preparation."));
+        return;
+      }
+      void researchRoomApi.kernel(projectId, "workflow_register_read", { input: { offset: 0, limit: 20 } }, decodeLiteratureRegister).then((view) => {
+        const preparation = view.preparations.find((item) => item.id === id);
+        if (preparation?.state !== "current") throw Error("register_preparation_stale");
+        setRegisterPreparation(preparation);
+        setKind("evidence_matrix"); setQuestion(preparation.question); setPurpose(preparation.extractionGoal);
+        setSelected(preparation.materials.map((material) => material.revisionId));
+        const supplied = (preparation.workflow.config as { materials?: { revisionId: string; providedScope: string }[] }).materials ?? [];
+        setScopes(Object.fromEntries(supplied.map((item) => [item.revisionId, item.providedScope])));
+        setScreening(""); setMatrix(""); setPreview(undefined); setConfirmed(false); setOutbound(false); setError("");
+        if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+      }).catch((e: unknown) => { setError(`${say("无法接续已保存准备，请重新核对来源。", "Cannot continue the saved preparation; recheck its sources.")} (${e instanceof Error ? e.message : "operation_failed"})`); });
     };
     window.addEventListener("sestina-literature-select", choose);
     window.addEventListener("sestina-opinion-literature-prefill", opinionPrefill);
+    window.addEventListener("sestina-register-literature-prefill", registerPrefill);
     window.addEventListener("sestina-before-navigate", leave);
     return () => {
       window.removeEventListener("sestina-literature-select", choose);
       window.removeEventListener("sestina-opinion-literature-prefill", opinionPrefill);
+      window.removeEventListener("sestina-register-literature-prefill", registerPrefill);
       window.removeEventListener("sestina-before-navigate", leave);
     };
-  }, [choices, say]);
+  }, [choices, say, projectId, designStepPrefill]);
   const reset = () => {
     setPreview(undefined);
     setConfirmed(false);
@@ -231,6 +260,14 @@ export function LiteratureWorkflowPanel({
   };
   const inspect = () =>
     act(async () => {
+      if (registerPreparation) {
+        const view = await researchRoomApi.kernel(projectId, "workflow_register_read", { input: { offset: 0, limit: 20 } }, decodeLiteratureRegister);
+        const current = view.preparations.find((item) => item.id === registerPreparation.id);
+        if (current?.state !== "current") throw Error("register_preparation_stale");
+        setRegisterPreparation(current);
+        setPreview({ workflow: current.workflow, materials: current.materials.map((material) => ({ ...material, outbound })) });
+        return;
+      }
       if (designStepPrefill) {
         if (designStepPrefill.prefill.workflow.kind !== kind) throw Error("design_workflow_changed");
         setPreview({
@@ -321,11 +358,12 @@ export function LiteratureWorkflowPanel({
             )}
           </p>
         )}
+        {registerPreparation && <div role="status"><p>{say("本任务从已保存的文献清单准备接续，材料和范围按确切版本绑定；创建任务前会重新核对。", "This task continues a saved register preparation, bound to exact material revisions and scope; it will be checked again before task creation.")}</p><p>{say("材料版本", "Material revisions")}: {registerPreparation.materials.length} · {say("条目关联", "Entry links")}: {registerPreparation.relations.length} · {say("缺材料条目", "Entries missing material")}: {registerPreparation.missing.length}</p><LiteraturePreparationSummary preparation={registerPreparation} en={en} /><Button onClick={() => { setRegisterPreparation(undefined); setPreview(undefined); setConfirmed(false); setOutbound(false); }}>{say("改为手动选择材料", "Switch to manual material selection")}</Button></div>}
         <label>
           {say("文献阶段", "Literature stage")}
           <select
             aria-label={say("文献阶段", "Literature stage")}
-            disabled={Boolean(designStepPrefill)}
+            disabled={Boolean(designStepPrefill ?? registerPreparation)}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as typeof kind);
@@ -347,7 +385,7 @@ export function LiteratureWorkflowPanel({
           {say("本次研究问题", "Research question for this task")}
           <textarea
             rows={2}
-            disabled={Boolean(designStepPrefill)}
+            disabled={Boolean(designStepPrefill ?? registerPreparation)}
             value={question}
             onChange={(e) => {
               setQuestion(e.target.value);
@@ -361,7 +399,7 @@ export function LiteratureWorkflowPanel({
             : say("写作小节目标", "Writing section goal")}
           <textarea
             rows={2}
-            disabled={Boolean(designStepPrefill)}
+            disabled={Boolean(designStepPrefill ?? registerPreparation)}
             value={purpose}
             onChange={(e) => {
               setPurpose(e.target.value);
@@ -370,7 +408,7 @@ export function LiteratureWorkflowPanel({
           />
         </label>
         {kind === "evidence_matrix" ? (
-          <fieldset disabled={Boolean(designStepPrefill)}>
+          <fieldset disabled={Boolean(designStepPrefill ?? registerPreparation)}>
             <legend>{say("设计步骤材料与筛选范围", "Design-step materials and screening scope")}</legend>
             <label>
               {say(
@@ -523,7 +561,7 @@ export function LiteratureWorkflowPanel({
                 </option>
                 {choices
                   .filter(
-                    (c) => c.material.literature?.kind === "evidence_matrix",
+                    (c) => c.material.literature?.kind === "evidence_matrix" || (!designStepPrefill && c.material.authorMatrix?.sourceType === "local_author"),
                   )
                   .map((c) => (
                     <option key={c.revisionId} value={c.revisionId}>
@@ -536,6 +574,7 @@ export function LiteratureWorkflowPanel({
                   ))}
               </select>
             </label>
+            {choices.some((c) => c.revisionId === matrix && c.material.authorMatrix) && <p>{say("作者矩阵综述只包括明确选中的证据行、摘录、书目关系及必要范围说明，不附加其他记忆、设计或材料。", "Author-matrix synthesis includes only explicitly selected evidence rows, quotations, bibliography relations and necessary scope limitations. Other memories, designs and materials are excluded.")}</p>}
             <Button
               disabled={!matrix}
               onClick={() =>
@@ -544,14 +583,11 @@ export function LiteratureWorkflowPanel({
                   if (!c) throw Error("matrix_missing");
                   const source = await researchRoomApi.kernel(
                     projectId,
-                    "material_source",
+                    "workflow_literature_matrix",
                     { input: { artifactId: c.artifactId, revisionId: matrix } },
-                    decodeMaterialSource,
+                    decodeMatrixSelection,
                   );
-                  const doc = JSON.parse(source.text) as {
-                    rows: LiteratureEntryDto[];
-                  };
-                  setEntries(doc.rows);
+                  setEntries(source.document.rows);
                   setEntryIds([]);
                   reset();
                 })
@@ -581,6 +617,8 @@ export function LiteratureWorkflowPanel({
                 </legend>
                 <p>{r.fields.finding}</p>
                 <p>{r.fields.limitations}</p>
+                {r.interpretation && <p>{say("作者解释（未验证，也将外发）", "Author interpretation (unverified, also sent)")}: {r.interpretation}</p>}
+                {r.entryId && <p>{say("书目条目", "Bibliography entry")}: {r.entryId}</p>}
                 {r.note && (
                   <p>
                     {say("用户笔记（也将外发）", "User note (also sent)")}:{" "}
@@ -693,6 +731,10 @@ export function LiteratureWorkflowPanel({
               disabled={executionHost !== "pi-cli" || !managedPi}
               onClick={() =>
                 void act(async () => {
+                  if (registerPreparation) {
+                    const current = await researchRoomApi.kernel(projectId, "workflow_register_read", { input: { offset: 0, limit: 20 } }, decodeLiteratureRegister);
+                    if (!current.preparations.some((item) => item.id === registerPreparation.id && item.state === "current")) throw Error("register_preparation_stale");
+                  }
                   const input = {
                     ...preview,
                     goal: designStepPrefill?.prefill.goal ?? `${question}\n${purpose}`,

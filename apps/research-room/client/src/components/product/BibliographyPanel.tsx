@@ -4,6 +4,7 @@ import { desktop } from "../../api/desktop.js";
 import { decodeLocalJson, requireLocalValue } from "../../api/kernel-dto.js";
 import type { MaterialListDto } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
+import { SavedMetadataSelection } from "./SavedMetadataSelection.js";
 
 type BibliographyFormat = "bibtex" | "ris" | "csl-json";
 interface BibliographyImport {
@@ -540,6 +541,7 @@ export function BibliographyPanel({
           </Button>
         </>
       )}
+      <SavedMetadataSelection projectId={projectId} en={en} readOnly={readOnly || busy} {...(metadata ? { refreshKey: metadata.candidateId } : {})} bibliographies={choices} />
     </details>
   );
 }

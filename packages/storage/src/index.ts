@@ -1,6 +1,6 @@
 // Connection and pragmas
 export { MATERIAL_SCHEMA_VERSION, migration026 } from "./material-schema.js";
-export { AGENT_SCHEMA_VERSION, AGENT_TABLES, migration027, migration028, migration029, migration030, migration031, migration032, migration033, migration034, migration035, migration036, migration037, migration038, migration039, migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051 } from "./agent-schema.js";
+export { AGENT_SCHEMA_VERSION, AGENT_TABLES, migration027, migration028, migration029, migration030, migration031, migration032, migration033, migration034, migration035, migration036, migration037, migration038, migration039, migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058 } from "./agent-schema.js";
 export { acquireProjectWriteLease } from "./project-write-lease.js";
 export {
   KERNEL_MIGRATIONS,

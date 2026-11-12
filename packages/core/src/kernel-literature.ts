@@ -18,12 +18,15 @@ import {
   type LiteratureEntry,
   type LiteratureCoverage,
   type LiteratureCitation,
+  type AuthorMatrixDocument,
+  type AuthorMatrixRow,
   type WorkflowInput,
   type ClaimMapping,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelMaterials } from "./kernel-materials.js";
+import { KernelAuthorMatrix, renderAuthorMatrix } from "./kernel-author-matrix.js";
 import { workflowReads, sourceKey } from "./kernel-workflows.js";
 
 function merged(ranges: { start: number; end: number }[]) {
@@ -298,12 +301,14 @@ export function renderLiterature(doc: LiteratureDocument) {
 export class KernelLiterature {
   readonly runs: KernelRuns;
   readonly materials: KernelMaterials;
+  readonly author: KernelAuthorMatrix;
   constructor(
     db: StorageDatabase,
     readonly projectId: string,
   ) {
     this.runs = new KernelRuns(db, projectId);
     this.materials = new KernelMaterials(db, projectId);
+    this.author = new KernelAuthorMatrix(db, projectId);
   }
   base(runId: string, candidateId: string): LiteratureDocument {
     const run = this.runs.read(runId),
@@ -622,6 +627,7 @@ export class KernelLiterature {
     return c;
   }
   validateMaterial(material: ManagedMaterial) {
+    if (material.authorMatrix) { this.author.validateMaterial(material); return; }
     const p = material.literature;
     if (!p) return;
     const doc = this.readDraft(
@@ -642,6 +648,7 @@ export class KernelLiterature {
   matrix(ref: { artifactId: string; revisionId: string }) {
     const source = this.materials.read(ref),
       p = source.material.literature;
+    if (source.material.authorMatrix) return this.author.matrix(ref);
     if (p?.kind !== "evidence_matrix") agentFail("matrix_not_adopted");
     const doc = this.readDraft(
       this.base(p.runId, p.candidateId),
@@ -653,6 +660,63 @@ export class KernelLiterature {
     )
       agentFail("literature_binding_changed");
     return { source, doc: this.published(doc) };
+  }
+  private authorInput(v: Record<string, unknown>, source: ReturnType<KernelMaterials["read"]>, doc: AuthorMatrixDocument) {
+    if (source.newerRevisionId) agentFail("literature_dependency_stale");
+    if (!Array.isArray(v.entryIds) || !v.entryIds.length || v.entryIds.length > 128 || new Set(v.entryIds).size !== v.entryIds.length) agentFail("invalid_record");
+    const rows = v.entryIds.map(id => doc.rows.find(row => row.id === id && row.selected) ?? agentFail("relation_mismatch"));
+    this.author.assertCurrent({ ...doc, rows });
+    const citations = rows.flatMap(row => row.citations);
+    const grouped = new Map<string, typeof citations>();
+    for (const citation of citations) {
+      const key = `${citation.sourceRef.artifactId}:${citation.sourceRef.revisionId}`;
+      grouped.set(key, [...(grouped.get(key) ?? []), citation]);
+    }
+    const matrixRef = v.matrix as { artifactId: string; revisionId: string };
+    const materials: AgentMaterialScope[] = [{ artifactId: matrixRef.artifactId,
+      revisionId: matrixRef.revisionId, contentHash: source.material.parsed.digest,
+      permissionVersion: source.material.privacyVersion, fragmentIds: [], outbound: true }];
+    const coverageMaterials: LiteratureCoverage["materials"] = [];
+    for (const [key, group] of grouped) {
+      const first = group[0] ?? agentFail("source_missing"),
+        dependency = doc.dependencies.find(item => `${item.artifactId}:${item.revisionId}` === key) ?? agentFail("source_missing");
+      const rawRanges = group.map(citation => ({ fragmentId: citation.sourceRef.fragmentId, start: citation.start, end: citation.end }))
+        .sort((a, b) => a.fragmentId < b.fragmentId ? -1 : a.fragmentId > b.fragmentId ? 1 : a.start - b.start || a.end - b.end);
+      const selectedRanges: { fragmentId: string; start: number; end: number }[] = [];
+      for (const range of rawRanges) {
+        const previous = selectedRanges.at(-1);
+        if (previous?.fragmentId === range.fragmentId && previous.end >= range.start) previous.end = Math.max(previous.end, range.end);
+        else selectedRanges.push({ ...range });
+      }
+      const fragmentIds = [...new Set(selectedRanges.map(range => range.fragmentId))];
+      materials.push({ ...dependency, fragmentIds, selectedRanges, outbound: true });
+      const read = this.materials.read({ artifactId: dependency.artifactId, revisionId: dependency.revisionId });
+      const snapshot = doc.preparations.find(item => item.preparation.links.some(link => link.id === first.linkId)) ?? agentFail("source_missing");
+      const supplied = snapshot.preparation.workflow.config.materials.find(item => item.artifactId === dependency.artifactId && item.revisionId === dependency.revisionId);
+      coverageMaterials.push({ artifactId: dependency.artifactId, revisionId: dependency.revisionId, name: read.material.name,
+        providedScope: supplied?.providedScope ?? "unknown", readState: "unread", readCharacters: 0, suppliedCharacters: read.text.length,
+        approvedFragments: fragmentIds.length, suppliedFragments: read.fragments.length, ranges: [], gaps: read.material.gaps,
+        authorConfirmedRanges: group.map(c => ({ sourceKey: c.sourceKey, start: c.start, end: c.end })) });
+    }
+    const matrix = { ...matrixRef, digest: source.material.parsed.digest };
+    const entries = rows.map(row => {
+      const snapshot = doc.preparations.find(item => kernelHash(item.reference) === kernelHash(row.sourcePreparation)) ?? agentFail("source_missing");
+      const bibliography = snapshot.entries.find(entry => entry.entryId === row.entryId) ?? agentFail("source_missing");
+      const decision = snapshot.decisions.find(item => item.entryId === row.entryId) ?? agentFail("source_missing");
+      const linkIds = new Set([row.linkId, ...row.citations.map(c => c.linkId)]);
+      const relations = snapshot.preparation.relations.filter(relation => relation.entryId === row.entryId && linkIds.has(relation.linkId));
+      return { id: row.id, materialId: row.materialId, fields: row.fields, note: row.note, citations: row.citations, unverified: row.unverified,
+        sourceType: "local_author" as const, entryId: row.entryId, linkId: row.linkId, sourcePreparation: row.sourcePreparation,
+        fieldStates: row.fieldStates, interpretation: row.interpretation, bibliography: { binding: bibliography.binding, projection: bibliography.projection }, decision, relations };
+    });
+    const coverage: LiteratureCoverage = { materialCount: coverageMaterials.length, evidenceCount: rows.length,
+      unread: coverageMaterials.length, partial: 0, materials: coverageMaterials };
+    const workflow: WorkflowInput = { schemaVersion: "1.0.0", kind: "literature_draft", revision: 1, config: {
+      question: v.question, section: v.section, matrix, entryIds: v.entryIds, entries, coverage,
+      authorScope: { sourceType: "local_author", preparation: doc.preparation, extractionGoal: doc.extractionGoal, entryCount: doc.coverage.entryCount,
+        missing: doc.coverage.missing, rules: doc.preparations.filter(item => kernelHash(item.reference) === kernelHash(doc.preparation) || rows.some(row => kernelHash(row.sourcePreparation) === kernelHash(item.reference))).map(item => ({ preparation: item.reference, rules: item.rules })) },
+    } };
+    return { workflow, materials };
   }
   input(input: unknown) {
     const v = kernelRecord(input, [
@@ -671,6 +735,7 @@ export class KernelLiterature {
     const { source, doc } = this.matrix(
       ref as { artifactId: string; revisionId: string },
     );
+    if (doc.format === "sestina-author-evidence-matrix") return this.authorInput(v, source, doc);
     this.assertCurrent(doc);
     if (source.newerRevisionId) agentFail("literature_dependency_stale");
     if (
@@ -785,6 +850,8 @@ export class KernelLiterature {
           agentFail("screening_selection_changed");
       }
     } else {
+      if (w.config.authorScope !== undefined &&
+        (scope.context?.memories.length || scope.context?.constraints.length || scope.designOrigin || scope.reproductionOrigin)) agentFail("permission_denied");
       const m = w.config.matrix as { artifactId: string; revisionId: string };
       const expected = this.input({
         matrix: { artifactId: m.artifactId, revisionId: m.revisionId },
@@ -895,11 +962,55 @@ export class KernelLiterature {
     const { doc } = this.matrix(
       v as { artifactId: string; revisionId: string },
     );
+    if (doc.format === "sestina-author-evidence-matrix") return this.exportAuthorMatrix({ ...v, entryIds: doc.rows.map(row => row.id) }).readable;
     const text = renderLiterature(doc).markdown;
     return {
       name: "文献证据矩阵.md",
       digest: kernelBytesHash(text),
       bytes: Buffer.from(text),
     };
+  }
+  exportAuthorMatrix(input: unknown) {
+    const v = kernelRecord(input, ["artifactId", "revisionId", "entryIds"]);
+    agentId(v.artifactId); agentId(v.revisionId);
+    const verified = this.author.matrix({ artifactId: v.artifactId, revisionId: v.revisionId }), doc = verified.doc;
+    const ids = v.entryIds === undefined ? doc.rows.filter(row => row.selected).map(row => row.id) : v.entryIds;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 128 || new Set(ids).size !== ids.length) agentFail("invalid_record");
+    const rows: AuthorMatrixRow[] = ids.map(id => doc.rows.find(row => row.selected && row.id === id) ?? agentFail("relation_mismatch"));
+    const rowIds = new Set(rows.map(row => row.id));
+    const bindings = rows.map(row => {
+      const snapshot = doc.preparations.find(item => kernelHash(item.reference) === kernelHash(row.sourcePreparation)) ?? agentFail("source_missing");
+      const entry = snapshot.entries.find(item => item.entryId === row.entryId) ?? agentFail("source_missing");
+      const decision = snapshot.decisions.find(item => item.entryId === row.entryId) ?? agentFail("source_missing");
+      const linkIds = new Set([row.linkId, ...row.citations.map(c => c.linkId)]);
+      const relations = snapshot.preparation.relations.filter(relation => relation.entryId === row.entryId && linkIds.has(relation.linkId));
+      return { rowId: row.id, preparation: snapshot.reference, rules: snapshot.rules, decision, entry, relations };
+    });
+    const relations = [...new Map(bindings.flatMap(binding => binding.relations).map(relation => [relation.linkId, relation])).values()];
+    const sourceIds = new Set(relations.map(relation => `${relation.artifactId}:${relation.revisionId}`));
+    const coverage = { ...doc.coverage, evidenceCount: rows.length,
+      relations,
+      materials: [...sourceIds].map(key => {
+        const relation = relations.find(item => `${item.artifactId}:${item.revisionId}` === key) ?? agentFail("source_missing");
+        const snapshot = doc.preparations.find(item => item.preparation.links.some(link => link.id === relation.linkId)) ?? agentFail("source_missing");
+        const link = snapshot.preparation.links.find(item => item.id === relation.linkId) ?? agentFail("source_missing");
+        const read = this.materials.read({ artifactId: relation.artifactId, revisionId: relation.revisionId });
+        const provided = snapshot.preparation.workflow.config.materials.find(item => item.artifactId === relation.artifactId && item.revisionId === relation.revisionId);
+        return { artifactId: relation.artifactId, revisionId: relation.revisionId, name: read.material.name, providedScope: provided?.providedScope ?? "unknown",
+          availability: link.availability, gaps: link.gaps, suppliedCharacters: read.text.length, suppliedFragments: read.fragments.length,
+          authorConfirmedRanges: rows.flatMap(row => row.citations.filter(c => c.sourceRef.artifactId === relation.artifactId && c.sourceRef.revisionId === relation.revisionId).map(c => ({ sourceKey: c.sourceKey, start: c.start, end: c.end }))), modelReadRanges: [] };
+      }) };
+    const states = verified.dependencyStates.filter(state => rowIds.has(state.rowId));
+    const exportDocument = { format: "sestina-author-matrix-export", schemaVersion: "1.0.0", sourceType: "local_author",
+      projectId: doc.projectId, matrixId: doc.matrixId, artifactId: v.artifactId, revisionId: v.revisionId,
+      receiptId: verified.receiptId, draftId: doc.draftId, version: doc.version, preparation: doc.preparation,
+      question: doc.question, extractionGoal: doc.extractionGoal, rows, bindings, coverage, dependencyStates: states };
+    const renderDoc: AuthorMatrixDocument = { ...doc, rows, coverage,
+      preparations: doc.preparations.map(snapshot => ({ ...snapshot, entries: snapshot.entries.filter(entry => bindings.some(binding => binding.entry.entryId === entry.entryId && kernelHash(binding.preparation) === kernelHash(snapshot.reference))) })) };
+    const lines = bindings.map(binding => `- ${binding.rowId}: ${binding.entry.entryId}; bibliography ${binding.entry.binding.artifactId}@${binding.entry.binding.revisionId}; entry digest ${binding.entry.binding.entryDigest}; receipt ${binding.entry.binding.receiptId}; preparation ${binding.preparation.id}@${binding.preparation.revision}; source state ${states.find(state => state.rowId === binding.rowId)?.state ?? "unavailable"}; ${binding.relations.map(relation => `${relation.linkId}: ${relation.artifactId}@${relation.revisionId}, ${relation.part}, ${relation.providedCoverage}`).join("; ")}`);
+    const markdown = `${renderAuthorMatrix(renderDoc)}\n## 所选条目来源与复核状态 / Selected bibliography bindings and review status\n\n${lines.join("\n")}\n\n矩阵 / Matrix: ${v.artifactId}@${v.revisionId}; Review receipt: ${verified.receiptId}.\n`;
+    const structured = JSON.stringify(exportDocument, null, 2);
+    const file = (name: string, text: string) => ({ name, digest: kernelBytesHash(text), bytes: Buffer.from(text) });
+    return { readable: file("作者文献证据矩阵.md", markdown), structured: file("作者文献证据矩阵.json", structured) };
   }
 }

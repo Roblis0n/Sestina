@@ -13,7 +13,7 @@ import {
   parseManuscriptMarkdown,
 } from "./manuscript-document-export.js";
 
-export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.8" as const;
+export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.9" as const;
 export const MANUSCRIPT_EXTERNAL_LIMITS = Object.freeze({
   sourceBytes: 32 * 1024 * 1024,
   zipEntries: 4096,
@@ -885,6 +885,7 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
     previous = Math.max(previous, expectedIndex);
   }
   const globalUnsafe = result.unsupported.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula", "unclosed_anchor", "table_structure_changed"].includes(issue.code));
+  const hasAuthorEvidence = projection.sections.some(section => section.blocks.some(block => Boolean(block.authorEvidence)));
   const externalText = new Map<string, string>();
   const status = new Map<string, ManuscriptExternalFormatBlock["anchorStatus"]>();
   for (const anchor of expected.anchors) {
@@ -899,7 +900,17 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
     else if (state === "missing") result.unsupported.push({ code: "missing_anchor", message: "A DOCX locator is missing; the block is not treated as deleted.", locator: `docx:${anchor.bookmark}` });
     else if (state === "moved") result.unsupported.push({ code: "moved_anchor", message: "A DOCX locator moved relative to the exported structure and requires manual review.", locator: `docx:${anchor.bookmark}` });
     else if (state === "invalid" && malformed) result.unsupported.push({ code: "anchor_structure_mismatch", message: "A DOCX locator does not match its expected paragraph or table-cell structure.", locator: `docx:${anchor.bookmark}` });
-    if (row && state === "verified") externalText.set(anchor.bookmark, row.text);
+    if (row && state === "verified") {
+      externalText.set(anchor.bookmark, row.text);
+      // The source index, bibliography and support notes are generated, not
+      // authored paragraphs. Surface changes as unmapped, never as edits to
+      // author text. Older projections retain their historical behavior.
+      const provenance = anchor.nodeId === "status:author_evidence" || anchor.nodeId.startsWith("reference:") || anchor.nodeId.startsWith("appendix:block:");
+      if (hasAuthorEvidence && anchor.role === "generated" && provenance && sha(row.text) !== anchor.textDigest) {
+        result.unsupported.push({ code: "generated_provenance_changed", message: "Generated citation or provenance text changed in the DOCX and requires manual review; it is not imported as author text.", locator: `docx:${anchor.bookmark}` });
+        addUnmappedChunks(result, row.text, "generated_provenance_requires_review", `docx:${anchor.bookmark}`);
+      }
+    }
   }
   result.comments = parseDocxComments({ comments: parsedComments, extensions: parsedExtensions, scan, expected, projection, anchorRows, anchorStatus: status,
     commentsRelationshipVerified, extensionsRelationshipVerified, mappingAllowed: !globalUnsafe, result });

@@ -74,6 +74,23 @@ function fixture() {
   return { document, projection, markdown: renderManuscriptMarkdown(document) };
 }
 
+it("keeps numerical coefficients and interval endpoints together inside editable Word table cells", async () => {
+  const source = fixture().document, section = source.sections[0];
+  if (!section) throw Error("synthetic_results_section_missing");
+  const text = "| Term | Metric | Value | Unit |\n| --- | --- | --- | --- |\n| Long predictor | df | 35 | dimensionless |\n| Long predictor | HC3 SE | 1.76 | points / unit |\n| Long predictor | CI upper | 2.34 | points / unit |";
+  const document = { ...source, sections: [{ ...section, blocks: [block("numeric-prose", "custom", "Residual df=35, HC3 SE=1.76, upper CI=2.34."), block("numeric-table", "table", text)] }] } as unknown as ManuscriptDocument;
+  const projection = createManuscriptExportProjection(document, identity, new Map()), bytes = await createManuscriptDocx(projection);
+  const xml = Buffer.from(unzipSync(bytes)["word/document.xml"] ?? []).toString("utf8"), cells = xml.match(/<w:tc(?:\s[^>]*)?>[\s\S]*?<\/w:tc>/g) ?? [];
+  const paragraph = (xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) ?? []).find(candidate => candidate.includes("Residual df=35, HC3 SE=1.76, upper CI=2.34."));
+  expect(paragraph, "missing editable numeric prose").toBeDefined();
+  expect(paragraph, "Word should use its normal word-wrapping behavior for numeric prose").not.toMatch(/<w:wordWrap\s+w:val="(?:false|0)"\s*\/>/);
+  for (const value of ["35", "1.76", "2.34"]) {
+    const cell = cells.find(candidate => candidate.includes(`>${value}</w:t>`));
+    expect(cell, `missing editable cell for ${value}`).toBeDefined();
+    expect(cell, `Word should use its normal word-wrapping behavior for ${value}`).not.toMatch(/<w:wordWrap\s+w:val="(?:false|0)"\s*\/>/);
+  }
+});
+
 it("keeps consecutive result tables separate in Word while preserving their editable anchors and reflow", async () => {
   const source = fixture().document, section = source.sections[0];
   if (!section) throw Error("synthetic_results_section_missing");
@@ -197,7 +214,7 @@ it("keeps Markdown body and figure locators in their actual rendered order", () 
     ["figure", "verified"],
     ["after-figure", "verified"],
   ]);
-  expect(parsed.parserVersion).toBe("1.0.8");
+  expect(parsed.parserVersion).toBe("1.0.9");
   expect(parsed.unsupported).toEqual([]);
 });
 
@@ -275,7 +292,7 @@ it("keeps a 60-row DOCX table locator inside the research format contract", asyn
     projection = createManuscriptExportProjection(longDocument, identity, new Map()),
     bytes = await createManuscriptDocx(projection), parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }),
     result = parseManuscriptExternalFormatResult(parsed), table = result.blocks[0];
-  expect(parsed.parserVersion).toBe("1.0.8");
+  expect(parsed.parserVersion).toBe("1.0.9");
   expect(createManuscriptDocxReflowManifest(projection).anchors.filter(anchor => anchor.nodeKind === "table_cell")).toHaveLength(244);
   expect(table).toEqual(expect.objectContaining({
     blockId: "block-60-row-table",

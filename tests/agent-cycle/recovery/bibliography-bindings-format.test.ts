@@ -18,7 +18,8 @@ it("protects bibliography bindings with format49 and preserves format48 state th
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=49");
-    const shape = old.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").all();
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
+    const shape = old.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name").all();
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({ projectRoot: f.root, faultInjection: async (point) => {
@@ -28,7 +29,7 @@ it("protects bibliography bindings with format49 and preserves format48 state th
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(beforeRun);
-    expect(k.database.all("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")).toEqual(shape);
+    expect(k.database.all("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name")).toEqual(shape);
     expect(k.database.get("SELECT version,name,status FROM migrations WHERE version=49")).toEqual({ version: 49, name: "049-manuscript-bibliography-bindings", status: "completed" });
     k.close();
     const writer = vi.fn(), unchanged = await readFile(path);

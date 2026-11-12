@@ -2,7 +2,7 @@ import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
 import type { ResultsSourceRefDto } from "./results-dto.js";
 import type { ReproductionRule } from "./reproduction-dto.js";
-import { decodeManuscriptDocument, type ManuscriptDocumentDto } from "./manuscript-dto.js";
+import { decodeManuscriptDocument, type ManuscriptDocumentDto, type ManuscriptCitationDto, type ManuscriptReferenceDto } from "./manuscript-dto.js";
 import { decodeExternalComments, decodeExternalLocator, type ExternalCommentDto, type ExternalLocatorDto } from "./manuscript-external-dto.js";
 
 const DOCX_COMMENT_TEXT_LIMIT = 2_097_152;
@@ -22,6 +22,7 @@ export type OpinionDispositionDto =
   | "partial"
   | "explain"
   | "disagree"
+  | "not_applicable"
   | "defer"
   | "clarify";
 
@@ -236,6 +237,10 @@ export interface OpinionReproductionRefDto {
   rule: ReproductionRule;
   mappingSummary: string;
   scope: string | null;
+  ols?: { termId: string | null; metric: string | null; modelId: string | null;
+    numericJudgment: OpinionReproductionRefDto["judgment"];
+    conditions: { identity: "matched" | "mismatch" | "unproven"; model: "matched" | "mismatch" | "unproven"; variables: "matched" | "mismatch" | "unproven"; units: "matched" | "mismatch" | "unproven"; sample: "unproven"; inference: "matched" | "mismatch" | "unproven" | "not_required" };
+    valueStatus: "available" | "not_in_model" | "not_estimable" | "probability_underflow" | "representation_unavailable" | "missing_result" | "not_executed"; log10Probability: number | null };
 }
 export interface OpinionReproductionStatusDto {
   itemId: string;
@@ -252,8 +257,61 @@ export interface OpinionResponseDto {
   status: "draft" | "needs_calibration" | "verified";
   staleReasons: string[];
   basisReview?: { id: string; itemIds: string[]; basisDigest: string; reason: string };
-  claimBindings: { id: string; kind: "revision" | "result" | "evidence"; referenceId: string; start: number; end: number; text: string }[];
+  claimBindings: OpinionClaimBindingDto[];
+  bindingHistory?: OpinionClaimBindingDto[];
   unverifiedClaims: string[];
+}
+
+export interface OpinionClaimBindingDto {
+  id: string;
+  kind: "revision" | "result" | "evidence" | "author_basis";
+  referenceId: string;
+  start: number;
+  end: number;
+  text: string;
+  author?: { reason: string; historical: boolean; basisDigest: string; itemIds: string[] };
+}
+export type OpinionAuthorVersionDto = OpinionManuscriptBindingDto;
+export type OpinionAuthorFactDto = {
+  sectionId: string;
+  blockId: string;
+} & ({
+  kind: "text_change";
+  base: OpinionAuthorVersionDto;
+  after: OpinionAuthorVersionDto;
+  before: { start: number; end: number; text: string } | null;
+  afterText: { start: number; end: number; text: string } | null;
+} | {
+  kind: "citation_added" | "citation_removed";
+  base: OpinionAuthorVersionDto;
+  after: OpinionAuthorVersionDto;
+  citation: ManuscriptCitationDto;
+  reference: ManuscriptReferenceDto;
+  occurrence: number;
+} | {
+  kind: "current_excerpt";
+  version: OpinionAuthorVersionDto;
+  citation: ManuscriptCitationDto;
+  reference: ManuscriptReferenceDto;
+  occurrence: number;
+});
+export interface OpinionAuthorAssociationDto { id: string; itemId: string; reason: string; fact: OpinionAuthorFactDto }
+export interface OpinionAuthorChoiceDto { id: string; fact: OpinionAuthorFactDto }
+export interface OpinionAuthorChoicesDto { choices: OpinionAuthorChoiceDto[]; previewHash: string }
+export interface OpinionAuthorLinkPreviewDto extends OpinionAuthorChoicesDto { associations: OpinionAuthorAssociationDto[]; reason: string }
+export type OpinionAuthorBasisStateDto = "current" | "historical" | "needs_review" | "unavailable";
+export interface OpinionAuthorBasisStatusDto { associationId: string; status: OpinionAuthorBasisStateDto; reasons: string[]; sourceNewer: boolean }
+export interface OpinionAuthorClaimStatusDto { responseId: string; bindingId: string; status: OpinionAuthorBasisStateDto; reasons: string[] }
+export interface OpinionAuthorClaimPreviewDto {
+  previewHash: string;
+  responseId: string;
+  start: number;
+  end: number;
+  text: string;
+  associations: OpinionAuthorAssociationDto[];
+  reason: string;
+  sourceStatus: OpinionAuthorBasisStatusDto[];
+  scientificValidity: "not_established";
 }
 
 export interface OpinionRoundDto {
@@ -273,6 +331,8 @@ export interface OpinionRoundDto {
   comments: OpinionCommentDto[];
   sourceUpdates: OpinionSourceUpdateDto[];
   targetReviews: OpinionTargetReviewDto[];
+  authorAssociations?: OpinionAuthorAssociationDto[];
+  authorAssociationHistory?: OpinionAuthorAssociationDto[];
   items: OpinionItemDto[];
   unprocessed: { commentId: string; start: number; end: number; text: string; reason: string }[];
   responses: OpinionResponseDto[];
@@ -338,6 +398,8 @@ export interface OpinionWorkspaceDto {
   availableAdoptions: OpinionAdoptionDto[];
   availableReproductions?: OpinionReproductionRefDto[];
   reproductionStatuses?: OpinionReproductionStatusDto[];
+  authorBasisStatuses?: OpinionAuthorBasisStatusDto[];
+  claimStatuses?: OpinionAuthorClaimStatusDto[];
   pendingRevisionLinks: OpinionPendingRevisionLinkDto[];
 }
 export interface OpinionRoundListRowDto {
@@ -527,7 +589,7 @@ function array(value: unknown, max = 10000): unknown[] {
 }
 function parseReproductionEvidence(input: unknown): OpinionReproductionRefDto {
   const value = record(input);
-  const allowed = ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope"];
+  const allowed = ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope", "ols"];
   if (Object.keys(value).some((key) => !allowed.includes(key)) || value.schemaVersion !== "1.0.0" ||
       !["reportId", "contractId", "targetId", "artifactId", "revisionId", "receiptId", "candidateId"].every((key) => identity(value[key])) ||
       !["contractDigest", "targetDigest", "comparisonDigest", "reportDigest"].every((key) => digest(value[key])) ||
@@ -538,6 +600,21 @@ function parseReproductionEvidence(input: unknown): OpinionReproductionRefDto {
       !["value", "actual", "rawActual", "absoluteDifference", "relativeDifference"].every((key) => value[key] === null || typeof value[key] === "number" && Number.isFinite(value[key])) ||
       !oneOf(value.judgment, ["within_tolerance", "outside_tolerance", "rule_unconfirmed", "mapping_uncertain", "unit_uncertain", "scope_uncertain", "missing_material", "missing_result", "not_estimable", "unsupported", "partial", "failed_or_unknown"] as const))
     throw Error("invalid_opinions_projection");
+  if (value.ols !== undefined) {
+    const ols = record(value.ols), conditions = record(ols.conditions);
+    if (Object.keys(ols).some(key => !["termId", "metric", "modelId", "numericJudgment", "conditions", "valueStatus", "log10Probability"].includes(key)) ||
+      Object.keys(conditions).some(key => !["identity", "model", "variables", "units", "sample", "inference"].includes(key)) ||
+      !(ols.termId === null || text(ols.termId, 518) && (ols.termId === "intercept" || ols.termId.startsWith("field:") && ols.termId.slice(6).trim())) ||
+      !(ols.metric === null || oneOf(ols.metric, ["effectiveRows", "rSquared", "adjustedRSquared", "coefficient", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"] as const)) ||
+      !(ols.modelId === null || identity(ols.modelId)) ||
+      !oneOf(ols.numericJudgment, ["within_tolerance", "outside_tolerance", "rule_unconfirmed", "mapping_uncertain", "unit_uncertain", "scope_uncertain", "missing_material", "missing_result", "not_estimable", "unsupported", "partial", "failed_or_unknown"] as const) ||
+      !oneOf(ols.valueStatus, ["available", "not_in_model", "not_estimable", "probability_underflow", "representation_unavailable", "missing_result", "not_executed"] as const) ||
+      !(ols.log10Probability === null || typeof ols.log10Probability === "number" && Number.isFinite(ols.log10Probability) && ols.log10Probability <= 0) ||
+      !["identity", "model", "variables", "units"].every(key => oneOf(conditions[key], ["matched", "mismatch", "unproven"] as const)) ||
+      conditions.sample !== "unproven" || !oneOf(conditions.inference, ["matched", "mismatch", "unproven", "not_required"] as const)) throw Error("invalid_opinions_projection");
+    if (ols.valueStatus === "probability_underflow" && (ols.metric !== "pTwoSided" || ols.termId === null || ols.modelId === null || value.sourceRef === null ||
+      typeof ols.log10Probability !== "number" || ols.log10Probability >= -323 || value.actual !== null || value.rawActual !== null)) throw Error("invalid_opinions_projection");
+  }
   if (value.sourceRef !== null) {
     const ref = record(value.sourceRef), output = record(ref.output);
     if (!oneOf(ref.sourceKind, ["analysis-job", "pi-analysis-job"] as const) || ref.runId !== value.runId ||
@@ -673,6 +750,84 @@ function parseManuscriptBinding(input: unknown, hasDigest = false): OpinionManus
   if (!identity(binding.manuscriptId) || !identity(binding.draftId) || !identity(binding.artifactId) || !identity(binding.revisionId) || !identity(binding.receiptId) || (hasDigest && !digest(binding.documentDigest))) throw Error("invalid_opinions_projection");
   return binding as unknown as OpinionManuscriptBindingDto & { documentDigest?: string };
 }
+function parseAuthorFact(input: unknown): OpinionAuthorFactDto {
+  const fact = record(input);
+  if (!identity(fact.sectionId) || !identity(fact.blockId) || !oneOf(fact.kind, ["text_change", "citation_added", "citation_removed", "current_excerpt"] as const)) throw Error("invalid_opinions_projection");
+  if (fact.kind === "current_excerpt") parseManuscriptBinding(fact.version);
+  else { parseManuscriptBinding(fact.base); parseManuscriptBinding(fact.after); }
+  if (fact.kind === "text_change") {
+    for (const part of [fact.before, fact.afterText]) {
+      if (part === null) continue;
+      const range = record(part);
+      if (!int(range.start) || !int(range.end) || range.end < range.start || !text(range.text, 2_097_152) || range.text.length !== range.end - range.start) throw Error("invalid_opinions_projection");
+    }
+  } else {
+    const citation = record(fact.citation), reference = record(fact.reference), evidence = record(citation.authorEvidence), matrix = record(evidence.matrixRef), location = record(citation.manuscriptLocation);
+    parseSourceRef(citation.sourceRef); parseSourceRef(reference.sourceRef);
+    if (!int(fact.occurrence) || !identity(citation.referenceId) || citation.referenceId !== reference.id ||
+      !identity(citation.sourceKey) || !int(citation.start) || !int(citation.end) || citation.end <= citation.start ||
+      !text(citation.quote, 16384) || citation.quote.length !== citation.end - citation.start ||
+      !identity(location.sectionId) || !identity(location.blockId) || !int(location.offset) ||
+      evidence.schemaVersion !== "1.0.0" || evidence.sourceType !== "local_author" ||
+      !identity(matrix.artifactId) || !identity(matrix.revisionId) || !identity(evidence.adoptionReceiptId) ||
+      !identity(evidence.rowId) || !digest(evidence.rowDigest) || !digest(evidence.excerptKey) || !identity(evidence.linkId) ||
+      !text(evidence.providedScope, 2048) || !text(evidence.materialPart, 2048) || !text(evidence.providedCoverage, 2048) ||
+      !text(evidence.relationReason, 16384) || !text(evidence.confirmationReason, 16384) ||
+      !Array.isArray(evidence.gaps) || evidence.gaps.some((gap) => !text(gap, 2048)) ||
+      !text(reference.sourceName, 16384)) throw Error("invalid_opinions_projection");
+    record(citation.locator);
+  }
+  return fact as unknown as OpinionAuthorFactDto;
+}
+function parseAuthorAssociation(input: unknown): OpinionAuthorAssociationDto {
+  const association = record(input);
+  if (!identity(association.id) || !identity(association.itemId) || !text(association.reason, 16384) || !association.reason.trim()) throw Error("invalid_opinions_projection");
+  return { id: association.id, itemId: association.itemId, reason: association.reason, fact: parseAuthorFact(association.fact) };
+}
+function parseOpinionClaimBinding(input: unknown): OpinionClaimBindingDto {
+  const binding = record(input);
+  if (!identity(binding.id) || !oneOf(binding.kind, ["revision", "result", "evidence", "author_basis"] as const) || !identity(binding.referenceId) || !int(binding.start) || !int(binding.end) || binding.end < binding.start || !text(binding.text, 16384) || binding.text.length !== binding.end - binding.start) throw Error("invalid_opinions_projection");
+  if (binding.kind === "author_basis") {
+    const author = record(binding.author);
+    if (!text(author.reason, 16384) || !author.reason.trim() || typeof author.historical !== "boolean" || !digest(author.basisDigest) ||
+      !Array.isArray(author.itemIds) || !author.itemIds.length || author.itemIds.some((id) => !identity(id))) throw Error("invalid_opinions_projection");
+  } else if (binding.author !== undefined) throw Error("invalid_opinions_projection");
+  return binding as unknown as OpinionClaimBindingDto;
+}
+const AUTHOR_BASIS_STATES = ["current", "historical", "needs_review", "unavailable"] as const;
+function parseAuthorStatus(input: unknown): OpinionAuthorBasisStatusDto {
+  const value = record(input);
+  if (!identity(value.associationId) || !oneOf(value.status, AUTHOR_BASIS_STATES) || !Array.isArray(value.reasons) || value.reasons.some((reason) => !text(reason, 2048)) || typeof value.sourceNewer !== "boolean") throw Error("invalid_opinions_projection");
+  return { associationId: value.associationId, status: value.status, reasons: value.reasons as string[], sourceNewer: value.sourceNewer };
+}
+export function decodeOpinionAuthorChoices(input: unknown): OpinionAuthorChoicesDto {
+  decodeLocalJson(input, 0, 2_097_152);
+  const value = record(input);
+  if (!digest(value.previewHash)) throw Error("invalid_opinions_projection");
+  const choices = array(value.choices, 10000).map((raw) => {
+    const choice = record(raw);
+    if (!identity(choice.id)) throw Error("invalid_opinions_projection");
+    return { id: choice.id, fact: parseAuthorFact(choice.fact) };
+  });
+  if (new Set(choices.map((choice) => choice.id)).size !== choices.length) throw Error("invalid_opinions_projection");
+  return { choices, previewHash: value.previewHash };
+}
+export function decodeOpinionAuthorLinkPreview(input: unknown): OpinionAuthorLinkPreviewDto {
+  const choices = decodeOpinionAuthorChoices(input), value = record(input);
+  if (!text(value.reason, 16384) || !value.reason.trim()) throw Error("invalid_opinions_projection");
+  const associations = array(value.associations, 10000).map(parseAuthorAssociation);
+  if (!associations.length || new Set(associations.map((entry) => entry.id)).size !== associations.length) throw Error("invalid_opinions_projection");
+  return { ...choices, associations, reason: value.reason };
+}
+export function decodeOpinionAuthorClaimPreview(input: unknown): OpinionAuthorClaimPreviewDto {
+  decodeLocalJson(input, 0, 2_097_152);
+  const value = record(input);
+  if (!digest(value.previewHash) || !identity(value.responseId) || !int(value.start) || !int(value.end) || value.end <= value.start ||
+    !text(value.text, 16384) || value.text.length !== value.end - value.start || !text(value.reason, 16384) || !value.reason.trim() || value.scientificValidity !== "not_established") throw Error("invalid_opinions_projection");
+  const associations = array(value.associations, 128).map(parseAuthorAssociation), sourceStatus = array(value.sourceStatus, 128).map(parseAuthorStatus);
+  if (!associations.length || new Set(associations.map((entry) => entry.id)).size !== associations.length || sourceStatus.some((status) => !associations.some((entry) => entry.id === status.associationId))) throw Error("invalid_opinions_projection");
+  return { previewHash: value.previewHash, responseId: value.responseId, start: value.start, end: value.end, text: value.text, associations, reason: value.reason, sourceStatus, scientificValidity: "not_established" };
+}
 const SOURCE_UPDATE_STATUSES = ["exact_preserved", "exact_unconfirmed_pending", "changed_pending", "added_pending", "removed_pending", "ambiguous_pending"] as const;
 function parseSourceUpdates(input: unknown): OpinionSourceUpdateDto[] {
   return array(input, 1000).map((raw) => {
@@ -699,7 +854,7 @@ function parseItem(input: unknown, comments: Map<string, OpinionCommentDto>): Op
     sourceSpan.text !== comment.text.slice(sourceSpan.start, sourceSpan.end) ||
     !text(value.summary, 16384) ||
     !(value.category === null || oneOf(value.category, ["clarification", "evidence", "reanalyze", "method_scope", "format", "unclear"] as const)) ||
-    !oneOf(disposition.kind, ["pending", "adopt", "partial", "explain", "disagree", "defer", "clarify"] as const) ||
+    !oneOf(disposition.kind, ["pending", "adopt", "partial", "explain", "disagree", "not_applicable", "defer", "clarify"] as const) ||
     !text(disposition.reason, 16384) ||
     !oneOf(value.workStatus, ["not_started", "requested", "in_progress", "blocked", "candidate_ready"] as const)
   ) throw Error("invalid_opinions_projection");
@@ -795,14 +950,11 @@ function parseRound(input: unknown): OpinionRoundDto {
         new Set(reviewItemIds).size !== reviewItemIds.length || !reviewItemIds.length) throw Error("invalid_opinions_projection");
       basisReview = { id: review.id, itemIds: reviewItemIds, basisDigest: review.basisDigest, reason: review.reason };
     }
-    const claimBindings = response.claimBindings.map((input) => {
-      const binding = record(input);
-      if (!identity(binding.id) || !oneOf(binding.kind, ["revision", "result", "evidence"] as const) || !identity(binding.referenceId) || !int(binding.start) || !int(binding.end) || binding.end < binding.start || !text(binding.text, 16384) || binding.text.length !== binding.end - binding.start) throw Error("invalid_opinions_projection");
-      return binding as unknown as OpinionResponseDto["claimBindings"][number];
-    });
+    const claimBindings = response.claimBindings.map((input) => parseOpinionClaimBinding(input));
+    const bindingHistory = array(response.bindingHistory ?? [], 512).map((input) => parseOpinionClaimBinding(input));
     const unverifiedClaims = response.unverifiedClaims.map((claim) => { if (!text(claim, 4096)) throw Error("invalid_opinions_projection"); return claim; });
     if (response.status === "verified" && (response.staleReasons.length > 0 || unverifiedClaims.length > 0)) throw Error("invalid_opinions_projection");
-    return { ...response, itemIds: responseItemIds, ...(basisReview ? { basisReview } : {}), claimBindings, unverifiedClaims } as unknown as OpinionResponseDto;
+    return { ...response, itemIds: responseItemIds, ...(basisReview ? { basisReview } : {}), claimBindings, ...(response.bindingHistory === undefined ? {} : { bindingHistory }), unverifiedClaims } as unknown as OpinionResponseDto;
   });
   if (new Set(responses.map((item) => item.id)).size !== responses.length) throw Error("invalid_opinions_projection");
   const targetReviews = array(value.targetReviews ?? []).map((raw) => {
@@ -834,12 +986,17 @@ function parseRound(input: unknown): OpinionRoundDto {
     if (entry.status === "exact_preserved" && (entry.oldCommentIds.length !== 1 || entry.newCommentIds.length !== 1 || entry.oldCommentIds[0] === entry.newCommentIds[0])) throw Error("invalid_opinions_projection");
     if (["exact_unconfirmed_pending", "changed_pending", "ambiguous_pending"].includes(entry.status) && (!entry.oldCommentIds.length || !entry.newCommentIds.length)) throw Error("invalid_opinions_projection");
   }
+  const authorAssociations = array(value.authorAssociations ?? [], 10000).map(parseAuthorAssociation);
+  if (new Set(authorAssociations.map((entry) => entry.id)).size !== authorAssociations.length || authorAssociations.some((entry) => !itemIds.has(entry.itemId))) throw Error("invalid_opinions_projection");
+  const authorAssociationHistory = array(value.authorAssociationHistory ?? [], 10000).map(parseAuthorAssociation);
   return {
     ...value,
     manuscript: { ...manuscript, ...(structuredManuscript ? { structured: structuredManuscript } : {}) },
     comments,
     sourceUpdates,
     targetReviews,
+    ...(value.authorAssociations === undefined ? {} : { authorAssociations }),
+    ...(value.authorAssociationHistory === undefined ? {} : { authorAssociationHistory }),
     items,
     unprocessed,
     responses,
@@ -896,6 +1053,18 @@ export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
   const value = record(input);
   if (!identity(value.candidateId) || !identity(value.roundCandidateId) || !(value.draftId === null || identity(value.draftId)) || !(value.previewHash === null || digest(value.previewHash))) throw Error("invalid_opinions_projection");
   const pendingRevisionLinks = parsePendingRevisionLinks(value.pendingRevisionLinks ?? []), round = parseRound(value.round);
+  const authorBasisStatuses = array(value.authorBasisStatuses ?? [], 10000).map((raw) => {
+    const status = parseAuthorStatus(raw);
+    if (!round.authorAssociations?.some((entry) => entry.id === status.associationId)) throw Error("invalid_opinions_projection");
+    return status;
+  });
+  const claimStatuses = array(value.claimStatuses ?? [], 10000).map((raw) => {
+    const status = record(raw);
+    if (!identity(status.responseId) || !identity(status.bindingId) || !oneOf(status.status, AUTHOR_BASIS_STATES) ||
+      !Array.isArray(status.reasons) || status.reasons.some((reason) => !text(reason, 2048)) ||
+      !round.responses.some((response) => response.id === status.responseId && response.claimBindings.some((binding) => binding.id === status.bindingId))) throw Error("invalid_opinions_projection");
+    return status as unknown as OpinionAuthorClaimStatusDto;
+  });
   return {
     candidateId: value.candidateId,
     roundCandidateId: value.roundCandidateId,
@@ -907,6 +1076,8 @@ export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
     availableAdoptions: parseAdoptions(value.availableAdoptions ?? []),
     availableReproductions: parseReproductionRefs(value.availableReproductions ?? []),
     reproductionStatuses: parseReproductionStatuses(value.reproductionStatuses ?? [], round),
+    authorBasisStatuses,
+    claimStatuses,
     pendingRevisionLinks,
   };
 }

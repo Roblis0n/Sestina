@@ -23,12 +23,15 @@ import {
   type ResultsSourceProjection,
   type ResultsSourceRef,
 } from "./results.js";
+import type { AnalysisOlsResult, AnalysisStatistics } from "./analysis-workflow.js";
 
 export const FIGURE_SCHEMA = "1.0.0" as const;
 export const FIGURE_FORMAT = "sestina-figure-draft" as const;
 export const FIGURE_KIND = "descriptive-summary-point" as const;
 export const FIGURE_WELCH_KIND = "welch-mean-difference-ci" as const;
+export const FIGURE_OLS_KIND = "ols-coefficient-ci" as const;
 export const FIGURE_WELCH_PUBLICATION_LAYOUT = "welch-publication/1" as const;
+export const FIGURE_OLS_PUBLICATION_LAYOUT = "ols-publication/1" as const;
 export const FIGURE_RENDER_VERSION_V1 = "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100" as const;
 export const FIGURE_RENDER_VERSION = "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100+root-font-family/2" as const;
 export const FIGURE_FONT_FAMILIES = Object.freeze([
@@ -57,7 +60,7 @@ export const FIGURE_LIMITS = Object.freeze({
   pngBytes: 1024 * 1024,
   documentBytes: 2 * 1024 * 1024,
 });
-export type FigureMetric = "mean" | "median" | "meanDifference";
+export type FigureMetric = "mean" | "median" | "meanDifference" | "coefficient";
 export type FigureGroupIdentity =
   | { readonly kind: "overall" }
   | { readonly kind: "value"; readonly value: string }
@@ -69,6 +72,7 @@ export interface FigureGroupSelection {
 export interface FigureSettings {
   readonly sourceId: string;
   readonly metric: FigureMetric;
+  readonly termId?: string;
   readonly groups: readonly FigureGroupSelection[];
   readonly showSampleStandardDeviation: boolean;
   readonly precision: number;
@@ -77,11 +81,11 @@ export interface FigureSettings {
   readonly altText: string;
   readonly authorExplanation: string;
   /** Explicit opt-in; omission retains the original frozen 1440px layout. */
-  readonly layoutVersion?: typeof FIGURE_WELCH_PUBLICATION_LAYOUT;
+  readonly layoutVersion?: typeof FIGURE_WELCH_PUBLICATION_LAYOUT | typeof FIGURE_OLS_PUBLICATION_LAYOUT;
 }
 export interface FigureSpec extends FigureSettings {
   readonly schemaVersion: typeof FIGURE_SCHEMA;
-  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND;
+  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND | typeof FIGURE_OLS_KIND;
   readonly source: {
     readonly sourceId: string;
     readonly ref: ResultsSourceRef;
@@ -160,7 +164,7 @@ export interface FigurePlotPoint {
 }
 export interface FigurePlotData {
   readonly schemaVersion: typeof FIGURE_SCHEMA;
-  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND;
+  readonly kind: typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND | typeof FIGURE_OLS_KIND;
   readonly sourceId: string;
   readonly sourceRef: ResultsSourceRef;
   readonly projectionDigest: string;
@@ -260,15 +264,17 @@ function parseGroups(input: unknown): FigureGroupSelection[] {
 export function parseFigureSettings(input: unknown): FigureSettings {
   const v = kernelRecord(input, [
     "sourceId", "metric", "groups", "showSampleStandardDeviation", "precision",
-    "title", "caption", "altText", "authorExplanation", "layoutVersion",
+    "title", "caption", "altText", "authorExplanation", "layoutVersion", "termId",
   ]);
   kernelSha(v.sourceId);
-  if (v.metric !== "mean" && v.metric !== "median" && v.metric !== "meanDifference") agentFail("invalid_record");
+  if (v.metric !== "mean" && v.metric !== "median" && v.metric !== "meanDifference" && v.metric !== "coefficient") agentFail("invalid_record");
+  if (v.metric === "coefficient") { kernelText(v.termId, 512); if (v.termId !== "intercept" && !v.termId.startsWith("field:")) agentFail("invalid_record"); }
+  else if (v.termId !== undefined) agentFail("invalid_record");
   if (typeof v.showSampleStandardDeviation !== "boolean") agentFail("invalid_record");
   kernelInteger(v.precision, 0);
   if (v.precision > FIGURE_LIMITS.precision) agentFail("invalid_record");
   if (v.metric !== "mean" && v.showSampleStandardDeviation) agentFail("invalid_record");
-  if (v.layoutVersion !== undefined && (v.layoutVersion !== FIGURE_WELCH_PUBLICATION_LAYOUT || v.metric !== "meanDifference")) agentFail("invalid_record");
+  if (v.layoutVersion !== undefined && !(v.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT && v.metric === "meanDifference") && !(v.layoutVersion === FIGURE_OLS_PUBLICATION_LAYOUT && v.metric === "coefficient")) agentFail("invalid_record");
   kernelText(v.title, FIGURE_LIMITS.titleBytes);
   kernelText(v.caption, FIGURE_LIMITS.captionBytes, true);
   kernelText(v.altText, FIGURE_LIMITS.altTextBytes);
@@ -276,6 +282,7 @@ export function parseFigureSettings(input: unknown): FigureSettings {
   return freezeKernel({
     sourceId: v.sourceId,
     metric: v.metric,
+    ...(v.metric === "coefficient" ? { termId: v.termId } : {}),
     groups: parseGroups(v.groups),
     showSampleStandardDeviation: v.showSampleStandardDeviation,
     precision: v.precision,
@@ -283,43 +290,49 @@ export function parseFigureSettings(input: unknown): FigureSettings {
     caption: v.caption,
     altText: v.altText,
     authorExplanation: v.authorExplanation,
-    ...(v.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT ? { layoutVersion: FIGURE_WELCH_PUBLICATION_LAYOUT } : {}),
+    ...(v.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT || v.layoutVersion === FIGURE_OLS_PUBLICATION_LAYOUT ? { layoutVersion: v.layoutVersion } : {}),
   });
 }
 
 function validateSelection(source: ResultsSourceProjection, settings: FigureSettings) {
   if (source.sourceId !== settings.sourceId || resultsSourceId(source.ref) !== source.sourceId) agentFail("source_changed");
   if (!resultMetricSupported(source.method, settings.metric)) agentFail("unsupported_schema");
+  if (source.method.id === "ols-hc3") {
+    if (settings.metric !== "coefficient" || settings.groups.length !== 1 || settings.groups[0]?.identity.kind !== "overall" || settings.showSampleStandardDeviation || !["intercept", ...source.method.variables.predictors.map(field => `field:${field}`)].includes(settings.termId ?? "")) agentFail("invalid_record");
+    return;
+  }
+  if (settings.metric === "coefficient") agentFail("unsupported_schema");
   if ((settings.metric === "meanDifference") !== (source.method.id === "welch-two-sample")) agentFail("unsupported_schema");
   if (settings.metric === "meanDifference" && (settings.groups.length !== 1 || settings.groups[0]?.identity.kind !== "overall" || settings.showSampleStandardDeviation)) agentFail("invalid_record");
   if (settings.showSampleStandardDeviation && !resultMetricSupported(source.method, "sampleStandardDeviation")) agentFail("unsupported_schema");
   const grouped = source.method.variables.group !== null;
   for (const { identity } of settings.groups) {
     if (!grouped && identity.kind !== "overall") agentFail("invalid_record");
-    if (identity.kind === "value" && !source.statistics.groups.some((item) => item.group === identity.value)) agentFail("invalid_record");
-    if (identity.kind === "missing" && !source.statistics.groups.some((item) => item.group === null)) agentFail("invalid_record");
+    if (identity.kind === "value" && !(source.statistics as AnalysisStatistics).groups.some((item) => item.group === identity.value)) agentFail("invalid_record");
+    if (identity.kind === "missing" && !(source.statistics as AnalysisStatistics).groups.some((item) => item.group === null)) agentFail("invalid_record");
   }
 }
 
 export function parseFigureSpec(input: unknown): FigureSpec {
   const v = kernelRecord(input, [
     "schemaVersion", "kind", "sourceId", "source", "metric", "groups", "showSampleStandardDeviation",
-    "precision", "title", "caption", "altText", "authorExplanation", "copyAuthorship", "layoutVersion",
+    "precision", "title", "caption", "altText", "authorExplanation", "copyAuthorship", "layoutVersion", "termId",
   ]);
-  if (v.schemaVersion !== FIGURE_SCHEMA || ![FIGURE_KIND, FIGURE_WELCH_KIND].includes(v.kind as typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND)) agentFail("unsupported_schema");
+  if (v.schemaVersion !== FIGURE_SCHEMA || ![FIGURE_KIND, FIGURE_WELCH_KIND, FIGURE_OLS_KIND].includes(v.kind as typeof FIGURE_KIND | typeof FIGURE_WELCH_KIND | typeof FIGURE_OLS_KIND)) agentFail("unsupported_schema");
   const source = kernelRecord(v.source, ["sourceId", "ref", "projection", "projectionDigest"]), projection = parseResultsSourceProjection(source.projection), ref = parseResultsSourceRef(source.ref), projectionDigest = source.projectionDigest;
   kernelSha(projectionDigest);
   if (source.sourceId !== resultsSourceId(ref) || projection.sourceId !== source.sourceId || projection.sourceId !== v.sourceId || kernelHash(projection) !== projectionDigest || kernelHash(projection.ref) !== kernelHash(ref)) agentFail("source_changed");
   const settings = parseFigureSettings({
     sourceId: v.sourceId, metric: v.metric, groups: v.groups, showSampleStandardDeviation: v.showSampleStandardDeviation,
     precision: v.precision, title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation,
+    ...(v.termId === undefined ? {} : { termId: v.termId }),
     ...(v.layoutVersion === undefined ? {} : { layoutVersion: v.layoutVersion }),
   });
   const authorship = kernelRecord(v.copyAuthorship, ["caption", "authorExplanation", "verification"]);
   if (authorship.caption !== "user" || authorship.authorExplanation !== "user" || authorship.verification !== "not_assessed") agentFail("invalid_record");
   const parsed: FigureSpec = {
     schemaVersion: FIGURE_SCHEMA,
-    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : settings.metric === "coefficient" ? FIGURE_OLS_KIND : FIGURE_KIND,
     ...settings,
     source: { sourceId: source.sourceId, ref, projection, projectionDigest },
     copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" },
@@ -334,7 +347,7 @@ export function createFigureSpec(sourceInput: unknown, settingsInput: unknown): 
   validateSelection(source, settings);
   return parseFigureSpec({
     schemaVersion: FIGURE_SCHEMA,
-    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : settings.metric === "coefficient" ? FIGURE_OLS_KIND : FIGURE_KIND,
     ...settings,
     source: { sourceId: source.sourceId, ref: source.ref, projection: source, projectionDigest: kernelHash(source) },
     copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" },
@@ -483,7 +496,7 @@ function makeLayout(
   hasValues: boolean,
   noteText: readonly string[],
 ): FigureLayout {
-  const publication = spec.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT;
+  const publication = spec.layoutVersion === FIGURE_WELCH_PUBLICATION_LAYOUT || spec.layoutVersion === FIGURE_OLS_PUBLICATION_LAYOUT;
   const width = publication ? 960 : FIGURE_LIMITS.width, labelX = 24, plotLeft = publication ? 240 : 360, statusWidth = publication ? 172 : 224,
     countWidth = Math.max(56, ...pointRows.map((point) => String(point.effectiveN).length * (publication ? 11.16 : 9) + 10)),
      valueWidth = Math.max(80, ...pointRows.map((point) => (point.valueDisplay ?? "Undefined").length * (publication ? 11.16 : 9) + 18)),
@@ -498,6 +511,8 @@ function makeLayout(
         ? spec.kind === FIGURE_WELCH_KIND
           ? `Not estimable: ${point.undefinedReason === "insufficient_sample" ? "at least two observations are required in each group" : point.undefinedReason === "both_zero_variance" ? "both groups have zero variance" : point.undefinedReason === "numerical_failure" ? "numerical calculation unavailable" : point.undefinedReason ?? "not reported"}`
           : `Value undefined: ${point.undefinedReason ?? "not reported"}`
+        : spec.kind === FIGURE_OLS_KIND && point.undefinedReason
+          ? `Interval unavailable: ${point.undefinedReason}`
         : point.sampleStandardDeviation === null && point.standardDeviationReason
           ? reasonLabel(point.standardDeviationReason)
           : "",
@@ -505,7 +520,7 @@ function makeLayout(
       height = Math.max(42, labelLines.length * (publication ? 24 : 20) + 16, statusLines.length * (publication ? 22 : 18) + 16);
     return { pointId: point.id, labelLines, statusLines, height };
   });
-  const emptyMessage = hasValues ? null : spec.kind === FIGURE_WELCH_KIND ? "Mean difference and interval cannot be estimated; see status." : "No valid values are available for the selected source, metric, and groups.";
+  const emptyMessage = hasValues ? null : spec.kind === FIGURE_WELCH_KIND ? "Mean difference and interval cannot be estimated; see status." : spec.kind === FIGURE_OLS_KIND ? "Coefficient cannot be estimated; see status." : "No valid values are available for the selected source, metric, and groups.";
   const extraEmptyHeight = publication && emptyMessage ? wrapPixels(emptyMessage, width - plotLeft - 32, 18).length * 22 + 12 : 0;
   const noteSpacing = publication ? 24 : 22;
   const plotTop = 104 + titleHeight, plotHeight = rowRecords.reduce((sum, row) => sum + row.height, 0), noteTop = plotTop + plotHeight + 72 + extraEmptyHeight, captionTop = noteTop + noteLines.length * noteSpacing + 24;
@@ -520,7 +535,7 @@ function makeLayout(
   let ticks = axis.ticks.map((value) => {
     const x = mapX(value, axis, plotLeft, plotWidth);
     if (x === null) agentFail("invalid_record");
-    return { value, x, label: spec.kind === FIGURE_WELCH_KIND ? contrastNumberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) : numberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) };
+    return { value, x, label: spec.kind === FIGURE_WELCH_KIND || spec.kind === FIGURE_OLS_KIND ? contrastNumberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) : numberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) };
   });
   if (publication && ticks.length > 2) {
     // Tick labels are formatted numbers, so their glyphs are ASCII only.
@@ -548,7 +563,7 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
   validateSelection(source, settings);
   const spec = createFigureSpec(source, settings), data: Omit<FigurePlotData, "layout" | "plotDataDigest"> = {
     schemaVersion: FIGURE_SCHEMA,
-    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : FIGURE_KIND,
+    kind: settings.metric === "meanDifference" ? FIGURE_WELCH_KIND : settings.metric === "coefficient" ? FIGURE_OLS_KIND : FIGURE_KIND,
     sourceId: source.sourceId,
     sourceRef: source.ref,
     projectionDigest: kernelHash(source),
@@ -566,8 +581,22 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
     points: [],
   };
   const provisional = settings.groups.map(({ identity, label: selectedLabel }) => {
+    if (settings.metric === "coefficient") {
+      if (source.method.id !== "ols-hc3") agentFail("result_unproven");
+      const find = (metric: ResultMetricId) => buildResultsBindings(source, [metric], []).find(item => item.termId === settings.termId) ?? agentFail("result_unproven");
+      const binding = find("coefficient"), lowerBinding = find("ci95Lower"), upperBinding = find("ci95Upper");
+      const model = (source.statistics as AnalysisOlsResult).ols;
+      return {
+        id: binding.id, identity, label: settings.termId === "intercept" ? "Intercept" : settings.termId?.slice("field:".length) ?? agentFail("invalid_record"),
+        binding, rawValue: binding.rawValue, valueDisplay: binding.rawValue === null ? null : contrastNumberDisplay(binding.rawValue, settings.precision),
+        effectiveN: model.n, unit: binding.unit, sampleDefinition: binding.sampleDefinition,
+        undefinedReason: binding.rawValue === null ? binding.undefinedReason ?? "not_estimable" : lowerBinding.rawValue === null ? lowerBinding.undefinedReason ?? "not_estimable" : upperBinding.rawValue === null ? upperBinding.undefinedReason ?? "not_estimable" : null,
+        sampleStandardDeviation: null, standardDeviationReason: null, standardDeviationBinding: null,
+        contrastInterval: { lower: lowerBinding.rawValue, upper: upperBinding.rawValue, confidenceLevel: 0.95 as const, lowerBinding, upperBinding },
+      };
+    }
     const binding = bindingFor(source, settings.metric, identity), effectiveN = binding.denominator?.value ?? 0;
-    const contrast = settings.metric === "meanDifference" ? source.statistics.welch ?? agentFail("result_unproven") : null;
+    const contrast = settings.metric === "meanDifference" ? (source.statistics as AnalysisStatistics).welch ?? agentFail("result_unproven") : null;
     const label = contrast ? `${contrast.comparisonGroup} − ${contrast.referenceGroup}` : selectedLabel;
     const sdBinding = settings.metric === "mean" && source.method.version !== "1.0.0"
       ? bindingFor(source, "sampleStandardDeviation", identity)
@@ -598,15 +627,20 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
   });
   const rangeValues = provisional.flatMap((point) => {
     if (point.rawValue === null) return [];
-    if (point.contrastInterval) return [0, point.rawValue, point.contrastInterval.lower ?? agentFail("result_unproven"), point.contrastInterval.upper ?? agentFail("result_unproven")];
+    if (point.contrastInterval) return [0, point.rawValue, ...(point.contrastInterval.lower === null ? [] : [point.contrastInterval.lower]), ...(point.contrastInterval.upper === null ? [] : [point.contrastInterval.upper])];
     if (settings.showSampleStandardDeviation && point.sampleStandardDeviation !== null)
       return [point.rawValue - point.sampleStandardDeviation, point.rawValue + point.sampleStandardDeviation];
     return [point.rawValue];
   });
   const axis = stableAxis(rangeValues);
-  const units = [...new Set(provisional.map((point) => point.unit))], noteLines = settings.metric === "meanDifference" ? [
+  const units = [...new Set(provisional.map((point) => point.unit))], noteLines = settings.metric === "coefficient" ? [
+    "Point: OLS coefficient; bar: 95% HC3 confidence interval. Dashed line: zero reference.",
+    `Unit: ${units.filter((unit): unit is string => unit !== null).join(", ") || "not reported"}.`,
+    "Inference uses a two-sided Student-t approximation with residual degrees of freedom n−k.",
+    "HC3 does not establish independent observations or identify a causal effect.",
+  ] : settings.metric === "meanDifference" ? [
     "Point: comparison group minus reference group. Bar: 95% confidence interval. Zero reference is shown as a dashed line when estimable.",
-    `Direction: ${source.statistics.welch?.comparisonGroup ?? ""} − ${source.statistics.welch?.referenceGroup ?? ""}; n: ${source.statistics.welch?.sampleFlow.comparisonValidRows ?? 0} and ${source.statistics.welch?.sampleFlow.referenceValidRows ?? 0}, respectively.`,
+    `Direction: ${(source.statistics as AnalysisStatistics).welch?.comparisonGroup ?? ""} − ${(source.statistics as AnalysisStatistics).welch?.referenceGroup ?? ""}; n: ${(source.statistics as AnalysisStatistics).welch?.sampleFlow.comparisonValidRows ?? 0} and ${(source.statistics as AnalysisStatistics).welch?.sampleFlow.referenceValidRows ?? 0}, respectively.`,
     `Unit: ${units.filter((unit): unit is string => unit !== null).join(", ") || "not reported"}.`,
     "Researcher judgment of independence and distributional assumptions is not established by this calculation.",
   ] : [
@@ -652,6 +686,7 @@ export function parseFigurePlotData(input: unknown, specInput: unknown): FigureP
   const expected = buildFigurePlotData(spec.source.projection, {
     sourceId: spec.sourceId,
     metric: spec.metric,
+    ...(spec.termId === undefined ? {} : { termId: spec.termId }),
     groups: spec.groups,
     showSampleStandardDeviation: spec.showSampleStandardDeviation,
     precision: spec.precision,
@@ -714,27 +749,27 @@ export function renderFigureSvg(
   renderVersion: FigureRenderVersion = FIGURE_RENDER_VERSION,
   fontFamily: FigureFontFamily = FIGURE_DEFAULT_FONT_FAMILY,
 ): string {
-  const publication = p.kind === FIGURE_WELCH_KIND && p.layout.width === 960;
+  const publication = (p.kind === FIGURE_WELCH_KIND || p.kind === FIGURE_OLS_KIND) && p.layout.width === 960;
   if ((!publication && p.layout.width !== FIGURE_LIMITS.width) || p.layout.height > FIGURE_LIMITS.height || !FIGURE_KNOWN_RENDER_VERSIONS.includes(renderVersion)) agentFail("invalid_record");
   if (renderVersion === FIGURE_RENDER_VERSION && !FIGURE_FONT_FAMILIES.includes(fontFamily)) agentFail("invalid_record");
   const layout = p.layout, titleY = 54, rowById = new Map(layout.rows.map((row) => [row.pointId, row] as const));
   const title = textLines(layout.titleLines, layout.width / 2, titleY, 28, 34, "middle", "700");
   const headerSize = publication ? 18 : 14;
   const headerY = layout.plotTop - (publication ? 54 : 38);
-  const headers = `<text x="${layout.plotLeft}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">${escapeXml(p.metric === "mean" ? "Mean" : p.metric === "meanDifference" ? "Mean difference" : "Median")}</text><text x="${layout.valueX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Value</text><text x="${layout.countX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">n</text><text x="${layout.statusX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Status</text>`;
+  const headers = `<text x="${layout.plotLeft}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">${escapeXml(p.metric === "mean" ? "Mean" : p.metric === "meanDifference" ? "Mean difference" : p.metric === "coefficient" ? "Coefficient" : "Median")}</text><text x="${layout.valueX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Value</text><text x="${layout.countX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">n</text><text x="${layout.statusX}" y="${headerY}" font-size="${headerSize}" font-weight="700" fill="#536273">Status</text>`;
   const grid = layout.ticks.map((tick) => `<line x1="${tick.x}" y1="${layout.plotTop - 12}" x2="${tick.x}" y2="${layout.plotTop + layout.plotHeight}" stroke="#d8dee5" stroke-width="1"/><text x="${tick.x}" y="${layout.plotTop - 24}" text-anchor="middle" font-size="${publication ? 18 : 16}" fill="#283746">${escapeXml(tick.label)}</text>`).join("");
   const rows = p.points.map((point: FigurePlotPoint) => {
     const row = rowById.get(point.id) ?? agentFail("corrupt_state"),
       label = textLines(row.labelLines, layout.plotLeft - 24, row.centerY - (row.labelLines.length - 1) * (publication ? 12 : 10) + 5, publication ? 20 : 16, publication ? 24 : 20, "end"),
       status = textLines(row.statusLines, layout.statusX, row.centerY - (row.statusLines.length - 1) * (publication ? 11 : 9) + 5, publication ? 18 : 13, publication ? 22 : 18, "start", "normal", "#7a2e0e");
     if (point.rawValue === null || point.x === null) return `${label}<text x="${layout.valueX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#536273">Undefined</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#283746">${point.effectiveN}</text>${status}`;
-    const range = (p.showSampleStandardDeviation || p.kind === FIGURE_WELCH_KIND) && point.lowerRangeX !== null && point.upperRangeX !== null
+    const range = (p.showSampleStandardDeviation || p.kind === FIGURE_WELCH_KIND || p.kind === FIGURE_OLS_KIND) && point.lowerRangeX !== null && point.upperRangeX !== null
       ? `<line x1="${point.lowerRangeX}" y1="${row.centerY}" x2="${point.upperRangeX}" y2="${row.centerY}" stroke="#146c94" stroke-width="3"/><line x1="${point.lowerRangeX}" y1="${row.centerY - 8}" x2="${point.lowerRangeX}" y2="${row.centerY + 8}" stroke="#146c94" stroke-width="2"/><line x1="${point.upperRangeX}" y1="${row.centerY - 8}" x2="${point.upperRangeX}" y2="${row.centerY + 8}" stroke="#146c94" stroke-width="2"/>`
       : "";
     return `${label}${range}<circle cx="${point.x}" cy="${row.centerY}" r="8" fill="#102a43" stroke="#ffffff" stroke-width="2"/><text x="${layout.valueX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" font-weight="600" fill="#102a43">${escapeXml(point.valueDisplay ?? "")}</text><text x="${layout.countX}" y="${row.centerY + 6}" font-size="${publication ? 18 : 15}" fill="#283746">${point.effectiveN}</text>${status}`;
   }).join("");
   const axisLine = `<line x1="${layout.plotLeft}" y1="${layout.plotTop - 12}" x2="${layout.plotLeft + layout.plotWidth}" y2="${layout.plotTop - 12}" stroke="#283746" stroke-width="2"/>`;
-  const zeroX = p.kind === FIGURE_WELCH_KIND ? mapX(0, p.axis, layout.plotLeft, layout.plotWidth) : null;
+  const zeroX = p.kind === FIGURE_WELCH_KIND || p.kind === FIGURE_OLS_KIND ? mapX(0, p.axis, layout.plotLeft, layout.plotWidth) : null;
   const zero = zeroX === null ? "" : `<line x1="${zeroX}" y1="${layout.plotTop - 12}" x2="${zeroX}" y2="${layout.plotTop + layout.plotHeight}" stroke="#6a7380" stroke-width="2" stroke-dasharray="6 4"><title>Zero reference</title></line>`;
   const notesSvg = layout.noteLines.map((line, index) => `<text x="${layout.plotLeft}" y="${layout.noteTop + index * (publication ? 24 : 22)}" font-size="${publication ? 18 : 14}" fill="#283746">${escapeXml(line)}</text>`).join("");
   const caption = textLines(layout.captionLines, layout.plotLeft, layout.height - layout.captionLines.length * (publication ? 24 : 22) - 18, publication ? 18 : 15, publication ? 24 : 22, "start", "normal", "#283746");

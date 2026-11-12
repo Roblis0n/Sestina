@@ -57,6 +57,8 @@ export interface LiteratureCoverage {
     approvedFragments: number;
     suppliedFragments: number;
     ranges: { sourceKey: string; start: number; end: number }[];
+    /** Local author selection is not a model or tool read. */
+    authorConfirmedRanges?: { sourceKey: string; start: number; end: number }[];
     gaps: readonly string[];
   }[];
 }
@@ -97,11 +99,19 @@ export function parseLiteratureConfig(kind: LiteratureKind, input: unknown) {
       "materials",
       "screeningRunId",
       "confirmed",
+      "registerPreparation",
     ]);
     kernelText(c.question, 8192);
     kernelText(c.extractionGoal, 8192);
     if (c.confirmed !== true) agentFail("authority_required");
     if (c.screeningRunId !== null) agentId(c.screeningRunId);
+    if (c.registerPreparation !== undefined) {
+      const preparation = kernelRecord(c.registerPreparation, ["id", "revision", "digest"]);
+      agentId(preparation.id);
+      agentInt(preparation.revision);
+      if (!preparation.revision) agentFail("invalid_record");
+      kernelSha(preparation.digest);
+    }
     if (
       !Array.isArray(c.materials) ||
       !c.materials.length ||
@@ -136,6 +146,7 @@ export function parseLiteratureConfig(kind: LiteratureKind, input: unknown) {
       "entryIds",
       "entries",
       "coverage",
+      "authorScope",
     ]);
     kernelText(c.question, 8192);
     kernelText(c.section, 8192);
@@ -162,14 +173,50 @@ export function parseLiteratureConfig(kind: LiteratureKind, input: unknown) {
         "note",
         "citations",
         "unverified",
+        "sourceType",
+        "entryId",
+        "linkId",
+        "sourcePreparation",
+        "fieldStates",
+        "interpretation",
+        "bibliography",
+        "decision",
+        "relations",
       ]);
       agentId(e.id);
       agentId(e.materialId);
-      parseEvidenceFields(e.fields);
+      if (e.sourceType === "local_author") {
+        agentId(e.entryId); agentId(e.linkId);
+        const ref = kernelRecord(e.sourcePreparation, ["id", "revision", "digest"]);
+        agentId(ref.id); agentInt(ref.revision); if (!ref.revision) agentFail("invalid_record"); kernelSha(ref.digest);
+        const fields = kernelRecord(e.fields, [...EVIDENCE_FIELDS]), states = kernelRecord(e.fieldStates, [...EVIDENCE_FIELDS]);
+        for (const field of EVIDENCE_FIELDS) {
+          kernelText(fields[field], 8192, true);
+          if (!fields[field].isWellFormed() || !["reported", "not_reported", "not_applicable", "pending"].includes(String(states[field])) || (states[field] === "reported") !== Boolean(fields[field].trim())) agentFail("invalid_record");
+        }
+        kernelText(e.interpretation, 8192, true);
+        kernelRecord(e.bibliography, ["binding", "projection"]);
+        const decision = kernelRecord(e.decision, ["revision", "entryId", "decision", "reason", "scope", "rulesRevision", "binding", "basisLinks"]);
+        if (decision.entryId !== e.entryId || decision.decision !== "include" || !["metadata", "abstract", "full_text", "other"].includes(String(decision.scope)) || !Array.isArray(decision.basisLinks) || decision.basisLinks.length > 100) agentFail("invalid_record");
+        agentInt(decision.revision); agentInt(decision.rulesRevision); kernelText(decision.reason, 4096);
+        if (!Array.isArray(e.relations) || e.relations.length > 128) agentFail("invalid_record");
+      } else {
+        if (e.sourceType !== undefined || [e.entryId, e.linkId, e.sourcePreparation, e.fieldStates, e.interpretation, e.bibliography, e.decision, e.relations].some((value) => value !== undefined)) agentFail("invalid_record");
+        parseEvidenceFields(e.fields);
+      }
       if (typeof e.note !== "string" || e.note.length > 8192)
         agentFail("invalid_record");
       literatureStrings(e.unverified);
     }
+    if (c.authorScope !== undefined) {
+      const scope = kernelRecord(c.authorScope, ["sourceType", "preparation", "extractionGoal", "entryCount", "missing", "rules"]);
+      if (scope.sourceType !== "local_author" || !Array.isArray(scope.missing) || scope.missing.length > 5000 || !Array.isArray(scope.rules) || scope.rules.length > 129) agentFail("invalid_record");
+      kernelText(scope.extractionGoal, 8192);
+      agentInt(scope.entryCount, 5000);
+      const prep = kernelRecord(scope.preparation, ["id", "revision", "digest"]);
+      agentId(prep.id); agentInt(prep.revision); if (!prep.revision) agentFail("invalid_record"); kernelSha(prep.digest);
+      if (!(c.entries as Record<string, unknown>[]).every((entry) => entry.sourceType === "local_author")) agentFail("invalid_record");
+    } else if ((c.entries as Record<string, unknown>[]).some((entry) => entry.sourceType !== undefined)) agentFail("invalid_record");
   }
 }
 export function parseLiteratureOutput(input: unknown, kind: LiteratureKind) {

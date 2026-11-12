@@ -8,8 +8,11 @@ import {
   kernelSha,
   kernelText,
   parseAnalysisMethod,
+  parseAnalysisPreparationCommitment,
+  olsCommonSampleRule,
   parseAnalysisDataset,
   computeAnalysisStatistics,
+  computeOlsAnalysisResult,
   analysisStatisticsMatch,
   approvedAnalysisCode,
   analysisGeneratedCodeDigestMatches,
@@ -21,11 +24,19 @@ import {
   parseResultsSourceProjection,
   parseManuscriptDraftConfig,
   resultsSourceId,
+  resultsBindingTargetKey,
+  resultsOlsModelChange,
   buildResultsBindings,
   resultMetricSupported,
   resultsTableMarkdown,
+  buildOlsComparison,
+  compareOlsSampleRecords,
+  resultsOlsComparisonMarkdown,
   renderResultsText,
   type AgentFence,
+  type AnalysisOlsResult,
+  type AnalysisExecutionIdentityInput,
+  type AnalysisStatistics,
   type AgentRecord,
   type AgentRun,
   type ManagedMaterial,
@@ -38,12 +49,14 @@ import {
   type ResultsSourceRef,
   type ResultsSelectedSource,
   type ResultsTextBlock,
+  type OlsComparisonTable,
   type PiAnalysisPlan,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
-import { KernelMaterials } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationMemo } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
-import { executionSnapshot, previewAnalysisPreparationSource } from "./kernel-analysis-preparation.js";
+import { executionSnapshot, previewAnalysisPreparationSource, previewAnalysisPreparationForCommitment } from "./kernel-analysis-preparation.js";
+import { verifyOlsSourceSnapshot } from "./kernel-analysis-source-proof.js";
 
 const sourceLimit = 1_048_576;
 const pageLimit = 6000;
@@ -77,6 +90,11 @@ function json(value: unknown) {
   } catch {
     return agentFail("result_unproven");
   }
+}
+function comparisonRecordMatches(body: Record<string, unknown>, comparison: ResultsComparison) {
+  if (body.comparison !== undefined) return kernelHash(body.comparison) === kernelHash(comparison);
+  if (typeof body.comparisonDigest !== "string" || body.comparisonDigest !== kernelHash(comparison) || !comparison.olsColumnChange || body.column !== comparison.olsColumnChange.column) return false;
+  return true;
 }
 function merged(ranges: { start: number; end: number }[]) {
   const out: { start: number; end: number }[] = [];
@@ -330,9 +348,13 @@ function verifyInputAndReads(
   runs: KernelRuns,
   run: AgentRun,
   job: AgentRecord,
-  identity: unknown,
+  identity: AnalysisExecutionIdentityInput,
   input: ResultsSourceRef["input"],
 ) {
+  if (parseAnalysisMethod(identity.method).id === "ols-hc3") {
+    verifyOlsSourceSnapshot(runs,run,job,identity,run.scope);
+    return;
+  }
   const granted =
     runs.repository
       .grant(run.id, job.grantRevision)
@@ -399,10 +421,7 @@ function verifyInputAndReads(
   )
     agentFail("source_not_fully_read");
   if (
-    !identity ||
-    typeof identity !== "object" ||
-    Array.isArray(identity) ||
-    kernelHash((identity as Record<string, unknown>).inputs) !==
+    kernelHash(identity.inputs) !==
       kernelHash([
         {
           materialId: input.artifactId,
@@ -490,6 +509,9 @@ function verifySource(
   refInput: unknown,
 ): ResultsSourceProjection {
   const ref = parseResultsSourceRef(refInput);
+  return runs.sourceVerification(`result:${kernelHash(ref)}`,()=>verifySourceExact(runs,ref));
+}
+function verifySourceExact(runs:KernelRuns,ref:ResultsSourceRef):ResultsSourceProjection {
   if (ref.projectId !== runs.projectId) agentFail("relation_mismatch");
   const run = runs.read(ref.runId);
   sourceRunUsable(run, runs);
@@ -537,7 +559,7 @@ function verifySource(
     agentFail("source_changed");
   const method = parseAnalysisMethod(identity.method),
     input = inputRefOf(identity);
-  if ((method.version === "2.0.0" || method.id === "welch-two-sample") !== (identity.preparation !== undefined))
+  if ((method.version === "2.0.0" || method.id === "welch-two-sample" || method.id === "ols-hc3") !== (identity.preparation !== undefined))
     agentFail("source_changed");
   if (kernelHash(input) !== kernelHash(ref.input)) agentFail("source_changed");
   verifyInputAndReads(runs, run, job, identity, input);
@@ -554,7 +576,7 @@ function verifySource(
     )
       agentFail("source_changed");
     if (
-      (method.version === "2.0.0" || method.id === "welch-two-sample") &&
+      (method.version === "2.0.0" || method.id === "welch-two-sample" || method.id === "ols-hc3") &&
       kernelHash(expectedPlan.request.preparation) !==
         kernelHash(identity.preparation)
     )
@@ -569,22 +591,11 @@ function verifySource(
     )
       agentFail("result_unproven");
     const configuredPreparation = workflow.config.preparation;
-    if (method.version === "2.0.0" || method.id === "welch-two-sample") {
-      const configured = kernelRecord(configuredPreparation, [
-        "version",
-        "confirmationDigest",
-        "sourceDigest",
-        "snapshotDigest",
-      ]);
-      const executed = kernelRecord(identity.preparation, [
-        "version",
-        "confirmationDigest",
-        "sourceDigest",
-        "snapshotDigest",
-      ]);
+    if (method.version === "2.0.0" || method.id === "welch-two-sample" || method.id === "ols-hc3") {
+      const configured = parseAnalysisPreparationCommitment(configuredPreparation, method);
+      const executed = parseAnalysisPreparationCommitment(identity.preparation, method);
       if (
         kernelHash(configured) !== kernelHash(executed) ||
-        configured.version !== "1.0.0" ||
         configured.sourceDigest !== input.digest
       )
         agentFail("source_changed");
@@ -595,14 +606,16 @@ function verifySource(
       agentFail("source_changed");
     }
     const isolated = workflow.config.backend === "isolated_python";
+    const commonSample = method.id === "ols-hc3" && identity.preparation ? olsCommonSampleRule(parseAnalysisPreparationCommitment(identity.preparation, method)) : undefined;
     const codeMatches = isolated && workflow.config.execution !== undefined
         ? kernelBytesHash(approvedAnalysisCode(
             method,
             workflow.config.execution as
               | { kind: "python" | "notebook"; source: string; digest: string }
               | undefined,
+            commonSample,
           )) === identity.codeDigest
-        : analysisGeneratedCodeDigestMatches(method, identity.codeDigest, isolated);
+        : analysisGeneratedCodeDigestMatches(method, identity.codeDigest, isolated, commonSample);
     if (
       !codeMatches ||
       kernelHash(workflow.config.dataDictionary) !==
@@ -626,7 +639,8 @@ function verifySource(
   );
   if (ref.output.digest !== out.digest || ref.output.bytes !== out.bytes)
     agentFail("source_changed");
-  const stats = parseResultsStatisticsFromText(out.text);
+  const stats = parseResultsStatisticsFromText(out.text, method.id === "ols-hc3");
+  let olsSampleFlowNote: string | undefined;
   if (method.id === "welch-two-sample") {
     const workflow = run.scope.workflow;
     if (workflow?.kind !== "analysis" || workflow.config.backend !== "isolated_python" || workflow.config.execution !== undefined || ref.sourceKind !== "analysis-job" || !["sestina-windows-lpac/1.0.0", "sestina-linux-single-process/1.0.0"].includes(identity.backend) || identity.environment.runtime !== "python" || identity.environment.dependencies !== "standard_library_only") agentFail("result_unproven");
@@ -637,6 +651,23 @@ function verifySource(
     if (preparation.prepared?.status !== "ready" || preparation.confirmationDigest !== (identity.preparation as { confirmationDigest?: string } | undefined)?.confirmationDigest || preparation.preparedSnapshotDigest !== (identity.preparation as { snapshotDigest?: string } | undefined)?.snapshotDigest) agentFail("source_changed");
     let expected: ReturnType<typeof computeAnalysisStatistics>;
     try { expected = computeAnalysisStatistics(parseAnalysisDataset(snapshot, format, method), method); }
+    catch { return agentFail("result_unproven"); }
+    if (!analysisStatisticsMatch(stats, expected, method)) agentFail("result_unproven");
+  }
+  if (method.id === "ols-hc3") {
+    const workflow = run.scope.workflow;
+    if (workflow?.kind !== "analysis" || workflow.config.backend !== "isolated_python" || workflow.config.execution !== undefined || ref.sourceKind !== "analysis-job" || !["sestina-windows-lpac/1.0.0", "sestina-linux-single-process/1.0.0"].includes(identity.backend) || identity.environment.runtime !== "python" || identity.environment.dependencies !== "standard_library_only") agentFail("result_unproven");
+    const source = runs.workflowMaterial(run.id, input.artifactId), format = String(workflow.config.format), snapshot = executionSnapshot(source, format);
+    if (kernelBytesHash(snapshot) !== identity.inputSnapshotDigest) agentFail("source_changed");
+    const preparation = previewAnalysisPreparationForCommitment(source, { artifactId: input.artifactId, revisionId: input.revisionId, format, method }, identity.preparation);
+    if (preparation.prepared?.status !== "ready" || preparation.confirmationDigest !== (identity.preparation as { confirmationDigest?: string } | undefined)?.confirmationDigest || preparation.preparedSnapshotDigest !== (identity.preparation as { snapshotDigest?: string } | undefined)?.snapshotDigest) agentFail("source_changed");
+    if (identity.preparation?.version === "2.0.0") {
+      const flow = preparation.prepared.ols ?? agentFail("result_unproven");
+      if (!Number.isSafeInteger(flow.originalValidRows) || !Number.isSafeInteger(flow.commonExcludedRows)) agentFail("result_unproven");
+      olsSampleFlowNote = `共同样本准备 / Common sample: 原始记录 / input=${flow.originalRecords}；模型自身缺失排除 / own missing excluded=${flow.jointExcludedRows}；模型原完整案例 / original complete=${flow.originalValidRows}；共同样本新增排除 / additional common-sample excluded=${flow.commonExcludedRows}；最终使用 / used=${flow.validRows}。`;
+    }
+    let expected: ReturnType<typeof computeOlsAnalysisResult>;
+    try { expected = computeOlsAnalysisResult(snapshot, format, method, olsCommonSampleRule(parseAnalysisPreparationCommitment(identity.preparation, method))); }
     catch { return agentFail("result_unproven"); }
     if (!analysisStatisticsMatch(stats, expected, method)) agentFail("result_unproven");
   }
@@ -699,7 +730,10 @@ function verifySource(
         ...parentRunNotes,
       ]
     : [
-        method.id === "welch-two-sample"
+        ...(olsSampleFlowNote ? [olsSampleFlowNote] : []),
+        method.id === "ols-hc3"
+          ? "本项 OLS＋HC3 执行已完成；Student-t 残差自由度推断是近似。独立性是研究者判断，HC3 不能解决相关观测或因果识别。OLS with HC3 completed; Student-t inference with residual degrees of freedom is approximate. Independence is a researcher judgment; HC3 does not correct dependent observations or identify causal effects."
+        : method.id === "welch-two-sample"
           ? "本项执行已完成；独立性是研究者判断。计算结果不证明代表性、实际意义或因果关系。Execution completed; independence is a researcher judgment. The calculation does not establish representativeness, practical importance, or causation."
           : "本项执行已完成；描述统计不证明科学解释或总体代表性。Execution completed; descriptive statistics do not establish scientific validity or representativeness.",
         ...parentRunNotes,
@@ -709,7 +743,7 @@ function verifySource(
     ref,
     status: completed ? "completed" : "partial",
     method,
-    ...(method.version === "2.0.0" || method.id === "welch-two-sample" ? { preparationCommitment: identity.preparation } : {}),
+    ...(method.version === "2.0.0" || method.id === "welch-two-sample" || method.id === "ols-hc3" ? { preparationCommitment: identity.preparation } : {}),
     dataDictionary: dictionary,
     statistics: stats,
     coverage: {
@@ -720,7 +754,7 @@ function verifySource(
     notes,
   });
 }
-function parseResultsStatisticsFromText(text: string) {
+function parseResultsStatisticsFromText(text: string, isOls: boolean) {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -728,9 +762,34 @@ function parseResultsStatisticsFromText(text: string) {
     return agentFail("result_unproven");
   }
   // Import kept at the module boundary to ensure only this fixed schema is accepted.
-  return parseResultsStatistics(value);
+  return isOls ? parseResultsOlsStatistics(value) : parseResultsStatistics(value);
 }
-import { parseResultsStatistics } from "@sestina/research";
+import { parseResultsStatistics, parseResultsOlsStatistics } from "@sestina/research";
+
+/** Every relation is re-derived from the managed, authorized source positions;
+ * no record list is included in the returned comparison object. */
+function verifiedOlsComparison(
+  runs: KernelRuns,
+  sources: [ResultsSourceProjection, ResultsSourceProjection],
+  labels: [string, string],
+) {
+  const samples = sources.map((source) => {
+    if (source.method.id !== "ols-hc3") agentFail("unsupported_schema");
+    const run = runs.read(source.ref.runId);
+    const { job, manifest } = checkedJob(runs, run, source.ref.jobAttemptId,
+      source.ref.sourceKind === "pi-analysis-job" ? planFor(runs, run.id, String(source.ref.planId)) : undefined);
+    const proof = verifyOlsSourceSnapshot(runs, run, job, manifest.identity, run.scope) as unknown as {
+      prepared?: { status: string; ols?: { completeRows: { sourceRecord: number }[] } } | null;
+    };
+    if (proof.prepared?.status !== "ready" || !proof.prepared.ols || !Array.isArray(proof.prepared.ols.completeRows)) agentFail("result_unproven");
+    if (run.scope.workflow?.kind !== "analysis") agentFail("result_unproven");
+    return { identity: { ...source.ref.input, inputSnapshotDigest: source.ref.inputSnapshotDigest, format: String(run.scope.workflow.config.format) },
+      records: proof.prepared.ols.completeRows.map(row => row.sourceRecord), n: (source.statistics as AnalysisOlsResult).ols.n };
+  });
+  const first = samples[0] ?? agentFail("result_unproven"), second = samples[1] ?? agentFail("result_unproven");
+  const relation = compareOlsSampleRecords(first.identity, second.identity, first.records, second.records, first.n, second.n);
+  return buildOlsComparison(sources, labels, relation);
+}
 
 function projectionForOutput(
   runs: KernelRuns,
@@ -1275,6 +1334,7 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
     "version",
     "previousDraftId",
     "comparison",
+    "olsComparison",
     "comparisonBaseDraftId",
     "updateBlockIds",
     "saveInputHash",
@@ -1327,6 +1387,16 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
   }));
   if (kernelHash(conditions) !== kernelHash(v.conditions))
     agentFail("result_unproven");
+  let olsComparison: OlsComparisonTable | undefined;
+  if (v.olsComparison !== undefined) {
+    const raw = kernelRecord(v.olsComparison, ["type", "version", "columns", "sampleRelation", "rows"]);
+    if (raw.type !== "ols-model-comparison" || raw.version !== "1.0.0" || !Array.isArray(raw.columns) || raw.columns.length !== 2) agentFail("result_unproven");
+    const columns = raw.columns.map(value => kernelRecord(value, ["label", "sourceId", "modelId", "ref", "method"]));
+    const selected = columns.map(column => sources.find(source => source.sourceId === column.sourceId) ?? agentFail("result_unproven")) as [ResultsSourceProjection, ResultsSourceProjection];
+    const labels = columns.map(column => { kernelText(column.label, 256); return column.label; }) as [string, string];
+    olsComparison = verifiedOlsComparison(runs, selected, labels);
+    if (kernelHash(olsComparison) !== kernelHash(v.olsComparison)) agentFail("results_binding_changed");
+  }
   const bindingIds = new Set(bindings.map((b) => b.id)),
     sourceIds = new Set(sources.map((s) => s.sourceId));
   const blocks = v.blocks.map((raw) => {
@@ -1359,8 +1429,8 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
       ].includes(String(b.updateStatus))
     )
       agentFail("invalid_record");
-    kernelText(b.text, 32768);
-    kernelText(b.modelText, 32768);
+    kernelText(b.text, olsComparison ? 65536 : 32768);
+    kernelText(b.modelText, olsComparison ? 65536 : 32768);
     if (
       !Array.isArray(b.bindingIds) ||
       b.bindingIds.some((id) => !bindingIds.has(String(id))) ||
@@ -1380,22 +1450,18 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
       agentFail("relation_mismatch");
     if (b.bindingStatus === "verified") {
       if (b.kind === "table") {
-        if ((b.sourceIds as unknown[]).length !== 1)
-          agentFail("results_binding_changed");
-        const tableSource =
-          sources.find(
-            (source) => source.sourceId === (b.sourceIds as unknown[])[0],
-          ) ?? agentFail("relation_mismatch");
-        const expected = resultsTableMarkdown(blockBindings, groups);
-        if (
-          !blockBindings.length ||
-          blockBindings.some(
-            (binding) => binding.sourceId !== tableSource.sourceId,
-          ) ||
-          b.text !== expected ||
-          b.modelText !== expected
-        )
-          agentFail("results_binding_changed");
+        if (olsComparison) {
+          const expectedIds = olsComparison.columns.map(column => column.sourceId);
+          const expectedBindings = expectedIds.flatMap(id => bindings.filter(binding => binding.sourceId === id));
+          if (kernelHash(b.sourceIds) !== kernelHash(expectedIds) || kernelHash(b.bindingIds) !== kernelHash(expectedBindings.map(binding => binding.id)) || b.text !== resultsOlsComparisonMarkdown(olsComparison) || b.modelText !== b.text) agentFail("results_binding_changed");
+        } else {
+          if ((b.sourceIds as unknown[]).length !== 1) agentFail("results_binding_changed");
+          const tableSource = sources.find((source) => source.sourceId === (b.sourceIds as unknown[])[0]) ?? agentFail("relation_mismatch");
+          const expected = resultsTableMarkdown(blockBindings, groups);
+          const legacy = tableSource.method.id === "ols-hc3" ? resultsTableMarkdown(blockBindings, groups, "ols-legacy/1") : expected;
+          const priorCompact = tableSource.method.id === "ols-hc3" ? resultsTableMarkdown(blockBindings, groups, "ols-compact/1") : expected;
+          if (!blockBindings.length || blockBindings.some((binding) => binding.sourceId !== tableSource.sourceId) || (b.text !== expected && b.text !== legacy && b.text !== priorCompact) || b.modelText !== b.text) agentFail("results_binding_changed");
+        }
       } else if (b.modelText.includes("{{result:")) {
         if (renderResultsText(b.modelText, blockBindings) !== b.text)
           agentFail("results_binding_changed");
@@ -1445,6 +1511,7 @@ function parseDocument(input: unknown, runs: KernelRuns): ResultsDocument {
     ...(v.comparison !== undefined
       ? { comparison: v.comparison as ResultsComparison }
       : {}),
+    ...(olsComparison ? { olsComparison } : {}),
     ...(v.comparisonBaseDraftId !== undefined
       ? { comparisonBaseDraftId: v.comparisonBaseDraftId }
       : {}),
@@ -1501,22 +1568,31 @@ function renderMarkdown(doc: ResultsDocument) {
   const refs = doc.sources
     .map((source) => {
       const ref = source.ref;
-      const preparation = source.method.version === "2.0.0" || source.method.id === "welch-two-sample" ? source.method.preparation : null;
+      const preparation = source.method.version === "2.0.0" || source.method.id === "welch-two-sample" || source.method.id === "ols-hc3" ? source.method.preparation : null;
+      const simplePreparation = source.method.id !== "ols-hc3" && (source.method.version === "2.0.0" || source.method.id === "welch-two-sample") ? source.method.preparation : null;
       const commitment = source.preparationCommitment;
       const snapshotRef = preparation && commitment ? `; original file ${ref.input.originalDigest}; managed source ${ref.input.digest}; execution input snapshot ${ref.inputSnapshotDigest}; prepared snapshot ${commitment.snapshotDigest}; preparation confirmation ${commitment.confirmationDigest}` : "";
-      const semantics = preparation
-        ? ` 准备版本 / Preparation: ${preparation.version}; 数值转换 / Numeric conversion: ${preparation.numericConversion}; 缺失标记 / Missing markers: ${JSON.stringify(preparation.missingMarkers)}; 数值变量含义 / Value meaning: ${preparation.dictionary.valueMeaning ?? "未知 / unknown"}; 单位 / Unit: ${preparation.dictionary.unit ?? "未知 / unknown"}; 观察单位 / Observation unit: ${preparation.dictionary.observationUnit ?? "未知 / unknown"}; 样本单位 / Sample unit: ${preparation.dictionary.sampleUnit ?? "未知 / unknown"}.`
+      const semantics = source.method.id === "ols-hc3"
+        ? ` 准备 / Preparation: ${source.method.preparation.numericConversion}; 缺失标记 / Missing markers: ${JSON.stringify(source.method.preparation.missingMarkers)}; 逐字段含义与单位 / Field meanings and units: ${JSON.stringify(source.method.preparation.dictionary)}; 观察单位 / Observation unit: ${source.method.preparation.observationUnit ?? "未知 / unknown"}; 样本单位 / Sample unit: ${source.method.preparation.sampleUnit ?? "未知 / unknown"}.`
+        : simplePreparation
+        ? ` 准备版本 / Preparation: ${simplePreparation.version}; 数值转换 / Numeric conversion: ${simplePreparation.numericConversion}; 缺失标记 / Missing markers: ${JSON.stringify(simplePreparation.missingMarkers)}; 数值变量含义 / Value meaning: ${simplePreparation.dictionary.valueMeaning ?? "未知 / unknown"}; 单位 / Unit: ${simplePreparation.dictionary.unit ?? "未知 / unknown"}; 观察单位 / Observation unit: ${simplePreparation.dictionary.observationUnit ?? "未知 / unknown"}; 样本单位 / Sample unit: ${simplePreparation.dictionary.sampleUnit ?? "未知 / unknown"}.`
         : ` Dictionary: ${JSON.stringify(source.dataDictionary)}; Unit: unknown.`;
       const legacyDetails = preparation ? "" : ` 字典 / Dictionary: ${JSON.stringify(source.dataDictionary)}; 单位 / Unit: 未提供 / unknown.`;
       const preparationDetails = preparation ? semantics : legacyDetails;
-      const welchDetails = source.method.id === "welch-two-sample" && source.statistics.welch
-        ? `\n  比较方向 / Direction: ${source.method.comparison.comparisonGroup} − ${source.method.comparison.referenceGroup}; 双侧 / Two-sided; 95% confidence interval; null difference 0; algorithm ${source.method.algorithm}. 样本流 / Sample flow: ${JSON.stringify(source.statistics.welch.sampleFlow)}. 独立性为研究者判断 / Independence judgment: ${source.method.independence.rationale}` : "";
-      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest})${snapshotRef}; execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)};${preparationDetails}${welchDetails}\n  ${source.notes.join("; ")}`;
+      const welch = (source.statistics as AnalysisStatistics).welch;
+      const welchDetails = source.method.id === "welch-two-sample" && welch
+        ? `\n  比较方向 / Direction: ${source.method.comparison.comparisonGroup} − ${source.method.comparison.referenceGroup}; 双侧 / Two-sided; 95% confidence interval; null difference 0; algorithm ${source.method.algorithm}. 样本流 / Sample flow: ${JSON.stringify(welch.sampleFlow)}. 独立性为研究者判断 / Independence judgment: ${source.method.independence.rationale}` : "";
+      const ols = source.method.id === "ols-hc3" ? (source.statistics as AnalysisOlsResult) : null;
+      const olsDetails = ols && source.method.id === "ols-hc3" ? `\n  OLS with intercept; no weights; HC3 covariance; two-sided Student-t approximation with residual df n−k; 95% CI. ${commitment?.version === "2.0.0" ? `Used records: ${ols.ols.n}; total excluded: ${ols.excludedRows}` : `Complete cases: ${ols.ols.n}; jointly excluded: ${ols.excludedRows}`}; independence judgment: ${source.method.independence.rationale}. HC3 does not resolve dependent observations or causal identification.` : "";
+      return `- ${ref.sourceKind}; Run ${ref.runId}; 作业 / Job ${ref.jobAttemptId}; 输出 / Output ${ref.output.name} (${ref.output.digest}); 输入 / Input ${ref.input.artifactId}/${ref.input.revisionId} (${ref.input.digest})${snapshotRef}; execution ${ref.executionIdentity}; method ${source.method.id}/${source.method.version} (${ref.methodDigest}); ${source.status}; coverage ${source.coverage.processedRows}/${source.coverage.inputRows} processed, ${source.coverage.unprocessedRows} unprocessed.\n  去重 / Duplicates: ${source.method.duplicates}; 缺失 / Missing: ${source.method.missing}; 变量 / Variables: ${JSON.stringify(source.method.variables)};${preparationDetails}${welchDetails}${olsDetails}\n  ${source.notes.join("; ")}`;
     })
     .join("\n");
   const v2 = doc.sources.some((source) => source.method.version === "2.0.0");
   const hasWelch = doc.sources.some((source) => source.method.id === "welch-two-sample");
-  const displayNotes = hasWelch
+  const hasOls = doc.sources.some((source) => source.method.id === "ols-hc3");
+  const displayNotes = hasOls
+    ? "系数以各自原始量纲显示；未知单位和不可估计原因保留。极小 p 可用对数刻度表示而非记为零；原始精度保存在受管绑定。 / Coefficients use their original units; unknown units and unavailable inference remain explicit. Extremely small p values may be represented on a log scale rather than as exact zero."
+    : hasWelch
     ? "显示规则：计数保留整数；数值通常显示两位小数，极小的有序差值统计采用科学计数法，原始精度保存在受管绑定；未定义的统计量保留未知值和原因。 Display: counts remain integers; numeric statistics usually show two decimal places, with scientific notation for small contrast statistics; original precision remains in managed bindings and undefined metrics retain their reason."
     : v2
     ? "显示规则：计数保留整数；数值统计最多显示两位小数，原始精度保存在受管绑定；未定义的统计量保留未知值和原因。 Display: counts remain integers; numeric statistics are shown to at most two decimal places with original precision retained in managed bindings; undefined metrics remain unknown with their reason."
@@ -1544,6 +1620,7 @@ function projection(
     sources: doc.sources,
     sourceStates: materials.sourceStates(doc),
     conditions: doc.conditions,
+    ...(doc.olsComparison ? { olsComparison: doc.olsComparison } : {}),
     ...(doc.comparison && comparisonState
       ? {
           comparison: doc.comparison,
@@ -1596,6 +1673,8 @@ class KernelMaterialsForRuns {
         ) ?? agentFail("stale_revision"),
       body = kernelRecord(json(record.payload.body), [
         "comparison",
+        "comparisonDigest",
+        "column",
         "newSourceRef",
         "target",
         "baseDraftId",
@@ -1608,7 +1687,7 @@ class KernelMaterialsForRuns {
     agentId(target.revisionId);
     if (
       record.actorKind !== "user" ||
-      kernelHash(body.comparison) !== kernelHash(doc.comparison) ||
+      !comparisonRecordMatches(body, doc.comparison) ||
       body.baseDraftId !== doc.comparisonBaseDraftId
     )
       agentFail("stale_revision");
@@ -1726,6 +1805,23 @@ class KernelMaterialsForRuns {
     });
   }
 }
+function olsMethodTemplate(source: ResultsSourceProjection, bindings: readonly ResultsNumericBinding[], escapeAdditionalMarkdown = false) {
+  if (source.method.id !== "ols-hc3") return agentFail("invalid_record");
+  const method = source.method;
+  const clean = (text: string) => text.replace(escapeAdditionalMarkdown ? /[\\`*_{}[\]<>!$~#|+-]/g : /[\\`*_{}[\]<>]/g, "\\$&").replace(/\r?\n/g, " ");
+  const field = (name: string) => { const dictionary = method.preparation.dictionary[name]; return `${clean(name)} (${clean(dictionary?.meaning ?? "未知 / unknown")}; ${clean(dictionary?.unit ?? "未知 / unknown")})`; };
+  const sample = bindings.find(binding => binding.metric === "effectiveRows" && binding.termId === undefined) ?? agentFail("result_unproven");
+  return `实际执行普通最小二乘回归 / Executed OLS: Y = ${field(method.variables.outcome)}；X = ${method.variables.predictors.map(field).join("、")}。固定截距、无权重；严格数值解析及所有所选变量的完整案例规则；重复记录保留。有效 n / complete cases = {{result:${sample.id}}}。HC3 稳健协方差，双侧检验与 95% 区间使用残差自由度 n−k 的 Student-t 近似。独立性由研究者判断：${clean(method.independence.rationale)}。HC3 不能解决相关观测或因果识别。`;
+}
+function olsComparisonMethodTemplate(source: ResultsSourceProjection, bindings: readonly ResultsNumericBinding[], label: string) {
+  if (source.method.id !== "ols-hc3") agentFail("invalid_record");
+  const clean = (text: string) => text.replace(/[\\`*_{}[\]<>!$~#|+-]/g, "\\$&").replace(/\r?\n/g, " ");
+  const method = source.method;
+  const markers = Object.entries(method.preparation.missingMarkers).map(([field, values]) => `${clean(field)}: ${values.map(clean).join(", ") || "无 / none"}`).join("；");
+  const flow = source.notes.find(note => note.startsWith("共同样本准备 / Common sample:"));
+  return `${clean(label)}：${olsMethodTemplate(source, bindings, true)} 观察单位 / observation unit: ${clean(method.preparation.observationUnit ?? "未知 / unknown")}；样本单位 / sample unit: ${clean(method.preparation.sampleUnit ?? "未知 / unknown")}；缺失标记 / missing markers: ${markers}。${flow ? ` ${clean(flow)}` : ""}`;
+}
+
 function getDoc(runs: KernelRuns, runId: string, candidateId: string) {
   const run = runs.read(runId);
   if (!run.forgotten && run.scope.workflow?.kind === "analysis" && candidateId.startsWith("local-results_")) {
@@ -1734,7 +1830,11 @@ function getDoc(runs: KernelRuns, runId: string, candidateId: string) {
     if (body.candidateId !== candidateId) agentFail("result_unproven");
     const doc = parseDocument(new KernelMaterialsForRuns(runs).candidateJson(String(body.draftId)), runs);
     const source = doc.sources.at(0) ?? agentFail("result_unproven");
-    if (doc.runId !== runId || doc.candidateId !== candidateId || doc.sources.length !== 1 || source.ref.runId !== runId || source.method.id !== "welch-two-sample" || doc.version !== 1 || doc.previousDraftId !== null || doc.comparison !== undefined || doc.saveInputHash !== undefined || doc.resultDigest !== kernelHash({ producer: "sestina-local-welch-results/1.0.0", source, blocks: doc.blocks })) agentFail("result_unproven");
+    const producer = source.method.id === "welch-two-sample" ? "sestina-local-welch-results/1.0.0" : source.method.id === "ols-hc3" ? "sestina-local-ols-results/1.0.0" : null;
+    const expectedDigest = doc.olsComparison
+      ? kernelHash({ producer: "sestina-local-ols-comparison/1.0.0", sources: doc.sources, olsComparison: doc.olsComparison, blocks: doc.blocks })
+      : kernelHash({ producer, source, blocks: doc.blocks });
+    if (doc.runId !== runId || doc.candidateId !== candidateId || doc.sources.length !== (doc.olsComparison ? 2 : 1) || source.ref.runId !== runId || producer === null || doc.version !== 1 || doc.previousDraftId !== null || doc.comparison !== undefined || doc.saveInputHash !== undefined || doc.resultDigest !== expectedDigest) agentFail("result_unproven");
     return doc;
   }
   if (run.forgotten || run.scope.workflow?.kind !== "results_draft")
@@ -1784,7 +1884,7 @@ export class KernelResults {
   readonly runs: KernelRuns;
   readonly materials: KernelMaterials;
   constructor(
-    db: StorageDatabase,
+    private readonly db: StorageDatabase,
     readonly projectId: string,
     runs?: KernelRuns,
   ) {
@@ -1815,13 +1915,60 @@ export class KernelResults {
     }
     return { sources, localDrafts, unavailableLocalDrafts };
   }
-  /** A fixed local observation template over a verified Welch output. No model,
+  /** Explicit left/right source choices; this inspection never runs analysis. */
+  previewOlsComparison(input: unknown) {
+    const v = kernelRecord(input, ["leftRef", "rightRef", "leftLabel", "rightLabel"]);
+    kernelText(v.leftLabel, 256); kernelText(v.rightLabel, 256);
+    const sources: [ResultsSourceProjection, ResultsSourceProjection] = [verifySource(this.runs, v.leftRef), verifySource(this.runs, v.rightRef)];
+    const comparison = verifiedOlsComparison(this.runs, sources, [v.leftLabel, v.rightLabel]);
+    return { comparison, sources };
+  }
+  /** Local deterministic Results draft; both analyses already exist and are
+   * reverified. This neither approves nor executes either analysis. */
+  async createLocalOlsComparison(input: unknown) {
+    const v = kernelRecord(input, ["requestId", "leftRef", "rightRef", "leftLabel", "rightLabel", "writingGoal"]);
+    agentId(v.requestId); kernelText(v.writingGoal, 8192);
+    const { comparison, sources } = this.previewOlsComparison({ leftRef: v.leftRef, rightRef: v.rightRef, leftLabel: v.leftLabel, rightLabel: v.rightLabel });
+    const [left, right] = sources, runId = left.ref.runId;
+    const candidateId = `local-results_${kernelHash({ runId, requestId: v.requestId }).slice(0, 32)}`;
+    const existing = this.runs.textRevisionDraft(runId, candidateId, "results-local-base");
+    if (existing) {
+      const old = getDoc(this.runs, runId, candidateId);
+      if (old.writingGoal !== v.writingGoal || kernelHash(old.olsComparison) !== kernelHash(comparison)) agentFail("idempotency_conflict");
+      if (!this.runs.textRevisionDraft(runId, candidateId, "results")) return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: old.blocks.map(block => ({ blockId: block.id, text: block.text })) });
+      return this.read({ runId, candidateId });
+    }
+    const metrics: ResultMetricId[] = ["coefficient", "standardError", "ci95Lower", "ci95Upper", "pTwoSided", "effectiveRows", "rSquared", "adjustedRSquared"];
+    const groups: string[] = [], bindings = sources.flatMap(source => buildResultsBindings(source, metrics, groups));
+    const table = resultsOlsComparisonMarkdown(comparison);
+    const methodBlock = (source: ResultsSourceProjection, label: string, side: "left" | "right"): ResultsTextBlock => {
+      const own = bindings.filter(binding => binding.sourceId === source.sourceId), modelText = olsComparisonMethodTemplate(source, own, label);
+      const modelBindings = own.filter(binding => binding.metric === "effectiveRows" && binding.termId === undefined);
+      return { id: `ols-method-${side}`, kind: "observation", text: renderResultsText(modelText, modelBindings), modelText, selected: true, bindingIds: modelBindings.map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" };
+    };
+    const cautious = "两列分别报告所选模型的条件关联；系数变化本身不证明因果、机制、稳健性或两系数显著不同。 / The two columns report conditional associations in the selected models; changes do not establish causation, mechanism, robustness or a significant difference between coefficients.";
+    const blocks: ResultsTextBlock[] = [
+      { id: "results-table", kind: "table", text: table, modelText: table, selected: true, bindingIds: bindings.map(binding => binding.id), sourceIds: sources.map(source => source.sourceId), bindingStatus: "verified", updateStatus: "current" },
+      methodBlock(left, comparison.columns[0].label, "left"),
+      methodBlock(right, comparison.columns[1].label, "right"),
+      { id: "ols-comparison-limitations", kind: "limitations", text: cautious, modelText: cautious, selected: true, bindingIds: [], sourceIds: sources.map(source => source.sourceId), bindingStatus: "unverified", updateStatus: "current" },
+    ];
+    const conditions = sources.map(source => ({ inputDigest: source.ref.input.digest, inputSnapshotDigest: source.ref.inputSnapshotDigest, methodDigest: source.ref.methodDigest, method: source.method, dataDictionary: source.dataDictionary, coverage: source.coverage }));
+    const doc: ResultsDocument = { format: "sestina-results-draft", schemaVersion: "1.0.0", projectId: this.projectId, runId, candidateId,
+      resultDigest: kernelHash({ producer: "sestina-local-ols-comparison/1.0.0", sources, olsComparison: comparison, blocks }), writingGoal: v.writingGoal, metrics, groups, sources, bindings, conditions, blocks, version: 1, previousDraftId: null, olsComparison: comparison };
+    parseDocument(doc, this.runs);
+    const derived = [...new Set(sources.map(source => this.materials.read({ artifactId: source.ref.input.artifactId, revisionId: source.ref.input.revisionId }).material.candidateId))];
+    const base = await this.materials.intake({ requestId: `results-local:${kernelHash({ runId, requestId: v.requestId })}`, name: "OLS 双模型本地结果候选.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: derived });
+    this.runs.saveTextRevisionDraft(runId, candidateId, base.id, null, v.requestId, "research-owner", [], "results-local-base");
+    return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: blocks.map(block => ({ blockId: block.id, text: block.text })) });
+  }
+  /** Fixed local templates over a verified supported output. No model,
    * execution, grant or canonical adoption is performed by this operation. */
   async createLocal(input: unknown) {
     const v = kernelRecord(input, ["requestId", "sourceRef", "writingGoal"]);
     agentId(v.requestId); kernelText(v.writingGoal, 8192);
     const source = verifySource(this.runs, parseResultsSourceRef(v.sourceRef));
-    if (source.method.id !== "welch-two-sample" || source.ref.sourceKind !== "analysis-job") agentFail("unsupported_schema");
+    if ((source.method.id !== "welch-two-sample" && source.method.id !== "ols-hc3") || source.ref.sourceKind !== "analysis-job") agentFail("unsupported_schema");
     const runId = source.ref.runId, candidateId = `local-results_${kernelHash({ runId, requestId: v.requestId }).slice(0, 32)}`;
     const existing = this.runs.textRevisionDraft(runId, candidateId, "results-local-base");
     if (existing) {
@@ -1833,6 +1980,35 @@ export class KernelResults {
       if (!this.runs.textRevisionDraft(runId, candidateId, "results"))
         return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: old.blocks.map(block => ({ blockId: block.id, text: block.text })) });
       return this.read({ runId, candidateId });
+    }
+    if (source.method.id === "ols-hc3") {
+      const method = source.method;
+      const metrics: ResultMetricId[] = ["inputRows", "effectiveRows", "rSquared", "adjustedRSquared", "coefficient", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
+      const groups: string[] = [], bindings = buildResultsBindings(source, metrics, groups), table = resultsTableMarkdown(bindings, groups);
+      const slot = (metric: ResultMetricId, termId?: string) => `{{result:${bindings.find(binding => binding.metric === metric && binding.termId === termId)?.id ?? agentFail("result_unproven")}}}`;
+      const clean = (text: string) => text.replace(/[\\`*_{}[\]<>]/g, "\\$&").replace(/\r?\n/g, " ");
+      const methodText = olsMethodTemplate(source, bindings);
+      const modelBindings = bindings.filter(binding => binding.metric === "effectiveRows");
+      const terms = ["intercept", ...method.variables.predictors.map(name => `field:${name}`)];
+      const observations: ResultsTextBlock[] = terms.map(termId => {
+        const label = termId === "intercept" ? "截距 / Intercept" : clean(termId.slice("field:".length));
+        const unit = bindings.find(binding => binding.metric === "coefficient" && binding.termId === termId)?.unit ?? "未知 / unknown";
+        const text = `${label} 的 OLS 系数 / coefficient = ${slot("coefficient", termId)}；HC3 SE = ${slot("standardError", termId)}；t = ${slot("tStatistic", termId)}，残差 df = ${slot("degreesOfFreedom", termId)}，双侧 p = ${slot("pTwoSided", termId)}；95% CI \\[${slot("ci95Lower", termId)}, ${slot("ci95Upper", termId)}\\]；单位 / unit：${clean(unit)}。`;
+        return { id: `ols-term_${kernelHash(termId).slice(0, 20)}`, kind: "observation", text: renderResultsText(text, bindings), modelText: text, selected: true, bindingIds: bindings.filter(binding => binding.termId === termId).map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" };
+      });
+      const blocks: ResultsTextBlock[] = [
+        { id: "results-table", kind: "table", text: table, modelText: table, selected: true, bindingIds: bindings.map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" },
+        { id: "ols-method", kind: "observation", text: renderResultsText(methodText, modelBindings), modelText: methodText, selected: true, bindingIds: modelBindings.map(binding => binding.id), sourceIds: [source.sourceId], bindingStatus: "verified", updateStatus: "current" },
+        ...observations,
+        { id: "ols-limitations", kind: "limitations", text: "系数描述所选数据和模型中的条件关联；不自动作显著性、因果或假设得到证明的判断。 / Coefficients describe conditional associations in the chosen data and model; no automatic significance, causal or hypothesis-proving conclusion is made.", modelText: "系数描述所选数据和模型中的条件关联；不自动作显著性、因果或假设得到证明的判断。 / Coefficients describe conditional associations in the chosen data and model; no automatic significance, causal or hypothesis-proving conclusion is made.", selected: true, bindingIds: [], sourceIds: [source.sourceId], bindingStatus: "unverified", updateStatus: "current" },
+      ];
+      const doc: ResultsDocument = { format: "sestina-results-draft", schemaVersion: "1.0.0", projectId: this.projectId, runId, candidateId,
+        resultDigest: kernelHash({ producer: "sestina-local-ols-results/1.0.0", source, blocks }), writingGoal: v.writingGoal, metrics, groups,
+        sources: [source], bindings, conditions: [{ inputDigest: source.ref.input.digest, inputSnapshotDigest: source.ref.inputSnapshotDigest, methodDigest: source.ref.methodDigest, method, dataDictionary: source.dataDictionary, coverage: source.coverage }], blocks, version: 1, previousDraftId: null };
+      parseDocument(doc, this.runs);
+      const base = await this.materials.intake({ requestId: `results-local:${kernelHash({ runId, requestId: v.requestId })}`, name: "OLS 本地结果候选.json", mode: "text", text: JSON.stringify(doc), derivedFromCandidateIds: [this.materials.read({ artifactId: source.ref.input.artifactId, revisionId: source.ref.input.revisionId }).material.candidateId] });
+      this.runs.saveTextRevisionDraft(runId, candidateId, base.id, null, v.requestId, "research-owner", [], "results-local-base");
+      return this.save({ runId, candidateId, requestId: `initial-${v.requestId}`, expectedDraftId: null, edits: blocks.map(block => ({ blockId: block.id, text: block.text })) });
     }
     const metrics: ResultMetricId[] = ["inputRows", "uniqueRows", "missingValueRows", "nonmissingRows", "mean", "sampleStandardDeviation", "meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
     const groups = [source.method.comparison.referenceGroup, source.method.comparison.comparisonGroup], bindings = buildResultsBindings(source, metrics, groups);
@@ -1945,6 +2121,10 @@ export class KernelResults {
   readDraft(input: unknown) {
     const v = kernelRecord(input, ["runId", "candidateId", "draftId"]);
     agentId(v.runId); agentId(v.candidateId); agentId(v.draftId);
+    return withMaterialVerificationMemo(this.db,this.projectId,`results-exact-draft:${kernelHash(v)}`,()=>this.readExactDraft(v));
+  }
+  private readExactDraft(v:Record<string,unknown>) {
+    agentId(v.runId); agentId(v.candidateId); agentId(v.draftId);
     const base = getDoc(this.runs, v.runId, v.candidateId),
       candidate = this.materials.candidate(v.draftId),
       parsed = candidate.material.parsed,
@@ -1967,6 +2147,7 @@ export class KernelResults {
       "edits",
       "comparisonId",
       "updateBlockIds",
+      "modelChangeConfirmed",
     ]);
     for (const k of ["runId", "candidateId", "requestId"]) agentId(v[k]);
     if (v.expectedDraftId !== null) kernelText(v.expectedDraftId, 160);
@@ -1975,7 +2156,7 @@ export class KernelResults {
     const edits = v.edits.map((raw) => {
       const e = kernelRecord(raw, ["blockId", "text"]);
       agentId(e.blockId);
-      kernelText(e.text, 32768);
+      kernelText(e.text, 65536);
       return { blockId: e.blockId, text: e.text };
     });
     const rawSelection = v.updateBlockIds === undefined ? [] : v.updateBlockIds;
@@ -1989,11 +2170,13 @@ export class KernelResults {
       agentId(id);
       return id;
     });
+    if (v.modelChangeConfirmed !== undefined && typeof v.modelChangeConfirmed !== "boolean") agentFail("invalid_record");
     const saveInputHash = kernelHash({
       expectedDraftId: v.expectedDraftId,
       edits,
       comparisonId: v.comparisonId ?? null,
       updateBlockIds: selectedIds,
+      ...(v.modelChangeConfirmed === true ? { modelChangeConfirmed: true } : {}),
     });
     const base = getDoc(this.runs, String(v.runId), String(v.candidateId)),
       prior = this.runs.textRevisionDraft(
@@ -2056,12 +2239,22 @@ export class KernelResults {
       if (!comparisonRecord) agentFail("stale_revision");
       const body = kernelRecord(json(comparisonRecord.body), [
         "comparison",
+        "comparisonDigest",
+        "column",
         "newSourceRef",
         "target",
         "baseDraftId",
       ]);
-      comparison = body.comparison as ResultsComparison;
       newSource = verifySource(this.runs, body.newSourceRef);
+      if (body.comparison !== undefined) comparison = body.comparison as ResultsComparison;
+      else if (current.comparison?.comparisonId === v.comparisonId) comparison = current.comparison;
+      else {
+        if (body.column !== "left" && body.column !== "right") agentFail("stale_revision");
+        const target = kernelRecord(body.target, ["artifactId", "revisionId"]);
+        agentId(target.artifactId); agentId(target.revisionId);
+        comparison = this.compareOlsColumn(current, { artifactId: target.artifactId, revisionId: target.revisionId }, body.column, newSource, false).comparison;
+      }
+      if (!comparisonRecordMatches(body, comparison)) agentFail("source_changed");
       if (kernelHash(newSource) !== kernelHash(comparison.newSource))
         agentFail("source_changed");
       if (current.comparison?.comparisonId === v.comparisonId) {
@@ -2080,7 +2273,11 @@ export class KernelResults {
           agentFail("stale_revision");
         comparisonAlreadyApplied = true;
       } else if (body.baseDraftId !== priorId) agentFail("stale_revision");
-    } else if (selectedIds.length) agentFail("invalid_record");
+    } else if (selectedIds.length || v.modelChangeConfirmed === true) agentFail("invalid_record");
+    if (comparison?.modelChange && selectedIds.length) {
+      const allowedMethod = comparison.olsColumnChange ? `ols-method-${comparison.olsColumnChange.column}` : "ols-method";
+      if (v.modelChangeConfirmed !== true || selectedIds.some(id => { const block = current.blocks.find(item => item.id === id); return block?.kind !== "table" && block?.id !== allowedMethod; })) agentFail("mapping_uncertain");
+    } else if (v.modelChangeConfirmed === true) agentFail("invalid_record");
     let blocks = current.blocks.map((block) => {
       const text = (
         edits.find((e) => e.blockId === block.id) ??
@@ -2101,7 +2298,39 @@ export class KernelResults {
           : {}),
       };
     });
-    if (comparison && newSource && !comparisonAlreadyApplied) {
+    if (comparison && newSource && !comparisonAlreadyApplied && comparison.olsColumnChange) {
+      const change = comparison.olsColumnChange, before = current.olsComparison ?? agentFail("result_unproven"), replacement = newSource, currentComparison = comparison;
+      if (kernelHash(before) !== kernelHash(change.before)) agentFail("stale_revision");
+      const index = change.column === "left" ? 0 : 1;
+      const chosen = before.columns.map((column, position) => position === index ? replacement : current.sources.find(source => source.sourceId === column.sourceId) ?? agentFail("result_unproven")) as [ResultsSourceProjection, ResultsSourceProjection];
+      const actual = verifiedOlsComparison(this.runs, chosen, [before.columns[0].label, before.columns[1].label]);
+      if (kernelHash(actual) !== kernelHash(change.after)) agentFail("source_changed");
+      const selected = new Set(selectedIds), required = ["results-table", `ols-method-${change.column}`];
+      if (selected.size !== required.length || required.some(id => !selected.has(id))) agentFail("incoherent_result_selection");
+      const sourceBinding = buildResultsBindings(newSource, current.metrics, current.groups);
+      const sources = current.sources.some(source => source.sourceId === replacement.sourceId) ? current.sources : [...current.sources, replacement];
+      if (sources.length > 16) agentFail("result_unproven");
+      const unionBindings = [...current.bindings.filter(binding => !sourceBinding.some(next => next.id === binding.id)), ...sourceBinding];
+      const selectedSourceIds = actual.columns.map(column => column.sourceId);
+      const tableBindings = selectedSourceIds.flatMap(id => unionBindings.filter(binding => binding.sourceId === id));
+      blocks = blocks.map(block => {
+        if (block.id === "results-table") {
+          const original = current.blocks.find(item => item.id === block.id) ?? agentFail("result_unproven");
+          if (block.text !== original.text || block.bindingStatus !== "verified") agentFail("results_binding_changed");
+          const text = resultsOlsComparisonMarkdown(actual);
+          return { ...block, text, modelText: text, bindingIds: tableBindings.map(binding => binding.id), sourceIds: selectedSourceIds, bindingStatus: "verified" as const, updateStatus: "review_required" as const };
+        }
+        if (block.id === `ols-method-${change.column}`) {
+          const original = current.blocks.find(item => item.id === block.id) ?? agentFail("result_unproven");
+          if (block.text !== original.text || block.bindingStatus !== "verified") return { ...block, bindingStatus: "needs_calibration" as const, updateStatus: "review_required" as const };
+          const modelText = olsComparisonMethodTemplate(replacement, sourceBinding, actual.columns[index].label), sampleBindings = sourceBinding.filter(binding => binding.metric === "effectiveRows" && binding.termId === undefined);
+          return { ...block, text: renderResultsText(modelText, sampleBindings), modelText, bindingIds: sampleBindings.map(binding => binding.id), sourceIds: [replacement.sourceId], bindingStatus: "verified" as const, updateStatus: "review_required" as const };
+        }
+        return block.sourceIds.includes(currentComparison.oldSource.sourceId) ? { ...block, updateStatus: "review_required" as const, ...(block.bindingStatus === "verified" && block.bindingIds.length ? { bindingStatus: "needs_calibration" as const } : {}) } : block;
+      });
+      const conditions = sources.map(source => ({ inputDigest: source.ref.input.digest, inputSnapshotDigest: source.ref.inputSnapshotDigest, methodDigest: source.ref.methodDigest, method: source.method, dataDictionary: source.dataDictionary, coverage: source.coverage }));
+      current = { ...current, sources, bindings: unionBindings, conditions, blocks, olsComparison: actual, comparison, comparisonBaseDraftId: priorId, updateBlockIds: selectedIds };
+    } else if (comparison && newSource && !comparisonAlreadyApplied) {
       const selected = new Set(selectedIds.map(String)),
         coherent = new Set(comparison.coherentBlockIds),
         intersection = [...selected].filter((id) => coherent.has(id));
@@ -2116,14 +2345,14 @@ export class KernelResults {
         ),
         oldBindings = new Map(current.bindings.map((b) => [b.id, b])),
         newByMetric = new Map(
-          sourceBinding.map((b) => [JSON.stringify([b.metric, b.group, b.groupKind ?? null]), b]),
+          sourceBinding.map((b) => [resultsBindingTargetKey(b), b]),
         );
       const byId = new Map<string, ResultsNumericBinding>();
       const oldSourceId = comparison.oldSource.sourceId;
       for (const old of current.bindings) {
         if (old.sourceId !== oldSourceId) continue;
         const replacement = newByMetric.get(
-          JSON.stringify([old.metric, old.group, old.groupKind ?? null]),
+          resultsBindingTargetKey(old),
         );
         if (replacement) byId.set(old.id, replacement);
       }
@@ -2164,6 +2393,12 @@ export class KernelResults {
                   ? ("current" as const)
                   : ("review_required" as const),
             };
+          }
+          if (comparison.modelChange && block.id === "ols-method") {
+            const unchanged = (edits.find(e => e.blockId === block.id) ?? agentFail("result_unproven")).text === (current.blocks.find(b => b.id === block.id) ?? agentFail("result_unproven")).text;
+            if (!unchanged || block.bindingStatus !== "verified") return { ...block, bindingStatus: "needs_calibration" as const, updateStatus: "review_required" as const };
+            const modelText = olsMethodTemplate(newSource, sourceBinding), newBindings = sourceBinding.filter(binding => binding.metric === "effectiveRows" && binding.termId === undefined);
+            return { ...block, modelText, text: renderResultsText(modelText, newBindings), bindingIds: newBindings.map(binding => binding.id), sourceIds: [newSource.sourceId], bindingStatus: "verified" as const, updateStatus: "review_required" as const };
           }
           if (
             block.bindingIds.length &&
@@ -2300,7 +2535,7 @@ export class KernelResults {
     return this.draft(input);
   }
   compare(input: unknown) {
-    const v = kernelRecord(input, ["artifactId", "revisionId", "newSourceRef"]);
+    const v = kernelRecord(input, ["artifactId", "revisionId", "newSourceRef", "column"]);
     agentId(v.artifactId);
     agentId(v.revisionId);
     const adopted = this.adopted({
@@ -2309,6 +2544,11 @@ export class KernelResults {
     });
     const doc = adopted.doc,
       newSource = verifySource(this.runs, v.newSourceRef);
+    if (doc.olsComparison) {
+      if (v.column !== "left" && v.column !== "right") agentFail("invalid_record");
+      return this.compareOlsColumn(doc, { artifactId: v.artifactId, revisionId: v.revisionId }, v.column, newSource);
+    }
+    if (v.column !== undefined) agentFail("invalid_record");
     const savedDraft = this.runs.textRevisionDraft(
       doc.runId,
       doc.candidateId,
@@ -2385,24 +2625,27 @@ export class KernelResults {
     add("variables", old.method.variables, newSource.method.variables);
     add("duplicateRule", old.method.duplicates, newSource.method.duplicates);
     add("missingRule", old.method.missing, newSource.method.missing);
-    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample")
-      add("preparation", old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation : null, newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation : null);
-    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample")
+    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || old.method.id === "ols-hc3" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" || newSource.method.id === "ols-hc3")
+      add("preparation", old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || old.method.id === "ols-hc3" ? old.method.preparation : null, newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" || newSource.method.id === "ols-hc3" ? newSource.method.preparation : null);
+    if (old.method.version === "2.0.0" || old.method.id === "welch-two-sample" || old.method.id === "ols-hc3" || newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" || newSource.method.id === "ols-hc3")
       add("preparationCommitment", old.preparationCommitment ?? null, newSource.preparationCommitment ?? null);
     if (old.method.id === "welch-two-sample" || newSource.method.id === "welch-two-sample") {
       add("comparison", old.method.id === "welch-two-sample" ? old.method.comparison : null, newSource.method.id === "welch-two-sample" ? newSource.method.comparison : null);
       add("independence", old.method.id === "welch-two-sample" ? old.method.independence : null, newSource.method.id === "welch-two-sample" ? newSource.method.independence : null);
       add("algorithm", old.method.id === "welch-two-sample" ? old.method.algorithm : null, newSource.method.id === "welch-two-sample" ? newSource.method.algorithm : null);
     }
+    if (old.method.id === "ols-hc3" || newSource.method.id === "ols-hc3") {
+      add("independence", old.method.id === "ols-hc3" ? old.method.independence : null, newSource.method.id === "ols-hc3" ? newSource.method.independence : null);
+      add("algorithm", old.method.id === "ols-hc3" ? old.method.algorithm : null, newSource.method.id === "ols-hc3" ? newSource.method.algorithm : null);
+    }
     add("seed", old.method.seed, newSource.method.seed);
     add("dataDictionary", old.dataDictionary, newSource.dataDictionary);
-    add(
-      "groups",
-      old.statistics.groups.map((g) => g.group),
-      newSource.statistics.groups.map((g) => g.group),
-    );
+    const groupsOf = (source: ResultsSourceProjection) => source.method.id === "ols-hc3" ? [] : (source.statistics as AnalysisStatistics).groups.map(g => g.group);
+    add("groups", groupsOf(old), groupsOf(newSource));
     add("unit", old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation.dictionary.unit : null, newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation.dictionary.unit : null);
+    const modelChange = resultsOlsModelChange(old, newSource);
     const mappingCertain =
+      modelChange === null &&
       old.ref.input.artifactId === newSource.ref.input.artifactId &&
       old.method.id === newSource.method.id && old.method.version === newSource.method.version &&
       kernelHash(old.method.id === "welch-two-sample" ? old.method.comparison : null) === kernelHash(newSource.method.id === "welch-two-sample" ? newSource.method.comparison : null) &&
@@ -2410,14 +2653,11 @@ export class KernelResults {
         kernelHash(newSource.method.variables) &&
       kernelHash(old.dataDictionary) === kernelHash(newSource.dataDictionary) &&
       kernelHash(old.method.version === "2.0.0" || old.method.id === "welch-two-sample" ? old.method.preparation.dictionary : null) === kernelHash(newSource.method.version === "2.0.0" || newSource.method.id === "welch-two-sample" ? newSource.method.preparation.dictionary : null) &&
-      kernelHash(old.statistics.groups.map((g) => g.group)) ===
-        kernelHash(newSource.statistics.groups.map((g) => g.group));
+      kernelHash(groupsOf(old)) === kernelHash(groupsOf(newSource));
     const conditionsChanged = conditionDiffs.some(
       (difference) => difference.status === "changed",
     );
-    const applicableGroups = doc.groups.filter((group) =>
-      newSource.statistics.groups.some((g) => g.group === group),
-    );
+    const applicableGroups = doc.groups.filter((group) => groupsOf(newSource).includes(group));
     const includeMissingGroup = doc.bindings.some((binding) => binding.sourceId === old.sourceId && binding.groupKind === "missing");
     const newBindings = buildResultsBindings(
       newSource,
@@ -2428,17 +2668,13 @@ export class KernelResults {
     const metricDiffs: ResultsComparison["metricDiffs"] = doc.bindings
       .filter((binding) => binding.sourceId === old.sourceId)
       .map((binding) => {
-        const next = newBindings.find(
-          (candidate) =>
-            candidate.metric === binding.metric &&
-            candidate.group === binding.group &&
-            candidate.groupKind === binding.groupKind,
-        );
+        const next = newBindings.find((candidate) => resultsBindingTargetKey(candidate) === resultsBindingTargetKey(binding));
         return !mappingCertain || !next
           ? {
               metric: binding.metric,
               group: binding.group,
               ...(binding.groupKind ? { groupKind: binding.groupKind } : {}),
+              ...(binding.termId ? { termId: binding.termId } : {}),
               before: binding.rawValue,
               after: next?.rawValue ?? null,
               status: "mapping_uncertain",
@@ -2447,6 +2683,7 @@ export class KernelResults {
               metric: binding.metric,
               group: binding.group,
               ...(binding.groupKind ? { groupKind: binding.groupKind } : {}),
+              ...(binding.termId ? { termId: binding.termId } : {}),
               before: binding.rawValue,
               after: next.rawValue,
               status: Object.is(binding.rawValue, next.rawValue)
@@ -2465,6 +2702,10 @@ export class KernelResults {
       revisionId: v.revisionId,
     });
     const impacts: ResultsComparison["impacts"] = doc.blocks.map((block) => {
+      if (modelChange && block.kind === "table")
+        return { blockId: block.id, status: "review_required", reason: "模型条件已改变。仅在明确确认后用完整新模型表替换；不自动对应同名项。 / The model changed. Replace the whole table only after explicit confirmation; same-named terms are not automatically mapped.", defaultSelected: false };
+      if (modelChange && block.id === "ols-method")
+        return { blockId: block.id, status: "review_required", reason: "模型条件已改变。明确确认后可用新执行的方法说明整体更新。 / After explicit confirmation, the complete new method description can be substituted.", defaultSelected: false };
       if (!mappingCertain)
         return {
           blockId: block.id,
@@ -2477,8 +2718,9 @@ export class KernelResults {
         return {
           blockId: block.id,
           status: "review_required",
-          reason:
-            "完整表格可由同一新运行确定填值；单位未提供，处理条件和适用范围须作者复核。 / The complete table can be populated from one new run. Units are unknown; author review of conditions and scope is required.",
+          reason: old.method.id === "ols-hc3"
+            ? "完整表格可由所选新运行确定填值；模型、样本、单位和 Student-t 近似推断须作者复核。 / The complete table can use the selected new run; review the model, sample, units, and approximate Student-t inference."
+            : "完整表格可由同一新运行确定填值；单位未提供，处理条件和适用范围须作者复核。 / The complete table can be populated from one new run. Units are unknown; author review of conditions and scope is required.",
           defaultSelected: false,
         };
       if (
@@ -2491,8 +2733,9 @@ export class KernelResults {
         return {
           blockId: block.id,
           status: "replaceable",
-          reason:
-            "字段与分组精确对应，可确定填充数值；单位未知与科学解释仍待作者复核。 / Exact fields and groups map. Values can be populated; unknown units and scientific interpretation still require review.",
+          reason: old.method.id === "ols-hc3"
+            ? "模型与变量项可以对应；样本、单位和科学解释仍须作者复核。 / The model and term can be mapped; review the sample, units, and scientific interpretation."
+            : "字段与分组精确对应，可确定填充数值；单位未知与科学解释仍待作者复核。 / Exact fields and groups map. Values can be populated; unknown units and scientific interpretation still require review.",
           defaultSelected: false,
         };
       return {
@@ -2512,10 +2755,11 @@ export class KernelResults {
       newSource,
       conditionDiffs,
       metricDiffs,
-      tableStatus: mappingCertain ? "review_required" : "mapping_uncertain",
+      tableStatus: mappingCertain || modelChange ? "review_required" : "mapping_uncertain",
       impacts,
       updateChoices: ["table", "observation", "interpretation", "limitations"],
       coherentBlockIds,
+      ...(modelChange ? { modelChange } : {}),
     };
     this.runs.repository.transaction(() => {
       const id = `results-comparison:${comparisonId}`;
@@ -2556,6 +2800,46 @@ export class KernelResults {
           inputHash,
         },
       });
+    });
+    return { base: projection(doc, baseDraftId, this.runs), comparison };
+  }
+  private compareOlsColumn(doc: ResultsDocument, target: { artifactId: string; revisionId: string }, column: "left" | "right", newSource: ResultsSourceProjection, persist = true) {
+    const before = doc.olsComparison ?? agentFail("result_unproven"), index = column === "left" ? 0 : 1;
+    const oldSource = doc.sources.find(source => source.sourceId === before.columns[index].sourceId) ?? agentFail("result_unproven");
+    if (oldSource.sourceId === newSource.sourceId) agentFail("relation_mismatch");
+    const savedDraft = this.runs.textRevisionDraft(doc.runId, doc.candidateId, "results");
+    const baseDraftId = savedDraft ? (json(savedDraft.payload.body) as { draftId: string }).draftId : null;
+    const adopted = this.materials.read(target);
+    if (baseDraftId !== adopted.material.results?.draftCandidateId) agentFail("stale_revision");
+    const chosen = before.columns.map((item, position) => position === index ? newSource : doc.sources.find(source => source.sourceId === item.sourceId) ?? agentFail("result_unproven")) as [ResultsSourceProjection, ResultsSourceProjection];
+    const after = verifiedOlsComparison(this.runs, chosen, [before.columns[0].label, before.columns[1].label]);
+    const conditionDiffs: ResultsComparison["conditionDiffs"] = [];
+    const add = (field: string, previous: unknown, next: unknown) => conditionDiffs.push({ field, before: previous, after: next, status: previous === null || next === null ? "unknown" : kernelHash(previous) === kernelHash(next) ? "same" : "changed" });
+    add("source", oldSource.ref, newSource.ref);
+    add("method", oldSource.method, newSource.method);
+    add("preparationCommitment", oldSource.preparationCommitment ?? null, newSource.preparationCommitment ?? null);
+    add("sampleRelation", before.sampleRelation, after.sampleRelation);
+    const newBindings = buildResultsBindings(newSource, doc.metrics, []);
+    const matchingInput = kernelHash(oldSource.ref.input) === kernelHash(newSource.ref.input) && oldSource.ref.inputSnapshotDigest === newSource.ref.inputSnapshotDigest;
+    const metricDiffs: ResultsComparison["metricDiffs"] = doc.bindings.filter(binding => binding.sourceId === oldSource.sourceId).map(binding => {
+      const next = newBindings.find(candidate => resultsBindingTargetKey(candidate) === resultsBindingTargetKey(binding));
+      const maps = next && matchingInput && binding.meaning === next.meaning && binding.unit !== null && binding.unit === next.unit;
+      return { metric: binding.metric, group: binding.group, ...(binding.termId ? { termId: binding.termId } : {}), before: binding.rawValue, after: maps ? next.rawValue : null, status: !maps ? "mapping_uncertain" : Object.is(binding.rawValue, next.rawValue) ? "same" : "changed" };
+    });
+    const comparisonId = kernelHash({ runId: doc.runId, candidateId: doc.candidateId, baseDraftId, baseDigest: kernelHash(doc), target, column, after });
+    const methodId = `ols-method-${column}`;
+    const impacts: ResultsComparison["impacts"] = doc.blocks.map(block => {
+      if (block.id === "results-table" || block.id === methodId) return { blockId: block.id, status: "review_required", reason: "仅替换所选列；重验整表、变量单位与样本关系。 / Replace only the selected column; reverify the complete table, variable units and sample relationship.", defaultSelected: false };
+      if (block.sourceIds.includes(oldSource.sourceId)) return { blockId: block.id, status: "review_required", reason: "保留作者文字；模型变化后需要重新校准解释。 / Preserve author text and review its interpretation after the model changes.", defaultSelected: false };
+      return { blockId: block.id, status: "current", reason: "未选列及文字保持原来源。 / The unselected column and text retain their original source.", defaultSelected: false };
+    });
+    const comparison: ResultsComparison = { comparisonId, oldSource, newSource, conditionDiffs, metricDiffs, tableStatus: "review_required", impacts, updateChoices: ["table", "observation", "interpretation", "limitations"], coherentBlockIds: ["results-table", methodId], modelChange: { requiresConfirmation: true, oldModelId: before.columns[index].modelId, newModelId: after.columns[index].modelId }, olsColumnChange: { column, before, after } };
+    if (persist) this.runs.repository.transaction(() => {
+      const id = `results-comparison:${comparisonId}`, prior = this.runs.repository.record(doc.runId, "message", id);
+      const body = JSON.stringify({ comparisonDigest: kernelHash(comparison), column, newSourceRef: newSource.ref, target, baseDraftId }), inputHash = kernelHash(body);
+      if (prior) { if (prior.payload.inputHash !== inputHash) agentFail("idempotency_conflict"); return; }
+      const run = this.runs.read(doc.runId);
+      this.runs.repository.add({ schemaVersion: "1.0.0", id, projectId: this.projectId, runId: doc.runId, runEpoch: run.runEpoch, goalRevision: run.goalRevision, grantRevision: run.grantRevision, createdAt: new Date().toISOString(), actorKind: "user", kind: "message", payload: { messageId: id, senderId: "research-owner", recipientId: "research-owner", kind: "result", body, sourceRefs: [], status: "persisted", executed: true, inputHash } });
     });
     return { base: projection(doc, baseDraftId, this.runs), comparison };
   }
@@ -2629,15 +2913,18 @@ export class KernelResults {
           ) ?? agentFail("stale_revision"),
         body = kernelRecord(json(record.payload.body), [
           "comparison",
+          "comparisonDigest",
+          "column",
           "newSourceRef",
           "target",
           "baseDraftId",
         ]);
-      const comparison = body.comparison as ResultsComparison,
+      const comparison = (body.comparison ?? doc.comparison) as ResultsComparison,
         newSource = verifySource(this.runs, body.newSourceRef);
       if (
         !target ||
         doc.comparison?.comparisonId !== v.comparisonId ||
+        !comparisonRecordMatches(body, comparison) ||
         kernelHash(doc.comparison) !== kernelHash(comparison) ||
         comparison.comparisonId !== v.comparisonId ||
         body.baseDraftId !== doc.comparisonBaseDraftId ||

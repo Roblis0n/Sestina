@@ -137,6 +137,14 @@ export function researchContext(
               reason ??= "source_not_authorized";
               continue;
             }
+            // Memory origins record an entire fragment, not the exact range
+            // that informed its text. A narrower excerpt grant cannot prove
+            // that this memory excludes the rest of that fragment.
+            if (permitted.selectedRanges && !permitted.selectedRanges.some((range) =>
+              range.fragmentId === source.fragmentId && range.start === 0 && range.end === source.locator.end - source.locator.start)) {
+              reason ??= "source_range_not_proven";
+              continue;
+            }
             const actual = materials.read({
               artifactId: source.artifactId,
               revisionId: source.revisionId,

@@ -1,7 +1,7 @@
 import { decodeLocalJson, decodeReview, type KernelReviewDto } from "./kernel-dto.js";
 import { decodeResultsSources, type ResultsBindingDto, type ResultsSourceDto, type ResultsSourceRefDto } from "./results-dto.js";
 
-export type FigureMetric = "mean" | "median" | "meanDifference";
+export type FigureMetric = "mean" | "median" | "meanDifference" | "coefficient";
 export type FigureGroupIdentity =
   | { kind: "overall" }
   | { kind: "value"; value: string }
@@ -13,7 +13,8 @@ export interface FigureGroupSelection {
 export interface FigureSettings {
   sourceId: string;
   metric: FigureMetric;
-  layoutVersion?: "welch-publication/1";
+  layoutVersion?: "welch-publication/1" | "ols-publication/1";
+  termId?: string;
   groups: FigureGroupSelection[];
   showSampleStandardDeviation: boolean;
   precision: number;
@@ -29,7 +30,7 @@ export interface FigureIssueDto {
 }
 export interface FigureSpecDto extends FigureSettings {
   schemaVersion: "1.0.0";
-  kind: "descriptive-summary-point" | "welch-mean-difference-ci";
+  kind: "descriptive-summary-point" | "welch-mean-difference-ci" | "ols-coefficient-ci";
   source: { sourceId: string; ref: ResultsSourceRefDto; projection: ResultsSourceDto; projectionDigest: string };
   copyAuthorship: {
     caption: "user";
@@ -59,7 +60,7 @@ export interface FigurePointDto {
 }
 export interface FigurePlotDataDto {
   schemaVersion: "1.0.0";
-  kind: "descriptive-summary-point" | "welch-mean-difference-ci";
+  kind: "descriptive-summary-point" | "welch-mean-difference-ci" | "ols-coefficient-ci";
   metric: FigureMetric;
   sourceId: string;
   sourceRef: ResultsSourceRefDto;
@@ -231,15 +232,16 @@ function decodeGroupSelection(value: unknown): FigureGroupSelection {
 
 export function decodeFigureSettings(value: unknown): FigureSettings {
   const v = object(value);
-  if (!text(v.sourceId) || !["mean", "median", "meanDifference"].includes(String(v.metric)) || !Array.isArray(v.groups) ||
+  if (!text(v.sourceId) || !["mean", "median", "meanDifference", "coefficient"].includes(String(v.metric)) || !Array.isArray(v.groups) ||
       typeof v.showSampleStandardDeviation !== "boolean" || !safeInteger(v.precision) || v.precision > 12 ||
       !text(v.title) || !text(v.caption) || !text(v.altText) || !text(v.authorExplanation)) throw Error("invalid_figure_projection");
   const groups = v.groups.map(decodeGroupSelection), identities = groups.map((group) => JSON.stringify(group.identity));
   if (!groups.length || new Set(identities).size !== identities.length || groups.filter((group) => group.identity.kind === "overall").length > 1 ||
       (v.metric !== "mean" && v.showSampleStandardDeviation) ||
-      (v.metric === "meanDifference" && (groups.length !== 1 || groups[0]?.identity.kind !== "overall")) ||
-      (v.layoutVersion !== undefined && (v.metric !== "meanDifference" || v.layoutVersion !== "welch-publication/1"))) throw Error("invalid_figure_projection");
-  return { sourceId: v.sourceId, metric: v.metric as FigureMetric, ...(v.layoutVersion === "welch-publication/1" ? { layoutVersion: "welch-publication/1" as const } : {}), groups, showSampleStandardDeviation: v.showSampleStandardDeviation, precision: v.precision, title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation };
+      (["meanDifference", "coefficient"].includes(String(v.metric)) && (groups.length !== 1 || groups[0]?.identity.kind !== "overall")) ||
+      (v.metric === "coefficient" ? !text(v.termId) || !v.termId : v.termId !== undefined) ||
+      (v.layoutVersion !== undefined && !(v.metric === "meanDifference" && v.layoutVersion === "welch-publication/1") && !(v.metric === "coefficient" && v.layoutVersion === "ols-publication/1"))) throw Error("invalid_figure_projection");
+  return { sourceId: v.sourceId, metric: v.metric as FigureMetric, ...(typeof v.termId === "string" ? { termId: v.termId } : {}), ...(v.layoutVersion === "welch-publication/1" || v.layoutVersion === "ols-publication/1" ? { layoutVersion: v.layoutVersion } : {}), groups, showSampleStandardDeviation: v.showSampleStandardDeviation, precision: v.precision, title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation };
 }
 
 function decodeSourceRef(value: unknown): ResultsSourceRefDto {
@@ -262,14 +264,15 @@ function sameSourceRef(a: ResultsSourceRefDto, b: ResultsSourceRefDto): boolean 
 function decodeSpec(value: unknown): FigureSpecDto {
   const v = object(value), settings = decodeFigureSettings(v);
   const source = object(v.source), copyAuthorship = object(v.copyAuthorship);
-  if (v.schemaVersion !== "1.0.0" || !["descriptive-summary-point", "welch-mean-difference-ci"].includes(String(v.kind)) || !text(source.sourceId) || source.sourceId !== settings.sourceId || !digest(source.projectionDigest) ||
+  if (v.schemaVersion !== "1.0.0" || !["descriptive-summary-point", "welch-mean-difference-ci", "ols-coefficient-ci"].includes(String(v.kind)) || !text(source.sourceId) || source.sourceId !== settings.sourceId || !digest(source.projectionDigest) ||
       copyAuthorship.caption !== "user" || copyAuthorship.authorExplanation !== "user" || copyAuthorship.verification !== "not_assessed") throw Error("invalid_figure_projection");
   const ref = decodeSourceRef(source.ref);
   const projections = decodeResultsSources({ sources: [source.projection] });
   const projection = projections.sources[0];
   if (!projection?.sourceId || projection.sourceId !== settings.sourceId || !sameSourceRef(decodeSourceRef(projection.ref), ref)) throw Error("invalid_figure_projection");
   if ((projection.method.id === "welch-two-sample") !== (settings.metric === "meanDifference") ||
-      v.kind !== (settings.metric === "meanDifference" ? "welch-mean-difference-ci" : "descriptive-summary-point")) throw Error("invalid_figure_projection");
+      (projection.method.id === "ols-hc3") !== (settings.metric === "coefficient") ||
+      v.kind !== (settings.metric === "coefficient" ? "ols-coefficient-ci" : settings.metric === "meanDifference" ? "welch-mean-difference-ci" : "descriptive-summary-point")) throw Error("invalid_figure_projection");
   return { ...settings, schemaVersion: "1.0.0", kind: v.kind as FigureSpecDto["kind"], source: { sourceId: source.sourceId, ref, projection, projectionDigest: source.projectionDigest }, copyAuthorship: copyAuthorship as unknown as FigureSpecDto["copyAuthorship"] };
 }
 
@@ -327,11 +330,18 @@ function decodePlotData(value: unknown, spec: FigureSpecDto): FigurePlotDataDto 
       interval.confidenceLevel !== 0.95 || interval.lower !== w.ci95.lower || interval.upper !== w.ci95.upper || lower.rawValue !== w.ci95.lower || upper.rawValue !== w.ci95.upper ||
       point.standardDeviationBinding !== null || point.sampleStandardDeviation !== null ||
       (axis.minimum !== null && axis.minimum > 0) || (axis.maximum !== null && axis.maximum < 0)) throw Error("invalid_figure_projection");
+  } else if (spec.kind === "ols-coefficient-ci") {
+    const stats = spec.source.projection.statistics.ols, c = stats?.coefficients.find(coefficient => coefficient.termId === spec.termId), point = points[0];
+    if (projectionMethod.id !== "ols-hc3" || !c || points.length !== 1 || !point || point.binding.termId !== spec.termId || !/^olsmodel_[a-f0-9]{32}$/.test(point.binding.modelId ?? "") || point.rawValue !== c.estimate) throw Error("invalid_figure_projection");
+    const interval = object(point.contrastInterval), lower = decodePointBinding(interval.lowerBinding, spec.source.sourceId, "ci95Lower", point.identity), upper = decodePointBinding(interval.upperBinding, spec.source.sourceId, "ci95Upper", point.identity);
+    if (interval.confidenceLevel !== 0.95 || interval.lower !== c.ci95.lower || interval.upper !== c.ci95.upper || lower.rawValue !== c.ci95.lower || upper.rawValue !== c.ci95.upper || lower.termId !== spec.termId || upper.termId !== spec.termId || lower.modelId !== point.binding.modelId || upper.modelId !== point.binding.modelId ||
+      point.standardDeviationBinding !== null || point.sampleStandardDeviation !== null || axis.minimum !== null && axis.minimum > 0 || axis.maximum !== null && axis.maximum < 0) throw Error("invalid_figure_projection");
   } else if (points.some((point) => point.contrastInterval !== undefined)) throw Error("invalid_figure_projection");
   const expectedIdentities = spec.groups.map((group) => JSON.stringify(group.identity));
   if (points.length !== expectedIdentities.length || points.some((point, index) => JSON.stringify(point.identity) !== expectedIdentities[index]) || new Set(points.map((point) => point.id)).size !== points.length) throw Error("invalid_figure_projection");
   const layout = object(v.layout);
   if (spec.kind === "welch-mean-difference-ci" && layout.width !== (spec.layoutVersion === "welch-publication/1" ? 960 : 1440)) throw Error("invalid_figure_projection");
+  if (spec.kind === "ols-coefficient-ci" && layout.width !== (spec.layoutVersion === "ols-publication/1" ? 960 : 1440)) throw Error("invalid_figure_projection");
   return { ...v, axis: axis as unknown as FigurePlotDataDto["axis"], points, layout } as unknown as FigurePlotDataDto;
 }
 

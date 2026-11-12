@@ -377,7 +377,7 @@ export class KernelFigures {
     const sourceMaterial = this.materials.read({ artifactId: document.spec.source.ref.input.artifactId, revisionId: document.spec.source.ref.input.revisionId });
     const ancestors = unique([...(base ? [base.candidate.id] : []), sourceMaterial.material.candidateId]);
     const marker: NonNullable<ManagedMaterial["figure"]> = {
-      kind: document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : "descriptive_summary_point", figureId, draftId: document.draftId,
+      kind: document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : document.spec.kind === "ols-coefficient-ci" ? "ols_coefficient_ci" : "descriptive_summary_point", figureId, draftId: document.draftId,
       documentDigest: kernelHash(document), specDigest: kernelHash(document.spec), plotDataDigest: document.plotData.plotDataDigest,
       sourceRefs: [document.spec.source.ref], ...(target ? { target } : {}),
     };
@@ -534,7 +534,7 @@ export class KernelFigures {
     const resolved = this.draft({ figureId: marker.figureId, draftId: marker.draftId }), record = resolved.record;
     if (row.status === "pending" && !options.allowSuperseded && resolved.drafts.at(-1)?.document.draftId !== marker.draftId) agentFail("stale_object");
     const document = this.parseCandidateDocument({ id: material.candidateId, projectId: this.projectId, material, createdAt: record.candidate.createdAt });
-    if (marker.kind !== (document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : "descriptive_summary_point") || document.draftId !== marker.draftId || kernelHash(document) !== marker.documentDigest || kernelHash(document.spec) !== marker.specDigest || document.plotData.plotDataDigest !== marker.plotDataDigest || kernelHash(marker.sourceRefs) !== kernelHash([document.spec.source.ref])) agentFail("figure_binding_changed");
+    if (marker.kind !== (document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : document.spec.kind === "ols-coefficient-ci" ? "ols_coefficient_ci" : "descriptive_summary_point") || document.draftId !== marker.draftId || kernelHash(document) !== marker.documentDigest || kernelHash(document.spec) !== marker.specDigest || document.plotData.plotDataDigest !== marker.plotDataDigest || kernelHash(marker.sourceRefs) !== kernelHash([document.spec.source.ref])) agentFail("figure_binding_changed");
     const actual = resolveResultsSource(this.results.runs, parseResultsSourceRef(marker.sourceRefs[0]));
     if (actual.sourceId !== document.spec.sourceId || kernelHash(actual) !== kernelHash(document.spec.source.projection) || kernelHash(actual) !== document.spec.source.projectionDigest) agentFail("source_changed");
     const input = this.materials.read({ artifactId: actual.ref.input.artifactId, revisionId: actual.ref.input.revisionId });

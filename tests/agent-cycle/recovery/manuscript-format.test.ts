@@ -14,7 +14,7 @@ import { AGENT_SCHEMA_VERSION, migration046 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
 it("upgrades format45 through the manuscript format46 gate and current format without changing the ledger or SQLite shape", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(51);
+  expect(AGENT_SCHEMA_VERSION).toBe(58);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -22,9 +22,10 @@ it("upgrades format45 through the manuscript format46 gate and current format wi
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=46");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     const schemaBefore = old
       .prepare(
-        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
       )
       .all();
     old.close();
@@ -48,9 +49,16 @@ it("upgrades format45 through the manuscript format46 gate and current format wi
       { version: 49, name: "049-manuscript-bibliography-bindings", status: "completed" },
       { version: 50, name: "050-welch-two-sample", status: "completed" },
       { version: 51, name: "051-welch-reproduction-opinion-evidence", status: "completed" },
+      { version: 52, name: "052-ols-hc3", status: "completed" },
+      { version: 53, name: "053-ols-model-comparison", status: "completed" },
+      { version: 54, name: "054-ols-reproduction", status: "completed" },
+      { version: 55, name: "055-literature-register", status: "completed" },
+      { version: 56, name: "056-author-evidence-matrix", status: "completed" },
+      { version: 57, name: "057-manuscript-author-evidence", status: "completed" },
+      { version: 58, name: "058-opinion-author-basis", status: "completed" },
     ]);
     expect(k.database.all(
-      "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+      "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
     )).toEqual(schemaBefore);
     k.close();
 

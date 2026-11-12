@@ -20,6 +20,10 @@ import {
   kernelRecord,
   kernelText,
   type ResearchBriefVersion,
+  validateLiteratureRegisterEvents,
+  validateAuthorMatrixEvents,
+  type RegisterEventRow,
+  type AuthorMatrixEventRow,
 } from "@sestina/research";
 import {
   withTransaction,
@@ -41,7 +45,7 @@ import {
   migration037,
   migration038,
   migration039,
-  migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051,
+  migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -563,7 +567,7 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51].includes(journal.length) ||
+      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58].includes(journal.length) ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
@@ -585,7 +589,7 @@ export function validateKernelDatabase(
               migration037,
               migration038,
               migration039,
-              migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051,
+              migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058,
             ][i]?.name,
       )
     )
@@ -598,6 +602,8 @@ export function validateKernelDatabase(
       [27, "research_agent_grants"],
       [28, "research_agent_records"],
       [31, "research_continuity"],
+      [55, "research_literature_register_events"],
+      [56, "research_author_matrix_events"],
     ] as const)
       if (
         journal.length >= version !==
@@ -628,6 +634,20 @@ export function validateKernelDatabase(
       }
     }
     if(journal.length>=31)validateContinuityRelations(db,projectId);
+    if(journal.length>=55)validateLiteratureRegisterEvents(db.all<RegisterEventRow>(
+      "SELECT project_id,sequence,request_id,input_hash,data FROM research_literature_register_events WHERE project_id=? ORDER BY sequence", projectId,
+    ), projectId);
+    if (journal.length >= 56) {
+      const events = validateAuthorMatrixEvents(db.all<AuthorMatrixEventRow>(
+        "SELECT project_id,matrix_id,sequence,request_id,input_hash,data FROM research_author_matrix_events WHERE project_id=? ORDER BY matrix_id,sequence", projectId,
+      ), projectId);
+      for (const event of events) {
+        const row = db.get<{ data: string }>("SELECT data FROM research_material_candidates WHERE project_id=? AND request_id=?", projectId, event.draftRequestId);
+        if (!row) throw new KernelFault("corrupt_state");
+        const material = parseManagedMaterial((decodeKernelJson(row.data) as { material: unknown }).material);
+        if (material.original.digest !== event.draftDigest) throw new KernelFault("corrupt_state");
+      }
+    }
     if (journal.length >= 26) {
       const materialRows = db.all<{
         candidate_id: string;

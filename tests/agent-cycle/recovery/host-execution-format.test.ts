@@ -87,10 +87,11 @@ async function schema32Fixture() {
   const oldDetails = f.runs.details(oldRun.id);
   f.k.close();
   // Synthetic historical fixture: 033 through the current format contain no
-  // DDL or data backfill, so only the migration ledger needs to be rewound.
+  // DDL except the later author tables, which are removed with the later ledger.
   const db = new DatabaseSync(databasePath(f.root));
   try {
     db.exec("DELETE FROM migrations WHERE version>=33");
+    db.exec("DROP TABLE research_literature_register_events"); db.exec("DROP TABLE research_author_matrix_events");
   } finally {
     db.close();
   }
@@ -109,6 +110,8 @@ function fingerprints(db: storage.StorageDatabase) {
             "migrations",
             "maintenance_locks",
             "research_copy_inventory",
+            "research_literature_register_events",
+            "research_author_matrix_events",
           ].includes(row.name),
       )
       .map((row) => [row.name, storage.kernelTableFingerprint(db, row.name)]),
@@ -117,7 +120,7 @@ function fingerprints(db: storage.StorageDatabase) {
 
 it("033 advances only the feature-format ceiling and adds no DDL", () => {
   expect(storage.KERNEL_SCHEMA_VERSION).toBe(25);
-  expect(storage.AGENT_SCHEMA_VERSION).toBe(51);
+  expect(storage.AGENT_SCHEMA_VERSION).toBe(58);
   const migration = storage.migration033;
   expect(migration).toMatchObject({
     version: 33,
@@ -144,7 +147,7 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
     try {
       rows = fingerprints(old);
       shape = old.all(
-        "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name",
+        "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY name",
       );
       expect(storage.readSchemaVersion(old)).toBe(32);
     } finally {
@@ -181,7 +184,7 @@ it("upgrades a verified schema32 copy, preserves old rows and shape, and backs u
       expect(fingerprints(k.database)).toEqual(rows);
       expect(
         k.database.all(
-          "SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name",
+          "SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY name",
         ),
       ).toEqual(shape);
       storage.verifyKernelTargetShape(k.database);

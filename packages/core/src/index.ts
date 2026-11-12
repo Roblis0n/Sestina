@@ -148,6 +148,8 @@ export type {
 export { createKernelProject } from "./kernel-project-create.js";
 export { projectKernelWorkspace, projectWorkspaceReview } from "./kernel-workspace.js";
 export { readKernelReadonlyContext } from "./kernel-readonly-context.js";
+export { KernelMaterials } from "./kernel-materials.js";
+export { verifyBibliographyProvenance } from "./kernel-bibliography-provenance.js";
 export type { MaterialCandidate } from "./kernel-materials.js";
 export { KernelRuns, type TeamAnalysisReadArtifact, type TeamAnalysisReadGrant, type TeamAnalysisPlanProjection } from "./kernel-runs.js";
 export { KernelDesigns, verifyDesignOrigin, type ResearchDesignView, type ResearchDesignStepView } from "./kernel-designs.js";
@@ -160,13 +162,19 @@ export { WORKFLOW_TOOL_LIMITS, parseWorkflowInput, parseWorkflowResult, parseCla
 export { DESIGN_DRAFT_KINDS, DESIGN_BRIEF_FIELD_KEYS, parseDesignDraftPayload, parseResearchDesignCandidate, parseDesignDraftConfig, researchDesignSourceKey, assertDesignDraftSources, assertDesignDraftCitationPages, designDraftPayloadDigest, parseAgentDesignOrigin } from "@sestina/research";
 export type { DesignWorkflowKind, DesignBriefFieldKey, ResearchDesignCitation, ResearchDesignBasisKind, ResearchDesignBasis, ResearchDesignMethod, ResearchDesignMaterials, ResearchDesignStep, ResearchDesignContent, ResearchDesignCandidate, DesignDraftPayload, DesignDraftConfig, DesignDraftReadPage, AgentDesignOrigin } from "@sestina/research";
 export { normalizeBibliographyDoi } from "@sestina/research";
+export { prepareBibliographyMetadataQuery, parseSavedBibliographyMetadataResult, convertBibliographyMetadataItem } from "@sestina/research";
+export type { BibliographyMetadataCapability, BibliographyMetadataItem, BibliographyMetadataPrepared, BibliographyMetadataQuery, BibliographyMetadataRequest, BibliographyMetadataResult, BibliographyUpdateClue } from "@sestina/research";
 export { kernelBytesHash } from "@sestina/research";
-export { ANALYSIS_LIMITS, WELCH_EXECUTION_CONTRACT, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, analysisStatisticsMatch, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
-export type { AnalysisMethod, AnalysisStatistics, AnalysisExecutionManifest, AnalysisExecutionIdentityInput, AnalysisJobStatus } from "@sestina/research";
-export { previewAnalysisData, prepareAnalysisData } from "@sestina/research";
-export { executionSnapshot, previewAnalysisPreparationSource, verifyAnalysisPreparation } from "./kernel-analysis-preparation.js";
+export { ANALYSIS_LIMITS, WELCH_EXECUTION_CONTRACT, OLS_EXECUTION_CONTRACT, AnalysisWorkflowError, iterateAnalysisStatistics, parseAnalysisDataset, parseAnalysisMethod, computeAnalysisStatistics, createAnalysisNotebook, inspectAnalysisNotebook, createAnalysisPythonScript, createIsolatedAnalysisCode, approvedAnalysisCode, analysisExecutionIdentity, analysisStatisticsMatch, createAnalysisExecutionManifest, transitionAnalysisJob } from "@sestina/research";
+export type { AnalysisMethod, AnalysisMethodOls, AnalysisStatistics, AnalysisOlsResult, AnalysisExecutionManifest, AnalysisExecutionIdentityInput, AnalysisJobStatus } from "@sestina/research";
+export { previewAnalysisData, prepareAnalysisData, computeOlsAnalysisResult } from "@sestina/research";
+export { executionSnapshot, previewAnalysisPreparationSource, previewOlsCommonSampleSource, previewAnalysisPreparationForCommitment, verifyAnalysisPreparation } from "./kernel-analysis-preparation.js";
+export { olsCommonSampleRule, parseAnalysisPreparationCommitment, prepareOlsCommonSampleData } from "@sestina/research";
+export type { AnalysisPreparationCommitment, OlsCommonSampleAgreement, OlsCommonSampleRule } from "@sestina/research";
 export { RESULTS_SCHEMA, RESULTS_METRICS, parseResultsStatistics, parseResultsSourceRef, parseResultsSourceProjection, resultsSourceId, resultsBindingId, buildResultsBindings, parseResultsDraftConfig, parseResultsDraftOutput, resultsTableMarkdown, renderResultsText } from "@sestina/research";
 export { RESULTS_TOOLS } from "@sestina/research";
+export { compareOlsSampleRecords, buildOlsComparison, resultsOlsComparisonMarkdown } from "@sestina/research";
+export type { OlsSampleIdentity, OlsSampleRelation, OlsComparisonCell, OlsComparisonRow, OlsComparisonTable } from "@sestina/research";
 export type { ResultMetricId, ResultSourceKind, ResultsSourceRef, ResultsSourceProjection, ResultsPreparationCommitment, ResultsNumericBinding, ResultsDraftConfig, ResultsDraftOutput, ResultsDraftOutputBlock, ResultsTextBlock, ResultsDocument, ResultsComparison } from "@sestina/research";
 export { ANALYSIS_AGENT_TOOLS, TEAM_ANALYSIS_ARTIFACT_NAMES, PI_ANALYSIS_LIMITS, parsePiAnalysisRequest, parsePiAnalysisPlan, parseAnalysisArtifactRef, parseAnalysisArtifactReference, piAnalysisCode } from "@sestina/research";
 export type { AnalysisArtifactRef, TeamAnalysisArtifactName } from "@sestina/research";
@@ -179,6 +187,9 @@ export type { AgentRun, AgentScope, AgentHostSelection, AgentHostExecution, Agen
 export { getOpinionInvalidations, getOpinionDraftInvalidations } from "./opinion-version-impact.js";
 export type { OpinionVersionReader, OpinionVersionInvalidation } from "./opinion-version-impact.js";
 export { KernelManuscripts } from "./kernel-manuscripts.js";
+export { KernelLiteratureRegister } from "./kernel-literature-register.js";
+export { KernelAuthorMatrix } from "./kernel-author-matrix.js";
+export { KernelLiterature } from "./kernel-literature.js";
 export type { ManuscriptSummary, ManuscriptReadResult, ManuscriptSourceState, ManuscriptSourceChoice, ManuscriptAdoption } from "./kernel-manuscripts.js";
 export { MANUSCRIPT_DOCX_GENERATOR_VERSION, MANUSCRIPT_EXPORT_LIMITS, MANUSCRIPT_EXPORT_SCHEMA, createManuscriptDocx, createManuscriptDocxReflowManifest, createManuscriptExportProjection, manuscriptExportContent, manuscriptExportProjectionHash, parseManuscriptMarkdown } from "./manuscript-document-export.js";
 export type { ManuscriptDocxGeneratorVersion, ManuscriptDocxReflowAnchor, ManuscriptDocxReflowManifest, ManuscriptExportBlock, ManuscriptExportContentNode, ManuscriptExportFigure, ManuscriptExportFigureInput, ManuscriptExportIdentity, ManuscriptExportInlineNode, ManuscriptExportMarkdownNode, ManuscriptExportProjection, ManuscriptExportSection, ManuscriptExportSourceAppendixEntry, ManuscriptExportWarning, ParsedManuscriptMarkdown } from "./manuscript-document-export.js";
@@ -189,5 +200,8 @@ export type { FigureAdoption, FigureReadResult, FigureSummary, FigureSourceState
 export { renderFigureAssets } from "./kernel-figures.js";
 export { FIGURE_FORMAT, FIGURE_KIND, FIGURE_WELCH_KIND, FIGURE_LIMITS, FIGURE_RENDER_VERSION, FIGURE_SCHEMA, FIGURE_KNOWN_RENDER_VERSIONS, buildFigurePlotData, createFigureSpec, figureBindings, figurePreviewDigest, figureSourceRefs, parseFigureDocument, parseFigurePlotData, parseFigureSettings, parseFigureSpec, renderFigureSvg } from "@sestina/research";
 export type { FigureAssets, FigureAxis, FigureDocument, FigureGroupIdentity, FigureGroupSelection, FigureIssue, FigureLayout, FigureMetric, FigurePlotData, FigurePlotPoint, FigurePreviewResult, FigureSettings, FigureSpec, FigureSvgAsset, FigurePngAsset } from "@sestina/research";
-export { MANUSCRIPT_SCHEMA, MANUSCRIPT_FORMAT, MANUSCRIPT_SECTION_KINDS, MANUSCRIPT_BLOCK_KINDS, manuscriptReferenceId, manuscriptDraftDigest, manuscriptBlockDigest, parseManuscriptSelection, parseManuscriptDocument, parseManuscriptDraftConfig, parseManuscriptDraftPayload, renderManuscriptMarkdown } from "@sestina/research";
+export { MANUSCRIPT_SCHEMA, MANUSCRIPT_FORMAT, MANUSCRIPT_SECTION_KINDS, MANUSCRIPT_BLOCK_KINDS, manuscriptReferenceId, manuscriptCitationReferenceId, manuscriptBibliographyReferenceId, manuscriptDraftDigest, manuscriptBlockDigest, parseManuscriptSelection, parseManuscriptDocument, parseManuscriptDraftConfig, parseManuscriptDraftPayload, renderManuscriptMarkdown } from "@sestina/research";
 export type { ManuscriptSectionKind, ManuscriptBlockKind, ManuscriptBasis, ManuscriptEditKind, ManuscriptUpdateStatus, ManuscriptBindingStatus, ManuscriptCitation, ManuscriptEditOrigin, ManuscriptReference, ManuscriptTerminology, ManuscriptDesignConstraints, ManuscriptBlock, ManuscriptSection, ManuscriptSelection, ManuscriptDocument, ManuscriptDraftBlockInput, ManuscriptDraftConfig, ManuscriptDraftPayload } from "@sestina/research";
+
+export { KernelManuscriptAuthorEvidence, authorEvidenceExcerptKey } from "./kernel-manuscript-author-evidence.js";
+export type { ManuscriptAuthorEvidence, ManuscriptAuthorEvidenceCitation } from "@sestina/research";

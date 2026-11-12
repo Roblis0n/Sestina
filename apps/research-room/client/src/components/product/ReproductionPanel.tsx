@@ -31,6 +31,9 @@ import {
   type ReproductionComparison,
   type ReproductionReport,
   type ReproductionAuthor,
+  type OlsReproductionSourceChoice,
+  type OlsReproductionTableChoice,
+  type OlsUnavailableTable,
 } from "../../api/reproduction-dto.js";
 import type {
   AnalysisMethodDto,
@@ -38,15 +41,19 @@ import type {
   WorkflowInputDto,
 } from "../../api/workflow-dto.js";
 import { Button } from "../primitives/Button.js";
+import { emptyOlsReproductionDetails, OlsReproductionEditor } from "./OlsReproductionEditor.js";
+import { olsComparisonMetric } from "./OlsComparisonTable.js";
+import { OlsReproductionReportView } from "./OlsReproductionReportView.js";
 
 type AnalysisWorkflowInputDto = Extract<WorkflowInputDto, { kind: "analysis" }>;
+type ReproductionMethodDto = Exclude<AnalysisMethodDto, { id: "ols-hc3" }>;
 type ReproductionResultMapping = NonNullable<ReproductionTarget["mapping"]>;
 interface WorkflowSourceRunDto {
   status: string;
   scope: { workflow?: WorkflowInputDto };
 }
 
-const methodDefault: AnalysisMethodDto = {
+const methodDefault: ReproductionMethodDto = {
   schemaVersion: "1.0.0",
   id: "descriptive-statistics",
   version: "1.0.0",
@@ -68,7 +75,7 @@ export function exactV2WorkflowForSave(
   workflow: WorkflowInputDto | null,
   method: AnalysisMethodDto,
 ): AnalysisWorkflowInputDto | null {
-  if (method.id !== "welch-two-sample" && method.version !== "2.0.0") return null;
+  if (method.id !== "welch-two-sample" && method.id !== "ols-hc3" && method.version !== "2.0.0") return null;
   if (
     workflow?.kind !== "analysis" ||
     JSON.stringify(workflow.config.method) !== JSON.stringify(method) ||
@@ -84,7 +91,7 @@ export function copyPreparedAnalysisWorkflow(
   const workflow = run?.scope.workflow;
   return run && ["draft", "ready", "completed"].includes(run.status) &&
     workflow?.kind === "analysis" &&
-    (workflow.config.method.id === "welch-two-sample" || workflow.config.method.version === "2.0.0") &&
+    (workflow.config.method.id === "welch-two-sample" || workflow.config.method.id === "ols-hc3" || workflow.config.method.version === "2.0.0") &&
     workflow.config.preparation
     ? structuredClone(workflow) : null;
 }
@@ -92,7 +99,8 @@ export function copyPreparedAnalysisWorkflow(
 const welchContrastMetrics = new Set(["meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"]);
 const welchMetrics = ["nonmissingRows", "mean", "sampleStandardDeviation", "meanDifference", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"];
 export function reproductionMetricsForWorkflow(method: AnalysisMethodDto): string[] {
-  return method.id === "welch-two-sample" ? welchMetrics : resultsMetricsForMethod(method);
+  if (method.id === "ols-hc3") return [...resultsMetricsForMethod(method)];
+  return method.id === "welch-two-sample" ? welchMetrics : [...resultsMetricsForMethod(method)];
 }
 export function newWelchReproductionMapping(metric: string, method: AnalysisWelchMethodDto): ReproductionResultMapping {
   const outputUnit = metric === "nonmissingRows" ? "records" :
@@ -106,7 +114,7 @@ export function reproductionWorkflowEditorState(
   workflow: WorkflowInputDto | null | undefined,
 ): {
   dataKey: string;
-  method: AnalysisMethodDto;
+  method: ReproductionMethodDto;
   format: "json" | "csv";
   dictionary: { subject: string; group: string; value: string };
   code: string;
@@ -124,6 +132,10 @@ export function reproductionWorkflowEditorState(
       output: "statistics.json",
     };
   const config = workflow.config;
+  if (config.method.id === "ols-hc3") return {
+    dataKey: config.sourceKey.split(":").slice(0, 2).join(":"), method: structuredClone(methodDefault), format: config.format,
+    dictionary: { subject: "", group: "", value: "" }, code: config.execution?.source ?? "", codeKind: config.execution?.kind ?? "python", output: config.execution?.expectedArtifacts[0] ?? "statistics.json",
+  };
   return {
     dataKey: config.sourceKey.split(":").slice(0, 2).join(":"),
     method: config.method,
@@ -203,6 +215,11 @@ const targetWithReportedConditions = (target: ReproductionTarget): ReproductionT
   reportedMethod: target.reportedMethod ?? { id: "unknown", tails: "unknown", confidenceLevel: null },
   reportedValueKind: target.reportedValueKind ?? "unknown",
 });
+const olsTarget = (target: ReproductionTarget): ReproductionTarget => {
+  const { reportedMethod: _reportedMethod, ...rest } = target;
+  void _reportedMethod;
+  return { ...rest, mapping: null, olsMapping: null, reportedValueKind: target.reportedValueKind ?? "unknown" };
+};
 const emptyContract = (): ReproductionContract => ({
   schemaVersion: "1.0.0",
   title: "",
@@ -277,7 +294,7 @@ export function ReproductionPanel({
   const [paperKey, setPaperKey] = useState(""),
     [paper, setPaper] = useState<MaterialSourceDto>();
   const [dataKey, setDataKey] = useState(""),
-    [method, setMethod] = useState<AnalysisMethodDto>(methodDefault),
+    [method, setMethod] = useState<ReproductionMethodDto>(methodDefault),
     [format, setFormat] = useState<"json" | "csv">("json");
   const [dictionary, setDictionary] = useState({
       subject: "",
@@ -295,6 +312,9 @@ export function ReproductionPanel({
   const [preparedRunId, setPreparedRunId] = useState("");
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
     [sourceId, setSourceId] = useState("");
+  const [olsSources, setOlsSources] = useState<OlsReproductionSourceChoice[]>([]),
+    [olsTables, setOlsTables] = useState<OlsReproductionTableChoice[]>([]),
+    [olsUnavailableTables, setOlsUnavailableTables] = useState<OlsUnavailableTable[]>([]);
   const [comparison, setComparison] = useState<ReproductionComparison>(),
     [author, setAuthor] = useState<ReproductionAuthor>(emptyAuthor),
     [report, setReport] = useState<ReproductionReport>();
@@ -316,12 +336,12 @@ export function ReproductionPanel({
   const metricSourceHasMissingGroup =
     metricSource?.method.version === "2.0.0" &&
     metricSource.method.variables.group !== null &&
-    metricSource.statistics.groups.some((group) => group.group === null);
+    metricSource.statistics.groups?.some((group) => group.group === null);
   const selectedPostHocRun = allRuns.find((run) => run.id === runId);
   const selectedPostHocWorkflow = selectedPostHocRun?.status === "completed" ? copyPreparedAnalysisWorkflow(selectedPostHocRun) : null;
   const frozenV2Workflow =
     contract.workflow?.kind === "analysis" &&
-    (contract.workflow.config.method.id === "welch-two-sample" || contract.workflow.config.method.version === "2.0.0")
+    (contract.workflow.config.method.id === "welch-two-sample" || contract.workflow.config.method.id === "ols-hc3" || contract.workflow.config.method.version === "2.0.0")
       ? contract.workflow
       : null;
   const requests = useRef(new Map<string, { key: string; id: string }>()),
@@ -359,6 +379,9 @@ export function ReproductionPanel({
     ]);
     if (alive.current) {
       setGroups(g.groups);
+      setOlsSources(g.olsSources);
+      setOlsTables(g.olsTables);
+      setOlsUnavailableTables(g.olsUnavailableTables);
       setMaterials(m);
       setAllRuns(runs);
     }
@@ -374,7 +397,8 @@ export function ReproductionPanel({
     setComparison(undefined);
     setSources([]);
     setSourceId("");
-    setRunId(v.runs.at(-1)?.id ?? "");
+    setRunId(v.contract.ols?.selection.kind === "result" ? v.contract.ols.selection.sourceRef.runId : v.runs.at(-1)?.id ?? "");
+    setTiming(v.contract.ols?.selection.kind === "result" ? "post_hoc" : "prospective");
     setAuthor(emptyAuthor());
     setExported(undefined);
     setWorkflowSourceRunId(null);
@@ -406,12 +430,18 @@ export function ReproductionPanel({
   const adoptPreparedWorkflow = (selectedRun: WorkflowSourceRunDto & { id: string }) => {
     const workflow = copyPreparedAnalysisWorkflow(selectedRun);
     if (!workflow) throw Error("prepared_analysis_workflow_required");
+    if (workflow.config.method.id === "ols-hc3" && selectedRun.status !== "draft") throw Error("unexecuted_ols_settings_required");
     const editor = reproductionWorkflowEditorState(workflow);
-    change({ workflow, ...(workflow.config.method.id === "welch-two-sample" ? {
+    change({ workflow, ...(workflow.config.method.id === "ols-hc3" ? {
+      schemaVersion: "ols-reproduction/1.0.0" as const,
+      ols: { ...(contract.ols ?? emptyOlsReproductionDetails()), selection: { kind: "prospective" as const } },
+      targets: contract.schemaVersion === "ols-reproduction/1.0.0" ? contract.targets : contract.targets.map(olsTarget),
+    } : workflow.config.method.id === "welch-two-sample" ? {
       schemaVersion: "1.1.0" as const,
       targets: contract.targets.map(targetWithReportedConditions),
     } : {}) });
     setWorkflowSourceRunId(selectedRun.id);
+    if (workflow.config.method.id === "ols-hc3") { setTiming("prospective"); setRunId(""); }
     setMethod(editor.method);
     setDataKey(editor.dataKey);
     setFormat(editor.format);
@@ -488,7 +518,10 @@ export function ReproductionPanel({
   };
   const save = async () => {
     let workflow: WorkflowInputDto | null = null;
-    if (method.id === "welch-two-sample" || method.version === "2.0.0") {
+    if (contract.schemaVersion === "ols-reproduction/1.0.0") {
+      if (contract.workflow?.kind !== "analysis" || contract.workflow.config.method.id !== "ols-hc3" || !contract.workflow.config.preparation) throw Error("prepared_ols_workflow_required");
+      workflow = structuredClone(contract.workflow);
+    } else if (method.id === "welch-two-sample" || method.version === "2.0.0") {
       workflow = exactV2WorkflowForSave(contract.workflow, method);
     } else if (dataKey) {
       const [artifactId, revisionId] = dataKey.split(":"),
@@ -633,7 +666,7 @@ export function ReproductionPanel({
           contractId: view.id,
           runId: runId || null,
           timing,
-          sourceRef: sources.find((s) => s.sourceId === sourceId)?.ref ?? null,
+          sourceRef: contract.ols?.selection.kind === "result" ? contract.ols.selection.sourceRef : sources.find((s) => s.sourceId === sourceId)?.ref ?? null,
         },
       },
       decodeReproductionComparison,
@@ -792,6 +825,17 @@ export function ReproductionPanel({
     insufficient_sample: say("有效样本不足", "Insufficient valid sample"),
     both_zero_variance: say("两组样本方差均为零", "Both sample variances are zero"),
     numerical_failure: say("数值无法可靠估计", "Numerical estimation failed"),
+    available: say("数值可用", "Value available"),
+    not_in_model: say("未纳入该变量", "Term not included in this model"),
+    not_estimable: say("不可估计", "Not estimable"),
+    probability_underflow: say("概率下溢；保留对数概率", "Probability underflow; logarithm retained"),
+    representation_unavailable: say("数值表示不可用", "Numeric representation unavailable"),
+    missing_result: say("实际数值缺失", "Actual value missing"),
+    not_executed: say("尚未执行", "Not executed"),
+    failed: say("执行失败", "Execution failed"),
+    cancelled: say("执行已取消", "Execution cancelled"),
+    execution_unknown: say("执行状态未知", "Execution status unknown"),
+    running: say("正在执行", "Running"),
   } as Record<string, string>)[code] ?? code;
   return (
     <section
@@ -838,6 +882,10 @@ export function ReproductionPanel({
         >
           {say("新建目标组", "New target group")}
         </Button>
+        <Button disabled={readOnly || busy} onClick={() => {
+          setView(undefined); setContract({ ...emptyContract(), schemaVersion: "ols-reproduction/1.0.0", ols: emptyOlsReproductionDetails(), targets: [olsTarget(emptyTarget())] });
+          setDataKey(""); setCode(""); setTargetIndex(0); setDirty(true); setComparison(undefined); setReport(undefined); setPrefill(undefined); setTiming("prospective"); setRunId("");
+        }}>{say("新建 OLS 复现合同", "New OLS reproduction contract")}</Button>
       </div>
       <label>
         {say("目标组", "Target group")}
@@ -960,6 +1008,15 @@ export function ReproductionPanel({
             "The system verifies local versions, digests and execution, not that data are the paper's original data. Displayed decimals do not establish original precision.",
           )}
         </p>
+        {contract.schemaVersion === "ols-reproduction/1.0.0" && contract.ols && <OlsReproductionEditor
+          en={en} value={contract.ols} workflow={contract.workflow} targetSource={target.source} sources={olsSources} tables={olsTables} unavailableTables={olsUnavailableTables}
+          onChange={ols => { change({ ols }); }}
+          onSelect={selected => {
+            if (!contract.ols) return;
+            change({ workflow: selected.workflow, ols: { ...contract.ols, selection: selected.selection } });
+            setTiming("post_hoc"); setRunId(selected.selection.sourceRef.runId); setWorkflowSourceRunId(null); setSources([]); setSourceId(""); setComparison(undefined); setReport(undefined); setPrefill(undefined); setExported(undefined);
+          }}
+        />}
         <label>
           {say("编辑目标项", "Edit target")}
           <select
@@ -979,7 +1036,7 @@ export function ReproductionPanel({
         <div className="kernel-actions">
           <Button
             onClick={() => {
-              change({ targets: [...contract.targets, contract.schemaVersion === "1.1.0" ? targetWithReportedConditions(emptyTarget()) : emptyTarget()] });
+              change({ targets: [...contract.targets, contract.schemaVersion === "ols-reproduction/1.0.0" ? olsTarget(emptyTarget()) : contract.schemaVersion === "1.1.0" ? targetWithReportedConditions(emptyTarget()) : emptyTarget()] });
               setTargetIndex(contract.targets.length);
             }}
           >
@@ -1163,7 +1220,7 @@ export function ReproductionPanel({
           true,
         )}
         {textInput(
-          say("分组与样本口径", "Group and sample definition"),
+          contract.schemaVersion === "ols-reproduction/1.0.0" ? say("该目标的样本口径", "Target sample definition") : say("分组与样本口径", "Group and sample definition"),
           target.sample,
           (s) => {
             changeTarget({ sample: optional(s) });
@@ -1212,6 +1269,13 @@ export function ReproductionPanel({
           </label>
           <p>{say("阈值不是精确数值：保留原文并使用明确区间规则。舍入值须保留报告精度和作者选择的比较规则。", "A threshold is not an exact value: preserve the text and specify an interval rule. For rounded values, record reported precision and the author's comparison rule.")}</p>
         </>}
+        {contract.schemaVersion === "ols-reproduction/1.0.0" && <label>{say("论文数值的报告方式", "How the paper reports this value")}
+          <select aria-label={say("论文数值的报告方式", "How the paper reports this value")} value={target.reportedValueKind ?? "unknown"} onChange={event => {
+            const reportedValueKind = event.target.value as NonNullable<ReproductionTarget["reportedValueKind"]>;
+            changeTarget({ reportedValueKind, ...(reportedValueKind === "threshold" || reportedValueKind === "unknown" ? { value: null } : {}) });
+          }}>
+            <option value="unknown">{say("未知／待确认", "Unknown / unconfirmed")}</option><option value="exact">{say("明确精确值", "Explicit exact value")}</option><option value="rounded">{say("舍入显示值", "Rounded display")}</option><option value="threshold">{say("仅阈值，例如 p < 0.05", "Threshold only, e.g. p < 0.05")}</option>
+          </select></label>}
         {target.reportedValueKind !== "threshold" && numberInput(
           say(
             "可计算目标值（空白为未知）",
@@ -1254,7 +1318,15 @@ export function ReproductionPanel({
             )}
           </div>
         ))}
-        <label>
+        {contract.schemaVersion === "ols-reproduction/1.0.0" ? <>
+          <label>{say("OLS 结果指标", "OLS result metric")}<select aria-label={say("OLS 结果指标", "OLS result metric")} value={target.olsMapping?.metric ?? ""} onChange={event => {
+            const metric = event.target.value;
+            changeTarget({ olsMapping: metric ? { metric, termId: null } : null });
+          }}><option value="">{say("待映射", "Unmapped")}</option>{reproductionMetrics.map(metric => <option key={metric} value={metric}>{olsComparisonMetric(metric, en)}</option>)}</select></label>
+          {target.olsMapping && !["effectiveRows", "rSquared", "adjustedRSquared"].includes(target.olsMapping.metric) && <label>{say("确切回归项", "Exact regression term")}<select aria-label={say("确切回归项", "Exact regression term")} value={target.olsMapping.termId ?? ""} onChange={event => { if (target.olsMapping) changeTarget({ olsMapping: { ...target.olsMapping, termId: optional(event.target.value) } }); }}><option value="">{say("明确选择项", "Select a term explicitly")}</option><option value="intercept">{say("截距", "Intercept")}</option>{mappingMethod?.id === "ols-hc3" && mappingMethod.variables.predictors.map(field => <option key={field} value={`field:${field}`}>{field}</option>)}</select></label>}
+          {target.olsMapping && !["effectiveRows", "rSquared", "adjustedRSquared"].includes(target.olsMapping.metric) && <label>{say("未纳入项的字段身份（可选）", "Field identity for a term not included (optional)")}<input aria-label={say("未纳入项的字段身份（可选）", "Field identity for a term not included (optional)")} value={target.olsMapping.termId?.startsWith("field:") && mappingMethod?.id === "ols-hc3" && !mappingMethod.variables.predictors.includes(target.olsMapping.termId.slice(6)) ? target.olsMapping.termId.slice(6) : ""} onChange={event => { if (target.olsMapping) changeTarget({ olsMapping: { ...target.olsMapping, termId: event.target.value.trim() ? `field:${event.target.value}` : null } }); }} /></label>}
+          <p>{say("模型指标不对应回归项；其他指标必须明确选择截距或一个本机变量项。只比较同单位原量纲，不作自动换算。", "Model metrics have no term; other metrics require the intercept or one explicit local variable. Original-scale comparisons require matching units; no automatic conversion is applied.")}</p>
+        </> : <><label>
           {say("结果字段映射", "Output metric mapping")}
           <select
             aria-label={say("结果字段映射", "Output metric mapping")}
@@ -1423,7 +1495,7 @@ export function ReproductionPanel({
               </>
             )}
           </>
-        )}
+        )}</>}
         <label>
           {say("事前比较规则", "Predeclared comparison rule")}
           <select
@@ -1475,7 +1547,7 @@ export function ReproductionPanel({
               ["absolute", "绝对误差", "Absolute error"],
               ["relative", "相对误差", "Relative error"],
               ["combined", "组合判据", "Combined criteria"],
-              ["interval", contract.schemaVersion === "1.1.0" ? "明确区间（包括阈值）" : "明确舍入区间", contract.schemaVersion === "1.1.0" ? "Explicit interval (including thresholds)" : "Explicit rounding interval"],
+              ["interval", contract.schemaVersion !== "1.0.0" ? "明确区间（包括阈值）" : "明确舍入区间", contract.schemaVersion !== "1.0.0" ? "Explicit interval (including thresholds)" : "Explicit rounding interval"],
             ].map(([id, zh, english]) => (
               <option key={id} value={id}>
                 {en ? english : zh}
@@ -1602,7 +1674,10 @@ export function ReproductionPanel({
           <label>{say("选择已准备的分析任务设置", "Choose prepared analysis task settings")}
             <select aria-label={say("选择已准备的分析任务设置", "Choose prepared analysis task settings")} value={preparedRunId} onChange={(event) => { setPreparedRunId(event.target.value); }}>
               <option value="">{say("选择已准备任务", "Choose a prepared task")}</option>
-              {allRuns.filter((run) => copyPreparedAnalysisWorkflow(run)).map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status} · {run.scope.workflow?.kind === "analysis" ? run.scope.workflow.config.method.id : ""}</option>)}
+              {allRuns.filter((run) => {
+                const copy = copyPreparedAnalysisWorkflow(run);
+                return copy && (contract.schemaVersion === "ols-reproduction/1.0.0" ? copy.config.method.id === "ols-hc3" && run.status === "draft" : copy.config.method.id !== "ols-hc3");
+              }).map((run) => <option key={run.id} value={run.id}>{run.id} · {run.status} · {run.scope.workflow?.kind === "analysis" ? run.scope.workflow.config.method.id : ""}</option>)}
             </select>
           </label>
           <Button disabled={busy || readOnly || !preparedRunId} onClick={() => {
@@ -1628,7 +1703,7 @@ export function ReproductionPanel({
               </details>
             </section>
           )}
-          <fieldset disabled={Boolean(frozenV2Workflow) || method.id === "welch-two-sample"} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
+          {contract.schemaVersion !== "ols-reproduction/1.0.0" && <fieldset disabled={Boolean(frozenV2Workflow) || method.id === "welch-two-sample"} aria-label={say("分析输入与方法设置", "Analysis input and method settings")}>
           <label>
             {say("分析数据版本", "Analysis data revision")}
             <select
@@ -1777,7 +1852,7 @@ export function ReproductionPanel({
               <option>result.json</option>
             </select>
           </label>
-          </fieldset>
+          </fieldset>}
           <label>
             <input
               type="checkbox"
@@ -1878,7 +1953,7 @@ export function ReproductionPanel({
           <div className="kernel-actions">
             <Button
               disabled={
-                readOnly || busy || dirty || view.readiness.status !== "ready"
+                readOnly || busy || dirty || view.readiness.status !== "ready" || view.contract.ols?.selection.kind === "result"
               }
               onClick={() => {
                 perform(() => prepare(false));
@@ -1888,7 +1963,7 @@ export function ReproductionPanel({
             </Button>
             <Button
               disabled={
-                readOnly || busy || dirty || view.readiness.status !== "ready"
+                readOnly || busy || dirty || view.readiness.status !== "ready" || view.contract.ols?.selection.kind === "result"
               }
               onClick={() => {
                 perform(() => prepare(true));
@@ -1937,6 +2012,7 @@ export function ReproductionPanel({
             {say("对照时点", "Comparison timing")}
             <select
               aria-label={say("对照时点", "Comparison timing")}
+              disabled={view.contract.schemaVersion === "ols-reproduction/1.0.0"}
               value={timing}
               onChange={(e) => {
                 setTiming(e.target.value as "prospective" | "post_hoc");
@@ -1960,6 +2036,7 @@ export function ReproductionPanel({
             {say("实际运行", "Actual run")}
             <select
               aria-label={say("实际运行", "Actual run")}
+              disabled={view.contract.ols?.selection.kind === "result"}
               value={runId}
               onChange={(e) => {
                 setRunId(e.target.value);
@@ -1976,7 +2053,7 @@ export function ReproductionPanel({
               ))}
             </select>
           </label>
-          {timing === "post_hoc" && selectedPostHocWorkflow && (
+          {timing === "post_hoc" && selectedPostHocWorkflow && view.contract.schemaVersion !== "ols-reproduction/1.0.0" && (
             <div className="inline-warning">
               <p>
                 {say(
@@ -2012,6 +2089,7 @@ export function ReproductionPanel({
             {say("真实统计产物", "Verified statistics artifact")}
             <select
               aria-label={say("真实统计产物", "Verified statistics artifact")}
+              disabled={view.contract.ols?.selection.kind === "result"}
               value={sourceId}
               onChange={(e) => {
                 setSourceId(e.target.value);
@@ -2058,12 +2136,27 @@ export function ReproductionPanel({
                 )}
                 : {comparison.counts.notCompared}
               </p>
-              <p>
-                {say(
-                  "科学解释：未确立。数值相符不证明研究设计有效。",
-                  "Scientific interpretation: not established. Agreement does not validate the research design.",
-                )}
-              </p>
+              <p>{say("科学解释：未确立。数值相符不证明研究设计有效。", "Scientific interpretation: not established. Agreement does not validate the research design.")}</p>
+              {comparedContract.schemaVersion === "ols-reproduction/1.0.0" ? <>
+                <div className="reproduction-table ols-reproduction-table" role="region" tabIndex={0} aria-label={say("OLS 逐项数值比较", "OLS target comparisons")}>
+                  <table><thead><tr><th>{say("变量项与指标", "Term and metric")}</th><th>{say("论文报告", "Paper report")}</th><th>{say("实际值与数值比较", "Actual value and numerical comparison")}</th></tr></thead>
+                    <tbody>{comparison.rows.map(row => {
+                      const item = comparedContract.targets.find(candidate => candidate.id === row.targetId);
+                      const actual = row.valueStatus === "probability_underflow" && row.log10Probability !== null && row.log10Probability !== undefined ? `10^(${row.log10Probability})` : row.actual ?? say("无可用值", "No available value");
+                      return <tr key={row.targetId}><th scope="row">{item?.metric}<br />{item?.olsMapping?.termId ?? say("模型级", "Model level")} · {item?.olsMapping ? olsComparisonMetric(item.olsMapping.metric, en) : say("未映射", "Unmapped")}</th><td>{item?.reportedText ?? say("未知", "Unknown")}<br />{item?.unit ?? say("单位未知", "Unit unknown")}</td><td>{actual}<br />{judgment(row.numericJudgment ?? row.judgment)}<br />{row.valueStatus && comparisonReason(row.valueStatus)}</td></tr>;
+                    })}</tbody></table>
+                </div>
+                {comparison.rows.map(row => {
+                  const item = comparedContract.targets.find(candidate => candidate.id === row.targetId);
+                  const label: Record<string, [string, string]> = { identity: ["执行身份", "Execution identity"], model: ["模型条件", "Model conditions"], variables: ["变量对应", "Variable mapping"], units: ["单位", "Units"], sample: ["论文样本对应", "Paper sample correspondence"], inference: ["推断条件", "Inference conditions"] };
+                  const state: Record<string, [string, string]> = { matched: ["已核对", "Matched"], mismatch: ["不一致", "Mismatch"], unproven: ["未证明", "Unproven"], not_required: ["此指标不要求", "Not required for this metric"] };
+                  return <section key={row.targetId} aria-label={`${say("比较条件", "Comparison conditions")}: ${item?.metric ?? row.targetId}`}><h4>{item?.metric ?? row.targetId}</h4>
+                    <p>{say("综合状态", "Overall status")}: {judgment(row.judgment)}{row.comparisonReason ? ` · ${comparisonReason(row.comparisonReason)}` : ""}{row.undefinedReason ? ` · ${comparisonReason(row.undefinedReason)}` : ""}</p>
+                    <p>{say("规则与依据", "Rule and basis")}: {ruleText(row.targetId)}</p>
+                    <dl>{Object.entries(row.conditions ?? {}).map(([key, value]) => <div key={key}><dt>{label[key]?.[en ? 1 : 0] ?? key}</dt><dd>{state[String(value)]?.[en ? 1 : 0] ?? String(value)}</dd></div>)}</dl>
+                  </section>;
+                })}
+              </> : <>
               {comparison.coverage && (
                 <p>
                   {say("本产物覆盖", "Output coverage")}:{" "}
@@ -2149,6 +2242,7 @@ export function ReproductionPanel({
                   </tbody>
                 </table>
               </div>
+              </>}
               <details>
                 <summary>
                   {say(
@@ -2304,7 +2398,7 @@ export function ReproductionPanel({
                 <summary>
                   {say("完整复现说明预览", "Full report preview")}
                 </summary>
-                <pre>{report.markdown}</pre>
+                {(report.value.presentationVersion === "ols-readable/1" || report.value.presentationVersion === "ols-readable/2") ? <OlsReproductionReportView report={report} en={en} /> : <pre>{report.markdown}</pre>}
               </details>
               <Button
                 disabled={

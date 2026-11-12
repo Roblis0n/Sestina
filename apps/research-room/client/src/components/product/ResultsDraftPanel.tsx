@@ -19,6 +19,7 @@ import {
 import type { MaterialListDto } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
 import { resultMetricLabel } from "./ResultsWorkflowPanel.js";
+import { OlsComparisonTable, OlsSampleRelation } from "./OlsComparisonTable.js";
 
 function ResultsDiff({ before, after }: { before: string; after: string }) {
   const oldText = Array.from(before),
@@ -70,16 +71,18 @@ export function ResultsDraftPanel({
     [blocks, setBlocks] = useState<ResultsBlockDto[]>(initialView?.blocks ?? []),
     [dirty, setDirty] = useState(false),
     [reason, setReason] = useState(""),
-    [target, setTarget] = useState(""),
-    [comparison, setComparison] = useState<ResultsComparisonDto>(),
-    [updateIds, setUpdateIds] = useState<string[]>([]),
-    [sources, setSources] = useState<ResultsSourceDto[]>([]),
-    [newSource, setNewSource] = useState(""),
-    [baseline, setBaseline] = useState(""),
+    [target, setTarget] = useState(initialView?.comparisonTarget?.artifactId ?? ""),
+    [comparison, setComparison] = useState<ResultsComparisonDto | undefined>(initialView?.comparison ? {base:initialView,comparison:initialView.comparison} : undefined),
+    [modelChangeConfirmed, setModelChangeConfirmed] = useState(Boolean(initialView?.comparison?.modelChange && initialView.updateBlockIds?.length)),
+    [updateIds, setUpdateIds] = useState<string[]>(initialView?.updateBlockIds ?? []),
+    [sources, setSources] = useState<ResultsSourceDto[]>(initialView?.sources ?? []),
+    [newSource, setNewSource] = useState(initialView?.comparison?.newSource.sourceId ?? ""),
+    [updateColumn, setUpdateColumn] = useState<"" | "left" | "right">(initialView?.comparison?.olsColumnChange?.column ?? ""),
+    [baseline, setBaseline] = useState(initialView?.comparisonTarget?.revisionId ?? ""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [evidence, setEvidence] = useState<ResultsSourceDto>(),
-    [before, setBefore] = useState("");
+    [before, setBefore] = useState(initialView?.baselineMarkdown ?? "");
   const dirtyRef = useRef(false),
     saveKey = useRef<{ key: string; requestId: string } | null>(null),
     prepareKey = useRef<{ key: string; requestId: string } | null>(null);
@@ -133,6 +136,8 @@ export function ResultsDraftPanel({
         v.comparison ? { base: v, comparison: v.comparison } : undefined,
       );
       setUpdateIds(v.updateBlockIds ?? []);
+      setUpdateColumn(v.comparison?.olsColumnChange?.column ?? "");
+      setModelChangeConfirmed(Boolean(v.comparison?.modelChange && v.updateBlockIds?.length));
       setTarget(v.comparisonTarget?.artifactId ?? "");
       setBaseline(v.comparisonTarget?.revisionId ?? "");
       setNewSource(v.comparison?.newSource.sourceId ?? "");
@@ -180,6 +185,7 @@ export function ResultsDraftPanel({
             ? {
                 comparisonId: comparison.comparison.comparisonId,
                 updateBlockIds: updateIds,
+                ...(comparison.comparison.modelChange ? { modelChangeConfirmed } : {}),
               }
             : {}),
         },
@@ -196,6 +202,12 @@ export function ResultsDraftPanel({
       receive(v);
       saveKey.current = null;
     });
+  const blockTitle = (block: ResultsBlockDto) => {
+    if (block.id === "ols-method" || block.id.startsWith("ols-method-")) return `${say("回归方法与样本说明", "Regression method and sample")}${block.id.endsWith("left") ? say(" · 左模型", " · Left model") : block.id.endsWith("right") ? say(" · 右模型", " · Right model") : ""}`;
+    if (!block.id.startsWith("ols-term_")) return label(block.kind);
+    const termId = view?.bindings.find(binding => block.bindingIds.includes(binding.id) && binding.termId)?.termId;
+    return termId ? `${label(block.kind)} · ${termId === "intercept" ? say("截距", "Intercept") : termId.slice(6)}` : label(block.kind);
+  };
   const exportCopy = async (ref: {
     artifactId: string;
     revisionId: string;
@@ -334,12 +346,13 @@ export function ResultsDraftPanel({
             </section>
           )}
           {blocks.map((b) => (
-            <fieldset key={b.id} disabled={busy || readOnly}>
+            <fieldset key={b.id} data-result-block={b.id} disabled={busy || readOnly}>
               <legend>
-                {label(b.kind)} · {label(b.updateStatus)} ·{" "}
+                {blockTitle(b)} · {label(b.updateStatus)} ·{" "}
                 {label(b.bindingStatus)}
               </legend>
-              {b.kind === "table" &&
+              {b.kind === "table" && view.olsComparison && b.bindingStatus === "verified" && b.text === view.blocks.find(old => old.id === b.id)?.text && <OlsComparisonTable comparison={view.olsComparison} en={en} onEvidence={sourceId => { setEvidence(view.sources.find(source => source.sourceId === sourceId)); }} />}
+              {b.kind === "table" && !view.olsComparison &&
                 b.bindingStatus === "verified" &&
                 b.text === view.blocks.find((old) => old.id === b.id)?.text && (
                   <div
@@ -357,7 +370,7 @@ export function ResultsDraftPanel({
                       </caption>
                       <thead>
                         <tr>
-                          <th>{say("分组", "Group")}</th>
+                          <th>{view.sources.some(source => source.method.id === "ols-hc3") ? say("回归项／模型", "Term / model") : say("分组", "Group")}</th>
                           {[
                             ...new Set(
                               view.bindings
@@ -383,7 +396,7 @@ export function ResultsDraftPanel({
                             <th scope="row">
                               {(() => {
                                 const binding = view.bindings.find((v) => resultsBindingRowKey(v) === groupKey);
-                                return binding?.contrast
+                                return binding?.termId ? binding.termId === "intercept" ? say("截距", "Intercept") : binding.termId.slice(6) : binding?.contrast
                                   ? `${binding.contrast.comparisonGroup} − ${binding.contrast.referenceGroup}`
                                   : binding?.groupKind === "missing" ? say("分组缺失", "Missing group") : binding?.group ?? say("总体", "Overall");
                               })()}
@@ -432,7 +445,7 @@ export function ResultsDraftPanel({
               <label>
                 {label(b.kind)}
                 <textarea
-                  aria-label={label(b.kind)}
+                  aria-label={blockTitle(b)}
                   rows={b.kind === "table" ? 8 : 3}
                   value={b.text}
                   onChange={(e) => {
@@ -725,8 +738,9 @@ export function ResultsDraftPanel({
                 ))}
               </select>
             </label>
+            {view.olsComparison && <label>{say("明确替换哪一列", "Explicitly choose a column to replace")}<select aria-label={say("明确替换哪一列", "Explicitly choose a column to replace")} value={updateColumn} onChange={event => {setUpdateColumn(event.target.value as "" | "left" | "right");setComparison(undefined);}}><option value="">{say("选择待替换列", "Choose a column")}</option><option value="left">{say("左列", "Left")} · {view.olsComparison.columns[0].label}</option><option value="right">{say("右列", "Right")} · {view.olsComparison.columns[1].label}</option></select></label>}
             <Button
-              disabled={busy || readOnly || dirty || !baseline || !newSource}
+              disabled={busy || readOnly || dirty || !baseline || !newSource || Boolean(view.olsComparison && !updateColumn)}
               onClick={() =>
                 void act(async () => {
                   const ref = view.adopted.find(
@@ -742,11 +756,13 @@ export function ResultsDraftPanel({
                         artifactId: ref.artifactId,
                         revisionId: ref.revisionId,
                         newSourceRef: s.ref,
+                        ...(view.olsComparison && updateColumn ? { column: updateColumn } : {}),
                       },
                     },
                     decodeResultsComparison,
                   );
                   setComparison(v);
+                  setModelChangeConfirmed(false);
                   setBefore(v.base.markdown);
                   receive(v.base);
                   setTarget(ref.artifactId);
@@ -766,6 +782,8 @@ export function ResultsDraftPanel({
             </Button>
             {comparison && (
               <>
+                {comparison.comparison.olsColumnChange && <section aria-label={say("单列替换及样本声明变化", "Single-column replacement and sample statement changes")}><h5>{say("替换前样本关系", "Sample relationship before replacement")}</h5><OlsSampleRelation relation={comparison.comparison.olsColumnChange.before.sampleRelation} en={en} /><h5>{say("所选列替换后的完整表预览", "Complete table after the selected column replacement")}</h5><OlsComparisonTable comparison={comparison.comparison.olsColumnChange.after} en={en} /><p>{say("未选列保留确切原模型及输出；整张表的行映射和样本声明已重新核验。", "The unselected column retains its exact model and output. Row mapping and sample statements are reverified for the complete table.")}</p></section>}
+                {comparison.comparison.modelChange && <label><input type="checkbox" checked={modelChangeConfirmed} onChange={event => { setModelChangeConfirmed(event.target.checked); }} />{say("我已核对完整模型条件变化，明确选择用新模型的完整结果表替换所选表；同名变量不代表相同模型，其他解释保留并待校准。", "I reviewed the complete model-condition change and explicitly choose the new model's complete table for the selected replacement. Matching variable names do not imply the same model; other explanations are retained for calibration.")}</label>}
                 <h5>
                   {say(
                     "真实条件与数值差异",
@@ -796,7 +814,7 @@ export function ResultsDraftPanel({
                     )}
                   </legend>
                   {comparison.comparison.impacts.map((i) => (
-                    <label key={i.blockId}>
+                    <label key={i.blockId} data-result-block={i.blockId}>
                       <input
                         type="checkbox"
                         checked={updateIds.includes(i.blockId)}
@@ -809,17 +827,14 @@ export function ResultsDraftPanel({
                           setDirty(true);
                         }}
                       />
-                      {label(
-                        comparison.base.blocks.find((b) => b.id === i.blockId)
-                          ?.kind ?? i.blockId,
-                      )}{" "}
+                      {(() => { const block = comparison.base.blocks.find(b => b.id === i.blockId); return block ? blockTitle(block) : i.blockId; })()}{" "}
                       · {label(i.status)}
                       <span> · {i.reason}</span>
                     </label>
                   ))}
                 </fieldset>
                 <Button
-                  disabled={busy || readOnly || !updateIds.length}
+                  disabled={busy || readOnly || !updateIds.length || Boolean(comparison.comparison.modelChange && !modelChangeConfirmed)}
                   onClick={() => void save()}
                 >
                   {say(

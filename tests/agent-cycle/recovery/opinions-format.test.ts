@@ -22,6 +22,7 @@ it("upgrades a schema42 copy through opinion and later formats without rewriting
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=43");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({

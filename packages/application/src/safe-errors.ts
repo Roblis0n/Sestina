@@ -1,5 +1,7 @@
 const codes = new Set([
-  "receipt_missing", "receipt_mismatch", "opinion_binding_changed",
+  "literature_dependency_stale", "literature_preview_changed", "literature_binding_changed", "literature_selection_empty",
+  "source_selection_required", "matrix_not_adopted", "revision_baseline_changed", "quote_mismatch", "citation_outside_matrix_selection",
+  "receipt_missing", "receipt_mismatch", "opinion_binding_changed", "opinion_author_basis_local_only",
   "destination_exists",
   "revision_delivery_documents_required",
   "revision_delivery_matrix_mismatch", "revision_delivery_manuscript_mismatch", "revision_delivery_report_mismatch", "revision_delivery_change_mismatch",

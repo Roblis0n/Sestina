@@ -27,6 +27,7 @@ import { recordClaimDependencies } from "./kernel-claim-impact.js";
 import { normalizeLiteratureResult } from "./kernel-literature.js";
 import { normalizeResultsDraftResult, verifyOpinionReplyResultReads, verifyManuscriptDraftResultReads } from "./kernel-results.js";
 import { normalizeOpinionWorkflowResult } from "./kernel-opinions.js";
+import { verifyOlsSourceSnapshot } from "./kernel-analysis-source-proof.js";
 import { parseClaimIncremental } from "@sestina/research";
 import {
   createAnalysisExecutionManifest,
@@ -34,6 +35,8 @@ import {
   approvedAnalysisCode,
   kernelBytesHash,
   parseAnalysisMethod,
+  parseAnalysisPreparationCommitment,
+  olsCommonSampleRule,
   type AnalysisExecutionManifest,
   type AnalysisStatistics,
 } from "@sestina/research";
@@ -471,7 +474,7 @@ function normalizeAnalysisResult(
       status: string;
       backend: string;
       reason: string | null;
-      statistics: AnalysisStatistics | null;
+      statistics: AnalysisStatistics | import("@sestina/research").AnalysisOlsResult | null;
       outputText: string | null;
       outputDigest: string | null;
       inputRows: number | null;
@@ -484,6 +487,7 @@ function normalizeAnalysisResult(
     identity = manifest.identity,
     outcome = observation.outcome;
   const method = parseAnalysisMethod(w.config.method),
+    commonSample = method.id === "ols-hc3" ? olsCommonSampleRule(parseAnalysisPreparationCommitment(w.config.preparation,method)) : undefined,
     scope = runs.scopeFor(f),
     reads = workflowReads(runs, f);
   if (
@@ -495,9 +499,9 @@ function normalizeAnalysisResult(
     identity.agentId !== (f.agentId ?? "coordinator") ||
     identity.goalRevision !== run.goalRevision ||
     kernelHash(identity.method) !== kernelHash(method) ||
-    ((method.id === "welch-two-sample" || method.version === "2.0.0") && kernelHash(identity.preparation) !== kernelHash(w.config.preparation)) ||
+    ((method.id === "welch-two-sample" || method.id === "ols-hc3" || method.version === "2.0.0") && kernelHash(identity.preparation) !== kernelHash(w.config.preparation)) ||
     identity.codeDigest !==
-      kernelBytesHash(w.config.backend === "isolated_python" ? approvedAnalysisCode(method,w.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined) : createAnalysisPythonScript(method)) ||
+      kernelBytesHash(w.config.backend === "isolated_python" ? approvedAnalysisCode(method,w.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined,commonSample) : createAnalysisPythonScript(method,commonSample)) ||
     !(w.config.backend === "isolated_python"
       ? ["sestina-linux-single-process/1.0.0", "sestina-windows-lpac/1.0.0"].includes(identity.backend)
       : identity.backend === (w.config.backend === "export_only" ? "sestina-export-only/1.0.0" : "sestina-fixed-statistics/1.0.0")) ||
@@ -505,7 +509,14 @@ function normalizeAnalysisResult(
     manifest.status !== outcome.status
   )
     agentFail("result_unproven");
-  for (const material of identity.inputs) {
+  if (method.id === "ols-hc3") {
+    // The fixed Job reads the complete snapshot directly, bound by the Run
+    // identity and preparation. Do not fabricate a tool read for every CSV
+    // cell; verify that the one recorded source anchor is the same one used
+    // by the candidate and reconstruct the complete authorized snapshot.
+    if (kernelHash(attempt.payload.sources) !== kernelHash(sources)) agentFail("source_changed");
+    verifyOlsSourceSnapshot(runs,run,attempt,identity,scope);
+  } else for (const material of identity.inputs) {
     const approved =
       scope.materials.find(
         (m) =>

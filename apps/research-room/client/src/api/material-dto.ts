@@ -6,6 +6,7 @@ export interface MaterialDto {
   mode: "copy" | "text" | "url";
   sourceUrl?: string;
   literature?: {kind:"evidence_matrix"|"literature_draft";draftCandidateId:string;runId:string;candidateId:string};
+  authorMatrix?: {kind:"evidence_matrix";sourceType:"local_author";draftCandidateId:string;matrixId:string;preparationId:string;preparationRevision:number;preparationDigest:string};
   results?: {draftCandidateId:string;runId:string;candidateId:string};
   opinions?: {kind:"matrix"|"replies"|"revision";draftCandidateId:string;roundCandidateId:string;roundId:string;itemIds:string[]};
   manuscript?: {kind:"manuscript_draft";manuscriptId:string;draftId:string};
@@ -41,6 +42,7 @@ export interface MaterialArtifactDto {
 export interface MaterialListDto {
   artifacts: MaterialArtifactDto[];
   candidates: CandidateDto[];
+  unavailableCandidates?: { id: string; kind: "candidate" | "metadata_support"; reason: string }[];
 }
 export interface MaterialSourceDto {
   material: MaterialDto;
@@ -68,6 +70,10 @@ function record(input: unknown): Record<string, unknown> {
 }
 function material(input: unknown) {
   const m = record(input);
+  if (m.authorMatrix !== undefined) {
+    const author = record(m.authorMatrix);
+    if (m.literature !== undefined || author.kind !== "evidence_matrix" || author.sourceType !== "local_author" || typeof author.matrixId !== "string" || typeof author.draftCandidateId !== "string" || typeof author.preparationId !== "string" || !Number.isSafeInteger(author.preparationRevision) || typeof author.preparationDigest !== "string") throw Error("invalid_material_projection");
+  }
   if (
     typeof m.name !== "string" ||
     typeof m.parser !== "string" ||
@@ -117,6 +123,14 @@ export function decodeMaterials(input: unknown): MaterialListDto {
     const c = record(raw);
     if (typeof c.id !== "string") throw Error("invalid_material_projection");
     material(c.material);
+  }
+  if (value.unavailableCandidates !== undefined) {
+    if (!Array.isArray(value.unavailableCandidates)) throw Error("invalid_material_projection");
+    for (const raw of value.unavailableCandidates) {
+      const candidate = record(raw);
+      if (typeof candidate.id !== "string" || !["candidate", "metadata_support"].includes(String(candidate.kind)) || typeof candidate.reason !== "string")
+        throw Error("invalid_material_projection");
+    }
   }
   return value as unknown as MaterialListDto;
 }

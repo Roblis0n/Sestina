@@ -22,9 +22,10 @@ it("upgrades format47 to scientific figure format48 without changing the ledger 
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=48");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     const schemaBefore = old
       .prepare(
-        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
       )
       .all();
     old.close();
@@ -57,7 +58,7 @@ it("upgrades format47 to scientific figure format48 without changing the ledger 
     });
     expect(
       k.database.all(
-        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
       ),
     ).toEqual(schemaBefore);
     k.close();

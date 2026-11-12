@@ -22,9 +22,10 @@ it("upgrades schema44 through paper reproduction and later formats, preserves it
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=45");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     const schemaBefore = old
       .prepare(
-        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+        "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
       )
       .all();
     old.close();
@@ -55,7 +56,7 @@ it("upgrades schema44 through paper reproduction and later formats, preserves it
       status: "completed",
     });
     const schemaAfter = k.database.all(
-      "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+      "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",
     );
     expect(schemaAfter).toEqual(schemaBefore);
     k.close();

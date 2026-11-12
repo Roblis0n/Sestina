@@ -9,6 +9,8 @@ import {
   kernelText,
 } from "./records.js";
 import { computeWelchStatistics, createWelchPythonScript } from "./welch-analysis.js";
+import { createLegacyOlsPythonScript, createOlsPythonScript, type OlsStatistics } from "./ols-analysis.js";
+import type { OlsCommonSampleRule } from "./analysis-preparation.js";
 
 export const ANALYSIS_METHOD_VERSION = "1.0.0" as const;
 export const ANALYSIS_METHOD_VERSION_V2 = "2.0.0" as const;
@@ -19,6 +21,14 @@ export const WELCH_EXECUTION_CONTRACT = Object.freeze({
   numericalImplementation: "sestina-welch/1.0.0+jStat-incomplete-beta/1.9.6+stdlib-lgamma+stable-near-zero-tail/1+bounded-bisection/1",
   inputContract: "sestina-welch-preparation/1.0.0",
   outputContract: "sestina-welch-statistics/1.0.0",
+});
+/** This contract is independent of Welch and is part of each OLS Run identity. */
+export const OLS_EXECUTION_CONTRACT = Object.freeze({
+  methodReference: "HC3 heteroskedasticity-robust covariance, MacKinnon and White (1985): https://doi.org/10.1016/0304-4076(85)90158-7",
+  methodParameters: "OLS; intercept; no-weights; HC3; two-sided; Student-t approximate inference with residual df=n-k; confidence=0.95; complete-cases",
+  numericalImplementation: "sestina-ols-hc3/1.0.0; centered-scaled-column-pivoted-householder-qr; rank=32*eps*max(n,k)*sqrt(n); condition-inf<=1e10; leverage-gap>1e-10; stdlib-python",
+  inputContract: "sestina-ols-preparation/1.0.0",
+  outputContract: "sestina-ols-hc3-result/1.0.0",
 });
 const WELCH_PREVIOUS_EXECUTION_CONTRACT = Object.freeze({
   ...WELCH_EXECUTION_CONTRACT,
@@ -81,6 +91,36 @@ export interface AnalysisMethodWelch {
   independence: { design: "independent"; rationale: string };
   algorithm: "sestina-welch/1.0.0";
 }
+export interface AnalysisMethodOls {
+  schemaVersion: "1.0.0";
+  id: "ols-hc3";
+  version: "1.0.0";
+  variables: { subject: string | null; outcome: string; predictors: string[] };
+  missing: "complete_cases";
+  duplicates: "keep_all";
+  seed: 0;
+  preparation: {
+    version: "1.0.0";
+    numericConversion: "strict_decimal";
+    missingMarkers: Record<string, string[]>;
+    dictionary: Record<string, { meaning: string; unit: string | null }>;
+    observationUnit: string | null;
+    sampleUnit: string | null;
+  };
+  independence: { design: "independent"; rationale: string };
+  algorithm: "sestina-ols-hc3/1.0.0";
+}
+/** Distinct result envelope: regression is not a descriptive group/value result. */
+export interface AnalysisOlsResult {
+  schemaVersion: "1.0.0";
+  methodId: "ols-hc3";
+  methodVersion: "1.0.0";
+  inputRows: number;
+  processedRows: number;
+  unprocessedRows: number;
+  excludedRows: number;
+  ols: OlsStatistics;
+}
 export interface AnalysisWelchStatistics {
   schemaVersion: "1.0.0";
   algorithm: "sestina-welch/1.0.0";
@@ -100,7 +140,90 @@ export interface AnalysisWelchStatistics {
     unitCheck: "checked" | "not_provided";
   };
 }
-export type AnalysisMethod = AnalysisMethodV1 | AnalysisMethodV2 | AnalysisMethodWelch;
+export type AnalysisMethod = AnalysisMethodV1 | AnalysisMethodV2 | AnalysisMethodWelch | AnalysisMethodOls;
+export interface OlsCommonSampleOrigin {
+  kind:"configuration"|"result";
+  runId:string;
+  inputHash:string;
+  goalRevision:number;
+  scopeDigest:string;
+  workflow:{schemaVersion:"1.0.0";kind:"analysis";revision:number;config:Record<string,unknown>};
+  sourceRef:unknown;
+  modelId:string|null;
+}
+export interface OlsCommonSampleAgreement {
+  schemaVersion: "1.0.0";
+  source: {artifactId:string;revisionId:string;digest:string;originalDigest:string;parser:string;format:string;inputSnapshotDigest:string};
+  labels: [string,string];
+  methods: [AnalysisMethodOls,AnalysisMethodOls];
+  originalSnapshotDigests: [string,string];
+  recordDigests: [string,string];
+  commonRecordsDigest: string;
+  /** Absent only in previously saved v2 commitments. */
+  origins?: [OlsCommonSampleOrigin,OlsCommonSampleOrigin];
+}
+export type AnalysisPreparationCommitment = {
+  version:"1.0.0"; confirmationDigest:string; sourceDigest:string; snapshotDigest:string;
+} | {
+  version:"2.0.0"; confirmationDigest:string; sourceDigest:string; snapshotDigest:string;
+  commonSample:{agreement:OlsCommonSampleAgreement; agreementDigest:string; side:0|1};
+};
+/** Strictly parse both historical preparation and the two-model commitment. */
+export function parseAnalysisPreparationCommitment(input:unknown, methodInput:AnalysisMethod):AnalysisPreparationCommitment {
+  const preparation = kernelRecord(input,["version","confirmationDigest","sourceDigest","snapshotDigest","commonSample"]);
+  for (const key of ["confirmationDigest","sourceDigest","snapshotDigest"]) kernelSha(preparation[key]);
+  if (preparation.version === "1.0.0" && preparation.commonSample === undefined) return input as AnalysisPreparationCommitment;
+  if (preparation.version !== "2.0.0" || parseAnalysisMethod(methodInput).id !== "ols-hc3") throw new KernelFault("invalid_record");
+  const common = kernelRecord(preparation.commonSample,["agreement","agreementDigest","side"]);
+  kernelSha(common.agreementDigest);
+  if (common.side !== 0 && common.side !== 1) throw new KernelFault("invalid_record");
+  const agreement=kernelRecord(common.agreement,["schemaVersion","source","labels","methods","originalSnapshotDigests","recordDigests","commonRecordsDigest","origins"]);
+  if (agreement.schemaVersion !== "1.0.0" || kernelHash(agreement) !== common.agreementDigest) throw new KernelFault("invalid_record");
+  const source=kernelRecord(agreement.source,["artifactId","revisionId","digest","originalDigest","parser","format","inputSnapshotDigest"]);
+  for (const key of ["artifactId","revisionId","parser"]) kernelText(source[key],512);
+  for (const key of ["digest","originalDigest","inputSnapshotDigest"]) kernelSha(source[key]);
+  if (source.digest !== preparation.sourceDigest || !["csv","json"].includes(String(source.format))) throw new KernelFault("invalid_record");
+  if (!Array.isArray(agreement.labels) || agreement.labels.length !== 2) throw new KernelFault("invalid_record");
+  agreement.labels.forEach(label=>{kernelText(label,512);});
+  if (!Array.isArray(agreement.methods) || agreement.methods.length !== 2) throw new KernelFault("invalid_record");
+  const rawMethods = agreement.methods;
+  const methods = rawMethods.map(parseAnalysisMethod);
+  if (methods.some((method,index)=>method.id !== "ols-hc3" || kernelHash(method) !== kernelHash(rawMethods[index])) || kernelHash(methods[common.side]) !== kernelHash(parseAnalysisMethod(methodInput))) throw new KernelFault("invalid_record");
+  for (const key of ["originalSnapshotDigests","recordDigests"]) {
+    const values = agreement[key];
+    if (!Array.isArray(values) || values.length !== 2) throw new KernelFault("invalid_record");
+    values.forEach(kernelSha);
+  }
+  kernelSha(agreement.commonRecordsDigest);
+  if (agreement.origins !== undefined) {
+    if (!Array.isArray(agreement.origins) || agreement.origins.length!==2) throw new KernelFault("invalid_record");
+    const runIds:string[]=[];
+    agreement.origins.forEach((entry,index)=>{
+      const origin=kernelRecord(entry,["kind","runId","inputHash","goalRevision","scopeDigest","workflow","sourceRef","modelId"]);
+      if (!["configuration","result"].includes(String(origin.kind))) throw new KernelFault("invalid_record");
+      kernelText(origin.runId,160);kernelSha(origin.inputHash);kernelSha(origin.scopeDigest);kernelInteger(origin.goalRevision,1);
+      runIds.push(origin.runId);
+      const workflow=kernelRecord(origin.workflow,["schemaVersion","kind","revision","config"]);
+      if (workflow.schemaVersion!=="1.0.0" || workflow.kind!=="analysis") throw new KernelFault("invalid_record");
+      kernelInteger(workflow.revision,1);
+      const config=kernelRecord(workflow.config,["sourceKey","format","method","backend","dataDictionary","preparation"]);
+      if (kernelHash(parseAnalysisMethod(config.method))!==kernelHash(methods[index])) throw new KernelFault("invalid_record");
+      const originalPreparation=kernelRecord(config.preparation,["version","confirmationDigest","sourceDigest","snapshotDigest"]);
+      if (originalPreparation.version!=="1.0.0") throw new KernelFault("invalid_record");
+      if (origin.kind==="configuration") {
+        if (origin.sourceRef!==null || origin.modelId!==null) throw new KernelFault("invalid_record");
+      } else {
+        const ref=kernelRecord(origin.sourceRef,["schemaVersion","sourceKind","projectId","runId","jobAttemptId","ownerTaskId","ownerAgentId","goalRevision","grantRevision","executionIdentity","manifestDigest","inputSnapshotDigest","methodDigest","input","output","planId","planDigest","approvalMessageId"]);
+        if (ref.runId!==origin.runId || typeof origin.modelId!=="string" || !/^olsmodel_[a-f0-9]{32}$/.test(origin.modelId)) throw new KernelFault("invalid_record");
+      }
+    });
+    if (runIds[0]===runIds[1]) throw new KernelFault("invalid_record");
+  }
+  return input as AnalysisPreparationCommitment;
+}
+export function olsCommonSampleRule(preparation:AnalysisPreparationCommitment|undefined):OlsCommonSampleRule|undefined {
+  return preparation?.version === "2.0.0" ? {methods:preparation.commonSample.agreement.methods,side:preparation.commonSample.side} : undefined;
+}
 export interface AnalysisRow {
   subject: string | null;
   group: string | null;
@@ -127,12 +250,31 @@ export const ANALYSIS_V2_DEFINITION_SOURCES = Object.freeze({
   sampleStandardDeviation: "NIST/SEMATECH e-Handbook of Statistical Methods, 1.3.5.6 Measures of Scale: https://itl.nist.gov/div898/handbook/eda/section3/eda356.htm",
 });
 /** Strict output identity check, with one v2 sample-SD-specific Python/JS libm allowance. */
-export function analysisStatisticsMatch(observed: unknown, expected: AnalysisStatistics, inputMethod: AnalysisMethod): boolean {
+export function analysisStatisticsMatch(observed: unknown, expected: AnalysisStatistics | AnalysisOlsResult, inputMethod: AnalysisMethod): boolean {
   const method = parseAnalysisMethod(inputMethod);
-  const equal = (actual: unknown, wanted: unknown, key = ""): boolean => {
+  const equal = (actual: unknown, wanted: unknown, key = "", path: readonly (string | number)[] = []): boolean => {
     if (typeof actual === "number" || typeof wanted === "number") {
       if (typeof actual !== "number" || typeof wanted !== "number" || !Number.isFinite(actual) || !Number.isFinite(wanted)) return false;
       if (actual === wanted) return true;
+      if (method.id === "ols-hc3") {
+        if (["inputRows", "processedRows", "unprocessedRows", "excludedRows", "n", "k", "degreesOfFreedom"].includes(key)) return false;
+        if (key === "pTwoSided" && (actual <= 0 || wanted <= 0)) return false;
+        let rounding = 0;
+        if ("ols" in expected) {
+          const model = expected.ols, factor = 64 * Number.EPSILON * Math.max(model.n, model.k);
+          if (path[0] === "ols" && path[1] === "covariance" && typeof path[2] === "number" && typeof path[3] === "number" && model.covariance) {
+            const a = model.covariance[path[2]]?.[path[2]], b = model.covariance[path[3]]?.[path[3]];
+            if (typeof a === "number" && typeof b === "number" && a >= 0 && b >= 0) {
+              const scale = Math.sqrt(a) * Math.sqrt(b);
+              if (Number.isFinite(scale)) rounding = factor * scale;
+            }
+          } else if (path[0] === "ols" && path[1] === "coefficients" && typeof path[2] === "number" && key === "estimate") {
+            const se = model.coefficients[path[2]]?.standardError;
+            if (typeof se === "number" && Number.isFinite(se)) rounding = factor * Math.max(Math.abs(se), Math.abs(wanted));
+          } else if (["t", "log10PTwoSided", "rSquared", "adjustedRSquared"].includes(key)) rounding = factor;
+        }
+        return Math.abs(actual - wanted) <= 5e-9 * Math.max(Math.abs(actual), Math.abs(wanted)) + rounding + 8 * Number.MIN_VALUE;
+      }
       if (method.id === "welch-two-sample") {
         if (["inputRows","uniqueRows","duplicateRows","missingValueRows","nonmissingRows","processedRows","unprocessedRows","selectedRows","unselectedRows","referenceValidRows","comparisonValidRows"].includes(key)) return false;
         if (actual === 0 || wanted === 0) return false;
@@ -152,12 +294,12 @@ export function analysisStatisticsMatch(observed: unknown, expected: AnalysisSta
     if (Object.is(actual, wanted)) return true;
     if (Array.isArray(actual) || Array.isArray(wanted)) {
       if (!Array.isArray(actual) || !Array.isArray(wanted) || actual.length !== wanted.length) return false;
-      return actual.every((item,index)=>equal(item,wanted[index]));
+      return actual.every((item,index)=>equal(item,wanted[index],key,[...path,index]));
     }
     if (!actual || !wanted || typeof actual !== "object" || typeof wanted !== "object") return false;
     const actualKeys = Object.keys(actual).sort(), wantedKeys = Object.keys(wanted).sort();
     if (actualKeys.length !== wantedKeys.length || actualKeys.some((item,index)=>item !== wantedKeys[index])) return false;
-    return actualKeys.every((item)=>equal((actual as Record<string,unknown>)[item],(wanted as Record<string,unknown>)[item],item));
+    return actualKeys.every((item)=>equal((actual as Record<string,unknown>)[item],(wanted as Record<string,unknown>)[item],item,[...path,item]));
   };
   return equal(observed,expected);
 }
@@ -196,7 +338,8 @@ export class AnalysisWorkflowError extends Error {
       | "output_limit_exceeded"
       | "unit_missing"
       | "unit_duplicate"
-      | "unit_cross_group",
+      | "unit_cross_group"
+      | "incompatible_model_conditions",
     readonly processedRows?: number,
     readonly location?: { record: number; field: string },
   ) {
@@ -218,6 +361,45 @@ export function parseAnalysisMethod(input: unknown): AnalysisMethod {
     "independence",
     "algorithm",
   ]);
+  if (m.id === "ols-hc3") {
+    if (m.schemaVersion !== "1.0.0" || m.version !== "1.0.0" || m.algorithm !== "sestina-ols-hc3/1.0.0" || m.seed !== 0 || m.missing !== "complete_cases" || m.duplicates !== "keep_all" || m.comparison !== undefined)
+      throw new AnalysisWorkflowError("invalid_method");
+    const variables = kernelRecord(m.variables, ["subject", "outcome", "predictors"]);
+    if (!Array.isArray(variables.predictors) || variables.predictors.length < 1 || variables.predictors.length > 8) throw new AnalysisWorkflowError("invalid_method");
+    const predictors: unknown[] = variables.predictors;
+    const fields: unknown[] = [variables.outcome, ...predictors];
+    const selected: unknown[] = variables.subject === null ? fields : [variables.subject, ...fields];
+    for (const field of selected) {
+      kernelText(field, 128);
+      if (field !== field.normalize("NFC") || ["__proto__", "constructor", "prototype"].includes(field)) throw new AnalysisWorkflowError("invalid_method");
+    }
+    if (new Set(selected).size !== selected.length) throw new AnalysisWorkflowError("invalid_method");
+    const prep = kernelRecord(m.preparation, ["version", "numericConversion", "missingMarkers", "dictionary", "observationUnit", "sampleUnit"]);
+    if (prep.version !== "1.0.0" || prep.numericConversion !== "strict_decimal") throw new AnalysisWorkflowError("invalid_method");
+    const markers = kernelRecord(prep.missingMarkers, selected as string[]), dictionary = kernelRecord(prep.dictionary, fields as string[]);
+    const normalizedMarkers = Object.create(null) as Record<string, string[]>, normalizedDictionary = Object.create(null) as AnalysisMethodOls["preparation"]["dictionary"];
+    for (const field of fields as string[]) {
+      if (!Object.hasOwn(markers, field) || !Array.isArray(markers[field]) || (markers[field] as unknown[]).length > 32) throw new AnalysisWorkflowError("invalid_method");
+      const values = (markers[field] as unknown[]).map(value => { kernelText(value, 256); return value; });
+      if (new Set(values).size !== values.length) throw new AnalysisWorkflowError("invalid_method");
+      normalizedMarkers[field] = values;
+      const entry = kernelRecord(dictionary[field], ["meaning", "unit"]);
+      kernelText(entry.meaning, 2048);
+      if (entry.unit !== null) kernelText(entry.unit, 128);
+      normalizedDictionary[field] = {meaning:entry.meaning,unit:entry.unit};
+    }
+    if (variables.subject !== null && Object.hasOwn(markers, variables.subject as string)) {
+      const values = markers[variables.subject as string];
+      if (!Array.isArray(values) || values.length > 32) throw new AnalysisWorkflowError("invalid_method");
+      normalizedMarkers[variables.subject as string] = values.map(value => {kernelText(value, 256); return value;});
+      if (new Set(normalizedMarkers[variables.subject as string]).size !== values.length) throw new AnalysisWorkflowError("invalid_method");
+    }
+    for (const key of ["observationUnit", "sampleUnit"] as const) if (prep[key] !== null) kernelText(prep[key], 128);
+    const independence = kernelRecord(m.independence, ["design", "rationale"]);
+    kernelText(independence.rationale, 2048);
+    if (independence.design !== "independent") throw new AnalysisWorkflowError("invalid_method");
+    return {schemaVersion:"1.0.0",id:"ols-hc3",version:"1.0.0",variables:{subject:variables.subject as string|null,outcome:variables.outcome as string,predictors:variables.predictors as string[]},missing:"complete_cases",duplicates:"keep_all",seed:0,preparation:{version:"1.0.0",numericConversion:"strict_decimal",missingMarkers:normalizedMarkers,dictionary:normalizedDictionary,observationUnit:prep.observationUnit as string|null,sampleUnit:prep.sampleUnit as string|null},independence:{design:"independent",rationale:independence.rationale},algorithm:"sestina-ols-hc3/1.0.0"};
+  }
   if (m.id === "welch-two-sample") {
     if (m.version !== "1.0.0" || m.algorithm !== "sestina-welch/1.0.0" || m.seed !== 0 || m.duplicates !== "keep_all")
       throw new AnalysisWorkflowError("invalid_method");
@@ -437,6 +619,7 @@ export function parseAnalysisDataset(
   inputMethod: AnalysisMethod,
 ): AnalysisRow[] {
   const method = parseAnalysisMethod(inputMethod);
+  if (method.id === "ols-hc3") throw new AnalysisWorkflowError("invalid_method");
   let raw: AnalysisRecords;
   try { raw = parseAnalysisRecords(text, format); }
   catch (error) {
@@ -506,6 +689,7 @@ export function* iterateAnalysisStatistics(
   input: AnalysisMethod,
 ): Generator<number, AnalysisStatistics> {
   const method = parseAnalysisMethod(input);
+  if (method.id === "ols-hc3") throw new AnalysisWorkflowError("invalid_method");
   if (method.id === "welch-two-sample") return computeWelchStatistics(rows, method);
   if (method.version === "2.0.0") return yield* iterateAnalysisStatisticsV2(rows, method);
   if (rows.length > ANALYSIS_LIMITS.maxRows)
@@ -717,12 +901,7 @@ export interface AnalysisExecutionIdentityInput {
   environment: Record<string, string>;
   limits: Record<string, number>;
   dataDictionary?: Record<string, string>;
-  preparation?: {
-    version: "1.0.0";
-    confirmationDigest: string;
-    sourceDigest: string;
-    snapshotDigest: string;
-  };
+  preparation?: AnalysisPreparationCommitment;
   inputSnapshotDigest?: string;
   permissions?: {
     read: "approved_input_snapshot";
@@ -766,7 +945,8 @@ export function analysisExecutionIdentity(
   kernelInteger(input.goalRevision, 0);
   kernelSha(input.codeDigest);
   const method = parseAnalysisMethod(input.method);
-  if ((method.id === "welch-two-sample" || method.version === "2.0.0") !== (input.preparation !== undefined)) throw new KernelFault("invalid_record");
+  if ((method.id === "welch-two-sample" || method.id === "ols-hc3" || method.version === "2.0.0") !== (input.preparation !== undefined)) throw new KernelFault("invalid_record");
+  if (method.id === "ols-hc3" && !Object.entries(OLS_EXECUTION_CONTRACT).every(([key,value]) => input.environment[key] === value)) throw new KernelFault("invalid_record");
   if (method.id === "welch-two-sample") {
     const entries = Object.entries(WELCH_EXECUTION_CONTRACT);
     const current = entries.every(([key,value]) => input.environment[key] === value);
@@ -775,11 +955,7 @@ export function analysisExecutionIdentity(
     if (!current && !previous && !legacy) throw new KernelFault("invalid_record");
   }
   if (input.preparation !== undefined) {
-    const preparation = kernelRecord(input.preparation, ["version", "confirmationDigest", "sourceDigest", "snapshotDigest"]);
-    if (preparation.version !== "1.0.0") throw new KernelFault("invalid_record");
-    kernelSha(preparation.confirmationDigest);
-    kernelSha(preparation.sourceDigest);
-    kernelSha(preparation.snapshotDigest);
+    parseAnalysisPreparationCommitment(input.preparation, method);
   }
   if (
     !Array.isArray(shape.inputs) ||
@@ -897,8 +1073,16 @@ export function createAnalysisExecutionManifest(
   ) as AnalysisExecutionManifest;
 }
 
-export function createAnalysisPythonScript(input: AnalysisMethod): string {
+export function createAnalysisPythonScript(input: AnalysisMethod, commonSample?:OlsCommonSampleRule): string {
   const method = parseAnalysisMethod(input);
+  if (commonSample) {
+    const rule=kernelRecord(commonSample,["methods","side"]);
+    if (method.id !== "ols-hc3" || (rule.side !== 0 && rule.side !== 1) || kernelHash(parseAnalysisMethod(commonSample.methods[rule.side])) !== kernelHash(method)) throw new KernelFault("invalid_record");
+    const other = parseAnalysisMethod(commonSample.methods[rule.side === 0 ? 1 : 0]);
+    if (other.id !== "ols-hc3") throw new KernelFault("invalid_record");
+    return createOlsPythonScript(method,other);
+  }
+  if (method.id === "ols-hc3") return createOlsPythonScript(method);
   if (method.id === "welch-two-sample") return createWelchPythonScript(method, createAnalysisPythonScriptV2({...method,id:"descriptive-statistics",version:"2.0.0"}));
   if (method.version === "2.0.0") return createAnalysisPythonScriptV2(method);
   // Standard-library reproduction only. This script is never executed by this module.
@@ -1302,7 +1486,7 @@ export function createAnalysisNotebook(
   kernelText(description, 16_384);
   const marker = '\nif __name__ == "__main__":';
   const notebookCode =
-    code.startsWith("# Sestina descriptive-statistics/") &&
+    (code.startsWith("# Sestina descriptive-statistics/") || code.startsWith("# Sestina ols-hc3/")) &&
     code.includes(marker)
       ? code.slice(0, code.indexOf(marker)) +
         '\n# After reviewing the method, explicitly run with your approved input:\n# result = analyze("input.json")\n# print(json.dumps(result, ensure_ascii=False, indent=2))\n'
@@ -1349,8 +1533,8 @@ export function createAnalysisNotebook(
 }
 
 /** Exact variant for a preallocated output slot; never executes in the Kernel. */
-export function createIsolatedAnalysisCode(method: AnalysisMethod): string {
-  return createAnalysisPythonScript(method).replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",');
+export function createIsolatedAnalysisCode(method: AnalysisMethod, commonSample?:OlsCommonSampleRule): string {
+  return createAnalysisPythonScript(method,commonSample).replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",');
 }
 function replaceGeneratedSegment(source: string, current: string, historical: string): string | null {
   const start = source.indexOf(current);
@@ -1403,15 +1587,21 @@ function initialV2GeneratedCode(method: AnalysisMethodV2): string | null {
  * implementation is retained for completed Run identity checks; it is never
  * selected for new execution. User-selected code remains byte-for-byte checked.
  */
-export function analysisGeneratedCodeDigestMatches(methodInput: AnalysisMethod, codeDigest: string, isolated: boolean): boolean {
+export function analysisGeneratedCodeDigestMatches(methodInput: AnalysisMethod, codeDigest: string, isolated: boolean, commonSample?:OlsCommonSampleRule): boolean {
   if (!/^[0-9a-f]{64}$/.test(codeDigest)) return false;
   const method = parseAnalysisMethod(methodInput),
     digest = (code: string) => createHash("sha256").update(code, "utf8").digest("hex"),
-    current = isolated ? createIsolatedAnalysisCode(method) : createAnalysisPythonScript(method);
+    current = isolated ? createIsolatedAnalysisCode(method,commonSample) : createAnalysisPythonScript(method,commonSample);
   if (digest(current) === codeDigest) return true;
+  if (commonSample) return false;
   if (method.id === "welch-two-sample") {
     if (legacyWelchCodeDigestMatches(method,codeDigest,isolated)) return true;
     return previousWelchCodeDigestMatches(method,codeDigest,isolated);
+  }
+  if (method.id === "ols-hc3") {
+    const legacy=createLegacyOlsPythonScript(method);
+    const generated=isolated ? legacy.replace('open(sys.argv[2], "x",', 'open(sys.argv[2], "w",') : legacy;
+    return digest(generated)===codeDigest;
   }
   if (method.version !== "2.0.0") return false;
   const initial = initialV2GeneratedCode(method);
@@ -1420,8 +1610,9 @@ export function analysisGeneratedCodeDigestMatches(methodInput: AnalysisMethod, 
   return digest(generated) === codeDigest;
 }
 /** Explicit selection only. Prior notebook outputs are never executable evidence. */
-export function approvedAnalysisCode(method: AnalysisMethod, execution?: {kind: "python" | "notebook"; source: string; digest: string}): string {
-  if (!execution) return createIsolatedAnalysisCode(method);
+export function approvedAnalysisCode(method: AnalysisMethod, execution?: {kind: "python" | "notebook"; source: string; digest: string}, commonSample?:OlsCommonSampleRule): string {
+  if (!execution) return createIsolatedAnalysisCode(method,commonSample);
+  if (commonSample) throw new KernelFault("invalid_record");
   kernelSha(execution.digest);
   if (createHash("sha256").update(execution.source, "utf8").digest("hex") !== execution.digest) throw new KernelFault("invalid_record");
   if (execution.kind === "python") return execution.source;

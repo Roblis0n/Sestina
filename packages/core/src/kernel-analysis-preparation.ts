@@ -1,16 +1,25 @@
 import {
   agentFail,
   kernelHash,
-  kernelRecord,
-  kernelSha,
+  kernelBytesHash,
+  kernelText,
   parseAnalysisMethod,
+  parseAnalysisPreparationCommitment,
   previewAnalysisData,
   prepareAnalysisData,
+  prepareOlsCommonSampleData,
   ANALYSIS_LIMITS,
   type AgentScope,
+  type AnalysisMethod,
+  type AnalysisMethodOls,
+  type AnalysisPreparationCommitment,
+  type OlsCommonSampleAgreement,
+  type OlsCommonSampleOrigin,
 } from "@sestina/research";
 import { KernelMaterials } from "./kernel-materials.js";
 import type { StorageDatabase } from "@sestina/storage";
+import type { KernelRuns } from "./kernel-runs.js";
+import { verifyOlsCommonOrigins } from "./kernel-analysis-comparison-origins.js";
 const CSV_PARSER = "csv-parse/6.1.0+sestina/1";
 const CSV_HEADER_NOTE =
   "CSV record numbers include the first record; fields use 1-based column positions. Header semantics are not inferred.";
@@ -62,6 +71,78 @@ export function executionSnapshot(
   );
 }
 
+export interface OlsCommonSamplePreview {
+  schemaVersion:"1.0.0";
+  status:"ready"|"empty";
+  source:OlsCommonSampleAgreement["source"];
+  labels:[string,string];
+  methods:[AnalysisMethodOls,AnalysisMethodOls];
+  relation:{status:"same"|"different";leftCount:number;rightCount:number;commonCount:number;leftOnlyCount:number;rightOnlyCount:number};
+  estimability:{status:"estimable"|"not_estimable";reason:string|null}[];
+  ruleDifferences:{field:string;leftMarkers:string[];rightMarkers:string[]}[];
+  agreementDigest:string;
+  commitments:[AnalysisPreparationCommitment|null,AnalysisPreparationCommitment|null];
+  models:{originalValidRows:number;ownMissingExcludedRows:number;commonExcludedRows:number;finalRows:number;missingByField:Readonly<Record<string,number>>}[];
+}
+
+/** The complete records stay inside Kernel preparation artifacts; the public
+ * preview returns only counts, conditions, digests and the two commitments. */
+function deriveOlsCommonSampleSource(
+  source: ReturnType<KernelMaterials["read"]>,
+  input:{artifactId:string;revisionId:string;format:string;methods:unknown;labels:unknown;origins?:[OlsCommonSampleOrigin,OlsCommonSampleOrigin]},
+) {
+  if (!Array.isArray(input.methods) || input.methods.length !== 2 || !Array.isArray(input.labels) || input.labels.length !== 2 || !["json","csv"].includes(input.format)) agentFail("invalid_record");
+  input.labels.forEach(label=>{kernelText(label,512);});
+  const methods=input.methods.map(parseAnalysisMethod);
+  if (methods.some(method=>method.id!=="ols-hc3")) agentFail("invalid_record");
+  const snapshot=executionSnapshot(source,input.format);
+  const pair=prepareOlsCommonSampleData(snapshot,input.format,methods as [AnalysisMethod,AnalysisMethod]);
+  const sourceIdentity={artifactId:input.artifactId,revisionId:input.revisionId,digest:source.material.parsed.digest,originalDigest:source.material.original.digest,parser:source.material.parser,format:input.format,inputSnapshotDigest:kernelBytesHash(snapshot)};
+  const agreement:OlsCommonSampleAgreement={schemaVersion:"1.0.0",source:sourceIdentity,labels:input.labels as [string,string],methods:methods as [AnalysisMethodOls,AnalysisMethodOls],originalSnapshotDigests:pair.originalSnapshotDigests,recordDigests:pair.recordDigests,commonRecordsDigest:pair.commonRecordsDigest,...(input.origins ? {origins:input.origins} : {})};
+  const [left,right]=agreement.methods;
+  const sharedFields=[left.variables.outcome,...left.variables.predictors].filter(field=>[right.variables.outcome,...right.variables.predictors].includes(field));
+  const ruleDifferences=sharedFields.flatMap(field=>{
+    const leftMarkers=left.preparation.missingMarkers[field] ?? [],rightMarkers=right.preparation.missingMarkers[field] ?? [];
+    return kernelHash(leftMarkers)===kernelHash(rightMarkers) ? [] : [{field,leftMarkers,rightMarkers}];
+  });
+  const agreementDigest=kernelHash(agreement);
+  const commitment=(side:0|1):AnalysisPreparationCommitment|null=>{
+    if (pair.status === "empty") return null;
+    const snapshotDigest=pair.prepared[side].snapshotDigest;
+    if (!snapshotDigest) return agentFail("invalid_record");
+    return {version:"2.0.0",confirmationDigest:kernelHash({version:"2.0.0",agreementDigest,side,snapshotDigest}),
+      sourceDigest:sourceIdentity.digest,snapshotDigest,commonSample:{agreement,agreementDigest,side}};
+  };
+  const commitments:[AnalysisPreparationCommitment|null,AnalysisPreparationCommitment|null]=[commitment(0),commitment(1)];
+  const models=pair.prepared.map(item=>{
+    const ols=item.ols;
+    if (ols?.originalValidRows===undefined || ols.commonExcludedRows===undefined) return agentFail("invalid_record");
+    return {originalValidRows:ols.originalValidRows,ownMissingExcludedRows:ols.jointExcludedRows,commonExcludedRows:ols.commonExcludedRows,finalRows:ols.validRows,missingByField:ols.missingByField};
+  });
+  return {pair,view:{schemaVersion:"1.0.0" as const,status:pair.status,source:sourceIdentity,labels:agreement.labels,methods:agreement.methods,relation:pair.relation,estimability:pair.estimability,ruleDifferences,agreementDigest,commitments,models}};
+}
+export function previewOlsCommonSampleSource(
+  source:ReturnType<KernelMaterials["read"]>,
+  input:{artifactId:string;revisionId:string;format:string;methods:unknown;labels:unknown;origins?:[OlsCommonSampleOrigin,OlsCommonSampleOrigin]},
+):OlsCommonSamplePreview {return deriveOlsCommonSampleSource(source,input).view;}
+
+/** Re-derive both models and the intersection on every create, grant and use. */
+export function previewAnalysisPreparationForCommitment(
+  source:ReturnType<KernelMaterials["read"]>,
+  input:{artifactId:string;revisionId:string;format:string;method:AnalysisMethod},
+  commitmentInput:unknown,
+) {
+  const commitment=parseAnalysisPreparationCommitment(commitmentInput,input.method);
+  if (commitment.version === "1.0.0") return previewAnalysisPreparationSource(source,input);
+  const {agreement,side}=commitment.commonSample;
+  const derived=deriveOlsCommonSampleSource(source,{...input,methods:agreement.methods,labels:agreement.labels,...(agreement.origins ? {origins:agreement.origins} : {})});
+  const expected=derived.view.commitments[side];
+  if (!expected || kernelHash(expected)!==kernelHash(commitment)) agentFail("source_changed");
+  const prepared=derived.pair.prepared[side];
+  return {source:{artifactId:input.artifactId,revisionId:input.revisionId,digest:source.material.parsed.digest,originalDigest:source.material.original.digest,parser:source.material.parser},
+    prepared,confirmationDigest:commitment.confirmationDigest,preparedSnapshotDigest:prepared.snapshotDigest};
+}
+
 export function previewAnalysisPreparationSource(
   source: ReturnType<KernelMaterials["read"]>,
   input: {
@@ -100,7 +181,7 @@ export function previewAnalysisPreparationSource(
   const method =
     input.method === undefined ? null : parseAnalysisMethod(input.method);
   const prepared =
-    (method?.id === "welch-two-sample" || method?.version === "2.0.0") && preview.status === "ready"
+    (method?.id === "welch-two-sample" || method?.id === "ols-hc3" || method?.version === "2.0.0") && preview.status === "ready"
       ? prepareAnalysisData(text, input.format, method)
       : null;
   const preparedSnapshotDigest =
@@ -128,20 +209,17 @@ export function verifyAnalysisPreparation(
   db: StorageDatabase,
   projectId: string,
   scope: AgentScope,
+  runs?: KernelRuns,
 ) {
   if (scope.workflow?.kind !== "analysis") return;
   const config = scope.workflow.config,
     method = parseAnalysisMethod(config.method);
-  if (method.id !== "welch-two-sample" && method.version !== "2.0.0") return;
-  const frozen = kernelRecord(config.preparation, [
-    "version",
-    "confirmationDigest",
-    "sourceDigest",
-    "snapshotDigest",
-  ]);
-  if (frozen.version !== "1.0.0") agentFail("invalid_record");
-  for (const key of ["confirmationDigest", "sourceDigest", "snapshotDigest"])
-    kernelSha(frozen[key]);
+  if (method.id !== "welch-two-sample" && method.id !== "ols-hc3" && method.version !== "2.0.0") return;
+  const frozen = parseAnalysisPreparationCommitment(config.preparation,method);
+  if (frozen.version==="2.0.0" && frozen.commonSample.agreement.origins) {
+    if (!runs) agentFail("result_unproven");
+    verifyOlsCommonOrigins(runs,frozen.commonSample.agreement.origins);
+  }
   const [artifactId = "", revisionId = ""] = String(config.sourceKey).split(
     ":",
   );
@@ -153,17 +231,19 @@ export function verifyAnalysisPreparation(
     artifactId,
     revisionId,
   });
+  const approvedFragmentIds = new Set(material.fragmentIds);
   if (
     source.fragments.length !== material.fragmentIds.length ||
-    source.fragments.some((f) => !material.fragmentIds.includes(f.id))
+    approvedFragmentIds.size !== material.fragmentIds.length ||
+    source.fragments.some((f) => !approvedFragmentIds.has(f.id))
   )
     agentFail("source_parse_incomplete");
-  const actual = previewAnalysisPreparationSource(source, {
+  const actual = previewAnalysisPreparationForCommitment(source, {
     artifactId,
     revisionId,
     format: String(config.format),
     method,
-  });
+  },frozen);
   if (
     actual.confirmationDigest === null ||
     actual.confirmationDigest !== frozen.confirmationDigest ||

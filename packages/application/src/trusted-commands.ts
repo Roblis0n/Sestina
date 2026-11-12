@@ -8,6 +8,7 @@ export interface TrustedConfirmation {
   readonly bindingHash: string;
 }
 const sensitive = new Set([
+  "workflow_register_mutate",
   "workflow_decide",
   "workflow_metadata_query",
   "commit",
@@ -66,6 +67,7 @@ export class TrustedKernelCommands {
         const input = body.input as { runId?: unknown; planId?: unknown };
         return { input, preview: await this.api.execute({ ...base, action: "agent_analysis_preview", input: { runId: input.runId, planId: input.planId } }, true) };
       }
+      if(body.action==="workflow_register_mutate")return this.api.execute({...base,action:"workflow_register_preview",input:body.input},true);
       if(body.action==="workflow_decide")return this.api.execute({...base,action:"workflow_decision_preview",input:body.input},true);
       if(body.action==="workflow_metadata_query")return this.api.execute({...base,action:"workflow_metadata_preview",input:body.input},true);
       if(body.action==="agent_host_connect")return {input:body.input,purpose:"Read local Host version/help and isolated handshake; no model calls or existing session access"};
@@ -144,7 +146,7 @@ export class TrustedKernelCommands {
     return this.api.execute(
       {
         ...body,
-        ...(["commit", "start_attempt", "privacy_cleanup", "agent_approve", "agent_analysis_approve", "agent_direction", "agent_handoff", "agent_host_connect", "workflow_decide", "workflow_metadata_query"].includes(body.action)
+        ...(["commit", "start_attempt", "privacy_cleanup", "agent_approve", "agent_analysis_approve", "agent_direction", "agent_handoff", "agent_host_connect", "workflow_decide", "workflow_metadata_query", "workflow_register_mutate"].includes(body.action)
           ? { confirmed: true }
           : {}),
       },

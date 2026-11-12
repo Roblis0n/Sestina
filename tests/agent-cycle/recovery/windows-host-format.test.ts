@@ -28,7 +28,7 @@ it.each([34, 35, 36, 37, 38])("migrates schema %s to current format without chan
     const before = f.runs.details(f.run.id);
     f.k.close();
     const path = join(f.root, ".sestina/state.sqlite"), db = new DatabaseSync(path);
-    db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.close();
+    db.prepare("DELETE FROM migrations WHERE version>?").run(sourceSchema); db.exec("DROP TABLE research_literature_register_events"); db.exec("DROP TABLE research_author_matrix_events"); db.close();
     const migrated = await migrateAgentProject({ projectRoot: f.root });
     expect(migrated).toMatchObject({ sourceSchema, targetSchema: 40, state: "upgraded" });
     const backup = new DatabaseSync(migrated.backupPath, { readOnly: true });

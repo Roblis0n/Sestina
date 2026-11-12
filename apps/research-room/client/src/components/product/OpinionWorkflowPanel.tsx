@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import { desktop } from "../../api/desktop.js";
 import {
@@ -49,6 +49,8 @@ import { decodeResultsSources, type ResultsSourceDto } from "../../api/results-d
 import { Button } from "../primitives/Button.js";
 import { opinionDocxCellLocation, opinionDocxFieldLabel, opinionDocxMappingStatusLabel, opinionStructuredFieldForBlock } from "./opinion-docx-labels.js";
 import { opinionTargetSelectionFromOffsets } from "./opinion-target-selection.js";
+import { OpinionAuthorChanges, OpinionAuthorClaim, type OpinionReplySelection } from "./OpinionAuthorBasisPanel.js";
+import { opinionAuthorReasonLabel } from "./opinion-author-reasons.js";
 import { prepareOpinionMatrixExport } from "./opinion-matrix-export.js";
 import { activeStructuredManuscriptHeads, matchesFormalManuscriptRead } from "./opinion-manuscript-head.js";
 import { externalDetailLabel } from "./manuscript-external-labels.js";
@@ -205,6 +207,7 @@ export function OpinionWorkflowPanel({
     [replyContextPreview, setReplyContextPreview] = useState<OpinionReplyContextPreview>(),
     [replyContextLoading, setReplyContextLoading] = useState(false);
   const [replyExportChoice, setReplyExportChoice] = useState("");
+  const [replySelections, setReplySelections] = useState<Record<string, OpinionReplySelection>>({});
   const [refreshSourceKey, setRefreshSourceKey] = useState("");
   const [refreshSource, setRefreshSource] = useState<MaterialSourceDto>();
   const [refreshFragmentId, setRefreshFragmentId] = useState("");
@@ -224,6 +227,10 @@ export function OpinionWorkflowPanel({
   const busyRef = useRef(false);
   const pendingAssociationItemIds = useRef<string[]>([]);
   const dirty = useRef(false);
+  const authorPending = useRef(new Set<string>());
+  const markAuthorPending = useCallback((key: string, pending: boolean) => {
+    if (pending) authorPending.current.add(key); else authorPending.current.delete(key);
+  }, []);
   const [editorDirty, setEditorDirty] = useState(false);
   dirty.current = editorDirty || revisionDirty || manuscriptSelectionDirty || pendingComments.length > 0 || refreshComments.length > 0 || Boolean(refreshPreview) || Object.values(targetRangeDrafts).some((range) => range.start !== "" || range.end !== "") || Boolean(targetEditItemId && hasSelection(targetSelections[targetEditItemId])) || Boolean(targetReanchorItemId && (hasSelection(targetSelections[targetReanchorItemId]) || targetReanchorReasons[targetReanchorItemId]?.trim())) || Object.values(replyBasisReviewReasons).some((reason) => reason.trim()) || [author, date, matrixReason, replyReason, evidenceKey, commentKey, refreshSourceKey].some(Boolean) || evidenceSource !== undefined;
   const choices = useMemo(() => materials.artifacts
@@ -316,6 +323,10 @@ export function OpinionWorkflowPanel({
       const code = failure && typeof failure === "object" && "code" in failure ? String(failure.code) : failure instanceof Error ? failure.message : "operation_failed";
       const explanation = code === "reproduction_source_unverifiable"
         ? say("复现依据来源无法核验，矩阵导出已阻止。", "A reproduction evidence source cannot be verified; matrix export was blocked.")
+        : code === "opinion_author_pending"
+          ? say("请先完成或清除正在编辑的作者依据，再重新读取或切换意见轮次。", "Finish or clear the author-basis input before reloading or switching opinion rounds.")
+        : code === "opinion_author_basis_local_only"
+          ? say("作者句级依据当前仅支持本地手写回复；不会扩大外发范围或忽略已选依据。", "Author range-level bases currently support local handwritten replies only. They will not be silently omitted or sent with a broader scope.")
         : code === "opinion_export_revision_changed"
           ? say("导出版本与预览不一致，请重新读取矩阵。", "The export revision differs from the preview; reload the matrix.")
           : say("操作未完成，意见原文与当前编辑已保留。", "The operation did not finish. Original opinions and current edits are retained.");
@@ -354,6 +365,7 @@ export function OpinionWorkflowPanel({
     return value.sources;
   };
   const loadRound = async (candidateId: string, availableStructuredChoices = structuredChoices) => {
+    if (authorPending.current.size) throw Error("opinion_author_pending");
     if (rounds.find((row) => row.candidateId === candidateId)?.status === "unavailable") throw Error("opinion_round_source_forgotten");
     const value = await researchRoomApi.kernel(projectId, "workflow_opinions_read", { input: { candidateId } }, decodeOpinionWorkspace);
     setRoundChoice(candidateId);
@@ -361,7 +373,7 @@ export function OpinionWorkflowPanel({
     const selectedStructured = roundBinding ? availableStructuredChoices.find((choice) => choice.manuscriptId === roundBinding.manuscriptId && choice.draftId === roundBinding.draftId && choice.artifactId === roundBinding.artifactId && choice.revisionId === roundBinding.revisionId && choice.receiptId === roundBinding.receiptId) : undefined;
     setSelectedStructuredManuscript(selectedStructured);
     setManuscriptKey(roundBinding ? structuredManuscriptKey(roundBinding) : sourceKey(value.round.manuscript.artifactId, value.round.manuscript.revisionId)); setManuscriptSelectionDirty(false);
-    setWorkspace(value); setItems(value.round.items); setUnprocessed(value.round.unprocessed); setResponses(value.round.responses); setSelectedCommentIds(value.round.comments.filter((comment) => comment.sourceStatus === "current").map((comment) => comment.id)); setPreview(undefined); setSelectedItems([]); setRevisionPreview(undefined); setRevisionText({}); setAdditionalRevisionEdits([]); setAdditionalRevisionItemIds([]); setAdditionalRevisionReason(""); setAdditionalRevisionOwnerItemId(undefined); setRevisionDirty(false); setReplyContextPreview(undefined); setReplyContextConfirmed(false); setReplyContextLoading(false); setReplyBasisReviewReasons({});
+    setWorkspace(value); setItems(value.round.items); setUnprocessed(value.round.unprocessed); setResponses(value.round.responses); setSelectedCommentIds(value.round.comments.filter((comment) => comment.sourceStatus === "current").map((comment) => comment.id)); setPreview(undefined); setSelectedItems([]); setRevisionPreview(undefined); setRevisionText({}); setAdditionalRevisionEdits([]); setAdditionalRevisionItemIds([]); setAdditionalRevisionReason(""); setAdditionalRevisionOwnerItemId(undefined); setRevisionDirty(false); setReplyContextPreview(undefined); setReplyContextConfirmed(false); setReplyContextLoading(false); setReplyBasisReviewReasons({}); setReplySelections({});
     setEditorDirty(false); saveRequest.current = null; openRequest.current = null; setRefreshComments([]); setRefreshPreview(undefined); setRefreshMappings([]); setManualRefreshPairs({}); setRefreshSource(undefined); setRefreshSourceKey(""); setRefreshUnmappedConfirmed(false); setTargetReanchorItemId(undefined); setTargetEditItemId(undefined); setTargetStructuredRead(undefined); setTargetSource(undefined); setTargetReanchorReasons({}); setTargetSelections({}); setTargetRangeDrafts({});
     const [onlyMatrix] = value.availableMatrices;
     if (value.availableMatrices.length === 1 && onlyMatrix) setMatrixChoice(`${onlyMatrix.artifactId}:${onlyMatrix.revisionId}:${onlyMatrix.receiptId}`);
@@ -424,10 +436,10 @@ export function OpinionWorkflowPanel({
       if (initialCandidateId) await loadRound(initialCandidateId, choices);
     });
     const leave = (event: Event) => {
-      if (!dirty.current) return;
+      if (!dirty.current && !authorPending.current.size) return;
       event.preventDefault();
       const detail = (event as CustomEvent<{ discard?: () => void }>).detail;
-      detail.discard = () => { dirty.current = false; setEditorDirty(false); setPendingComments([]); setRefreshComments([]); setRefreshPreview(undefined); setRefreshMappings([]); setTargetReanchorItemId(undefined); setTargetEditItemId(undefined); setTargetStructuredRead(undefined); setTargetReanchorReasons({}); setTargetSelections({}); setTargetRangeDrafts({}); setAdditionalRevisionOwnerItemId(undefined); };
+      detail.discard = () => { dirty.current = false; authorPending.current.clear(); setEditorDirty(false); setPendingComments([]); setRefreshComments([]); setRefreshPreview(undefined); setRefreshMappings([]); setTargetReanchorItemId(undefined); setTargetEditItemId(undefined); setTargetStructuredRead(undefined); setTargetReanchorReasons({}); setTargetSelections({}); setTargetRangeDrafts({}); setAdditionalRevisionOwnerItemId(undefined); };
     };
     window.addEventListener("sestina-before-navigate", leave);
     const createdTask = (event: Event) => {
@@ -443,7 +455,7 @@ export function OpinionWorkflowPanel({
       setEditorDirty(true); setPreview(undefined);
     };
     window.addEventListener("sestina-opinion-task-created", createdTask);
-    const unload = (event: BeforeUnloadEvent) => { if (dirty.current) event.preventDefault(); };
+    const unload = (event: BeforeUnloadEvent) => { if (dirty.current || authorPending.current.size) event.preventDefault(); };
     window.addEventListener("beforeunload", unload);
     return () => { window.removeEventListener("sestina-before-navigate", leave); window.removeEventListener("sestina-opinion-task-created", createdTask); window.removeEventListener("beforeunload", unload); };
   }, [projectId, initialManuscript, initialCandidateId]);
@@ -1071,6 +1083,7 @@ export function OpinionWorkflowPanel({
       reproduction_comparison_or_execution_changed: say("相关比较结果或执行来源已变化", "The relevant comparison or execution source changed"),
       reproduction_source_changed: say("论文或分析输入材料已变化", "The paper or analysis input material changed"),
       reproduction_target_source_changed: say("论文目标的来源材料已变化", "The target's paper source changed"),
+      reproduction_model_source_changed: say("论文模型条件的来源原文已变化", "The paper passage describing model conditions changed"),
       reproduction_analysis_input_changed: say("分析输入材料已变化", "The analysis input material changed"),
       reproduction_source_unverifiable: say("原报告、回执、合同或运行来源无法核验", "The original report, receipt, contract or execution source cannot be verified"),
       target_material_missing: say("缺少目标来源或所需资料", "Target source or required material is missing"),
@@ -1101,18 +1114,34 @@ export function OpinionWorkflowPanel({
       uncertain: say("执行状态不确定", "Execution uncertain"),
       failed_or_unknown: say("执行失败或状态未知", "Execution failed or unknown"),
     } as Record<string, string>)[ref.executionStatus] ?? ref.executionStatus;
+    const conditionText = (state: string) => ({ matched: say("已核对", "Matched"), mismatch: say("不一致", "Mismatch"), unproven: say("未证明", "Unproven"), not_required: say("本指标不要求", "Not required for this metric") } as Record<string, string>)[state] ?? state;
+    const valueStatus = ref.ols && ({ available: say("可用", "Available"), not_in_model: say("未纳入模型", "Not in model"), not_estimable: say("不可估计", "Not estimable"), probability_underflow: say("概率下溢", "Probability underflow"), representation_unavailable: say("数值表示不可用", "Numeric representation unavailable"), missing_result: say("缺少结果", "Result missing"), not_executed: say("尚未执行", "Not executed") } as Record<string, string>)[ref.ols.valueStatus];
+    const actualValue = ref.ols?.valueStatus === "probability_underflow" && ref.ols.log10Probability !== null
+      ? `10^(${ref.ols.log10Probability})` : ref.actual ?? say("未知", "Unknown");
     return <article key={reproductionRefKey(ref)} className="opinion-response-basis-item" data-testid="opinion-reproduction-evidence">
       <strong>{ref.metric} · {ref.targetId}</strong>
       <p>{say("报告", "Report")}: {ref.reportId} · {ref.artifactId} / {ref.revisionId} · {say("采纳回执", "Adoption receipt")}: {ref.receiptId}</p>
       <p>{say("合同", "Contract")}: {ref.contractId} · {ref.timing === "post_hoc" ? say("事后对照", "Post-hoc comparison") : say("事前设定", "Prospective setup")}</p>
       <p>{say("执行与结果状态", "Execution and result status")}: {executionText} · Run {ref.runId ?? say("未创建", "not created")}</p>
       <p>{ref.sourceRef ? `${say("已核验实际分析来源", "Verified actual analysis source")}: ${ref.sourceRef.sourceKind} · ${ref.sourceRef.jobAttemptId} · ${ref.sourceRef.output.name} · ${ref.sourceRef.output.digest}` : say("尚无可核验的实际分析结果来源", "No verified actual analysis source is available")}</p>
-      <p>{say("论文原文", "Reported text")}: {ref.reportedText || say("未提供", "Not provided")} · {say("实际值", "Actual value")}: {ref.actual ?? say("未知", "Unknown")} · {say("单位", "Unit")}: {ref.unit ?? say("未知", "Unknown")}</p>
+      <p>{say("论文原文", "Reported text")}: {ref.reportedText || say("未提供", "Not provided")} · {say("实际值", "Actual value")}: {actualValue} · {say("单位", "Unit")}: {ref.unit ?? say("未知", "Unknown")}</p>
+      {ref.ols && <>
+        <p>{say("模型与变量项", "Model and term")}: {ref.ols.modelId ?? say("尚无实际模型", "No executed model")} · {ref.ols.termId ?? say("模型级指标或未映射", "Model-level or unmapped")} · {ref.ols.metric ?? say("未映射", "Unmapped")} · {valueStatus}</p>
+        <p>{say("数值比较", "Numeric comparison")}: {ref.ols.numericJudgment} · {say("方法和样本条件", "Method and sample conditions")}: {say("模型身份", "Identity")} {conditionText(ref.ols.conditions.identity)}; {say("模型", "Model")} {conditionText(ref.ols.conditions.model)}; {say("变量", "Variables")} {conditionText(ref.ols.conditions.variables)}; {say("单位", "Units")} {conditionText(ref.ols.conditions.units)}; {say("样本", "Sample")} {conditionText(ref.ols.conditions.sample)}; {say("推断", "Inference")} {conditionText(ref.ols.conditions.inference)}</p>
+      </>}
       <p>{say("比较结果", "Comparison")}: {resultText} · {ref.judgment}</p>
       {(ref.comparisonReason !== null || ref.undefinedReason !== null || ref.missing.length > 0) && <p>{say("原因与缺失资料", "Reasons and missing materials")}: {[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter((reason): reason is string => Boolean(reason)).map(reasonText).join("; ")}</p>}
       <p role={state?.status === "needs_review" || state?.status === "unverifiable" ? "alert" : undefined}>{stateText}{state?.reasons.length ? ` · ${state.reasons.map(reasonText).join("; ")}` : ""}</p>
       <details><summary>{say("查看比较规则、方向与实际来源", "Inspect comparison rule, direction and execution source")}</summary><pre tabIndex={0}>{JSON.stringify({ rule: ref.rule, mapping: ref.mappingSummary, scope: ref.scope, precision: ref.precision, rawActual: ref.rawActual, absoluteDifference: ref.absoluteDifference, relativeDifference: ref.relativeDifference, sourceRef: ref.sourceRef }, null, 2)}</pre></details>
     </article>;
+  };
+  const acceptAuthorWorkspace = (value: OpinionWorkspaceDto) => {
+    setWorkspace(value); setItems(value.round.items); setUnprocessed(value.round.unprocessed); setResponses(value.round.responses);
+    setEditorDirty(false); setPreview(undefined); saveRequest.current = null; setReplyContextPreview(undefined); setReplyContextConfirmed(false);
+  };
+  const captureReplySelection = (response: OpinionResponseDto, element: HTMLTextAreaElement) => {
+    const selected = opinionTargetSelectionFromOffsets(element.value, String(element.selectionStart), String(element.selectionEnd));
+    if (selected && element.value === response.text) setReplySelections((old) => ({ ...old, [response.id]: { start: selected.start, end: selected.end, text: selected.quote } }));
   };
   const renderItem = (item: OpinionItemDto, index: number) => {
     const comment = workspace?.round.comments.find((entry) => entry.id === item.commentId);
@@ -1185,7 +1214,7 @@ export function OpinionWorkflowPanel({
           </> : <Button disabled={busy || readOnly || !targetStructuredBlock || !selectionMatchesValue(targetStructuredText, targetSelections[item.id]) || !targetStructuredRead.adoption} onClick={() => { const selected = targetSelections[item.id], adoption = targetStructuredRead.adoption; if (!selected || !adoption || !selectionMatchesValue(targetStructuredText, selected)) return; updateItem(item.id, { target: { status: "confirmed", artifactId: adoption.artifactId, revisionId: adoption.revisionId, start: selected.start, end: selected.end, quote: selected.quote, structured: { manuscriptId: targetStructuredRead.manuscript.manuscriptId, draftId: targetStructuredRead.manuscript.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId: adoption.receiptId, sectionId: targetStructuredSectionId, blockId: targetStructuredBlockId, field: targetStructuredField, ...(targetStructuredField === "tableCell" ? { cell: targetStructuredCell } : {}) } } }); clearTargetSelection(item.id); setTargetEditItemId(undefined); setTargetStructuredRead(undefined); }}>{say("确认此稿件结构定位", "Confirm this manuscript structure location")}</Button>}
         </div>}
         <label>{say("作者处置", "Author disposition")}<select aria-label={say("作者处置", "Author disposition")} value={item.disposition.kind} onChange={(event) => { updateItem(item.id, { disposition: { ...item.disposition, kind: event.target.value as OpinionDispositionDto } }); }}>
-          {([["pending", "待决定", "Pending"], ["adopt", "采纳", "Adopt"], ["partial", "部分采纳", "Partially adopt"], ["explain", "解释而不修改", "Explain without changing text"], ["disagree", "不同意／不适用", "Disagree / not applicable"], ["defer", "暂缓", "Defer"], ["clarify", "待澄清", "Needs clarification"]] as const).map(([value, zh, english]) => <option key={value} value={value}>{say(zh, english)}</option>)}
+          {([["pending", "待决定", "Pending"], ["adopt", "采纳", "Adopt"], ["partial", "部分采纳", "Partially adopt"], ["explain", "解释而不修改", "Explain without changing text"], ["disagree", "不同意", "Disagree"], ["not_applicable", "不适用", "Not applicable"], ["defer", "暂缓", "Defer"], ["clarify", "待澄清", "Needs clarification"]] as const).map(([value, zh, english]) => <option key={value} value={value}>{say(zh, english)}</option>)}
         </select></label>
         <label>{say("必要理由", "Reason, when needed")}<textarea rows={2} value={item.disposition.reason} onChange={(event) => { updateItem(item.id, { disposition: { ...item.disposition, reason: event.target.value } }); }} /></label>
         <p role="status">{say("实际工作状态", "Actual work status")}: {item.workStatus} · {say("处置本身不会把候选或任务标成已完成。", "A disposition alone does not mark a candidate or task as complete.")}</p>
@@ -1221,6 +1250,7 @@ export function OpinionWorkflowPanel({
             {(item.category === "reanalyze" || item.category === "evidence") && item.resultRefs.length > 0 && <Button onClick={() => { prefillResults(item); }}>{say("用所选真实结果预填 Results 入口", "Prefill Results from selected actual result")}</Button>}
           </div>}
         </details>
+        {workspace && <details><summary>{say("关联已采纳的作者修改或现有证据", "Link adopted author changes or existing evidence")}</summary><OpinionAuthorChanges key={`${workspace.roundCandidateId}:${item.id}`} projectId={projectId} en={en} workspace={workspace} itemId={item.id} manuscripts={structuredChoices} onRefreshVersions={async () => { await readAdoptedStructuredManuscripts(); }} busy={busy} readOnly={readOnly} editorDirty={editorDirty || revisionDirty} run={run} onSaved={acceptAuthorWorkspace} onDirtyChange={markAuthorPending} /></details>}
         <div className="opinion-split-controls"><label>{say("拆分位置（子项内 UTF-16 偏移）", "Split point (UTF-16 offset within this item)")}<input type="number" min={item.sourceSpan.start + 1} max={item.sourceSpan.end - 1} value={splitPoint[item.id] ?? Math.floor((item.sourceSpan.start + item.sourceSpan.end) / 2)} onChange={(event) => { setSplitPoint((old) => ({ ...old, [item.id]: Number(event.target.value) })); }} /></label><Button disabled={item.sourceSpan.end - item.sourceSpan.start < 2} onClick={() => { splitItem(item); }}>{say("拆分此处理项", "Split this issue")}</Button></div>
       </fieldset>
     </article>;
@@ -1438,9 +1468,10 @@ export function OpinionWorkflowPanel({
               const item = items.find((entry) => entry.id === id);
               return item?.reproductionRefs?.length ? <details key={id}><summary>{say("此意见关联的复现比较项", "Reproduction comparisons linked to this issue")} · {id}</summary>{item.reproductionRefs.map((ref) => renderReproductionEvidence(item, ref))}</details> : null;
             })}
-            {response.staleReasons.length > 0 && <p role="alert">{say("此回复因相关版本变化待复核", "This reply needs review after related version changes")}: {response.staleReasons.join("; ")}</p>}
+            {response.staleReasons.length > 0 && <p role="alert">{say("此回复因相关版本变化待复核", "This reply needs review after related version changes")}: {response.staleReasons.map((reason) => opinionAuthorReasonLabel(reason, en)).join("; ")}</p>}
             <p>{say("核验状态", "Verification status")}: {response.status === "verified" ? say("服务端绑定事实已核验", "Server-bound facts verified") : response.status === "needs_calibration" ? say("待校准／复核", "Needs calibration / review") : say("作者草稿", "Author draft")}</p>
-            <label>{say("作者逐条回复", "Author response")}<textarea aria-label={say("作者逐条回复", "Author response")} rows={6} value={response.text} onChange={(event) => { updateResponse(response.id, { text: event.target.value }); }} /></label>
+            <label>{say("作者逐条回复", "Author response")}<textarea aria-label={say("作者逐条回复", "Author response")} rows={6} value={response.text} onSelect={(event) => { captureReplySelection(response, event.currentTarget); }} onChange={(event) => { setReplySelections((old) => { const next = { ...old }; Reflect.deleteProperty(next, response.id); return next; }); updateResponse(response.id, { text: event.target.value }); }} /></label>
+            <details><summary>{say("为选中的回复文字关联作者依据", "Link author evidence to selected response text")}</summary><OpinionAuthorClaim key={`${workspace.roundCandidateId}:${response.id}`} projectId={projectId} en={en} workspace={workspace} response={response} selection={replySelections[response.id]} busy={busy} readOnly={readOnly} editorDirty={editorDirty || revisionDirty} run={run} onSaved={acceptAuthorWorkspace} onDirtyChange={markAuthorPending} /></details>
             {response.basisReview && <details className="opinion-response-basis-review-record"><summary>{say("查看作者回复依据复核记录", "View author reply-basis review record")}</summary><p>{response.basisReview.id} · {response.basisReview.basisDigest}</p><p>{say("复核时关联的意见", "Issues linked at review time")}: {response.basisReview.itemIds.join(", ")}</p><p>{say("作者复核理由", "Author review reason")}: {response.basisReview.reason}</p><p>{say("这只记录作者重新核对当前意见处置和稿件依据；回复仍为待校准状态。", "This records only the author's review of the current disposition and manuscript basis; the response remains uncalibrated.")}</p></details>}
             {response.staleReasons.length > 0 && response.staleReasons.every(reason => reason === "author_disposition_or_selected_basis_changed" || reason.startsWith("reproduction_")) && !response.staleReasons.includes("reproduction_source_unverifiable") && <section className="opinion-response-basis-review" aria-label={say("回复依据待复核", "Reply basis needs review")}>
               <h5>{say("回复依据已变化，需要作者逐条复核", "Reply basis changed and needs author review")}</h5>

@@ -1,6 +1,7 @@
 import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceDto } from "./material-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
+import type { ResultsSourceRefDto } from "./results-dto.js";
 
 export interface ClaimMappingDto {
   id: string;
@@ -63,20 +64,67 @@ export interface AnalysisWelchMethodDto {
   independence: { design: "independent"; rationale: string };
   algorithm: "sestina-welch/1.0.0";
 }
-export type AnalysisMethodDto = AnalysisMethodV1Dto | AnalysisMethodV2Dto | AnalysisWelchMethodDto;
+export interface AnalysisOlsMethodDto {
+  schemaVersion: "1.0.0";
+  id: "ols-hc3";
+  version: "1.0.0";
+  variables: { subject: string | null; outcome: string; predictors: string[] };
+  missing: "complete_cases";
+  duplicates: "keep_all";
+  seed: 0;
+  preparation: {
+    version: "1.0.0";
+    numericConversion: "strict_decimal";
+    missingMarkers: Record<string, string[]>;
+    dictionary: Record<string, { meaning: string | null; unit: string | null }>;
+    observationUnit: string | null;
+    sampleUnit: string | null;
+  };
+  independence: { design: "independent"; rationale: string };
+  algorithm: "sestina-ols-hc3/1.0.0";
+}
+export type AnalysisMethodDto = AnalysisMethodV1Dto | AnalysisMethodV2Dto | AnalysisWelchMethodDto | AnalysisOlsMethodDto;
 /** The dictionary is carried into the execution identity and must explain the
  * selected grouping field for a newly created Welch analysis. */
 export function analysisDictionaryForSave(method: AnalysisMethodDto, groupMeaning: string, existing: Record<string, string>): Record<string, string> {
+  if (method.id === "ols-hc3") return Object.fromEntries(Object.entries(method.preparation.dictionary).map(([field, definition]) => [field, definition.meaning ?? ""]));
   if (method.id !== "welch-two-sample") return { ...existing };
   if (!method.variables.group || !groupMeaning.trim()) throw Error("group_meaning_required");
   if (new TextEncoder().encode(groupMeaning.trim()).byteLength > 2048) throw Error("group_meaning_too_long");
   return { ...existing, [method.variables.group]: groupMeaning.trim() };
 }
 export interface AnalysisPreparationProvenanceDto {
-  version: "1.0.0";
+  version: "1.0.0" | "2.0.0";
   confirmationDigest: string;
   sourceDigest: string;
   snapshotDigest: string;
+  commonSample?: {
+    agreementDigest: string; side: 0 | 1;
+    agreement: {
+      schemaVersion: "1.0.0";
+      source: {artifactId: string; revisionId: string; digest: string; originalDigest: string; parser: string; format: string; inputSnapshotDigest: string};
+      labels: [string, string]; methods: [AnalysisOlsMethodDto, AnalysisOlsMethodDto];
+      originalSnapshotDigests: [string, string]; recordDigests: [string, string]; commonRecordsDigest: string;
+      origins?: [OlsCommonSampleOriginDto,OlsCommonSampleOriginDto];
+    };
+  };
+}
+export interface OlsCommonSampleOriginDto {
+  kind:"configuration"|"result";
+  runId:string; inputHash:string; goalRevision:number; scopeDigest:string;
+  workflow:Extract<WorkflowInputDto,{kind:"analysis"}>;
+  sourceRef:ResultsSourceRefDto|null; modelId:string|null;
+}
+export interface OlsCommonSamplePreviewDto {
+  schemaVersion: "1.0.0"; status: "ready" | "empty";
+  source: NonNullable<AnalysisPreparationProvenanceDto["commonSample"]>["agreement"]["source"];
+  labels: [string, string]; methods: [AnalysisOlsMethodDto, AnalysisOlsMethodDto];
+  relation: {status: "same" | "different"; leftCount: number; rightCount: number; commonCount: number; leftOnlyCount: number; rightOnlyCount: number};
+  estimability: {status: "estimable" | "not_estimable"; reason: string | null}[];
+  agreementDigest: string;
+  ruleDifferences: {field: string; leftMarkers: string[]; rightMarkers: string[]}[];
+  commitments: [AnalysisPreparationProvenanceDto | null, AnalysisPreparationProvenanceDto | null];
+  models: {originalValidRows: number; ownMissingExcludedRows: number; commonExcludedRows: number; finalRows: number; missingByField: Record<string, number>}[];
 }
 export interface AnalysisDataPreviewDto {
   schemaVersion: "1.0.0";
@@ -135,6 +183,15 @@ export interface AnalysisPreparationResultDto {
   }[];
   excludedDuplicates: { sourceRecord: number; firstSourceRecord: number }[];
   failureLocations: { sourceRecord: number | null; field: string | null; reason: string }[];
+  failureLocationCount?: number;
+  ols?: {
+    fields: string[]; originalRecords: number; missingByField: Record<string, number>;
+    jointExcludedRows: number; validRows: number; duplicateCandidateCount: number;
+    duplicateCandidates: { firstRecord: number; duplicateRecord: number }[];
+    excludedRows: { sourceRecord: number; missingFields: string[] }[];
+    completeRows: { sourceRecord: number; subject: string | null; y: number; x: number[] }[];
+    subjectCheck: { status: "not_provided" | "informational"; missingRows: number; duplicateRows: number };
+  };
 }
 export interface AnalysisPreparationPreviewDto {
   source: {
@@ -151,6 +208,26 @@ export interface AnalysisPreparationPreviewDto {
 }
 export function decodeAnalysisMethod(input: unknown): AnalysisMethodDto {
   const method = record(input), variables = record(method.variables);
+  if (method.id === "ols-hc3") {
+    const preparation = record(method.preparation), dictionary = record(preparation.dictionary), markers = record(preparation.missingMarkers), independence = record(method.independence);
+    const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0 && new TextEncoder().encode(value).byteLength <= 2048;
+    const allowed = ["schemaVersion", "id", "version", "variables", "missing", "duplicates", "seed", "preparation", "independence", "algorithm"];
+    if (Object.keys(method).some(key => !allowed.includes(key)) || method.schemaVersion !== "1.0.0" || method.version !== "1.0.0" || method.algorithm !== "sestina-ols-hc3/1.0.0" ||
+      method.missing !== "complete_cases" || method.duplicates !== "keep_all" || method.seed !== 0 ||
+      !(variables.subject === null || text(variables.subject)) || !text(variables.outcome) || !Array.isArray(variables.predictors) || variables.predictors.length < 1 || variables.predictors.length > 8 || !variables.predictors.every(text) ||
+      Object.keys(variables).some(key => !["subject", "outcome", "predictors"].includes(key)) ||
+      new Set([variables.subject, variables.outcome, ...variables.predictors].filter(value => value !== null)).size !== variables.predictors.length + 1 + (variables.subject === null ? 0 : 1) ||
+      preparation.version !== "1.0.0" || preparation.numericConversion !== "strict_decimal" ||
+      !(preparation.observationUnit === null || text(preparation.observationUnit)) || !(preparation.sampleUnit === null || text(preparation.sampleUnit)) ||
+      independence.design !== "independent" || !text(independence.rationale)) throw Error("invalid_workflow_projection");
+    const fields = [variables.outcome, ...variables.predictors] as string[];
+    const markerFields = typeof variables.subject === "string" ? [...fields, variables.subject] : fields;
+    if (Object.keys(dictionary).length !== fields.length || fields.some(field => !Object.hasOwn(dictionary, field)) ||
+      Object.entries(dictionary).some(([, raw]) => { const d = record(raw); return Object.keys(d).length !== 2 || !text(d.meaning) || !(d.unit === null || text(d.unit)); }) ||
+      fields.some(field => !Object.hasOwn(markers, field)) ||
+      Object.entries(markers).some(([field, values]) => !markerFields.includes(field) || !Array.isArray(values) || values.length > 32 || new Set(values).size !== values.length || values.some(value => typeof value !== "string"))) throw Error("invalid_workflow_projection");
+    return method as unknown as AnalysisOlsMethodDto;
+  }
   if (method.id === "welch-two-sample") {
     const preparation = record(method.preparation), markers = record(preparation.missingMarkers),
       dictionary = record(preparation.dictionary), comparison = record(method.comparison), independence = record(method.independence);
@@ -217,6 +294,35 @@ export function decodeAnalysisMethod(input: unknown): AnalysisMethodDto {
 }
 const isDigest = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+export function decodeAnalysisPreparationCommitment(input: unknown): AnalysisPreparationProvenanceDto {
+  const p = record(input);
+  if (!["1.0.0", "2.0.0"].includes(String(p.version)) || ![p.confirmationDigest,p.sourceDigest,p.snapshotDigest].every(isDigest)) throw Error("invalid_workflow_projection");
+  if (p.version === "1.0.0") { if (p.commonSample !== undefined) throw Error("invalid_workflow_projection"); }
+  else {
+    const c = record(p.commonSample), a = record(c.agreement), s = record(a.source);
+    if (![0,1].includes(Number(c.side)) || !Number.isInteger(c.side) || !isDigest(c.agreementDigest) || a.schemaVersion !== "1.0.0" || !Array.isArray(a.labels) || a.labels.length !== 2 || a.labels.some(label => typeof label !== "string" || !label.trim()) || !Array.isArray(a.methods) || a.methods.length !== 2 || a.methods.some(method => decodeAnalysisMethod(method).id !== "ols-hc3") || typeof s.artifactId !== "string" || typeof s.revisionId !== "string" || typeof s.parser !== "string" || !["csv","json"].includes(String(s.format)) || ![s.digest,s.originalDigest,s.inputSnapshotDigest,a.commonRecordsDigest].every(isDigest) || s.digest !== p.sourceDigest) throw Error("invalid_workflow_projection");
+    for (const values of [a.recordDigests,a.originalSnapshotDigests]) if (!Array.isArray(values) || values.length !== 2 || !values.every(isDigest)) throw Error("invalid_workflow_projection");
+    if (a.origins !== undefined) {
+      if (!Array.isArray(a.origins) || a.origins.length!==2) throw Error("invalid_workflow_projection");
+      a.origins.forEach((value,index)=>{
+        const origin=record(value),workflow=record(origin.workflow),config=record(workflow.config);
+        if (!["configuration","result"].includes(String(origin.kind)) || typeof origin.runId!=="string" || !origin.runId || !isDigest(origin.inputHash) || !isDigest(origin.scopeDigest) || !Number.isSafeInteger(origin.goalRevision) || Number(origin.goalRevision)<1 || workflow.schemaVersion!=="1.0.0" || workflow.kind!=="analysis" || !Number.isSafeInteger(workflow.revision) || Number(workflow.revision)<1 || decodeAnalysisMethod(config.method).id!=="ols-hc3" || decodeAnalysisPreparationCommitment(config.preparation).version!=="1.0.0") throw Error("invalid_workflow_projection");
+        if (origin.kind==="configuration") {if (origin.sourceRef!==null || origin.modelId!==null) throw Error("invalid_workflow_projection");}
+        else {const ref=record(origin.sourceRef);if (ref.runId!==origin.runId || typeof origin.modelId!=="string" || !/^olsmodel_[a-f0-9]{32}$/.test(origin.modelId)) throw Error("invalid_workflow_projection");}
+        if (index===1 && origin.runId===record((a.origins as unknown[])[0]).runId) throw Error("invalid_workflow_projection");
+      });
+    }
+  }
+  return p as unknown as AnalysisPreparationProvenanceDto;
+}
+export function decodeOlsCommonSamplePreview(input: unknown): OlsCommonSamplePreviewDto {
+  decodeLocalJson(input);
+  const p = record(input), r = record(p.relation), count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+  if (p.schemaVersion !== "1.0.0" || !["ready","empty"].includes(String(p.status)) || !isDigest(p.agreementDigest) || !["same","different"].includes(String(r.status)) || ![r.leftCount,r.rightCount,r.commonCount,r.leftOnlyCount,r.rightOnlyCount].every(count) || Number(r.commonCount)+Number(r.leftOnlyCount) !== r.leftCount || Number(r.commonCount)+Number(r.rightOnlyCount) !== r.rightCount || (p.status === "empty") !== (r.commonCount === 0) || !Array.isArray(p.methods) || p.methods.length !== 2 || p.methods.some(method => decodeAnalysisMethod(method).id !== "ols-hc3") || !Array.isArray(p.labels) || p.labels.length !== 2 || !Array.isArray(p.commitments) || p.commitments.length !== 2 || !Array.isArray(p.models) || p.models.length !== 2 || !Array.isArray(p.estimability) || p.estimability.length !== 2) throw Error("invalid_workflow_projection");
+  p.commitments.forEach((item,index) => { if (item === null) { if (p.status !== "empty") throw Error("invalid_workflow_projection"); } else { const commitment=decodeAnalysisPreparationCommitment(item); if (commitment.version !== "2.0.0" || commitment.commonSample?.side !== index || commitment.commonSample.agreementDigest !== p.agreementDigest) throw Error("invalid_workflow_projection"); } });
+  p.models.forEach(item => { const m=record(item); if (![m.originalValidRows,m.ownMissingExcludedRows,m.commonExcludedRows,m.finalRows].every(count) || Number(m.originalValidRows)-Number(m.commonExcludedRows) !== m.finalRows || m.finalRows !== r.commonCount) throw Error("invalid_workflow_projection"); });
+  return p as unknown as OlsCommonSamplePreviewDto;
+}
 export function decodeAnalysisPreparationPreview(
   input: unknown,
 ): AnalysisPreparationPreviewDto {
@@ -284,7 +390,20 @@ export function decodeAnalysisPreparationPreview(
     ) throw Error("invalid_workflow_projection");
     if (p.sourceDigest !== preview.sourceDigest) throw Error("invalid_workflow_projection");
     if (counts && !["originalRecords", "retainedRecords", "excludedDuplicateRecords", "retainedValidValues", "retainedMissingValues"].every((key) => Number.isSafeInteger(counts[key]) && Number(counts[key]) >= 0)) throw Error("invalid_workflow_projection");
-    if (p.methodVersion === "1.0.0" && counts && (
+    if (p.ols !== undefined) {
+      const ols = record(p.ols), check = record(ols.subjectCheck), missing = record(ols.missingByField);
+      const count = (value: unknown) => Number.isSafeInteger(value) && Number(value) >= 0;
+      if (p.methodVersion !== "1.0.0" || counts !== null || p.retainedRows.length || p.excludedDuplicates.length ||
+        !Array.isArray(ols.fields) || ols.fields.length < 2 || ols.fields.length > 9 || ols.fields.some(field => typeof field !== "string" || !field) || new Set(ols.fields).size !== ols.fields.length ||
+        ![ols.originalRecords, ols.jointExcludedRows, ols.validRows, ols.duplicateCandidateCount, check.missingRows, check.duplicateRows].every(count) ||
+        Number(ols.jointExcludedRows) + Number(ols.validRows) !== Number(ols.originalRecords) || ols.originalRecords !== preview.inputRows ||
+        Object.keys(missing).length !== ols.fields.length || ols.fields.some(field => !count(missing[String(field)])) ||
+        !["not_provided", "informational"].includes(String(check.status)) ||
+        !Array.isArray(ols.excludedRows) || ols.excludedRows.length > 50 || !Array.isArray(ols.completeRows) || ols.completeRows.length > 50 || !Array.isArray(ols.duplicateCandidates) || ols.duplicateCandidates.length > 50) throw Error("invalid_workflow_projection");
+      for (const raw of ols.completeRows) { const row = record(raw); if (!count(row.sourceRecord) || Number(row.sourceRecord) < 1 || !(row.subject === null || typeof row.subject === "string") || typeof row.y !== "number" || !Number.isFinite(row.y) || !Array.isArray(row.x) || row.x.length !== ols.fields.length - 1 || row.x.some(value => typeof value !== "number" || !Number.isFinite(value))) throw Error("invalid_workflow_projection"); }
+      for (const raw of ols.excludedRows) { const row = record(raw); if (!count(row.sourceRecord) || Number(row.sourceRecord) < 1 || !Array.isArray(row.missingFields) || !row.missingFields.length || row.missingFields.some(field => !(ols.fields as unknown[]).includes(field))) throw Error("invalid_workflow_projection"); }
+    }
+    if (p.methodVersion === "1.0.0" && p.ols === undefined && counts && (
       !["selectedRows", "unselectedRows", "selectedMissingValueRows", "referenceValidRows", "comparisonValidRows"].every((key) => Number.isSafeInteger(counts[key]) && Number(counts[key]) >= 0) ||
       !["checked", "not_provided"].includes(String(counts.unitCheck)) ||
       Number(counts.selectedRows) + Number(counts.unselectedRows) !== Number(counts.originalRecords) ||
@@ -306,7 +425,7 @@ export function decodeAnalysisPreparationPreview(
       const failure = record(raw);
       if (!(failure.sourceRecord === null || (Number.isSafeInteger(failure.sourceRecord) && Number(failure.sourceRecord) >= 1)) || !(failure.field === null || typeof failure.field === "string") || typeof failure.reason !== "string") throw Error("invalid_workflow_projection");
     }
-    if (p.status === "ready" && (!counts || !p.snapshotDigest || !p.confirmationDigest)) throw Error("invalid_workflow_projection");
+    if (p.status === "ready" && ((!counts && !p.ols) || !p.snapshotDigest || !p.confirmationDigest)) throw Error("invalid_workflow_projection");
     if (p.status === "invalid" && p.confirmationDigest !== null) throw Error("invalid_workflow_projection");
     prepared = p as unknown as AnalysisPreparationResultDto;
   }
@@ -430,14 +549,10 @@ export function decodeWorkflowInput(input: unknown): WorkflowInputDto {
     throw Error("invalid_workflow_projection");
   if (v.kind === "analysis") {
     const method = decodeAnalysisMethod(config.method);
-    if (method.id === "welch-two-sample" || method.version === "2.0.0") {
+    if (method.id === "ols-hc3" || method.id === "welch-two-sample" || method.version === "2.0.0") {
       if (!config.preparation) throw Error("invalid_workflow_projection");
-      const provenance = record(config.preparation);
-      if (
-        provenance.version !== "1.0.0" ||
-        ![provenance.confirmationDigest, provenance.sourceDigest, provenance.snapshotDigest]
-          .every((digest) => typeof digest === "string" && /^[a-f0-9]{64}$/.test(digest))
-      ) throw Error("invalid_workflow_projection");
+      const provenance = decodeAnalysisPreparationCommitment(config.preparation);
+      if (provenance.version === "2.0.0" && method.id !== "ols-hc3") throw Error("invalid_workflow_projection");
     }
     if (!config.dataDictionary || typeof config.dataDictionary !== "object" || Array.isArray(config.dataDictionary))
       throw Error("invalid_workflow_projection");

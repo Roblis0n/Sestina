@@ -4,13 +4,20 @@ import type { ResultsSourceDto } from "../../api/results-dto.js";
 export function figureGroupIdentityKey(identity: FigureGroupIdentity): string {
   return JSON.stringify(identity);
 }
-export function figureEmptyMessage(kind: "descriptive-summary-point" | "welch-mean-difference-ci", en: boolean): string {
+export function figureEmptyMessage(kind: "descriptive-summary-point" | "welch-mean-difference-ci" | "ols-coefficient-ci", en: boolean): string {
+  if (kind === "ols-coefficient-ci") return en ? "The coefficient interval is not estimable; inspect its reason in the value table." : "本次系数区间不可估计；请查看数值表中的原因。";
   return kind === "welch-mean-difference-ci"
     ? en ? "The contrast is not estimable; inspect the reason in the value table." : "本次差值不可估计；请查看数值表中的原因。"
     : en ? "No selected group has a valid value to plot; all groups remain in the point table." : "所选组没有可绘制的有效值；各组仍保留在点表中。";
 }
 
 export function defaultFigureSettings(source: ResultsSourceDto, en: boolean): FigureSettings {
+  if (source.method.id === "ols-hc3") return {
+    sourceId: source.sourceId, metric: "coefficient", termId: "intercept", layoutVersion: "ols-publication/1",
+    groups: [{ identity: { kind: "overall" }, label: en ? "Intercept" : "截距" }], showSampleStandardDeviation: false, precision: 4,
+    title: en ? "Regression coefficient and HC3 95% confidence interval" : "回归系数及 HC3 95% 置信区间",
+    caption: "", altText: en ? "One OLS coefficient, its HC3 95% confidence interval and zero reference line." : "单个 OLS 系数、HC3 95% 置信区间与零参考线。", authorExplanation: "",
+  };
   if (source.method.id === "welch-two-sample") {
     const { comparisonGroup, referenceGroup } = source.method.comparison;
     return {
@@ -26,7 +33,7 @@ export function defaultFigureSettings(source: ResultsSourceDto, en: boolean): Fi
   const groupVariable = source.method.variables.group;
   const groups: FigureGroupSelection[] = groupVariable === null
     ? [{ identity: { kind: "overall" }, label: en ? "Overall" : "总体" }]
-    : source.statistics.groups.map((group) => group.group === null
+    : (source.statistics.groups ?? []).map((group) => group.group === null
       ? { identity: { kind: "missing" }, label: en ? "Missing group" : "分组缺失" }
       : { identity: { kind: "value", value: group.group }, label: group.group });
   return {
@@ -47,6 +54,7 @@ export function defaultFigureSettings(source: ResultsSourceDto, en: boolean): Fi
 export function figureSettingsForSource(current: FigureSettings | undefined, source: ResultsSourceDto, en: boolean): FigureSettings {
   const defaults = defaultFigureSettings(source, en);
   if (!current) return defaults;
+  if (source.method.id === "ols-hc3" || current.metric === "coefficient") return { ...defaults, title: current.title, caption: current.caption, altText: current.altText, authorExplanation: current.authorExplanation, precision: current.precision };
   const { layoutVersion: defaultLayout, ...base } = defaults;
   const layoutVersion = source.method.id === "welch-two-sample" && current.metric === "meanDifference" ? current.layoutVersion : defaultLayout;
   return {

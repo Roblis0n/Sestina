@@ -33,7 +33,7 @@ it("opens the reproduction entrance on an empty project", async () => {
           sessionGeneration: api.status().sessionGeneration,
         }),
       ),
-    ).toEqual({ groups: [] });
+    ).toEqual({ groups: [], olsSources: [], olsTables: [], olsUnavailableTables: [] });
   } finally {
     api.close();
     await rm(root, { recursive: true, force: true });
@@ -51,7 +51,7 @@ it("routes reproduction independently of workflow-prefixed actions and keeps wri
       projectId: api.status().projectId,
       sessionGeneration: api.status().sessionGeneration,
     });
-    expect(decodeReproductionList(result)).toEqual({ groups: [] });
+    expect(decodeReproductionList(result)).toEqual({ groups: [], olsSources: [], olsTables: [], olsUnavailableTables: [] });
     expect(parseKernelRoute("/project/reproduction")).toEqual({
       page: "reproduction",
     });

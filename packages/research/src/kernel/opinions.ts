@@ -6,8 +6,9 @@ import {
 import { parseMaterialSourceRef, type MaterialSourceRef } from "../artifact/managed-material.js";
 import { kernelHash, kernelRecord, kernelText, kernelSha, KernelFault } from "./records.js";
 import { parseResultsSourceRef, type ResultsSourceRef } from "./results.js";
-import { parseReproductionRule, type ReproductionJudgment, type ReproductionRule } from "./reproduction.js";
+import { parseReproductionRule, type OlsReproductionComparison, type OlsReproductionMetric, type ReproductionJudgment, type ReproductionRule } from "./reproduction.js";
 import { parseManuscriptExternalLocator, type ManuscriptExternalLocator } from "./manuscript-reflow.js";
+import { parseOpinionAuthorAssociation, type OpinionAuthorAssociation } from "./opinion-author-links.js";
 
 export const OPINION_SCHEMA = "1.0.0" as const;
 export const OPINION_CATEGORIES = [
@@ -27,6 +28,7 @@ export const OPINION_DISPOSITIONS = [
   "disagree",
   "defer",
   "clarify",
+  "not_applicable",
 ] as const;
 export type OpinionDispositionKind = (typeof OPINION_DISPOSITIONS)[number];
 export const OPINION_WORK_STATES = [
@@ -223,6 +225,10 @@ export interface OpinionReproductionRef {
   rule: ReproductionRule;
   mappingSummary: string;
   scope: string | null;
+  /** OLS-only target identity and separate numeric and condition states. */
+  ols?: { termId: string | null; metric: OlsReproductionMetric | null; modelId: string | null;
+    numericJudgment: ReproductionJudgment; conditions: OlsReproductionComparison["conditions"];
+    valueStatus: OlsReproductionComparison["valueStatus"]; log10Probability: number | null };
 }
 export interface OpinionItem {
   id: string;
@@ -252,11 +258,12 @@ export interface OpinionUnprocessedRange {
 }
 export interface OpinionClaimBinding {
   id: string;
-  kind: "revision" | "result" | "evidence";
+  kind: "revision" | "result" | "evidence" | "author_basis";
   referenceId: string;
   start: number;
   end: number;
   text: string;
+  author?: { reason: string; historical: boolean; basisDigest: string; itemIds: string[] };
 }
 export interface OpinionResponseBasisReview {
   id: string;
@@ -273,6 +280,7 @@ export interface OpinionResponse {
   staleReasons: string[];
   basisReview?: OpinionResponseBasisReview;
   claimBindings: OpinionClaimBinding[];
+  bindingHistory?: OpinionClaimBinding[];
   unverifiedClaims: string[];
 }
 export interface OpinionRound {
@@ -290,6 +298,9 @@ export interface OpinionRound {
   items: OpinionItem[];
   unprocessed: OpinionUnprocessedRange[];
   responses: OpinionResponse[];
+  /** Kernel-verified associations to independently adopted author work. */
+  authorAssociations?: OpinionAuthorAssociation[];
+  authorAssociationHistory?: OpinionAuthorAssociation[];
 }
 export interface OpinionSourceRefreshMapping {
   oldCommentId: string;
@@ -534,7 +545,7 @@ function parseRevisionBinding(input: unknown): OpinionRevisionBinding {
     ...(structuredTargets ? { structuredTargets } : {}) } as unknown as OpinionRevisionBinding;
 }
 function parseReproductionEvidence(input: unknown): OpinionReproductionRef {
-  const v = kernelRecord(input, ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope"]);
+  const v = kernelRecord(input, ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope", "ols"]);
   if (v.schemaVersion !== "1.0.0") throw new KernelFault("invalid_record");
   for (const name of ["reportId", "contractId", "targetId", "artifactId", "revisionId", "receiptId", "candidateId"]) agentId(v[name]);
   for (const name of ["contractDigest", "targetDigest", "comparisonDigest", "reportDigest"]) kernelSha(v[name]);
@@ -549,7 +560,21 @@ function parseReproductionEvidence(input: unknown): OpinionReproductionRef {
   for (const name of ["value", "actual", "rawActual", "absoluteDifference", "relativeDifference"]) {
     if (v[name] !== null && (typeof v[name] !== "number" || !Number.isFinite(v[name]))) throw new KernelFault("invalid_record");
   }
-  if (!["within_tolerance", "outside_tolerance", "rule_unconfirmed", "mapping_uncertain", "unit_uncertain", "scope_uncertain", "missing_material", "missing_result", "not_estimable", "unsupported", "partial", "failed_or_unknown"].includes(String(v.judgment))) throw new KernelFault("invalid_record");
+  const judgments = ["within_tolerance", "outside_tolerance", "rule_unconfirmed", "mapping_uncertain", "unit_uncertain", "scope_uncertain", "missing_material", "missing_result", "not_estimable", "unsupported", "partial", "failed_or_unknown"];
+  if (!judgments.includes(String(v.judgment))) throw new KernelFault("invalid_record");
+  if (v.ols !== undefined) {
+    const o = kernelRecord(v.ols, ["termId", "metric", "modelId", "numericJudgment", "conditions", "valueStatus", "log10Probability"]);
+    if (o.termId !== null) { kernelText(o.termId, 518); if (o.termId !== "intercept" && !(o.termId.startsWith("field:") && o.termId.slice(6).trim())) throw new KernelFault("invalid_record"); }
+    if (o.metric !== null && (typeof o.metric !== "string" || !["effectiveRows", "rSquared", "adjustedRSquared", "coefficient", "standardError", "degreesOfFreedom", "tStatistic", "pTwoSided", "ci95Lower", "ci95Upper"].includes(o.metric))) throw new KernelFault("invalid_record");
+    if (o.modelId !== null) agentId(o.modelId);
+    if (!judgments.includes(String(o.numericJudgment)) || !["available", "not_in_model", "not_estimable", "probability_underflow", "representation_unavailable", "missing_result", "not_executed"].includes(String(o.valueStatus)) ||
+      !(o.log10Probability === null || typeof o.log10Probability === "number" && Number.isFinite(o.log10Probability) && o.log10Probability <= 0)) throw new KernelFault("invalid_record");
+    if (o.valueStatus === "probability_underflow" && (o.metric !== "pTwoSided" || o.termId === null || o.modelId === null || sourceRef === null ||
+      typeof o.log10Probability !== "number" || o.log10Probability >= -323 || v.actual !== null || v.rawActual !== null)) throw new KernelFault("invalid_record");
+    const c = kernelRecord(o.conditions, ["identity", "model", "variables", "units", "sample", "inference"]);
+    for (const key of ["identity", "model", "variables", "units"]) if (!["matched", "mismatch", "unproven"].includes(String(c[key]))) throw new KernelFault("invalid_record");
+    if (c.sample !== "unproven" || !["matched", "mismatch", "unproven", "not_required"].includes(String(c.inference))) throw new KernelFault("invalid_record");
+  }
   return { ...v, sourceRef, missing, rule: parseReproductionRule(v.rule) } as unknown as OpinionReproductionRef;
 }
 function parseItem(input: unknown): OpinionItem {
@@ -577,14 +602,21 @@ function parseUnprocessed(input: unknown): OpinionUnprocessedRange {
   return v as unknown as OpinionUnprocessedRange;
 }
 function parseClaimBinding(input: unknown): OpinionClaimBinding {
-  const v = kernelRecord(input, ["id", "kind", "referenceId", "start", "end", "text"]);
-  stringId(v.id); if (!["revision", "result", "evidence"].includes(String(v.kind))) throw new KernelFault("invalid_record");
+  const v = kernelRecord(input, ["id", "kind", "referenceId", "start", "end", "text", "author"]);
+  stringId(v.id); if (!["revision", "result", "evidence", "author_basis"].includes(String(v.kind))) throw new KernelFault("invalid_record");
   stringId(v.referenceId); kernelIntSpan(v.start, v.end); kernelText(v.text, 4096);
   if (v.text.length !== Number(v.end) - Number(v.start)) throw new KernelFault("invalid_record");
+  if (v.kind === "author_basis") {
+    const author = kernelRecord(v.author, ["reason", "historical", "basisDigest", "itemIds"]);
+    kernelText(author.reason, 4096); kernelSha(author.basisDigest);
+    if (!author.reason.trim() || typeof author.historical !== "boolean") throw new KernelFault("invalid_record");
+    const itemIds = list(author.itemIds, 128, true); itemIds.forEach(stringId);
+    if (new Set(itemIds).size !== itemIds.length) throw new KernelFault("invalid_record");
+  } else if (v.author !== undefined) throw new KernelFault("invalid_record");
   return v as unknown as OpinionClaimBinding;
 }
 function parseResponse(input: unknown): OpinionResponse {
-  const v = kernelRecord(input, ["id", "itemIds", "selected", "text", "status", "staleReasons", "basisReview", "claimBindings", "unverifiedClaims"]);
+  const v = kernelRecord(input, ["id", "itemIds", "selected", "text", "status", "staleReasons", "basisReview", "claimBindings", "bindingHistory", "unverifiedClaims"]);
   stringId(v.id); const itemIds = list(v.itemIds, 128, true); itemIds.forEach(stringId);
   if (typeof v.selected !== "boolean") throw new KernelFault("invalid_record");
   kernelText(v.text, 16384, true);
@@ -602,11 +634,13 @@ function parseResponse(input: unknown): OpinionResponse {
     basisReview = { id: review.id as string, itemIds: reviewItemIds as string[], basisDigest: review.basisDigest, reason: review.reason };
   }
   return { ...v, itemIds: itemIds as string[], staleReasons: staleReasons as string[], ...(basisReview ? { basisReview } : {}),
-    claimBindings: list(v.claimBindings, 128).map(parseClaimBinding), unverifiedClaims: unverifiedClaims as string[] } as unknown as OpinionResponse;
+    claimBindings: list(v.claimBindings, 128).map(parseClaimBinding),
+    ...(v.bindingHistory === undefined ? {} : { bindingHistory: list(v.bindingHistory, 512).map(parseClaimBinding) }),
+    unverifiedClaims: unverifiedClaims as string[] } as unknown as OpinionResponse;
 }
 
 export function parseOpinionRound(input: unknown): OpinionRound {
-  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "roundId", "version", "previousDraftId", "manuscript", "comments", "sourceUpdates", "targetReviews", "items", "unprocessed", "responses"]);
+  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "roundId", "version", "previousDraftId", "manuscript", "comments", "sourceUpdates", "targetReviews", "items", "unprocessed", "responses", "authorAssociations", "authorAssociationHistory"]);
   if (v.format !== "sestina-opinion-round" || v.schemaVersion !== OPINION_SCHEMA) throw new KernelFault("invalid_record");
   agentId(v.projectId); stringId(v.roundId); agentInt(v.version);
   if (v.previousDraftId !== null) agentId(v.previousDraftId);
@@ -616,6 +650,13 @@ export function parseOpinionRound(input: unknown): OpinionRound {
     items = list(v.items, 512).map(parseItem), unprocessed = list(v.unprocessed, 512).map(parseUnprocessed), responses = list(v.responses, 512).map(parseResponse);
   if (new Set(comments.map((c) => c.id)).size !== comments.length || new Set(items.map((i) => i.id)).size !== items.length || new Set(responses.map((r) => r.id)).size !== responses.length) throw new KernelFault("invalid_record");
   const itemIds = new Set(items.map((item) => item.id));
+  const authorAssociations = v.authorAssociations === undefined ? undefined : list(v.authorAssociations, 1024).map(parseOpinionAuthorAssociation);
+  const authorAssociationHistory = v.authorAssociationHistory === undefined ? undefined : list(v.authorAssociationHistory, 4096).map(parseOpinionAuthorAssociation);
+  if (authorAssociations && (new Set(authorAssociations.map(a => a.id)).size !== authorAssociations.length || authorAssociations.some(a => !itemIds.has(a.itemId)))) throw new KernelFault("invalid_record");
+  for (const response of responses) for (const binding of response.claimBindings) if (binding.kind === "author_basis") {
+    const association = authorAssociations?.find(a => a.id === binding.referenceId);
+    if (!association || !response.itemIds.includes(association.itemId) || !binding.author?.itemIds.includes(association.itemId)) throw new KernelFault("invalid_record");
+  }
   if (responses.some((response) => response.basisReview?.itemIds.some((id) => !itemIds.has(id)))) throw new KernelFault("invalid_record");
   const commentById = new Map(comments.map((comment) => [comment.id, comment]));
   for (const comment of comments) {
@@ -674,7 +715,9 @@ export function parseOpinionRound(input: unknown): OpinionRound {
   }
   for (const response of responses) if (response.itemIds.some((id) => !items.some((item) => item.id === id))) throw new KernelFault("invalid_record");
   for (const item of items) for (const response of responses) if (response.itemIds.includes(item.id) && !item.changes.every((change) => change.itemIds.includes(item.id))) throw new KernelFault("invalid_record");
-  return { ...v, manuscript, comments, sourceUpdates, targetReviews, items, unprocessed, responses } as unknown as OpinionRound;
+  return { ...v, manuscript, comments, sourceUpdates, targetReviews, items, unprocessed, responses,
+    ...(authorAssociations === undefined ? {} : { authorAssociations }),
+    ...(authorAssociationHistory === undefined ? {} : { authorAssociationHistory }) } as unknown as OpinionRound;
 }
 
 
@@ -739,6 +782,7 @@ export function parseOpinionReplyOutput(input: unknown) {
     const row = kernelRecord(raw, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims"]);
     stringId(row.id); const itemIds = list(row.itemIds, 128, true); itemIds.forEach(stringId); kernelText(row.text, 16384, true);
     const claimBindings = list(row.claimBindings, 128).map(parseClaimBinding), unverifiedClaims = list(row.unverifiedClaims, 128); unverifiedClaims.forEach((claim) => { kernelText(claim, 4096); });
+    if (claimBindings.some(binding => binding.kind === "author_basis")) agentFail("opinion_author_basis_local_only");
     return { id: row.id, itemIds: itemIds as string[], text: row.text, claimBindings, unverifiedClaims: unverifiedClaims as string[] };
   });
   if (new Set(responses.map((r) => r.id)).size !== responses.length) agentFail("invalid_record");
@@ -746,6 +790,12 @@ export function parseOpinionReplyOutput(input: unknown) {
 }
 
 const cell = (value: string) => value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+function authorAssociationSummary(association: OpinionAuthorAssociation) {
+  const fact = association.fact, version = fact.kind === "current_excerpt" ? fact.version : fact.after;
+  const change = fact.kind === "text_change" ? `文字 / Text: “${fact.before?.text ?? ""}” → “${fact.afterText?.text ?? ""}”`
+    : `${fact.kind === "current_excerpt" ? "既有摘录，仅作解释依据 / Existing excerpt, not a new citation" : fact.kind === "citation_added" ? "新增引用 / Citation added" : "移除引用 / Citation removed"}: “${fact.citation.quote}” · reference=${fact.reference.id} · matrix=${fact.citation.authorEvidence?.matrixRef.artifactId}@${fact.citation.authorEvidence?.matrixRef.revisionId}/${fact.citation.authorEvidence?.rowId}`;
+  return `${association.id}: ${change} · ${fact.sectionId}/${fact.blockId} · ${version.artifactId}@${version.revisionId} · receipt=${version.receiptId} · 作者关联理由 / Author reason: ${association.reason}`;
+}
 export function renderOpinionMatrix(roundInput: OpinionRound) {
   const round = parseOpinionRound(roundInput), comments = new Map(round.comments.map((c) => [c.id, c]));
   const lines = [
@@ -764,13 +814,14 @@ export function renderOpinionMatrix(roundInput: OpinionRound) {
         ? `${item.target.artifactId}@${item.target.revisionId} · ${item.target.structured.sectionId}/${item.target.structured.blockId}/${item.target.structured.field}${item.target.structured.cell ? `[${item.target.structured.cell.row},${item.target.structured.cell.column}]` : ""}:${item.target.start}-${item.target.end} “${item.target.quote}”`
         : `${item.target.artifactId}@${item.target.revisionId}:${item.target.start}-${item.target.end} “${item.target.quote}”`) : item.target.status;
       const sources = [
+        ...(round.authorAssociations ?? []).filter(association => association.itemId === item.id).map(authorAssociationSummary),
         ...item.changes.map((change) => {
           const targets = change.structuredTargets?.filter((target) => target.itemIds.includes(item.id)) ?? [];
           return change.newRevisionId ? `${change.artifactId}@${change.newRevisionId} receipt=${change.receiptId}${targets.length ? ` structured=${targets.map((target) => `${target.sectionId}/${target.blockId}/${target.field}${target.cell ? `[${target.cell.row},${target.cell.column}]` : ""}: “${target.before}” → “${target.after}”`).join(", ")}` : ""}` : `${change.artifactId}@${change.baseRevisionId} candidate`;
         }),
         ...item.resultRefs.map((ref) => `result:${ref.runId}/${ref.jobAttemptId}`),
         ...item.evidenceRefs.map((ref) => `evidence:${ref.artifactId}@${ref.revisionId}`),
-        ...(item.reproductionRefs ?? []).map((ref) => `reproduction:${ref.reportId}/${ref.targetId} report=${ref.artifactId}@${ref.revisionId} receipt=${ref.receiptId} execution=${ref.executionStatus} run=${ref.runId ?? "not_started"} judgment=${ref.judgment} reason=${[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter(Boolean).join(", ") || "—"}`),
+        ...(item.reproductionRefs ?? []).map((ref) => `reproduction:${ref.reportId}/${ref.targetId} report=${ref.artifactId}@${ref.revisionId} receipt=${ref.receiptId} execution=${ref.executionStatus} run=${ref.runId ?? "not_started"} judgment=${ref.judgment} reason=${[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter(Boolean).join(", ") || "—"}${ref.ols ? ` model=${ref.ols.modelId ?? "unknown"} term=${ref.ols.termId ?? "model_or_unmapped"} metric=${ref.ols.metric ?? "unmapped"} valueStatus=${ref.ols.valueStatus} numeric=${ref.ols.numericJudgment} conditions=${JSON.stringify(ref.ols.conditions)}${ref.ols.log10Probability === null ? "" : ` log10p=${ref.ols.log10Probability}`}` : ""}`),
       ];
       return `| ${cell(item.id)} | ${cell(`${comment.text}\n\n${origin}`)} | ${cell(`${item.sourceSpan.text}\n\n${item.summary}`)} | ${cell(item.category ?? "未分类 / unclassified")} | ${cell(target)} | ${cell(`${item.disposition.kind}: ${item.disposition.reason}`)} | ${cell(item.workStatus)} | ${cell(sources.join("; ") || "—")} |`;
     }),
@@ -784,17 +835,16 @@ export function renderOpinionMatrix(roundInput: OpinionRound) {
   return lines.join("\n");
 }
 export function renderOpinionReplies(roundInput: OpinionRound) {
-  const round = parseOpinionRound(roundInput), items = new Map(round.items.map((item) => [item.id, item])), comments = new Map(round.comments.map((c) => [c.id, c]));
+  const round = parseOpinionRound(roundInput), items = new Map(round.items.map((item) => [item.id, item]));
   const selected = round.responses.filter((response) => response.selected);
   return [
     "# 逐条回复 / Point-by-point response",
     "",
     ...selected.flatMap((response) => {
-      const first = items.get(response.itemIds[0] ?? "");
-      const comment = first ? comments.get(first.commentId) : undefined;
-      const refs = response.claimBindings.map((claim) => `${claim.kind}:${claim.referenceId} — ${claim.text}`);
+      const refs = response.claimBindings.filter(claim => claim.kind !== "author_basis").map((claim) => `${claim.kind}:${claim.referenceId} — ${claim.text}`);
+      const authorBasis = (round.authorAssociations ?? []).some(association => response.itemIds.includes(association.itemId));
       const reproductions = response.itemIds.flatMap((itemId) => (items.get(itemId)?.reproductionRefs ?? []).map((ref) =>
-        `${itemId}: ${ref.metric} (${ref.targetId}) · report ${ref.reportId} / ${ref.artifactId}@${ref.revisionId} · receipt ${ref.receiptId} · reported ${ref.reportedText} · actual ${ref.actual ?? "unknown"} ${ref.unit ?? ""} · ${ref.judgment} · reason ${[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter(Boolean).join(", ") || "—"} · execution ${ref.executionStatus} / run ${ref.runId ?? "not_started"} · timing ${ref.timing} · mapping ${ref.mappingSummary} · rule ${JSON.stringify(ref.rule)}`));
+        `${itemId}: ${ref.metric} (${ref.targetId}) · report ${ref.reportId} / ${ref.artifactId}@${ref.revisionId} · receipt ${ref.receiptId} · reported ${ref.reportedText} · actual ${ref.ols?.valueStatus === "probability_underflow" && ref.ols.log10Probability !== null ? `10^(${ref.ols.log10Probability})` : ref.actual ?? "unknown"} ${ref.unit ?? ""} · ${ref.judgment} · reason ${[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter(Boolean).join(", ") || "—"} · execution ${ref.executionStatus} / run ${ref.runId ?? "not_started"} · timing ${ref.timing} · mapping ${ref.mappingSummary} · rule ${JSON.stringify(ref.rule)}${ref.ols ? ` · model ${ref.ols.modelId ?? "unknown"} · numeric ${ref.ols.numericJudgment} · status ${ref.ols.valueStatus} · conditions ${JSON.stringify(ref.ols.conditions)}` : ""}`));
       const adoptedChanges = response.itemIds.flatMap((itemId) => {
         const item = items.get(itemId);
         return item?.changes.flatMap((change) => {
@@ -807,7 +857,7 @@ export function renderOpinionReplies(roundInput: OpinionRound) {
       return [
         `## ${response.itemIds.join(", ")}`,
         "",
-        `意见原文 / Original comment: ${comment?.text ?? "来源缺失"}`,
+        `意见原文 / Original comment: ${response.itemIds.map(id => items.get(id)?.sourceSpan.text ?? "来源缺失").join("\n\n")}`,
         "",
         `作者处置 / Author disposition: ${response.itemIds.map((id) => { const item = items.get(id); return `${id}: ${item?.disposition.kind ?? "unknown"}${item?.disposition.reason ? ` (${item.disposition.reason})` : ""}`; }).join("; ")}`,
         "",
@@ -818,7 +868,8 @@ export function renderOpinionReplies(roundInput: OpinionRound) {
         "",
         response.text || "[未填写回复 / Response not written]",
         "",
-        `${response.status === "verified" && !response.staleReasons.length && !response.unverifiedClaims.length ? "Current verified action bindings / 当前已核验动作依据" : "Historical or unverified action bindings / 历史或待核验动作依据"}: ${refs.length ? refs.join("; ") : "none"}`,
+        ...(!authorBasis || refs.length ? [`${response.status === "verified" && !response.staleReasons.length && !response.unverifiedClaims.length ? "Current verified action bindings / 当前已核验动作依据" : "Historical or unverified action bindings / 历史或待核验动作依据"}: ${refs.length ? refs.join("; ") : "none"}`] : []),
+        ...(authorBasis ? ["所选作者修改、证据和句级对应的详细位置、版本与采纳回执见返修来源索引。关联不证明科学解释。 / The revision source index records the selected author changes, evidence, exact response ranges, versions and adoption receipts. Association does not validate scientific interpretation."] : []),
         ...(response.unverifiedClaims.length ? ["", "Unverified statements / 待核查声明:", "", ...response.unverifiedClaims.map((claim) => `- ${claim}`)] : []),
         ...(response.staleReasons.length ? ["", `Needs re-review / 需要复核: ${response.staleReasons.join("; ")}`] : []),
         "",

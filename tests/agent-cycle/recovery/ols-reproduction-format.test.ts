@@ -1,0 +1,71 @@
+import { expect, it, vi } from "vitest";
+import { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createProjectStateBackup, migrateAgentProject, openResearchDeliberationKernel, previewProjectStateRestore, readKernelReadonlyContext, restoreProjectState } from "@sestina/core";
+import * as storage from "@sestina/storage";
+import { agentFixture } from "../agent-fixture.js";
+
+it("preserves the format 53 ledger when migrating to the OLS reproduction format and restoring", async () => {
+  expect(storage.AGENT_SCHEMA_VERSION).toBe(58);
+  const f = await agentFixture();
+  try {
+    const path = join(f.root, ".sestina/state.sqlite"), originalRun = f.runs.details(f.run.id);
+    f.k.close();
+    const old = new DatabaseSync(path);
+    old.exec("DELETE FROM migrations WHERE version>=54");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
+    const shape = old.prepare("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name").all();
+    const ledger = old.prepare("SELECT kind,record_id,sequence,data FROM research_agent_records ORDER BY kind,record_id").all();
+    old.close();
+    const before = await readFile(path);
+    const oldBackup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
+    if (!oldBackup.ok) throw Error(JSON.stringify(oldBackup.error));
+    expect(oldBackup.value.databaseSchemaVersion).toBe(53);
+    expect(await migrateAgentProject({ projectRoot: f.root, faultInjection: async point => {
+      if (point === "validated") expect(await readFile(path)).toEqual(before);
+    } })).toMatchObject({ state: "upgraded", sourceSchema: 53, targetSchema: 58 });
+    const k = await openResearchDeliberationKernel(f.root, f.options);
+    expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(originalRun);
+    expect(k.database.all("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name")).toEqual(shape);
+    expect(k.database.all("SELECT kind,record_id,sequence,data FROM research_agent_records ORDER BY kind,record_id")).toEqual(ledger);
+    expect(k.database.get("SELECT name,status FROM migrations WHERE version=54")).toEqual({ name: "054-ols-reproduction", status: "completed" });
+    k.close();
+    const migrated = await readFile(path), oldWriter = vi.fn();
+    const oldWriterOpen = () => {
+      const db = new DatabaseSync(path, { readOnly: true });
+      try {
+        if (Number(db.prepare("SELECT max(version) AS version FROM migrations WHERE status='completed'").get()?.version) > 53) throw Error("future_schema");
+        oldWriter();
+      } finally { db.close(); }
+    };
+    expect(oldWriterOpen).toThrow("future_schema");
+    expect(oldWriter).not.toHaveBeenCalled();
+    expect(await readFile(path)).toEqual(migrated);
+    const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
+    if (!backup.ok) throw Error(JSON.stringify(backup.error));
+    expect(backup.value.databaseSchemaVersion).toBe(58);
+    const restore = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true };
+    const preview = await previewProjectStateRestore(restore);
+    if (!preview.ok) throw Error(JSON.stringify(preview.error));
+    expect(await restoreProjectState({ ...restore, confirmed: true, expectedStateHash: preview.value.currentStateHash, expectedManifestHash: preview.value.manifestHash })).toMatchObject({ ok: true });
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(58);
+    const reopened = await openResearchDeliberationKernel(f.root, f.options);
+    expect((await reopened.agentRuns(f.cap)).details(f.run.id)).toEqual(originalRun);
+    reopened.close();
+    const oldRestore = { projectRoot: f.root, backupId: oldBackup.value.backupId, kernelRecovery: true };
+    const oldPreview = await previewProjectStateRestore(oldRestore);
+    if (!oldPreview.ok) throw Error(JSON.stringify(oldPreview.error));
+    expect(await restoreProjectState({ ...oldRestore, confirmed: true, expectedStateHash: oldPreview.value.currentStateHash, expectedManifestHash: oldPreview.value.manifestHash })).toMatchObject({ ok: true });
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(53);
+    expect(await migrateAgentProject({ projectRoot: f.root })).toMatchObject({ state: "upgraded", sourceSchema: 53, targetSchema: 58 });
+    const reupgraded = await openResearchDeliberationKernel(f.root, f.options);
+    expect((await reupgraded.agentRuns(f.cap)).details(f.run.id)).toEqual(originalRun);
+    reupgraded.close();
+    const exec = vi.fn();
+    const gate = (storage as unknown as Record<string, { up(db: { exec: typeof exec }): void }>).migration054;
+    if (!gate) throw Error("missing_format_gate");
+    gate.up({ exec });
+    expect(exec).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});

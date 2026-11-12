@@ -542,7 +542,7 @@ it("adopts canonical refreshed Results bindings while requiring calibration for 
       }),
       internals = manuscripts as unknown as {
         readResultsMaterial(ref: { artifactId: string; revisionId: string }): { results: ReturnType<typeof stubResults> };
-        resultReplacement(doc: ManuscriptDocument, previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }): ManuscriptBlock;
+        resultReplacement(doc: ManuscriptDocument, previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }, resolution?: "keep" | "replace"): ManuscriptBlock;
       };
     internals.readResultsMaterial = (ref) => ({ results: ref.revisionId === oldRevisionId ? stubResults(oldSourceBlock, oldSource, oldBinding) : stubResults(newSourceBlock, newSource, newBinding) });
     const abstract = created.manuscript.sections.find((section) => section.kind === "abstract");
@@ -564,6 +564,8 @@ it("adopts canonical refreshed Results bindings while requiring calibration for 
     expect(canonical).toMatchObject({ text: "Mean: 3", bindingStatus: "verified", updateStatus: "current" });
     const authored = internals.resultReplacement(created.manuscript, { ...previous, text: "Mean: 99" }, { artifactId: "rart_results", revisionId: newRevisionId });
     expect(authored).toMatchObject({ text: "Mean: 99", bindingStatus: "needs_calibration", updateStatus: "needs_calibration" });
+    const replaced = internals.resultReplacement(created.manuscript, { ...previous, text: "Mean: 99" }, { artifactId: "rart_results", revisionId: newRevisionId }, "replace");
+    expect(replaced).toMatchObject({ text: "Mean: 3", bindingStatus: "verified", updateStatus: "current" });
   } finally {
     await f.close();
   }
@@ -621,9 +623,24 @@ it("relocates an adopted literature citation to an appended source revision and 
       id: "evidence", materialId: selectedMaterial.artifactId, concept: "参与者报告的观察", context: "合成材料", method: "未报告随机分配", finding: "来源描述相关观察", limitations: "不足以建立因果",
       citations: [{ sourceKey: read.sourceKey, start: 0, end: read.text.length, quote: read.text }], unverified: ["合成证据，不代表科学有效性核验"],
     }, saved = JSON.parse((await broker.call("literature-matrix-save", "save_candidate", { name: "evidence-matrix.json", text: JSON.stringify({ schemaVersion: "1.0.0", kind: "evidence_matrix", workflowRevision: 1, rows: [row] }), rootHandle: scope.candidateRootHandle, sources: [read.sourceKey] })).text) as { candidateId: string },
-      input = { runId: run.id, candidateId: saved.candidateId }, view = f.k.literatureRead(input, f.cap), literatureDraft = await f.k.saveLiterature({ ...input, requestId: "save-adopted-literature-source-remap", expectedDraftId: null, edits: view.rows.map((item) => ({ id: item.id, selected: true, fields: item.fields, note: "保留原文访问范围" })) }, f.cap), review = await f.k.prepareLiterature({ ...input, draftId: requiredText(literatureDraft.draftId, "literature-draft-id"), previewHash: literatureDraft.previewHash, reason: "采用合成引文作为稿件来源追溯测试", target: null }, f.cap),
+      input = { runId: run.id, candidateId: saved.candidateId }, view = f.k.literatureRead(input, f.cap), matrixDraft = await f.k.saveLiterature({ ...input, requestId: "save-adopted-literature-source-remap", expectedDraftId: null, edits: view.rows.map((item) => ({ id: item.id, selected: true, fields: item.fields, note: "保留原文访问范围" })) }, f.cap), matrixReview = await f.k.prepareLiterature({ ...input, draftId: requiredText(matrixDraft.draftId, "matrix-draft-id"), previewHash: matrixDraft.previewHash, reason: "采用合成引文作为稿件来源追溯测试", target: null }, f.cap),
+      matrixEffect = matrixReview.effectDraft, matrixAuthority = requiredText(matrixEffect?.authorityCommandId, "matrix-adoption-command");
+    f.k.commitEffect(matrixReview.id, matrixReview.version, matrixEffect?.previewHash ?? "", matrixAuthority, f.cap);
+    const matrixArtifact = f.k.materials(f.cap).artifacts.find((artifact) => artifact.revisions.some((revision) => revision.managedMaterial?.literature?.runId === run.id && revision.managedMaterial.literature.kind === "evidence_matrix")),
+      writingInput = f.k.literatureInput({ matrix: { artifactId: requiredText(matrixArtifact?.id, "matrix-artifact"), revisionId: requiredText(matrixArtifact?.activeRevisionId, "matrix-revision") }, entryIds: ["evidence"], question: "所选来源支持什么观察？", section: "相关研究", outbound: true }, f.cap),
+      writingScope: AgentScope = { ...scope, materials: writingInput.materials, workflow: writingInput.workflow },
+      writingRun = f.runs.create({ requestId: "synthetic-literature-prose-remap", projectSessionId: "session-literature-source-remap", goal: "受控夹具：将所选证据整理为综述正文", scope: writingScope });
+    f.runs.approve(writingRun.id, writingRun.revision, "synthetic-user");
+    const writingBroker = new ToolBroker(f.runs, f.runs.claim(writingRun.id, "literature-prose-remap-fixture"));
+    for (const material of writingInput.materials) for (const fragment of material.fragmentIds) {
+      await writingBroker.call(`writing-read-${material.artifactId}-${fragment}`, "read_source", { artifactId: material.artifactId, revisionId: material.revisionId, fragmentId: fragment, offset: 0, limit: 6000 });
+    }
+    const writingCandidate = JSON.parse((await writingBroker.call("literature-prose-save", "save_candidate", { name: "literature-draft.json", text: JSON.stringify({ schemaVersion: "1.0.0", kind: "literature_draft", workflowRevision: 1, blocks: [{ id: "review-paragraph", text: "所选来源报告相关观察，不能据此推断因果。", basis: "evidence", entryIds: ["evidence"], citations: row.citations, limitations: ["合成夹具只检验来源关系"] }] }), rootHandle: scope.candidateRootHandle, sources: [...writingBroker.sourceRefs.keys()] })).text) as { candidateId: string },
+      writingIdentity = { runId: writingRun.id, candidateId: writingCandidate.candidateId }, writingView = f.k.literatureRead(writingIdentity, f.cap),
+      literatureDraft = await f.k.saveLiterature({ ...writingIdentity, requestId: "save-prose-literature-source-remap", expectedDraftId: null, edits: writingView.rows.map((item) => ({ id: item.id, selected: true, text: item.text })) }, f.cap),
+      review = await f.k.prepareLiterature({ ...writingIdentity, draftId: requiredText(literatureDraft.draftId, "literature-draft-id"), previewHash: literatureDraft.previewHash, reason: "采纳合成综述作为稿件来源追溯测试", target: null }, f.cap),
       literatureEffect = review.effectDraft, literatureAuthority = requiredText(literatureEffect?.authorityCommandId, "literature-adoption-command"), literatureReceipt = f.k.commitEffect(review.id, review.version, literatureEffect?.previewHash ?? "", literatureAuthority, f.cap),
-      literatureArtifact = f.k.materials(f.cap).artifacts.find((artifact) => artifact.revisions.some((revision) => revision.managedMaterial?.literature?.runId === run.id && revision.managedMaterial.literature.kind === "evidence_matrix")),
+      literatureArtifact = f.k.materials(f.cap).artifacts.find((artifact) => artifact.revisions.some((revision) => revision.managedMaterial?.literature?.runId === writingRun.id && revision.managedMaterial.literature.kind === "literature_draft")),
       literatureRevisionId = requiredText(literatureArtifact?.activeRevisionId, "adopted-literature-revision"), literatureArtifactId = requiredText(literatureArtifact?.id, "adopted-literature-artifact"),
       manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({ requestId: "source-remap-manuscript", title: "Adopted literature source update", language: "en", selected: { ...theorySelection, literature: { artifactId: literatureArtifactId, revisionId: literatureRevisionId } } }),
       block = requiredBlock(requiredSection(created.manuscript, "related_work")), oldCitation = block.citations[0], oldReference = oldCitation ? created.manuscript.references.find((reference) => reference.id === manuscriptReferenceId(oldCitation.sourceRef)) : undefined;

@@ -1,4 +1,4 @@
-import type { ManuscriptDocumentDto, ManuscriptReadDto, ManuscriptsDto } from "../../api/manuscript-dto.js";
+import type { ManuscriptCitationDto, ManuscriptCitationReferenceIdDto, ManuscriptDocumentDto, ManuscriptReadDto, ManuscriptsDto } from "../../api/manuscript-dto.js";
 
 export function figureAssetPath(artifactId: string, revisionId: string) {
   return `figures/${artifactId}/${revisionId}/figure.svg`;
@@ -7,8 +7,39 @@ export function figureAssetPath(artifactId: string, revisionId: string) {
 const markdownAlt = (value: string) => value.replace(/\\/g, "\\\\").replace(/\]/g, "\\]").replace(/\r?\n/g, " ");
 const isEnglish = (language: string) => /^en(?:[-_]|$)/i.test(language);
 
-export function markdownFor(document: ManuscriptDocumentDto): string {
-  const bibliographyNumber = new Map(document.references.map((reference, index) => [`${reference.sourceRef.artifactId}:${reference.sourceRef.revisionId}`, index + 1]));
+/** The canonical read provides exact IDs for new citations. Old citations have
+ * only a material identity; do not guess if that identity is ambiguous. */
+export function manuscriptReferenceResolver(document: ManuscriptDocumentDto, projection: readonly ManuscriptCitationReferenceIdDto[] = [], projectionDocument: ManuscriptDocumentDto = document) {
+  const references = new Map(document.references.map((reference) => [reference.id, reference]));
+  const citationKey = (citation: ManuscriptCitationDto) => JSON.stringify([citation.manuscriptLocation.blockId, citation.sourceKey, citation.start, citation.end, citation.quote, citation.sourceRef.artifactId, citation.sourceRef.revisionId, citation.sourceRef.fragmentId]);
+  const baselineBlocks = new Map(projectionDocument.sections.flatMap((section) => section.blocks.map((block) => [block.id, block] as const)));
+  const projected = new Map<string, string | null>();
+  for (const item of projection) {
+    const citation = baselineBlocks.get(item.blockId)?.citations[item.citationIndex];
+    if (!citation || citation.referenceId) continue;
+    const key = citationKey(citation), previous = projected.get(key);
+    projected.set(key, previous === undefined || previous === item.referenceId ? item.referenceId : null);
+  }
+  const explicit = new Set(document.sections.flatMap((section) => section.blocks.flatMap((block) => block.citations.flatMap((citation) => citation.referenceId ? [citation.referenceId] : []))));
+  const byMaterial = new Map<string, ManuscriptDocumentDto["references"]>();
+  for (const reference of document.references) {
+    const key = `${reference.sourceRef.artifactId}\u001f${reference.sourceRef.revisionId}`;
+    byMaterial.set(key, [...(byMaterial.get(key) ?? []), reference]);
+  }
+  return (citation: ManuscriptCitationDto) => {
+    if (citation.referenceId) return references.get(citation.referenceId);
+    const projectedId = projected.get(citationKey(citation));
+    if (projectedId) return references.get(projectedId);
+    if (projectedId === null) return undefined;
+    const candidates = byMaterial.get(`${citation.sourceRef.artifactId}\u001f${citation.sourceRef.revisionId}`) ?? [];
+    const historical = candidates.filter((reference) => !explicit.has(reference.id));
+    return historical.length === 1 ? historical[0] : candidates.length === 1 ? candidates[0] : undefined;
+  };
+}
+
+export function markdownFor(document: ManuscriptDocumentDto, projection: readonly ManuscriptCitationReferenceIdDto[] = [], projectionDocument: ManuscriptDocumentDto = document): string {
+  const bibliographyNumber = new Map(document.references.map((reference, index) => [reference.id, index + 1]));
+  const referenceFor = manuscriptReferenceResolver(document, projection, projectionDocument);
   const references = document.references.map((reference, index) => {
     const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
     const year = reference.year ?? "年份缺失 / Year metadata missing";
@@ -32,7 +63,7 @@ export function markdownFor(document: ManuscriptDocumentDto): string {
         return `![${markdownAlt(block.figureAltText ?? "")}](${figureAssetPath(block.figureRef.artifactId, block.figureRef.revisionId)})\n\n**${label}.** ${caption}${explanation}\n\n> ${isEnglish(document.language) ? "Exact adopted figure revision:" : "确切已采纳图形版本："} ${block.figureRef.artifactId}@${block.figureRef.revisionId}`;
       }
       const status = block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration" ? "\n\n> [!CAUTION] 数值或来源语境待校准；作者文字已保留。" : block.updateStatus === "missing" || block.basis === "missing" ? "\n\n> [!NOTE] 待补：此处没有可用的已选来源或已执行结果。" : block.basis === "adopted_plan" ? "\n\n> 研究计划（已采纳设计；不代表已执行）。" : block.basis === "reproduction_report" ? "\n\n> 复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。" : block.basis === "hypothesis" || block.basis === "model_candidate" || block.basis === "author_claim" ? `\n\n> ${block.basis === "hypothesis" ? "待检验假设" : block.basis === "model_candidate" ? "模型候选，待作者采纳" : "作者主张"}。` : "";
-      const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(`${citation.sourceRef.artifactId}:${citation.sourceRef.revisionId}`) ?? "?"}]`).join("");
+      const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(referenceFor(citation)?.id ?? "") ?? "?"}]`).join("");
       const sourceMarks = block.resultRefs.length ? `\n\n> 结果来源：${block.resultRefs.map((ref) => `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} (${ref.output.digest.slice(0, 12)})`).join("；")}` : "";
       return `${block.text}${citationMarks}${status}${sourceMarks}`;
     }).filter(Boolean);

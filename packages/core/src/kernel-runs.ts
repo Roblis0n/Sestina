@@ -13,6 +13,7 @@ import {
   agentInt,
   parseAgentScope,
   parseAnalysisMethod,
+  parseAnalysisPreparationCommitment,
   parseAgentCandidateInput,
   isAgentScopeSubset,
   kernelRecord,
@@ -38,9 +39,10 @@ import {
   type TeamAnalysisArtifactName,
   PI_ANALYSIS_LIMITS,
 } from "@sestina/research";
-import { KernelMaterials } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationMemo } from "./kernel-materials.js";
 import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
+import { KernelLiteratureRegister } from "./kernel-literature-register.js";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
 import { readResultSource as readVerifiedResultSource, verifyResultsScope, verifySelectedResultSources } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
@@ -122,6 +124,11 @@ export class KernelRuns {
     private readonly now = Date.now,
   ) {
     this.repository = new RunRepository(db, projectId);
+  }
+  /** Exact source proofs may be reused only within the existing synchronous
+   * material-verification scope. No scope means no cache; failures are never cached. */
+  sourceVerification<T>(key:string,read:()=>T):T {
+    return withMaterialVerificationMemo(this.db,this.projectId,`run-source-proof:${key}`,read);
   }
   ensureSchema() {
     const version = this.db.get<{ v: number }>(
@@ -306,7 +313,8 @@ export class KernelRuns {
     };
   }
   verifyScope(scope: AgentScope) {
-    verifyAnalysisPreparation(this.db, this.projectId, scope);
+    verifyAnalysisPreparation(this.db, this.projectId, scope, this);
+    new KernelLiteratureRegister(this.db, this.projectId).verifyPreparation(scope);
     if (Date.parse(scope.validUntil) <= this.now()) agentFail("grant_expired");
     const materials = new KernelMaterials(this.db, this.projectId);
     const literature = new KernelLiterature(this.db, this.projectId);
@@ -315,15 +323,25 @@ export class KernelRuns {
         artifactId: m.artifactId,
         revisionId: m.revisionId,
       });
+      const indexedFragmentIds = new Set(source.fragments.map((fragment) => fragment.id));
       if (
         source.material.parsed.digest !== m.contentHash ||
         source.material.privacyVersion !== m.permissionVersion ||
-        m.fragmentIds.some((f) => !source.fragments.some((s) => s.id === f))
+        m.fragmentIds.some((f) => !indexedFragmentIds.has(f)) ||
+        m.selectedRanges?.some((range) => {
+          const fragment = source.fragments.find((item) => item.id === range.fragmentId);
+          return !fragment || range.end > fragment.locator.end - fragment.locator.start;
+        })
       )
         agentFail("source_changed");
       // A prefilled claim workflow must recheck its manuscript's matrix and
       // original-source dependencies at dispatch, not only at prefill time.
-      literature.validateMaterial(source.material);
+      if (source.material.authorMatrix) {
+        const adopted = literature.author.matrix({ artifactId: m.artifactId, revisionId: m.revisionId });
+        // A literature-draft scope is independently reconstructed below from
+        // its selected rows. Other consumers must validate the whole matrix.
+        if (scope.workflow?.kind !== "literature_draft") literature.author.assertCurrent(adopted.doc);
+      } else literature.validateMaterial(source.material);
     }
     literature.verifyScope(scope);
     if (["results_draft", "opinion_reply", "manuscript_draft"].includes(scope.workflow?.kind ?? ""))
@@ -350,6 +368,10 @@ export class KernelRuns {
     }
     if (scope.workflow?.kind === "analysis") {
       const method = parseAnalysisMethod(scope.workflow.config.method);
+      if (method.id === "ols-hc3") {
+        const preparation=parseAnalysisPreparationCommitment(scope.workflow.config.preparation,method);
+        if (preparation.version==="2.0.0" && !preparation.commonSample.agreement.origins) agentFail("unsupported_schema");
+      }
       if (method.id === "welch-two-sample") {
         const dictionary = scope.workflow.config.dataDictionary as Record<string, unknown>;
         const meaning = dictionary[method.variables.group];
@@ -365,6 +387,8 @@ export class KernelRuns {
         if (old.inputHash !== inputHash) agentFail("idempotency_conflict");
         return old;
       }
+      if (scope.workflow?.kind === "evidence_matrix" && scope.workflow.config.registerPreparation)
+        new KernelLiteratureRegister(this.db, this.projectId).verifyPreparation(scope);
       const run = this.repository.put({
         schemaVersion: AGENT_SCHEMA,
         id: id("run"),
@@ -2221,12 +2245,18 @@ export class KernelRuns {
     )
       agentFail("source_changed");
     if (offset > source.text.length) agentFail("invalid_record");
-    const end = Math.min(source.text.length, offset + limit);
+    const ranges = material.selectedRanges?.filter((range) => range.fragmentId === fragmentId);
+    const range = ranges?.find((item) => item.end > offset);
+    // Range-limited grants skip all unselected characters, even when the caller
+    // starts at zero, requests a large page, or probes a gap between excerpts.
+    const start = range ? Math.max(offset, range.start) : offset;
+    const end = range ? Math.min(range.end, start + limit) : ranges ? start : Math.min(source.text.length, start + limit);
+    const nextRange = range?.end === end ? ranges?.find((item) => item.start > end) : undefined;
     return {
-      text: source.text.slice(offset, end),
+      text: source.text.slice(start, end),
       sourceRef: source.sourceRef,
-      offset,
-      nextOffset: end < source.text.length ? end : null,
+      offset: start,
+      nextOffset: range ? (end < range.end ? end : nextRange?.start ?? null) : ranges ? null : end < source.text.length ? end : null,
       totalCharacters: source.text.length,
       outbound: material.outbound,
     };

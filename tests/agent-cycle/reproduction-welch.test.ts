@@ -5,7 +5,7 @@ import {
   compareReproductionTarget, computeAnalysisStatistics, kernelHash,
   parseAnalysisDataset, parseAnalysisMethod, parseReproductionContract,
   parseResultsSourceProjection, resultsSourceId,
-  type ReproductionTarget,
+  type ReproductionTarget, type ResultsSourceProjection, type AnalysisMethodWelch,
 } from "@sestina/research";
 import { KernelReproduction, WORKFLOW_TOOL_LIMITS } from "@sestina/core";
 import { AnalysisJobService, configureWindowsAnalysisRuntime, LOCAL_ANALYSIS_PROVIDER } from "@sestina/application";
@@ -22,9 +22,11 @@ function sourceFor(rows: { group: string; score: number }[]) {
   const statistics = computeAnalysisStatistics(parseAnalysisDataset(JSON.stringify(rows), "json", method), method);
   const ref = { schemaVersion: "1.0.0", sourceKind: "analysis-job", projectId: "project", runId: "run", jobAttemptId: "job", ownerTaskId: "task", ownerAgentId: "agent", goalRevision: 1, grantRevision: 1,
     executionIdentity: digest, manifestDigest: digest, inputSnapshotDigest: digest, methodDigest: kernelHash(method), input: { artifactId: "artifact", revisionId: "revision", digest, originalDigest: digest, parser: "json/1" }, output: { candidateId: "candidate", name: "statistics.json", digest: kernelHash(statistics), bytes: 100 } };
-  return parseResultsSourceProjection({ sourceId: resultsSourceId(ref), ref, status: "completed", method, statistics,
+  const projection = parseResultsSourceProjection({ sourceId: resultsSourceId(ref), ref, status: "completed", method, statistics,
     preparationCommitment: { version: "1.0.0", confirmationDigest: digest, sourceDigest: digest, snapshotDigest: digest },
     dataDictionary: {}, coverage: { inputRows: rows.length, processedRows: rows.length, unprocessedRows: 0 }, notes: [] });
+  if (projection.method.id !== "welch-two-sample" || "ols" in projection.statistics || !projection.statistics.welch) throw Error("fixture_welch_missing");
+  return projection as Extract<ResultsSourceProjection,{method:AnalysisMethodWelch}>;
 }
 const source = sourceFor([{group:"A",score:1},{group:"A",score:2},{group:"A",score:3},{group:"B",score:2},{group:"B",score:4},{group:"B",score:6},{group:"B",score:8}]);
 const declared = { id: "welch-two-sample", tails: "two-sided", confidenceLevel: 0.95 };
@@ -40,7 +42,6 @@ function mapping(t: ReproductionTarget, change: Record<string, unknown>): Reprod
 describe("Welch paper reproduction contract", () => {
   it("maps group n, mean and sample SD separately from every ordered contrast result", () => {
     const w = source.statistics.welch;
-    if (!w) throw Error("fixture_welch_missing");
     for (const [metric,value,unit] of [
       ["nonmissingRows",3,"records"], ["mean",2,"points"], ["sampleStandardDeviation",1,"points"],
       ["meanDifference",w.estimate,"points"], ["standardError",w.standardError,"points"], ["degreesOfFreedom",w.degreesOfFreedom,"dimensionless"],
@@ -59,7 +60,7 @@ describe("Welch paper reproduction contract", () => {
     expect(compareReproductionTarget({ ...base, reportedMethod: { ...declared, tails: "one-sided" } } as ReproductionTarget,source).judgment).toBe("scope_uncertain");
     expect(compareReproductionTarget({ ...base, reportedMethod: { ...declared, confidenceLevel: 0.9 } } as ReproductionTarget,source).judgment).toBe("scope_uncertain");
     expect(compareReproductionTarget(mapping(base,{ outputUnit:"kg" }),source).judgment).toBe("unit_uncertain");
-    expect(compareReproductionTarget(target("degreesOfFreedom",source.statistics.welch?.degreesOfFreedom ?? null,"points"),source).judgment).toBe("unit_uncertain");
+    expect(compareReproductionTarget(target("degreesOfFreedom",source.statistics.welch.degreesOfFreedom,"points"),source).judgment).toBe("unit_uncertain");
     expect(compareReproductionTarget(target("nonmissingRows",3,"points"),source).judgment).toBe("unit_uncertain");
     expect(compareReproductionTarget(mapping({ ...base, unit:"other" },{ conversion:{ scale:2,offset:5,reason:"Invalid affine difference" } }),source).judgment).toBe("unit_uncertain");
     expect(compareReproductionTarget(mapping({ ...base, unit:"other", value:6 },{ conversion:{ scale:2,offset:0,reason:"Declared scale" } }),source)).toMatchObject({ actual:6, judgment:"within_tolerance" });

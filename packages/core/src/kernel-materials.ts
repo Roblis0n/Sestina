@@ -382,13 +382,14 @@ export class KernelMaterials {
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
     commitGuard?: () => void,
+    authorMatrix?: ManagedMaterial["authorMatrix"],
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure, commitGuard));
+      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure, commitGuard, authorMatrix));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -407,6 +408,7 @@ export class KernelMaterials {
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
     commitGuard?: () => void,
+    authorMatrix?: ManagedMaterial["authorMatrix"],
   ): Promise<MaterialCandidate> {
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
@@ -484,6 +486,7 @@ export class KernelMaterials {
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
       ...(literature ? { literature } : {}),
+      ...(authorMatrix ? { authorMatrix } : {}),
       ...(results ? { results } : {}),
       ...(opinions ? { opinions } : {}),
       ...(manuscript ? { manuscript } : {}),
@@ -526,6 +529,7 @@ export class KernelMaterials {
       ...(derivedFromCandidateIds === undefined ? {} : { derivedFromCandidateIds }),
       ...(textRevision ? { textRevision } : {}),
       ...(literature ? { literature } : {}),
+      ...(authorMatrix ? { authorMatrix } : {}),
       ...(results ? { results } : {}),
       ...(opinions ? { opinions } : {}),
       ...(manuscript ? { manuscript } : {}),
@@ -674,6 +678,31 @@ export class KernelMaterials {
     if (Number(result.changes) !== 1)
       throw new KernelFault("idempotency_conflict");
   }
+  /** Only records in the reserved, content-checked metadata-selection namespace are internal. */
+  isBibliographySelectionRecord(id: string): boolean {
+    const row = this.db.get<{ request_id: string; data: string }>(
+      "SELECT request_id,data FROM research_material_candidates WHERE project_id=? AND candidate_id=?", this.projectId, id,
+    );
+    if (!row) return false;
+    const match = /^metadata-selection:(request|provenance):([a-f0-9]{64})$/u.exec(row.request_id);
+    if (!match) return false;
+    const candidate = parseCandidate(JSON.parse(row.data) as unknown), material = candidate.material;
+    if (candidate.id !== id || candidate.projectId !== this.projectId || material.mode !== "text" ||
+        material.name !== (match[1] === "request" ? "文献查询选择请求.json" : "文献元数据转换记录.json")) throw new KernelFault("corrupt_state");
+    const original = this.blob(material.original.digest, material.original.bytes).toString("utf8"),
+      parsed = this.blob(material.parsed.digest, material.parsed.bytes).toString("utf8");
+    if (original !== parsed) throw new KernelFault("corrupt_state");
+    const record = JSON.parse(parsed) as unknown;
+    if (match[1] === "request") {
+      const value = kernelRecord(record, ["schemaVersion", "kind", "stableKey"]);
+      if (value.schemaVersion !== "1.0.0" || value.kind !== "crossref_selection_request" ||
+          typeof value.stableKey !== "string" || !/^[a-f0-9]{64}$/u.test(value.stableKey)) throw new KernelFault("corrupt_state");
+    } else {
+      const value = kernelRecord(record, ["schemaVersion", "kind", "source", "sourceIdentity", "previousIdentity", "result", "selected", "previewHash"]);
+      if (value.schemaVersion !== "1.0.0" || value.kind !== "crossref_bibliography_selection" || kernelHash(value) !== match[2]) throw new KernelFault("corrupt_state");
+    }
+    return true;
+  }
   list() {
     const artifacts: ResearchArtifact[] = this.db
       .all<{ data: string }>(
@@ -688,15 +717,26 @@ export class KernelMaterials {
     const exists = this.db.get(
       "SELECT name FROM sqlite_schema WHERE name='research_material_candidates'",
     );
-    const candidates = exists
-      ? this.db
-          .all<{ candidate_id: string }>(
-            "SELECT candidate_id FROM research_material_candidates WHERE project_id=? AND status='pending' ORDER BY rowid",
-            this.projectId,
-          )
-          .map((row) => this.candidate(row.candidate_id))
-      : [];
-    return { artifacts, candidates };
+    const candidates: MaterialCandidate[] = [], unavailableCandidates: { id: string; kind: "candidate" | "metadata_support"; reason: string }[] = [];
+    const rows = exists ? this.db.all<{ candidate_id: string; request_id: string }>(
+      "SELECT candidate_id,request_id FROM research_material_candidates WHERE project_id=? AND status='pending' ORDER BY rowid", this.projectId,
+    ) : [];
+    for (const row of rows) {
+      const internalIdentity = /^metadata-selection:(?:request|provenance):[a-f0-9]{64}$/u.test(row.request_id);
+      let internal = false;
+      try {
+        internal = internalIdentity && this.isBibliographySelectionRecord(row.candidate_id);
+        const candidate = this.candidate(row.candidate_id);
+        if (!internal) candidates.push(candidate);
+      } catch (error) {
+        // Isolate only the failed pending candidate. Canonical artifact decoding
+        // above still fails closed; unavailable evidence is never made adoptable.
+        const reason = error instanceof MaterialFault ? (error.reasons[0] ?? "material_unavailable") :
+          error instanceof KernelFault ? error.code : "corrupt_state";
+        unavailableCandidates.push({ id: row.candidate_id, kind: internal ? "metadata_support" : "candidate", reason });
+      }
+    }
+    return { artifacts, candidates, unavailableCandidates };
   }
   read(input: unknown) {
     const v = kernelRecord(input, [
@@ -780,13 +820,12 @@ export class KernelMaterials {
     };
   }
   export(input: unknown) {
-    const v = kernelRecord(input, ["artifactId", "revisionId", "part"]);
+    const v = kernelRecord(input, ["artifactId", "revisionId", "candidateId", "part"]);
     if (!["original", "parsed", "index"].includes(String(v.part)))
       throw new KernelFault("invalid_record");
-    const source = this.read({
-      artifactId: v.artifactId,
-      revisionId: v.revisionId,
-    });
+    const source = this.read(v.candidateId !== undefined
+      ? { candidateId: v.candidateId, ...(v.artifactId !== undefined ? { artifactId: v.artifactId } : {}), ...(v.revisionId !== undefined ? { revisionId: v.revisionId } : {}) }
+      : { artifactId: v.artifactId, revisionId: v.revisionId });
     const part = v.part as "original" | "parsed" | "index",
       ref = source.material[part];
     return {

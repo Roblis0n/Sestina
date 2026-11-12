@@ -95,8 +95,9 @@ describe("version 2.0.0 statistics in the isolated Python child", () => {
         { group: "E", nonmissingRows: 1, sum: 3.5, minimum: 3.5, maximum: 3.5, median: 3.5, sampleStandardDeviation: null, undefinedMetrics: { sampleStandardDeviation: "requires_at_least_two_values" } },
       ],
     });
-    expect(result.statistics?.sampleStandardDeviation).toBeCloseTo(Math.sqrt(2747 / 288), 14);
-    expect(result.statistics?.groups[0]?.sampleStandardDeviation).toBeCloseTo(Math.sqrt(16 / 3), 14);
+    if (!result.statistics || "ols" in result.statistics) throw Error("expected_descriptive_statistics");
+    expect(result.statistics.sampleStandardDeviation).toBeCloseTo(Math.sqrt(2747 / 288), 14);
+    expect(result.statistics.groups[0]?.sampleStandardDeviation).toBeCloseTo(Math.sqrt(16 / 3), 14);
   });
 
   it("preserves representable tiny variation and subnormal medians in actual Python output", async () => {
@@ -115,8 +116,9 @@ describe("version 2.0.0 statistics in the isolated Python child", () => {
     expect(result.status, JSON.stringify(result.safeLog)).toBe("completed");
     expect(result.exitCode).toBe(0);
     expect(result.executionEvidence?.inputDigest).toMatch(/^[a-f0-9]{64}$/);
-    const tiny = result.statistics?.groups.find((group) => group.group === "tiny"),
-      subnormal = result.statistics?.groups.find((group) => group.group === "subnormal");
+    if (!result.statistics || "ols" in result.statistics) throw Error("expected_descriptive_statistics");
+    const tiny = result.statistics.groups.find((group) => group.group === "tiny"),
+      subnormal = result.statistics.groups.find((group) => group.group === "subnormal");
     expect(tiny?.sampleStandardDeviation).toBeGreaterThan(0);
     expect((tiny?.sampleStandardDeviation ?? 0) / 1e-200).toBeCloseTo(Math.SQRT2, 14);
     expect(subnormal?.median).toBe(Number.MIN_VALUE);

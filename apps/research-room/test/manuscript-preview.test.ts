@@ -72,6 +72,47 @@ describe("manuscript local Markdown preview", () => {
     expect(markdown).not.toContain("Required citation records");
   });
 
+  it("uses each citation's explicit bibliography identity while retaining its material location", () => {
+    const appendix = { ...sourceRef, artifactId: "rart_appendix", revisionId: "rrev_appendix", fragmentId: "appendix-1" };
+    const cite = (ref: typeof sourceRef, referenceId: string, blockId: string) => ({
+      sourceKey: `source-${blockId}`, start: 0, end: 2, quote: "原文", locator: { kind: "text", start: 0, end: 2 }, sourceRef: ref,
+      manuscriptLocation: { sectionId: "section-1", blockId, offset: 0 }, referenceId,
+    });
+    const references = [
+      { id: "entry-a", sourceRef, sourceName: "正文.txt", title: "Article A", authors: [], year: null, doi: null, missingFields: ["author", "year", "doi"] as ("author" | "year" | "doi")[] },
+      { id: "entry-b", sourceRef, sourceName: "正文.txt", title: "Article B", authors: [], year: null, doi: null, missingFields: ["author", "year", "doi"] as ("author" | "year" | "doi")[] },
+    ];
+    const markdown = markdownFor(document([{ id: "section-1", kind: "discussion", title: "讨论", blocks: [
+      block({ id: "block-1", text: "First author's claim.", basis: "author_claim", citations: [cite(sourceRef, "entry-a", "block-1")] }),
+      block({ id: "block-2", text: "Second author's claim.", basis: "author_claim", citations: [cite(sourceRef, "entry-b", "block-2")] }),
+      block({ id: "block-3", text: "Appendix author's claim.", basis: "author_claim", sourceRefs: [appendix], citations: [cite(appendix, "entry-a", "block-3")] }),
+    ] }], references));
+
+    expect(markdown).toContain("First author's claim.[1]");
+    expect(markdown).toContain("Second author's claim.[2]");
+    expect(markdown).toContain("Appendix author's claim.[1]");
+    expect(markdown).toContain("作者主张");
+    expect(markdown).toContain("Article A");
+    expect(markdown).toContain("Article B");
+  });
+
+  it("keeps a historical citation on its original reference when the same material gains an explicit author reference", () => {
+    const ordinary = block({ text: "Historical review.", basis: "source_fact" });
+    const selected = block({ id: "block-2", text: "New author argument.", basis: "author_claim", citations: [{ ...ordinary.citations[0]!, referenceId: "author-entry", manuscriptLocation: { sectionId: "section-1", blockId: "block-2", offset: 0 } }] });
+    const makeReference = (id: string, title: string) => ({ id, sourceRef, sourceName: "same-material.txt", title, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi"] as ("author" | "year" | "doi")[] });
+    const markdown = markdownFor(document([{ id: "section-1", kind: "discussion", title: "讨论", blocks: [ordinary, selected] }], [makeReference("legacy-entry", "Historical bibliography"), makeReference("author-entry", "Author selection")]));
+
+    expect(markdown).toContain("Historical review.[1]");
+    expect(markdown).toContain("New author argument.[2]");
+  });
+
+  it("uses the Kernel's historical citation projection when an unused explicit reference shares the same material", () => {
+    const legacy = block({ text: "Historical review." });
+    const makeReference = (id: string, title: string) => ({ id, sourceRef, sourceName: "same-material.txt", title, authors: [], year: null, doi: null, missingFields: ["author", "year", "doi"] as ("author" | "year" | "doi")[] });
+    const input = document([{ id: "section-1", kind: "discussion", title: "讨论", blocks: [legacy] }], [makeReference("legacy-entry", "Historical bibliography"), makeReference("unused-author-entry", "Unused author selection")]);
+    expect(markdownFor(input, [{ blockId: "block-1", citationIndex: 0, referenceId: "legacy-entry" }])).toContain("Historical review.[1]");
+  });
+
   it("labels planned methods and reproduction report text without claiming execution", () => {
     const markdown = markdownFor(document([
       { id: "section-plan", kind: "methods", title: "方法", blocks: [block({ id: "plan-block", kind: "design", text: "Planned analysis.", basis: "adopted_plan", planRef: { kind: "design", candidateId: "design-candidate", draftId: "design-draft" }, citations: [], sourceRefs: [] })] },

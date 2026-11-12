@@ -1,3 +1,4 @@
+import { bibliographyMetadataChoices, previewBibliographyMetadataSelection, importBibliographyMetadataSelection } from "./research-workflows/bibliography-selection.js";
 import { windowsPiOutboundPreview } from "./agent/hosts/task-prompt.js";
 import {
   openResearchDeliberationKernel,
@@ -429,18 +430,21 @@ export class KernelApplicationApi implements KernelApplicationPort {
     const fields: Record<string, readonly string[]> = {
       backup_project:[],
       figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
-      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_bibliography_choices:["input"], manuscript_bibliography_preview:["input"], manuscript_bibliography_save:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
+      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_author_evidence_choices:["input"], manuscript_author_evidence_preview:["input"], manuscript_author_evidence_save:["input"], manuscript_bibliography_choices:["input"], manuscript_bibliography_preview:["input"], manuscript_bibliography_save:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
       manuscript_external_list:["input"], manuscript_external_read:["input"], manuscript_external_compare:["input"], manuscript_external_save:["input"],
       workflow_opinions_docx_preview:["input"], workflow_opinions_docx_import:["input"],
+      workflow_opinions_author_choices:["input"], workflow_opinions_author_link_preview:["input"], workflow_opinions_author_link_save:["input"], workflow_opinions_author_claim_preview:["input"], workflow_opinions_author_claim_save:["input"],
       agent_memory_proposal:["input"],
       branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
       impact_preview:["input"],impact_prepare:["input"],
       workflow_text_revision:["input"],workflow_text_revision_save:["input"],workflow_text_revision_prepare:["input"],
       reproduction_list:["input"],reproduction_read:["input"],reproduction_save:["input"],reproduction_prefill:["input"],reproduction_sources:["input"],reproduction_compare:["input"],reproduction_report:["input"],reproduction_save_report:["input"],reproduction_prepare:["input"],reproduction_export:["input"],
+      workflow_ols_common_preview:["input"],workflow_ols_comparison_preview:["input"],workflow_ols_comparison_local:["input"],
       workflow_analysis_preview:["input"],workflow_results_sources:["input"],workflow_results_input:["input"],workflow_results_local:["input"],workflow_results_read:["input"],workflow_results_save:["input"],workflow_results_compare:["input"],workflow_results_prepare:["input"],
       workflow_opinions_delivery_choices:["input"],workflow_opinions_list:[],workflow_opinions_open:["input"],workflow_opinions_read:["input"],workflow_opinions_save:["input"],workflow_opinions_preview:["input"],workflow_opinions_adoptions:["input"],workflow_opinions_link_adoption:["input"],workflow_opinions_apply_reply_candidate:["input"],workflow_opinions_prepare_matrix:["input"],workflow_opinions_prepare_replies:["input"],workflow_opinions_decompose_input:["input"],workflow_opinions_reply_input:["input"],workflow_opinions_revision:["input"],workflow_opinions_revision_save:["input"],workflow_opinions_revision_prepare:["input"],workflow_opinions_revision_recover:["input"],workflow_opinions_source_preview:["input"],workflow_opinions_source_refresh:["input"],workflow_opinions_target_reanchor:["input"],workflow_opinions_review_response_basis:["input"],
       workflow_research_design_list:[],workflow_research_design_read:["input"],workflow_research_design_create:["input"],workflow_research_design_save:["input"],workflow_research_design_draft_input:["input"],workflow_research_design_save_candidate:["input"],workflow_research_design_adoption_preview:["input"],workflow_research_design_prepare_adoption:["input"],workflow_research_design_record_adoption:["input"],workflow_research_design_step_readiness:["input"],workflow_research_design_prepare_step:["input"],workflow_research_design_link_run:["input"],
-      workflow_literature_read:["input"],workflow_literature_input:["input"],workflow_literature_save:["input"],workflow_literature_prepare:["input"],workflow_literature_claims:["input"],workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
+      workflow_author_matrix_open:["input"],workflow_author_matrix_read:["input"],workflow_author_matrix_material:["input"],workflow_author_matrix_save:["input"],workflow_author_matrix_prepare:["input"],workflow_author_matrix_export:["input"],workflow_literature_matrix:["input"],
+      workflow_register_read:["input"],workflow_register_sources:["input"],workflow_register_preview:["input"],workflow_register_mutate:["input","confirmed"],workflow_register_export:["input"],workflow_metadata_choices:["input"],workflow_metadata_selection_preview:["input"],workflow_metadata_selection_import:["input"],workflow_literature_read:["input"],workflow_literature_input:["input"],workflow_literature_save:["input"],workflow_literature_prepare:["input"],workflow_literature_claims:["input"],workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
       agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],agent_analysis_plans:["input"],agent_analysis_preview:["input"],agent_analysis_approve:["input","confirmed"],
       enable_host_bridge: [],
       legacy_history: ["sourceKind", "limit", "cursor"],
@@ -562,12 +566,29 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action === "manuscript_record_adoption") return k.manuscriptRecordAdoption(body.input, cap);
     if(action === "manuscript_check_updates") return k.manuscriptCheckUpdates(body.input, cap);
     if(action === "manuscript_update") return k.manuscriptUpdate(body.input, cap);
+    if(action === "manuscript_author_evidence_choices") return k.manuscriptAuthorEvidenceChoices(body.input, cap);
+    if(action === "manuscript_author_evidence_preview") return k.manuscriptAuthorEvidencePreview(body.input, cap);
+    if(action === "manuscript_author_evidence_save") return k.manuscriptAuthorEvidenceSave(body.input, cap);
     if(action === "manuscript_bibliography_choices") return k.manuscriptBibliographyChoices(body.input, cap);
     if(action === "manuscript_bibliography_preview") return k.manuscriptBibliographyPreview(body.input, cap);
     if(action === "manuscript_bibliography_save") return k.manuscriptBibliographySave(body.input, cap);
     if(action === "manuscript_handoff_preview") return k.manuscriptHandoffPreview(body.input, cap);
     if(action === "manuscript_export_projection") return k.manuscriptExportProjection(body.input, cap);
     if(typeof action==="string" && action.startsWith("workflow_")) {
+      if(action==="workflow_register_read")return k.literatureRegisterRead(body.input,cap);
+      if(action==="workflow_author_matrix_open")return k.authorMatrixRead("open",body.input,cap);
+      if(action==="workflow_author_matrix_read")return k.authorMatrixRead("read",body.input,cap);
+      if(action==="workflow_author_matrix_material")return k.authorMatrixRead("material",body.input,cap);
+      if(action==="workflow_author_matrix_save")return k.saveAuthorMatrix(body.input,cap);
+      if(action==="workflow_author_matrix_prepare")return k.prepareAuthorMatrix(body.input,cap);
+      if(action==="workflow_author_matrix_export")return k.exportAuthorMatrix(body.input,cap);
+      if(action==="workflow_register_sources")return k.literatureRegisterSources(body.input,cap);
+      if(action==="workflow_register_preview")return k.literatureRegisterPreview(body.input,cap);
+      if(action==="workflow_register_mutate"){if(body.confirmed!==true)agentFail("authority_required");return k.literatureRegisterMutate(body.input,cap);}
+      if(action==="workflow_register_export")return k.literatureRegisterExport(body.input,cap);
+      if(action==="workflow_metadata_choices")return bibliographyMetadataChoices(k,cap,body.input);
+      if(action==="workflow_metadata_selection_preview")return previewBibliographyMetadataSelection(k,cap,body.input);
+      if(action==="workflow_metadata_selection_import")return importBibliographyMetadataSelection(k,cap,body.input);
       if(action==="workflow_bibliography_import") {
         const v=kernelRecord(body.input,["format","text","requestId","previousMaterial"]);kernelText(v.text,2097152);agentId(v.requestId);
         let existing:ReturnType<typeof parseBibliographyEntry>[]=[],derivedFromCandidateIds:string[]=[];
@@ -618,6 +639,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       }
       if(action==="workflow_analysis_preview")return k.previewAnalysisPreparation(body.input,cap);
       if(action==="workflow_results_sources")return k.resultsSources(body.input,cap);
+      if(action==="workflow_ols_common_preview")return k.previewOlsCommonSample(body.input,cap);
+      if(action==="workflow_ols_comparison_preview")return k.previewOlsComparison(body.input,cap);
+      if(action==="workflow_ols_comparison_local")return k.createLocalOlsComparison(body.input,cap);
       if(action==="workflow_results_input")return k.resultsInput(body.input,cap);
       if(action==="workflow_results_local")return k.createLocalResults(body.input,cap);
       if(action==="workflow_results_read")return k.resultsRead(body.input,cap);
@@ -625,6 +649,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="workflow_results_compare")return k.compareResults(body.input,cap);
       if(action==="workflow_results_prepare")return k.prepareResults(body.input,cap);
       if(action==="workflow_literature_read")return k.literatureRead(body.input,cap);
+      if(action==="workflow_literature_matrix")return k.literatureMatrix(body.input,cap);
       if(action==="workflow_literature_input")return k.literatureInput(body.input,cap);
       if(action==="workflow_literature_save")return k.saveLiterature(body.input,cap);
       if(action==="workflow_literature_prepare")return k.prepareLiterature(body.input,cap);
@@ -633,6 +658,11 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="workflow_text_revision_save")return k.saveClaimRevision(body.input,cap);
       if(action==="workflow_text_revision_prepare")return k.prepareClaimRevision(body.input,cap);
       if(action==="workflow_opinions_list"){kernelRecord(body.input??{},[]);return k.opinionList(cap);}
+      if(action==="workflow_opinions_author_choices")return k.opinionAuthorChoices(body.input,cap);
+      if(action==="workflow_opinions_author_link_preview")return k.opinionAuthorLinkPreview(body.input,cap);
+      if(action==="workflow_opinions_author_link_save")return k.opinionAuthorLinkSave(body.input,cap);
+      if(action==="workflow_opinions_author_claim_preview")return k.opinionAuthorClaimPreview(body.input,cap);
+      if(action==="workflow_opinions_author_claim_save")return k.opinionAuthorClaimSave(body.input,cap);
       if(action==="workflow_opinions_open")return k.opinionOpen(body.input,cap);
       if(action==="workflow_opinions_read")return k.opinionRead(body.input,cap);
       if(action==="workflow_opinions_save")return k.opinionSave(body.input,cap);

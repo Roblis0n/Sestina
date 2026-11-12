@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { OlsResultsTable } from "./OlsResultsTable.js";
+import { OlsComparisonPanel } from "./OlsComparisonPanel.js";
 import { researchRoomApi } from "../../api/client.js";
 import {
   decodeAgentRun,
@@ -145,15 +147,15 @@ export function ResultsWorkflowPanel({
           );
         if (chosen) {
           setSelected(chosen.sourceId);
-          setGroups(chosen.statistics.groups.map((g) => g.group).filter((group): group is string => group !== null));
+          setGroups((chosen.statistics.groups ?? []).map((g) => g.group).filter((group): group is string => group !== null));
           setMetrics([...resultsMetricsForMethod(chosen.method)]);
           setIncludeMissingGroup(false);
           reset();
         } else
           setError(
             say(
-              "该运行暂无可核验的描述统计产物。",
-              "This run has no verifiable descriptive statistics output.",
+              "该运行暂无可核验的受支持统计产物。",
+              "This run has no verifiable supported statistics output.",
             ),
           );
         if (root.current) {
@@ -182,11 +184,11 @@ export function ResultsWorkflowPanel({
   }, [projectId]);
   const chosen = sources.find((s) => s.sourceId === selected);
   const availableMetrics = chosen ? resultsMetricsForMethod(chosen.method) : [];
-  const availableGroups = chosen?.statistics.groups.flatMap((group) => group.group === null ? [] : [group.group]) ?? [];
+  const availableGroups = chosen?.statistics.groups?.flatMap((group) => group.group === null ? [] : [group.group]) ?? [];
   const hasMissingGroupBucket =
     chosen?.method.version === "2.0.0" &&
     chosen.method.variables.group !== null &&
-    chosen.statistics.groups.some((group) => group.group === null);
+    chosen.statistics.groups?.some((group) => group.group === null);
   return (
     <details ref={root} className="kernel-workflow-panel results-workflow">
       <summary>
@@ -224,7 +226,7 @@ export function ResultsWorkflowPanel({
             onChange={(e) => {
               const s = sources.find((v) => v.sourceId === e.target.value);
               setSelected(e.target.value);
-              setGroups(s?.statistics.groups.map((g) => g.group).filter((group): group is string => group !== null) ?? []);
+              setGroups(s?.statistics.groups?.map((g) => g.group).filter((group): group is string => group !== null) ?? []);
               setMetrics(s ? [...resultsMetricsForMethod(s.method)] : []);
               setIncludeMissingGroup(false);
               reset();
@@ -274,7 +276,7 @@ export function ResultsWorkflowPanel({
             {chosen.notes.map((n, i) => (
               <p key={i}>{n}</p>
             ))}
-            {chosen.method.id !== "welch-two-sample" && <fieldset>
+            {chosen.method.id !== "welch-two-sample" && chosen.method.id !== "ols-hc3" && <fieldset>
               <legend>{say("选择指标", "Select metrics")}</legend>
               {availableMetrics.map((m) => (
                 <label key={m}>
@@ -294,7 +296,7 @@ export function ResultsWorkflowPanel({
                 </label>
               ))}
             </fieldset>}
-            {chosen.method.id !== "welch-two-sample" && <fieldset>
+            {chosen.method.id !== "welch-two-sample" && chosen.method.id !== "ols-hc3" && <fieldset>
               <legend>{say("选择分组", "Select groups")}</legend>
               {hasMissingGroupBucket && (
                 <label data-testid="results-missing-group">
@@ -329,7 +331,7 @@ export function ResultsWorkflowPanel({
             </fieldset>}
             {chosen.method.id === "welch-two-sample" && <p>{say("有序差值", "Ordered contrast")}: {chosen.method.comparison.comparisonGroup} − {chosen.method.comparison.referenceGroup} · {say("分组变量含义", "Group variable meaning")}: {chosen.dataDictionary[chosen.method.variables.group] ?? say("未提供", "not provided")} · {say("单位", "Unit")}: {chosen.method.preparation.dictionary.unit}. {say("数值核验不证明代表性、独立性、分布条件、实际意义或因果关系。", "Numerical verification does not establish representativeness, independence, distributional assumptions, practical importance or causation.")}</p>}
             {chosen.method.id === "welch-two-sample" && chosen.statistics.welch && <section aria-label={say("Welch 已核验结果", "Verified Welch results")}>
-              <div className="workflow-table-scroll welch-group-table" role="region" tabIndex={0} aria-label={say("两组统计表", "Two-group statistics table")}><table><thead><tr><th>{say("组别", "Group")}</th><th>n</th><th>{say("均值", "Mean")}</th><th>{say("样本标准差", "Sample standard deviation")}</th></tr></thead><tbody>{chosen.statistics.groups.map((group) => <tr key={group.group}><th scope="row">{group.group}</th><td>{displayStatistic(group.nonmissingRows, en)}</td><td>{displayStatistic(group.mean, en)}</td><td>{displayStatistic(group.sampleStandardDeviation, en)}</td></tr>)}</tbody></table></div>
+              <div className="workflow-table-scroll welch-group-table" role="region" tabIndex={0} aria-label={say("两组统计表", "Two-group statistics table")}><table><thead><tr><th>{say("组别", "Group")}</th><th>n</th><th>{say("均值", "Mean")}</th><th>{say("样本标准差", "Sample standard deviation")}</th></tr></thead><tbody>{(chosen.statistics.groups ?? []).map((group) => <tr key={group.group}><th scope="row">{group.group}</th><td>{displayStatistic(group.nonmissingRows, en)}</td><td>{displayStatistic(group.mean, en)}</td><td>{displayStatistic(group.sampleStandardDeviation, en)}</td></tr>)}</tbody></table></div>
               <dl className="workflow-counts">{([
                 ["meanDifference", chosen.statistics.welch.estimate], ["standardError", chosen.statistics.welch.standardError], ["degreesOfFreedom", chosen.statistics.welch.degreesOfFreedom], ["tStatistic", chosen.statistics.welch.t], ["pTwoSided", chosen.statistics.welch.pTwoSided], ["ci95Lower", chosen.statistics.welch.ci95.lower], ["ci95Upper", chosen.statistics.welch.ci95.upper],
               ] as const).map(([metric, value]) => <div key={metric}><dt>{resultMetricLabel(metric, en)}</dt><dd>{displayStatistic(value, en)}</dd></div>)}</dl>
@@ -337,6 +339,7 @@ export function ResultsWorkflowPanel({
               <p>{say("样本流：输入 / 所选两组 / 其他组 / 所选组缺失 / 参照组有效 / 比较组有效", "Sample flow: input / selected groups / other groups / missing selected-group values / valid reference / valid comparison")}: {chosen.statistics.welch.sampleFlow.inputRows} / {chosen.statistics.welch.sampleFlow.selectedRows} / {chosen.statistics.welch.sampleFlow.unselectedRows} / {chosen.statistics.welch.sampleFlow.missingValueRows} / {chosen.statistics.welch.sampleFlow.referenceValidRows} / {chosen.statistics.welch.sampleFlow.comparisonValidRows}.</p>
               <p>{chosen.statistics.welch.sampleFlow.unitCheck === "checked" ? say("提供的单位标识已检查；这不证明独立性。", "Supplied unit identifiers were checked; this does not prove independence.") : say("未提供单位标识，无法检查重复或跨组单位。", "No unit identifier was supplied; repeated or cross-group units cannot be checked.")}</p>
             </section>}
+            <OlsResultsTable source={chosen} en={en} />
             <details>
               <summary>
                 {say(
@@ -362,7 +365,7 @@ export function ResultsWorkflowPanel({
             }}
           />
         </label>
-        {chosen?.method.id !== "welch-two-sample" && <label>
+        {chosen?.method.id !== "welch-two-sample" && chosen?.method.id !== "ols-hc3" && <label>
           <input
             type="checkbox"
             checked={outbound}
@@ -376,13 +379,13 @@ export function ResultsWorkflowPanel({
             "Allow the selected statistics, method conditions and dictionary in this writing task's outbound context",
           )}
         </label>}
-        {chosen?.method.id !== "welch-two-sample" && <p>
+        {chosen?.method.id !== "welch-two-sample" && chosen?.method.id !== "ols-hc3" && <p>
           {say(
             "原始数据、完整代码和 reproduction 包不随结果写作自动外发。下一步仍需查看任务外发范围并经原生确认。",
             "Raw data, full code and reproduction packages are not automatically sent for writing. Inspect the task's outbound scope and confirm it in the native dialog next.",
           )}
         </p>}
-        {chosen?.method.id !== "welch-two-sample" && <Button
+        {chosen?.method.id !== "welch-two-sample" && chosen?.method.id !== "ols-hc3" && <Button
           disabled={!chosen || !metrics.length || !goal.trim() || !outbound}
           onClick={() =>
             void act(async () => {
@@ -408,7 +411,7 @@ export function ResultsWorkflowPanel({
         >
           {say("核对结果写作外发内容", "Inspect Results writing context")}
         </Button>}
-        {chosen?.method.id === "welch-two-sample" && <Button
+        {(chosen?.method.id === "welch-two-sample" || chosen?.method.id === "ols-hc3") && <Button
           disabled={!goal.trim()}
           onClick={() => void act(async () => {
             const key = JSON.stringify({ sourceRef: chosen.ref, writingGoal: goal });
@@ -482,7 +485,7 @@ export function ResultsWorkflowPanel({
             </Button>
           </section>
         )}
-        {chosen?.method.id !== "welch-two-sample" && (executionHost !== "pi-cli" || !managedPi) && (
+        {chosen?.method.id !== "welch-two-sample" && chosen?.method.id !== "ols-hc3" && (executionHost !== "pi-cli" || !managedPi) && (
           <p>
             {say(
               "请在上方选择 Windows 独立 Pi 和受管多步，使用单 Agent 生成候选。",
@@ -492,6 +495,7 @@ export function ResultsWorkflowPanel({
         )}
       </fieldset>
       {localResult && <ResultsDraftPanel key={`${localResult.runId}:${localResult.candidateId}`} projectId={projectId} runId={localResult.runId} candidateId={localResult.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} initialView={localResult} />}
+      <OlsComparisonPanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} runs={runs} onCreated={onCreated} onDraft={setLocalResult} refresh={load} />
       <ResultsFigurePanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} onReview={onReview} />
       {error && (
         <p className="inline-error" role="alert">

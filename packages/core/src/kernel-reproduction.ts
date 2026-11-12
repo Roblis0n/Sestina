@@ -10,6 +10,10 @@ import {
   parseReproductionContract,
   parseReproductionOrigin,
   compareReproductionTarget,
+  compareOlsReproductionTarget,
+  resultsOlsModelId,
+  parseAnalysisPreparationCommitment,
+  olsCommonSampleRule,
   createAnalysisExecutionManifest,
   parseResearchArtifact,
   parseAnalysisMethod,
@@ -18,11 +22,13 @@ import {
   type ReproductionContract,
   type ReproductionRule,
   type ReproductionOrigin,
+  type OlsReproductionComparison,
+  type ReproductionNumberComparison,
   type AgentScope,
   type ResultsSourceRef,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
-import { KernelMaterials } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationScope } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelResults, resolveResultsSource } from "./kernel-results.js";
 
@@ -38,7 +44,7 @@ export interface ReportRecord {
   format: "sestina-reproduction-report";
   schemaVersion: "1.0.0";
   /** Absent on historical reports, whose original rendering must be preserved. */
-  presentationVersion?: "welch-readable/1";
+  presentationVersion?: "welch-readable/1" | "ols-readable/1" | "ols-readable/2";
   projectId: string;
   contractId: string;
   parentId: string | null;
@@ -134,6 +140,70 @@ export interface ReproductionAuthor {
   }[];
   limitations: string;
   rerunConditions: string;
+}
+function olsReportLabel(value:string|null|undefined):string|null {
+  if (!value) return null;
+  const labels:Record<string,string>={
+    prospective:"事前冻结于本次运行之前 / Frozen before this Run",post_hoc:"事后比较 / Post-hoc comparison",completed:"实际执行完成 / Execution completed",draft:"尚未批准或执行 / Awaiting approval and execution",ready:"已批准，尚未执行 / Approved, not executed",not_started:"尚未开始 / Not started",running:"执行中 / Running",cancel_requested:"正在取消 / Cancellation requested",pause_requested:"正在暂停 / Pause requested",paused:"已暂停 / Paused",cancelled:"已取消 / Cancelled",failed:"执行失败 / Execution failed",failed_or_unknown:"执行失败或结果未知 / Failed or result unknown",uncertain:"执行结果未知 / Execution result unknown",execution_unknown:"执行结果未知 / Execution result unknown",not_executed:"未执行 / Not executed",executed_result_unselected:"已执行，尚未选择可核验结果 / Executed; verified result not selected",
+    within_tolerance:"符合所选数值规则 / Within the selected numerical rule",outside_tolerance:"超出所选数值规则 / Outside the selected numerical rule",scope_uncertain:"方法或论文样本条件尚未证明 / Method or paper sample conditions remain unproven",mapping_uncertain:"变量或指标对应尚未确认 / Variable or metric mapping unconfirmed",unit_uncertain:"单位对应尚未确认 / Unit correspondence unconfirmed",missing_material:"缺少论文资料 / Paper material missing",missing_result:"缺少可核验数值 / Verified value missing",rule_unconfirmed:"数值规则或报告精度尚未确认 / Numerical rule or reported precision unconfirmed",unsupported:"超出当前支持范围 / Outside the supported scope",partial:"只有部分结果 / Partial result",
+    matched:"已核对一致 / Matched",mismatch:"不一致 / Mismatch",unproven:"尚未证明 / Unproven",not_required:"此指标不要求该推断条件 / Not required for this metric",available:"数值可用 / Value available",not_in_model:"未纳入所选模型 / Not included in the selected model",not_estimable:"不可估计 / Not estimable",probability_underflow:"概率下溢，保留非零概率的对数 / Probability underflow; nonzero log probability retained",representation_unavailable:"数值表示不可用 / Numeric representation unavailable",
+    conditions_or_paper_sample_unproven:"方法条件或与论文样本的对应尚未证明 / Method conditions or correspondence with the paper sample remain unproven",inference_mismatch:"论文推断方法与本机 HC3 约定不一致 / Paper inference differs from the local HC3 convention",target_material_missing:"缺少本项目标所需的论文资料 / Paper material required by this target is missing",reported_text_not_in_quote:"报告文本不在已绑定原句中 / Reported text is absent from the bound quotation",reported_value_not_in_text:"数值与报告原文不对应 / Numeric target does not match the reported text",reported_interval_endpoint_mismatch:"所选区间端点与原文不对应 / Selected interval endpoint does not match the paper",reported_precision_or_threshold_unconfirmed:"报告精度或阈值规则尚未确认 / Reported precision or threshold rule unconfirmed",verified_result_unavailable:"尚无可核验的执行结果 / Verified execution result unavailable",term_not_in_model:"目标变量项未纳入所选模型 / Target term is not included in the selected model",term_or_metric_unconfirmed:"变量项或指标尚未明确选择 / Term or metric not explicitly selected",model_variables_unconfirmed:"完整模型变量尚未核对一致 / Complete model variables not confirmed",variable_or_target_unit_unconfirmed:"变量或目标单位尚未核对一致 / Variable or target units not confirmed",source_or_model_identity_mismatch:"实际来源或模型身份不一致 / Actual source or model identity differs",exact_binding_unavailable:"确切数值绑定不可用 / Exact numerical binding unavailable",term_metric_mismatch:"变量项与指标类型不对应 / Term and metric types do not correspond",metric_unsupported:"指标超出当前支持范围 / Unsupported metric",non_numeric_target:"此项不是数值目标 / This is not a numerical target",
+    insufficient_sample:"样本不足以估计模型 / Insufficient sample",constant_predictor:"自变量没有变化 / Constant predictor",rank_deficient:"模型矩阵秩不足 / Rank-deficient model",ill_conditioned:"模型数值条件过差 / Ill-conditioned model",non_finite_input:"输入含非有限数值 / Non-finite input",numerical_failure:"无法可靠完成数值估计 / Numerical estimation failed",insufficient_residual_degrees_of_freedom:"残差自由度不足 / Insufficient residual degrees of freedom",perfect_fit:"数值上完美拟合，推断不可用 / Numerical perfect fit; inference unavailable",near_unit_leverage:"杠杆值接近1，HC3推断不可用 / Near-unit leverage; HC3 inference unavailable",zero_standard_error:"标准误为零，推断不可用 / Zero standard error; inference unavailable",t_out_of_range:"t值超出可表示范围 / t statistic outside representable range",interval_unrepresentable:"区间端点无法表示 / Interval endpoint unrepresentable",unrepresentable:"数值无法表示 / Value unrepresentable",constant_outcome:"因变量没有变化 / Constant outcome",
+    unknown:"未知 / Unknown",exact:"精确值 / Exact value",rounded:"舍入显示 / Rounded display",threshold:"概率阈值 / Probability threshold",synthetic_demo:"合成技术验收材料 / Synthetic technical acceptance material",original_declared:"原始数据（作者声明） / Original data (author declaration)",reconstructed_declared:"重建数据（作者声明） / Reconstructed data (author declaration)",ols:"普通最小二乘 / OLS",included:"包含截距 / Intercept included",excluded:"不含截距 / Intercept excluded",none:"无权重 / No weights",weighted:"使用权重 / Weighted",complete_cases:"完整案例 / Complete cases",hc3:"HC3异方差稳健协方差 / HC3 covariance",classical:"普通协方差／标准误 / Classical covariance or standard errors",clustered:"聚类协方差／标准误 / Clustered covariance or standard errors",other:"其他方法 / Other method","two-sided":"双侧 / Two-sided","one-sided":"单侧 / One-sided","student-t":"Student-t参考分布 / Student-t reference distribution",normal:"正态参考分布 / Normal reference distribution","n-k":"残差自由度n−k / Residual degrees of freedom n−k",predictor:"自变量 / Predictor",control:"控制项 / Control",
+  };
+  return labels[value] ?? "未能核验或完成；详见结构化执行来源 / Unverified or unfinished; see the structured execution provenance";
+}
+function readableOlsReport(r:ReportRecord,c:ReproductionContract) {
+  if (c.schemaVersion !== "ols-reproduction/1.0.0") return agentFail("relation_mismatch");
+  const escape=(value:string|number|null|undefined):string=>String(value ?? "未知 / Unknown").replaceAll("\\","\\\\").replace(/([`*[\]~$<>|])/g,"\\$1").replace(/\r\n|\r|\n/g,"<br>");
+  const table=(rows:readonly (readonly [string,string|number|null|undefined])[])=>`| 项目 / Field | 内容 / Value |\n| --- | --- |\n${rows.map(([key,value])=>`| ${escape(key)} | ${escape(value)} |`).join("\n")}`;
+  const paper=c.ols.paper, method=c.workflow ? parseAnalysisMethod(c.workflow.config.method) : null;
+  const human=r.presentationVersion==="ols-readable/2";
+  const label=(value:string|null|undefined):string|null|undefined=>human ? olsReportLabel(value) : value;
+  const conditionNames:Record<string,string>={identity:"执行身份 / Execution identity",model:"模型条件 / Model conditions",variables:"变量对应 / Variable mapping",units:"单位 / Units",sample:"论文样本对应 / Paper sample correspondence",inference:"推断条件 / Inference conditions"};
+  if (method && method.id!=="ols-hc3") agentFail("relation_mismatch");
+  const preparation=r.comparison.preparation as ReturnType<typeof parseAnalysisPreparationCommitment>|null|undefined;
+  const common=preparation?.version==="2.0.0" ? preparation.commonSample : null;
+  const sourceText=(source:typeof paper.source)=>source ? `${source.ref.artifactId}@${source.ref.revisionId}; fragment ${source.ref.fragmentId}; UTF-16 ${source.start}–${source.end}; SHA-256 ${source.ref.digest}` : null;
+  const selection=c.ols.selection;
+  const overview=table([
+    ["合同 / Contract",`${r.contractId}; SHA-256 ${r.comparison.contractDigest}`],["设定时点 / Timing",label(r.timing)],
+    ["论文位置 / Paper location",`${paper.tableLocator ?? "unknown"}; ${paper.modelColumn ?? "unknown"}`],["论文原文版本 / Paper source",sourceText(paper.source)],["论文原句 / Quotation",paper.source?.quote],
+    ["所选表版本与列 / Selected table version and column",selection.kind==="result" && selection.table ? `${selection.table.artifactId}@${selection.table.revisionId}; ${selection.table.column}` : "直接选择单模型 / Single model selection"],
+    ["真实模型 / Actual model",r.comparison.modelId],["Run",r.runId],["执行状态 / Execution",human ? [label(r.comparison.executionStatus),r.comparison.executionError ? label(r.comparison.executionError) : null].filter(Boolean).join("; ") : `${r.comparison.executionStatus}; ${r.comparison.executionError ?? ""}`],
+    ["真实结果 / Actual output",r.sourceRef ? `${r.sourceRef.output.name}; ${r.sourceRef.output.candidateId}; SHA-256 ${r.sourceRef.output.digest}` : null],
+    ["执行身份与代码 / Execution and code",r.sourceRef ? `${r.sourceRef.executionIdentity}; manifest ${r.sourceRef.manifestDigest}; ${r.comparison.codeDigestKind}: ${r.comparison.codeDigest}` : `${r.comparison.codeDigestKind}: ${r.comparison.codeDigest}`],
+    ["输入版本 / Input version",r.sourceRef ? `${r.sourceRef.input.artifactId}@${r.sourceRef.input.revisionId}; ${r.sourceRef.input.digest}` : c.workflow ? String(c.workflow.config.sourceKey) : null],
+    ["样本来源 / Local sample source",common ? `共同样本 / Common sample; side ${common.side}; agreement SHA-256 ${common.agreementDigest}; original choices ${common.agreement.origins?.map(origin=>origin.runId).join("; ") ?? "legacy origins unavailable"}` : "普通完整案例 / Ordinary complete cases"],
+    ["准备承诺 / Preparation commitment",preparation ? `v${preparation.version}; confirmation ${preparation.confirmationDigest}; source ${preparation.sourceDigest}; snapshot ${preparation.snapshotDigest}` : null],
+    ["论文样本声明 / Paper sample declaration",paper.sample],
+    ["论文样本证明 / Paper sample evidence","未证明与本机记录集合相同；本地共同样本不证明论文样本相同。 / Identity with the paper sample is unproven; local common records do not establish paper sample identity."],
+    ["比较范围 / Coverage",`${r.comparison.counts.compared}/${r.comparison.counts.total}; within tolerance ${r.comparison.counts.withinTolerance}; not compared ${r.comparison.counts.notCompared}`],
+    ["数据来源声明 / Data origin",`${label(c.dataOrigin)}; ${c.dataOriginNote}`],["作者条件声明 / Conditions",c.conditions],
+  ]);
+  const variables=method ? [method.variables.outcome,...method.variables.predictors].map(field=>`${field}: ${method.preparation.dictionary[field]?.meaning ?? "unknown"}; unit ${method.preparation.dictionary[field]?.unit ?? "unknown"}`).join("; ") : null;
+  const model=table([
+    ["本机方法 / Local method",method ? `${method.id}/${method.version}; ${method.algorithm}; OLS; intercept; no weights; HC3; two-sided Student-t approximation; residual df n−k; 95% CI` : null],
+    ["本机变量 / Local variables",variables],["本机准备 / Local preparation",method ? human ? `完整案例 / complete cases；保留重复记录 / keep all duplicates；严格十进制数值解析 / strict decimal parsing；缺失标记 / missing markers: ${Object.entries(method.preparation.missingMarkers).map(([field,markers])=>`${field}: ${markers.join(", ") || "无 / none"}`).join("; ")}；观察单位 / observation unit: ${method.preparation.observationUnit ?? "未知 / unknown"}；样本单位 / sample unit: ${method.preparation.sampleUnit ?? "未知 / unknown"}` : `missing ${method.missing}; duplicates ${method.duplicates}; numeric conversion ${method.preparation.numericConversion}; markers ${JSON.stringify(method.preparation.missingMarkers)}; observation ${method.preparation.observationUnit ?? "unknown"}; sample ${method.preparation.sampleUnit ?? "unknown"}` : null],
+    ["独立性声明 / Independence",method?.independence.rationale],
+    ["论文因变量 / Paper outcome",human ? `名称 / name: ${paper.outcome.name ?? "未知 / unknown"}；定义 / definition: ${paper.outcome.definition ?? "未知 / unknown"}；单位 / unit: ${paper.outcome.unit ?? "未知 / unknown"}；对应字段 / mapped field: ${paper.outcome.localField ?? "未知 / unknown"}` : JSON.stringify(paper.outcome)],["论文全部自变量与控制项 / Paper predictors and controls",paper.predictors.map(v=>`${v.name ?? "unknown"}; ${label(v.role)}; definition ${v.definition ?? "unknown"}; unit ${v.unit ?? "unknown"}; mapped field ${v.localField ?? "unknown"}`).join("; ")],
+    ["论文模型条件 / Paper model",`${label(paper.estimator)}; intercept ${label(paper.intercept)}; weights ${label(paper.weights)}; missing ${label(paper.missing)}`],
+    ["论文推断条件 / Paper inference",`${label(paper.covariance)}; ${label(paper.tails)}; confidence ${paper.confidenceLevel ?? "unknown"}; ${label(paper.referenceDistribution)}; df ${label(paper.degreesOfFreedom)}`],
+  ]);
+  const targets=r.comparison.rows.map(row=>{
+    if (!("conditions" in row)) return agentFail("relation_mismatch");
+    const t=c.targets.find(target=>target.id===row.targetId) ?? agentFail("relation_mismatch");
+    return `### ${escape(t.id)} · ${escape(t.olsMapping?.termId ?? "模型 / Model")} · ${escape(t.olsMapping?.metric ?? t.metric)}\n\n${table([
+      ["论文报告值 / Reported value",`${t.reportedText}; ${label(t.reportedValueKind)}; precision ${t.precision ?? "unknown"}`],["论文目标值与单位 / Target and unit",`${t.value ?? "unknown"}; ${t.unit ?? "unknown"}`],
+      ["论文原文位置 / Target source",`${t.manualLocator ?? "unknown"}; ${sourceText(t.source) ?? "unknown"}`],["论文原句 / Quotation",t.source?.quote],
+      ["实际值 / Actual value",row.rawActual],["结果状态 / Value status",label(row.valueStatus)],["概率对数 / log10 p",row.log10Probability],
+      ["实际模型、term 与指标 / Actual binding",row.binding ? `${row.binding.modelId}; ${row.binding.termId ?? "model"}; ${row.binding.metric}; ${row.binding.id}` : null],
+      ["比较规则 / Comparison rule",readableRule(t.rule)],["绝对差 / Absolute difference",row.absoluteDifference],["相对差 / Relative difference",row.relativeDifference],
+      ["数值比较结果 / Numerical judgment",label(row.numericJudgment ?? row.judgment)],["方法与样本状态 / Conditions",row.conditions ? human ? Object.entries(row.conditions).map(([key,value])=>`${conditionNames[key] ?? key}: ${label(value)}`).join("; ") : JSON.stringify(row.conditions) : null],["目标判断 / Target judgment",label(row.judgment)],
+      ["未完成原因 / Unfinished reason",label(row.comparisonReason)],["表示或估计原因 / Undefined reason",label(row.undefinedReason)],["缺少资料 / Missing material",t.missing.join("; ") || "无 / None"],
+    ])}`;
+  });
+  return `# ${escape(c.title)}\n\n${c.dataOrigin==="synthetic_demo" ? "合成材料，仅供技术验收；不是实际论文复现。 / Synthetic material for technical acceptance only; not a real paper reproduction." : "OLS 数值复现记录 / OLS numerical reproduction record."}\n\n数值接近只表示符合冻结数值规则。方法、变量、单位或论文样本未证明时保留不确定性；不据此确认科学有效性、因果或机制。 / Numerical agreement does not establish methodological equivalence, paper sample identity, scientific validity, causality or mechanisms.\n\n## 模型定位与执行来源 / Model and execution provenance\n\n${overview}\n\n## 完整模型条件 / Complete model conditions\n\n${model}\n\n## 逐项目标比较 / Target comparisons\n\n${targets.join("\n\n")}\n\n## 作者说明与局限 / Author statements and limitations\n\n${table([["作者说明 / Author statement",r.author.summary],["局限 / Limitations",r.author.limitations],["再次运行条件 / Rerun conditions",r.author.rerunConditions],...r.author.explanations.map(entry=>[`${entry.targetId}; ${entry.category}`,entry.text] as [string,string])])}\n`;
 }
 function sourceExecutionCodeDigest(ref: ResultsSourceRef, observation: unknown) {
   if (observation === null || typeof observation !== "object")
@@ -328,7 +398,7 @@ export class KernelReproduction {
   }
   private validateSources(contract: ReproductionContract, current: boolean) {
     const parents = new Set<string>();
-    for (const target of contract.targets) {
+    for (const target of [...contract.targets, ...(contract.schemaVersion === "ols-reproduction/1.0.0" ? [{source:contract.ols.paper.source}] : [])]) {
       if (!target.source) continue;
       const { ref, start, end, quote } = target.source;
       const actual = this.materials.read({
@@ -344,6 +414,7 @@ export class KernelReproduction {
         agentFail("source_changed");
       parents.add(actual.material.candidateId);
     }
+    if (contract.schemaVersion === "ols-reproduction/1.0.0") this.verifyOlsSelection(contract);
     if (contract.workflow) {
       const key = String(contract.workflow.config.sourceKey).split(":"),
         actual = this.materials.read({
@@ -359,6 +430,28 @@ export class KernelReproduction {
     }
     return [...parents];
   }
+  private olsTable(ref: {artifactId:string;revisionId:string}) {
+    const identity={artifactId:ref.artifactId,revisionId:ref.revisionId};
+    const material = this.materials.read(identity).material, provenance = material.results;
+    if (!provenance) agentFail("relation_mismatch");
+    const results = new KernelResults(this.db,this.projectId,this.runs);
+    results.validateMaterial(material);
+    const selected = results.readDraft({runId:provenance.runId,candidateId:provenance.candidateId,draftId:provenance.draftCandidateId});
+    const table = selected.document.olsComparison ?? agentFail("relation_mismatch");
+    return {...identity, columns:table.columns};
+  }
+  private verifyOlsSelection(contract: ReproductionContract) {
+    if (contract.schemaVersion!=="ols-reproduction/1.0.0") return agentFail("relation_mismatch");
+    const selection = contract.ols.selection;
+    if (selection.kind === "prospective") return;
+    const source = resolveResultsSource(this.runs,selection.sourceRef);
+    if (source.method.id !== "ols-hc3" || resultsOlsModelId(source) !== selection.modelId ||
+        kernelHash(this.runs.read(source.ref.runId).scope.workflow) !== kernelHash(contract.workflow)) agentFail("relation_mismatch");
+    if (selection.table) {
+      const table = this.olsTable(selection.table), column = table.columns[selection.table.column === "left" ? 0 : 1];
+      if (column.modelId !== selection.modelId || kernelHash(column.ref) !== kernelHash(source.ref)) agentFail("relation_mismatch");
+    }
+  }
   private readiness(contract: ReproductionContract): {
     status: string;
     reasons: string[];
@@ -369,6 +462,15 @@ export class KernelReproduction {
     else if (contract.workflow.config.backend !== "isolated_python")
       reasons.push("isolated_python_required");
     if (contract.schemaVersion === "1.0.0" && contract.workflow && parseAnalysisMethod(contract.workflow.config.method).id === "welch-two-sample") reasons.push("welch_reproduction_unsupported");
+    if (contract.schemaVersion !== "ols-reproduction/1.0.0" && contract.workflow && parseAnalysisMethod(contract.workflow.config.method).id === "ols-hc3") reasons.push("ols_reproduction_unsupported");
+    if (contract.schemaVersion === "ols-reproduction/1.0.0") {
+      if (contract.ols.selection.kind !== "prospective") reasons.push("post_hoc_result_selected");
+      const preparation = contract.workflow?.config.preparation;
+      if (preparation && contract.workflow) {
+        const commitment = parseAnalysisPreparationCommitment(preparation,parseAnalysisMethod(contract.workflow.config.method));
+        if (commitment.version === "2.0.0" && !commitment.commonSample.agreement.origins) reasons.push("legacy_common_sample_read_only");
+      }
+    }
     const execution = contract.workflow?.config.execution as
       { expectedArtifacts?: string[] } | undefined;
     if (
@@ -453,13 +555,39 @@ export class KernelReproduction {
     };
   }
   list() {
+    return withMaterialVerificationScope(this.db,this.projectId,()=>this.listExact());
+  }
+  private listExact() {
     const latest = new Map<
       string,
       ReturnType<KernelReproduction["contract"]>
     >();
     for (const record of this.contracts()) latest.set(record.groupId, record);
+    const olsTables: ReturnType<KernelReproduction["olsTable"]>[] = [];
+    const olsUnavailableTables: {artifactId:string;revisionId:string;reason:string}[] = [];
+    const artifacts=this.db.all<{data:string}>("SELECT data FROM research_artifacts WHERE project_id=? ORDER BY created_at,artifact_id",this.projectId).map(row=>{
+      const parsed=parseResearchArtifact(JSON.parse(row.data));
+      if (!parsed.ok || parsed.value.projectId!==this.projectId) return agentFail("corrupt_state");
+      return parsed.value;
+    });
+    for (const artifact of artifacts) for (const revision of artifact.revisions) {
+      const p=revision.managedMaterial?.results;
+      if (!p) continue;
+      const ref={artifactId:artifact.id,revisionId:revision.id};
+      try {
+        const results = new KernelResults(this.db,this.projectId,this.runs);
+        const doc=results.readDraft({runId:p.runId,candidateId:p.candidateId,draftId:p.draftCandidateId}).document;
+        if (doc.olsComparison) olsTables.push(this.olsTable(ref));
+      } catch(error) {
+        const reason=error && typeof error==="object" && "code" in error && typeof error.code==="string" && /^[a-z][a-z0-9_]{0,63}$/.test(error.code) ? error.code : "source_unavailable";
+        olsUnavailableTables.push({...ref,reason});
+      }
+    }
     return {
       groups: [...latest.values()].map((r) => this.read({ contractId: r.id })),
+      olsSources: new KernelResults(this.db,this.projectId,this.runs).sources({}).sources.filter(source=>source.method.id === "ols-hc3").map(source=>({source,modelId:resultsOlsModelId(source),workflow:this.runs.read(source.ref.runId).scope.workflow})),
+      olsTables,
+      olsUnavailableTables,
     };
   }
   async save(input: unknown) {
@@ -511,6 +639,7 @@ export class KernelReproduction {
     if (v.generation < 1) agentFail("invalid_record");
     const record = this.contract(v.contractId),
       c = record.contract;
+    if (!historical && c.schemaVersion === "ols-reproduction/1.0.0" && c.ols.selection.kind !== "prospective") agentFail("post_hoc_execution_forbidden");
     if (!historical) {
       if (
         this.contracts()
@@ -549,6 +678,9 @@ export class KernelReproduction {
     };
   }
   compare(input: unknown) {
+    return withMaterialVerificationScope(this.db,this.projectId,()=>this.compareExact(input));
+  }
+  private compareExact(input: unknown) {
     const v = kernelRecord(input, [
       "contractId",
       "runId",
@@ -563,6 +695,10 @@ export class KernelReproduction {
     this.validateSources(c, false);
     if (v.runId !== null) agentId(v.runId);
     const run = v.runId === null ? null : this.runs.read(v.runId);
+    if (c.schemaVersion === "ols-reproduction/1.0.0") {
+      const selection = c.ols.selection;
+      if (selection.kind === "result" && (v.timing !== "post_hoc" || run?.id !== selection.sourceRef.runId || (v.sourceRef !== null && kernelHash(v.sourceRef) !== kernelHash(selection.sourceRef)))) agentFail("relation_mismatch");
+    }
     if (run) {
       if (kernelHash(run.scope.workflow) !== kernelHash(c.workflow))
         agentFail("relation_mismatch");
@@ -581,9 +717,14 @@ export class KernelReproduction {
         ? null
         : resolveResultsSource(this.runs, v.sourceRef);
     if (source && source.ref.runId !== run?.id) agentFail("relation_mismatch");
-    const rows = c.targets.map((target) => ({
+    const modern = c.schemaVersion === "1.1.0" || c.schemaVersion === "ols-reproduction/1.0.0";
+    const execution = modern && run && !source ? executionWithoutSource(this.runs, run) : null;
+    const valueStatus: OlsReproductionComparison["valueStatus"] = !execution || ["draft","ready","not_executed"].includes(execution.status) ? "not_executed"
+      : execution.status === "cancelled" ? "cancelled" : ["failed","refused"].includes(execution.status) ? "failed" : execution.status === "running" ? "running" : "execution_unknown";
+    const rows: (ReproductionNumberComparison & Partial<OlsReproductionComparison> & {targetId:string;rawActual:number|null})[] = c.targets.map((target) => ({
       targetId: target.id,
-      ...compareReproductionTarget(target, source),
+      ...(c.schemaVersion === "ols-reproduction/1.0.0" ? compareOlsReproductionTarget(target,c,source) : compareReproductionTarget(target, source)),
+      ...(c.schemaVersion === "ols-reproduction/1.0.0" && !source ? {valueStatus,comparisonReason:execution?.reason ?? (valueStatus === "not_executed" ? "not_executed" : valueStatus)} : {}),
     }));
     const manifest =
       source && run
@@ -594,7 +735,7 @@ export class KernelReproduction {
           )?.payload.result
         : null;
     const compared = rows.filter((r) =>
-      ["within_tolerance", "outside_tolerance"].includes(r.judgment),
+      ["within_tolerance", "outside_tolerance"].includes(c.schemaVersion === "ols-reproduction/1.0.0" ? r.numericJudgment ?? r.judgment : r.judgment),
     );
     const code = c.workflow
       ? approvedAnalysisCode(
@@ -602,21 +743,21 @@ export class KernelReproduction {
           c.workflow.config.execution as Parameters<
             typeof approvedAnalysisCode
           >[1],
+          c.schemaVersion === "ols-reproduction/1.0.0" ? olsCommonSampleRule(parseAnalysisPreparationCommitment(c.workflow.config.preparation,parseAnalysisMethod(c.workflow.config.method))) : undefined,
         )
       : null;
     const candidateCodeDigest = code === null ? null : kernelBytesHash(code),
       codeDigest = source
         ? sourceExecutionCodeDigest(source.ref, manifest)
         : candidateCodeDigest;
-    const execution = c.schemaVersion === "1.1.0" && run && !source ? executionWithoutSource(this.runs, run) : null;
     return {
       contractId: record.id,
       contractDigest: record.digest,
       runId: run?.id ?? null,
       timing: v.timing as "prospective" | "post_hoc",
-      executionStatus: source && c.schemaVersion === "1.1.0" ? source.status : execution?.status ?? run?.status ?? "not_started",
+      executionStatus: source && modern ? source.status : execution?.status ?? run?.status ?? "not_started",
       executionError: execution?.reason ?? run?.lastError ?? null,
-      ...(c.schemaVersion === "1.1.0" ? { runStatus: run?.status ?? "not_started" } : {}),
+      ...(modern ? { runStatus: run?.status ?? "not_started" } : {}),
       sourceRef: source?.ref ?? null,
       coverage: source?.coverage ?? null,
       rows,
@@ -624,7 +765,7 @@ export class KernelReproduction {
         total: rows.length,
         compared: compared.length,
         withinTolerance: compared.filter(
-          (r) => r.judgment === "within_tolerance",
+          (r) => (c.schemaVersion === "ols-reproduction/1.0.0" ? r.numericJudgment ?? r.judgment : r.judgment) === "within_tolerance",
         ).length,
         notCompared: rows.length - compared.length,
       },
@@ -632,7 +773,8 @@ export class KernelReproduction {
       dataOriginVerification: "user_declaration_only" as const,
       manifest: manifest ?? null,
       codeDigest,
-      ...(c.schemaVersion === "1.1.0" ? { codeDigestKind: source ? "executed" as const : code === null ? "none" as const : "candidate" as const } : {}),
+      ...(modern ? { codeDigestKind: source ? "executed" as const : code === null ? "none" as const : "candidate" as const } : {}),
+      ...(c.schemaVersion === "ols-reproduction/1.0.0" ? { modelId:source ? resultsOlsModelId(source) : null, preparation:source?.preparationCommitment ?? c.workflow?.config.preparation ?? null, selectedModel:c.ols.selection } : {}),
       compatibility:
         c.patch && code
           ? {
@@ -699,6 +841,7 @@ export class KernelReproduction {
       format: "sestina-reproduction-report",
       schemaVersion: "1.0.0",
       ...(contract.contract.schemaVersion === "1.1.0" ? { presentationVersion: "welch-readable/1" as const } : {}),
+      ...(contract.contract.schemaVersion === "ols-reproduction/1.0.0" ? { presentationVersion: "ols-readable/2" as const } : {}),
       projectId: this.projectId,
       contractId: comparison.contractId,
       parentId: v.parentId,
@@ -716,6 +859,7 @@ export class KernelReproduction {
       // Retrying a request made before the renderer was versioned retains the
       // exact historical report and cannot silently upgrade its presentation.
       if (previous.presentationVersion === undefined) delete requested.presentationVersion;
+      else requested.presentationVersion=previous.presentationVersion;
       if (kernelHash(previous) !== kernelHash(requested)) agentFail("idempotency_conflict");
       return this.reportView({ reportId: existing.id });
     }
@@ -747,7 +891,7 @@ export class KernelReproduction {
         "author",
       ]);
     if (v.format !== "sestina-reproduction-report") agentFail("invalid_record");
-    if (v.presentationVersion !== undefined && v.presentationVersion !== "welch-readable/1") agentFail("unsupported_schema");
+    if (v.presentationVersion !== undefined && v.presentationVersion !== "welch-readable/1" && v.presentationVersion !== "ols-readable/1" && v.presentationVersion !== "ols-readable/2") agentFail("unsupported_schema");
     agentId(v.contractId);
     parseAuthor(v.author);
     return {
@@ -757,11 +901,14 @@ export class KernelReproduction {
     };
   }
   reportView(input: unknown) {
+    return withMaterialVerificationScope(this.db,this.projectId,()=>this.reportViewExact(input));
+  }
+  private reportViewExact(input: unknown) {
     const v = kernelRecord(input, ["reportId"]);
     agentId(v.reportId);
     const report = this.report(v.reportId),
       contract = this.contract(report.value.contractId);
-    if (report.value.presentationVersion && contract.contract.schemaVersion !== "1.1.0") agentFail("relation_mismatch");
+    if (report.value.presentationVersion === "welch-readable/1" && contract.contract.schemaVersion !== "1.1.0" || (report.value.presentationVersion === "ols-readable/1" || report.value.presentationVersion === "ols-readable/2") && contract.contract.schemaVersion !== "ols-reproduction/1.0.0") agentFail("relation_mismatch");
     // Retain the original comparison snapshot; revalidation is separately visible.
     let verified = true;
     try {
@@ -786,7 +933,8 @@ export class KernelReproduction {
   }
   private markdown(r: ReportRecord, c: ReproductionContract) {
     if (r.presentationVersion === "welch-readable/1") return readableWelchReport(r, c);
-    const cell = (v: string | number | null) =>
+    if (r.presentationVersion === "ols-readable/1" || r.presentationVersion === "ols-readable/2") return readableOlsReport(r,c);
+    const cell = (v: string | number | null | undefined) =>
       String(v ?? "未知 / Unknown")
         .replaceAll("|", "\\|")
         .replace(/\r?\n/g, "<br>");
@@ -864,6 +1012,17 @@ export class KernelReproduction {
       revisionId: report.adoption.revisionId,
     });
     if (adopted.text !== report.markdown) agentFail("result_unproven");
+    // Export the verified execution manifest (identity + artifact metadata),
+    // rather than copying the runtime observation's artifact bodies. The
+    // original frozen comparison remains local and retains its exact digest.
+    const olsExport=report.contract.contract.schemaVersion==="ols-reproduction/1.0.0";
+    const exportedReport=olsExport ? {
+      ...report.value,
+      comparison:{...report.value.comparison,manifest:report.value.comparison.manifest === null ? null : {
+        projectionVersion:"ols-execution-index/1",
+        manifest:kernelRecord(report.value.comparison.manifest,["outcome","manifest","elapsedMs"]).manifest,
+      }},
+    } : report.value;
     const files = [
       { name: "论文结果复现说明.md", text: adopted.text },
       {
@@ -874,7 +1033,8 @@ export class KernelReproduction {
             reportId: report.id,
             adoption: report.adoption,
             contract: report.contract,
-            report: report.value,
+            report: exportedReport,
+            ...(olsExport ? {exportProjectionVersion:"ols-report-export/1",originalComparisonDigest:kernelHash(report.value.comparison)} : {}),
           },
           null,
           2,

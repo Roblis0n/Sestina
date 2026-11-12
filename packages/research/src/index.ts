@@ -542,12 +542,15 @@ export * from "./kernel/agent-records.js";
 export * from "./kernel/workflows.js";
 export * from "./kernel/design.js";
 export * from "./kernel/literature.js";
+export * from "./kernel/literature-register.js";
+export * from "./kernel/author-matrix.js";
 export * from "./kernel/analysis-workflow.js";
 export * from "./kernel/analysis-preparation.js";
 export * from "./kernel/results.js";
 export * from "./kernel/figures.js";
 export * from "./kernel/reproduction.js";
 export * from "./kernel/opinions.js";
+export * from "./kernel/opinion-author-links.js";
 export * from "./kernel/pi-analysis.js";
 export * from "./kernel/bibliography.js";
 export * from "./kernel/manuscript.js";
@@ -561,3 +564,5 @@ export interface IdFactory {
 export { KERNEL_BRIEF_SECTIONS,parseKernelBriefMetadata,parseKernelBriefMetadataRecord,type KernelBriefMetadata,type KernelBriefMetadataRecord } from "./kernel/brief-metadata.js";
 export { BRIEF_SECTIONS, parseProgressiveBrief, type BriefSection, type BriefSectionState, type ProgressiveBrief, type KnownUnknown, type EvidenceThreshold } from "./brief/progressive-brief.js";
 export {parseReviewDraftEnvelope,reviewEnvelopeHash,type ReviewDraftEnvelope,type ReviewIntake} from "./kernel/review-intake.js";
+
+export * from "./kernel/bibliography-metadata.js";

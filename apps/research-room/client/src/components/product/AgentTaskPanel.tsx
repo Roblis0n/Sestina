@@ -39,6 +39,7 @@ import { AgentTaskRoom } from "./AgentTaskRoom.js";
 import { AgentHostPanel } from "./AgentHostPanel.js";
 import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
 import { LiteratureWorkflowPanel } from "./LiteratureWorkflowPanel.js";
+import { AuthorEvidenceMatrixPanel } from "./AuthorEvidenceMatrixPanel.js";
 import { ResultsWorkflowPanel } from "./ResultsWorkflowPanel.js";
 import { WorkflowResults } from "./WorkflowResults.js";
 import { OpinionWorkflowPanel } from "./OpinionWorkflowPanel.js";
@@ -728,6 +729,7 @@ export function AgentTaskPanel({
           </p>
         )}
       </details>
+      {!manuscriptDraftInput && <AuthorEvidenceMatrixPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} onReview={onReview} />}
       {!manuscriptDraftInput && <LiteratureWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} executionHost={executionHost}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
         runs={runs} designStepPrefill={literatureDesignStepPrefill} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));void workflowCreated(run);}} />}

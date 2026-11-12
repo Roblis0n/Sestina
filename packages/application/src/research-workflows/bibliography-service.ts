@@ -3,75 +3,17 @@ import {
   kernelHash,
   kernelRecord,
   normalizeBibliographyDoi,
+  prepareBibliographyMetadataQuery,
+  type BibliographyMetadataItem,
+  type BibliographyMetadataPrepared,
+  type BibliographyMetadataRequest,
+  type BibliographyMetadataResult,
+  type BibliographyUpdateClue,
 } from "@sestina/core";
 import type { ReadableStream } from "node:stream/web";
+export { prepareBibliographyMetadataQuery } from "@sestina/core";
+export type { BibliographyMetadataCapability, BibliographyMetadataItem, BibliographyMetadataPrepared, BibliographyMetadataQuery, BibliographyMetadataRequest, BibliographyMetadataResult, BibliographyUpdateClue } from "@sestina/core";
 
-export type BibliographyMetadataCapability = "crossref" | "crossmark";
-export interface BibliographyMetadataQuery {
-  kind: "doi" | "title";
-  value: string;
-}
-export interface BibliographyMetadataPrepared {
-  schemaVersion: "1.0.0";
-  capability: BibliographyMetadataCapability;
-  recipient: "https://api.crossref.org";
-  query: BibliographyMetadataQuery;
-  url: string;
-  queryDigest: string;
-  maximumRecords: number;
-}
-export interface BibliographyMetadataRequest {
-  enabled?: boolean;
-  capability: BibliographyMetadataCapability;
-  query: BibliographyMetadataQuery;
-  authorization?: {
-    confirmed: boolean;
-    recipient: string;
-    purpose: string;
-    queryDigest: string;
-  };
-  timeoutMs?: number;
-}
-export interface BibliographyMetadataItem {
-  doi: string;
-  title: string[];
-  authors: { family: string | null; given: string | null }[];
-  publisher: string | null;
-  type: string | null;
-  containerTitle: string[];
-  publishedDateParts: number[][] | null;
-}
-export interface BibliographyUpdateClue {
-  noticeDoi: string;
-  updatedDoi: string;
-  type: string;
-  label: string | null;
-  relation: "update-to";
-}
-export interface BibliographyMetadataResult {
-  schemaVersion: "1.0.0";
-  capability: BibliographyMetadataCapability;
-  status: "metadata_found" | "clue_found" | "no_record" | "query_failed";
-  retrievedAt: string;
-  query: BibliographyMetadataQuery;
-  queryDigest: string;
-  recipient: "https://api.crossref.org";
-  items: BibliographyMetadataItem[];
-  clues: BibliographyUpdateClue[];
-  totalRecords: number | null;
-  returnedRecords: number;
-  unprocessedRecords: number | null;
-  absenceDoesNotProveNoCorrection: true;
-  fullTextRead: false;
-  failureCode:
-    | "timeout"
-    | "network_error"
-    | "http_error"
-    | "invalid_response"
-    | "response_too_large"
-    | null;
-  responseDigest: string | null;
-}
 export interface BibliographyMetadataDependencies {
   fetch?: typeof globalThis.fetch;
   now?: () => string;
@@ -83,66 +25,6 @@ const MAX_BYTES = 2_097_152;
 // https://github.com/CrossRef/rest-api-doc#filter-names
 // https://github.com/CrossRef/rest-api-doc/blob/master/api_format.md#update
 
-/** Fixed-route metadata requests only; callers must obtain trusted user confirmation of this exact digest. */
-export function prepareBibliographyMetadataQuery(
-  capability: BibliographyMetadataCapability,
-  input: BibliographyMetadataQuery,
-): BibliographyMetadataPrepared {
-  if (!["crossref", "crossmark"].includes(capability))
-    agentFail("invalid_record");
-  const value = kernelRecord(input, ["kind", "value"]);
-  if (
-    (value.kind !== "doi" && value.kind !== "title") ||
-    typeof value.value !== "string" ||
-    !value.value.trim() ||
-    value.value.length > 512 ||
-    Array.from(value.value).some(
-      (c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127,
-    )
-  )
-    agentFail("invalid_record");
-  if (capability === "crossmark" && value.kind !== "doi")
-    agentFail("permission_denied");
-  const query: BibliographyMetadataQuery = {
-    kind: value.kind,
-    value:
-      value.kind === "doi"
-        ? (normalizeBibliographyDoi(value.value) ?? "")
-        : value.value.trim(),
-  };
-  // Filter grammar uses commas and colons. Do not reinterpret percent escapes or accept an additional filter.
-  if (query.kind === "doi" && /[%?,]/u.test(query.value))
-    agentFail("invalid_record");
-  let url: string;
-  const maximumRecords =
-    query.kind === "doi" && capability === "crossref"
-      ? 1
-      : capability === "crossmark"
-        ? 20
-        : 5;
-  if (capability === "crossmark")
-    url = `${ORIGIN}/works?${new URLSearchParams({ filter: `updates:${query.value}`, rows: "20" }).toString()}`;
-  else if (query.kind === "doi")
-    url = `${ORIGIN}/works/${encodeURIComponent(query.value)}`;
-  else
-    url = `${ORIGIN}/works?${new URLSearchParams({ "query.title": query.value, rows: "5" }).toString()}`;
-  return {
-    schemaVersion: "1.0.0",
-    capability,
-    recipient: ORIGIN,
-    query,
-    url,
-    maximumRecords,
-    queryDigest: kernelHash({
-      capability,
-      recipient: ORIGIN,
-      query,
-      url,
-      method: "GET",
-      maximumRecords,
-    }),
-  };
-}
 class MetadataFailure extends Error {
   constructor(
     readonly code: NonNullable<BibliographyMetadataResult["failureCode"]>,

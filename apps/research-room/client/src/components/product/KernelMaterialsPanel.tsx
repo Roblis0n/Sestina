@@ -436,11 +436,31 @@ export function KernelMaterialsPanel({
         </fieldset>
       ) : null}
       <h2>{en ? "Pending candidates" : "待采纳候选"}</h2>
+      {(list.unavailableCandidates?.length ?? 0) > 0 && (
+        <section role="status" aria-label={en ? "Unavailable pending records" : "不可用的待处理记录"}>
+          <h3>{en ? "Unavailable pending records" : "不可用的待处理记录"}</h3>
+          <p>{en ? "These records cannot be used or adopted. Other available materials remain accessible." : "以下记录不可使用或采纳，其他可用材料仍可访问。"}</p>
+          <ul>{list.unavailableCandidates?.map((candidate) => {
+            const reasons: Record<string, string> = {
+              material_unavailable: en ? "A source was forgotten or is unavailable" : "来源已遗忘或不可用",
+              material_blob_missing: en ? "The managed copy is missing" : "受管副本缺失",
+              material_blob_changed: en ? "The managed copy no longer matches its digest" : "受管副本与摘要不一致",
+              corrupt_state: en ? "The record is damaged" : "记录损坏",
+              invalid_record: en ? "The record is invalid" : "记录无效",
+            };
+            return <li key={candidate.id}>{candidate.kind === "metadata_support" ? (en ? "Query provenance record" : "查询来源证明记录") : (en ? "Material candidate" : "材料候选")} · {candidate.id} · {reasons[candidate.reason] ?? (en ? "Unavailable" : "不可用")}</li>;
+          })}</ul>
+        </section>
+      )}
       {!list.candidates.length ? (
         <p>
           {en
-            ? "No pending materials. Start by adding a file, text or source above."
-            : "尚无待采纳材料。可从上方添加文件、文本或来源。"}
+            ? (list.unavailableCandidates?.length ?? 0) > 0
+              ? "No available candidates. You can still add other materials above."
+              : "No pending materials. Start by adding a file, text or source above."
+            : (list.unavailableCandidates?.length ?? 0) > 0
+              ? "当前没有可采纳的候选。可用材料仍可从上方添加。"
+              : "尚无待采纳材料。可从上方添加文件、文本或来源。"}
         </p>
       ) : (
         <>

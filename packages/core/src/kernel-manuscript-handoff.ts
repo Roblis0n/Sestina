@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import {
-  agentFail, agentId, buildResultsBindings, exportBibliography, kernelBytesHash, kernelHash, kernelRecord, manuscriptFigureAssetPaths, manuscriptReferenceId, renderManuscriptMarkdown,
+  agentFail, agentId, buildResultsBindings, exportBibliography, kernelBytesHash, kernelHash, kernelRecord, manuscriptCitationReferenceId, manuscriptFigureAssetPaths, manuscriptReferenceId, renderManuscriptMarkdown,
   manuscriptBlockDigest, type BibliographyBinding, type BibliographyEntry, type BibliographyFormat, type BibliographyManuscriptProjection,
-  type ManuscriptBlock, type MaterialSourceRef, type ResultsSourceRef,
+  type ManuscriptBlock, type ManuscriptCitation, type MaterialSourceRef, type ResultsSourceRef,
 } from "@sestina/research";
 import type { StorageDatabase } from "@sestina/storage";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
+import { KernelAuthorMatrix } from "./kernel-author-matrix.js";
 import { KernelMaterials, withMaterialVerificationScope } from "./kernel-materials.js";
 import { KernelRuns } from "./kernel-runs.js";
 import { KernelOpinions } from "./kernel-opinions.js";
@@ -124,7 +125,7 @@ export class KernelManuscriptHandoff {
       artifactId: adoption.artifactId, revisionId: adoption.revisionId });
     const document = read.manuscript, canonicalMarkdown = renderManuscriptMarkdown(document);
     if (canonicalMarkdown !== read.markdown) agentFail("result_unproven");
-    const anchoredMarkdown = renderManuscriptMarkdown(document, { wrapBlock: block => wrapManuscriptHandoffBlock(block, exportProjection) });
+    const anchoredMarkdown = renderManuscriptMarkdown(document, { includeOlsSourceStatus: true, wrapBlock: block => wrapManuscriptHandoffBlock(block, exportProjection) });
     const handoffMarkdown = decorateManuscriptHandoffMarkdown(anchoredMarkdown, exportProjection);
     const reflowManifest = createManuscriptMarkdownReflowManifest(exportProjection);
     const blocks = document.sections.flatMap(section => section.blocks);
@@ -191,7 +192,7 @@ export class KernelManuscriptHandoff {
         originalFilePath: original ? `附件/${kernelHash(original).slice(0, 16)}/${source.material.name}` : null };
     });
     const citedReferenceIds = new Set(blocks.flatMap(block => [
-      ...block.citations.map(citation => manuscriptReferenceId(citation.sourceRef)),
+      ...block.citations.map(manuscriptCitationReferenceId),
       ...(block.citationRemaps ?? []).flatMap(remap => [manuscriptReferenceId(remap.from.sourceRef), manuscriptReferenceId(remap.to.sourceRef)]),
     ]));
     const bibliographyGroups = new Map<string, { artifactId: string; revisionId: string; entries: BibliographyEntry[] }>();
@@ -312,6 +313,8 @@ export class KernelManuscriptHandoff {
         manuscriptPosition: null,
         textDigest: kernelBytesHash(block.text), basis: block.basis, editKind: block.editKind ?? null, editOrigin: block.editOrigin ?? null,
         sourceRefs: block.sourceRefs, citations: block.citations, resultRefs: block.resultRefs, bindings: block.bindings, updateStatus: block.updateStatus,
+        ...(block.authorEvidence ? { authorEvidence: block.authorEvidence } : {}),
+        ...(block.resultsPresentation ? { resultsPresentation: block.resultsPresentation } : {}),
         ...(block.kind === "figure" ? { figureRef: block.figureRef, figureCaption: block.figureCaption, figureAltText: block.figureAltText, figureAuthorExplanation: block.figureAuthorExplanation } : {}),
         derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null, resultMaterialRef: block.resultMaterialRef ?? null, planRef: block.planRef ?? null, reproductionReportId: block.reproductionReportId ?? null };
     }));
@@ -326,17 +329,56 @@ export class KernelManuscriptHandoff {
       identityStatus: reference.bibliographyBinding ? "researcher_confirmed" : "unbound",
       contentSupport: "not_established",
     }));
+    // Copy the author's descriptions of used rows, never the rest of the matrix
+    // or its unselected quotations. Each use remains independently locatable.
+    const authorMatrices = new KernelAuthorMatrix(this.db, this.projectId);
+    const matrices = new Map<string, ReturnType<KernelAuthorMatrix["matrix"]>>();
+    const usedAuthorRows = new Map<string, {
+      matrixRef: { artifactId: string; revisionId: string }; adoptionReceiptId: string; rowId: string; rowDigest: string;
+      entryId: string; linkId: string; fields: unknown; fieldStates: unknown; note: string; interpretation: string; unverified: string[];
+      uses: { sectionId: string; blockId: string; referenceId: string; excerptKey: string; quote: string;
+        sourceRef: MaterialSourceRef; locator: ManuscriptCitation["locator"]; start: number; end: number;
+        materialPart: string; providedScope: string; providedCoverage: string; gaps: string[]; relationReason: string; confirmationReason: string }[];
+    }>();
+    for (const section of document.sections) for (const block of section.blocks) for (const citation of block.citations) {
+      const evidence = citation.authorEvidence;
+      if (!evidence) continue;
+      const matrixKey = kernelHash(evidence.matrixRef);
+      let matrix = matrices.get(matrixKey);
+      if (!matrix) { matrix = authorMatrices.matrix(evidence.matrixRef); matrices.set(matrixKey, matrix); }
+      if (matrix.receiptId !== evidence.adoptionReceiptId) agentFail("authority_required");
+      const row = matrix.doc.rows.find(item => item.id === evidence.rowId) ?? agentFail("relation_mismatch");
+      if (kernelHash(row) !== evidence.rowDigest) agentFail("relation_mismatch");
+      const selectedExcerpt = row.citations.find(item => kernelHash(item) === evidence.excerptKey) ?? agentFail("relation_mismatch");
+      const citationSource = (value: typeof selectedExcerpt | typeof citation) => ({ sourceKey: value.sourceKey, start: value.start,
+        end: value.end, quote: value.quote, sourceRef: value.sourceRef, locator: value.locator });
+      if (selectedExcerpt.linkId !== evidence.linkId || kernelHash(citationSource(selectedExcerpt)) !== kernelHash(citationSource(citation))) agentFail("relation_mismatch");
+      const key = kernelHash({ matrixRef: evidence.matrixRef, rowId: row.id });
+      let used = usedAuthorRows.get(key);
+      if (!used) {
+        used = { matrixRef: evidence.matrixRef, adoptionReceiptId: evidence.adoptionReceiptId, rowId: row.id, rowDigest: evidence.rowDigest,
+          entryId: row.entryId, linkId: row.linkId, fields: row.fields, fieldStates: row.fieldStates, note: row.note,
+          interpretation: row.interpretation, unverified: [...row.unverified], uses: [] };
+        usedAuthorRows.set(key, used);
+      }
+      used.uses.push({ sectionId: section.id, blockId: block.id, referenceId: manuscriptCitationReferenceId(citation), excerptKey: evidence.excerptKey,
+        quote: citation.quote, sourceRef: citation.sourceRef, locator: citation.locator, start: citation.start, end: citation.end,
+        materialPart: evidence.materialPart, providedScope: evidence.providedScope, providedCoverage: evidence.providedCoverage,
+        gaps: [...evidence.gaps], relationReason: evidence.relationReason, confirmationReason: evidence.confirmationReason });
+    }
     const index = file("来源与运行索引.json", JSON.stringify({ format: "sestina-manuscript-handoff", schemaVersion: "1.1.0",
       manuscript: { manuscriptId: v.manuscriptId, draftId: v.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId,
         receiptId: adoption.receiptId, reviewId: adoption.reviewId, digest: manuscriptFile.digest, path: manuscriptFile.name, language: document.language },
       reflow: reflowManifest,
       selection: document.selection, terminology: document.terminology, references: document.references,
       bibliographyRecords,
+      ...(usedAuthorRows.size ? { authorEvidenceRows: [...usedAuthorRows.values()] } : {}),
       blocks: blockIndex, sources: sourceIndex, sourceStates: read.sourceStates, results: projections, executions: executionRecords,
       figures: figureIndex,
       derivedBlockSources: [...derivedBlocks.values()].map(({ draftId, sectionId, block, blockDigest }) => ({ draftId, sectionId, blockId: block.id, blockDigest,
         textDigest: kernelBytesHash(block.text), basis: block.basis, sourceRefs: block.sourceRefs, citations: block.citations, resultRefs: block.resultRefs,
-        bindings: block.bindings, derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null,
+        ...(block.authorEvidence ? { authorEvidence: block.authorEvidence } : {}),
+        bindings: block.bindings, ...(block.resultsPresentation ? { resultsPresentation: block.resultsPresentation } : {}), derivedFromBlocks: block.derivedFromBlocks ?? [], citationRemaps: block.citationRemaps ?? [], literatureMaterialRef: block.literatureMaterialRef ?? null,
         resultMaterialRef: block.resultMaterialRef ?? null, planRef: block.planRef ?? null, reproductionReportId: block.reproductionReportId ?? null })),
       attachments: attachments.map(a => ({ ...a.selection, relation: a.relation, path: a.file.name, digest: a.file.digest, bytes: a.file.bytes })),
       files: [manuscriptFile, notes, ...attachments.map(a => a.file), ...figureFiles].map(f => ({ path: f.name, mimeType: f.mimeType ?? "application/octet-stream", encoding: f.encoding ?? "utf8", digest: f.digest, bytes: f.bytes })),

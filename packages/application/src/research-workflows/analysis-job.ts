@@ -9,8 +9,11 @@ import {
   parseAnalysisMethod,
   ANALYSIS_LIMITS,
   WELCH_EXECUTION_CONTRACT,
+  OLS_EXECUTION_CONTRACT,
   executionSnapshot,
-  previewAnalysisPreparationSource,
+  previewAnalysisPreparationForCommitment,
+  parseAnalysisPreparationCommitment,
+  olsCommonSampleRule,
   type KernelRuns,
   type AnalysisExecutionIdentityInput,
   type AnalysisExecutionManifest,
@@ -48,12 +51,14 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     workflow = run.scope.workflow;
   if (workflow?.kind !== "analysis") return null;
   const method = parseAnalysisMethod(workflow.config.method),
+    commonSample = method.id === "ols-hc3" ? olsCommonSampleRule(parseAnalysisPreparationCommitment(workflow.config.preparation,method)) : undefined,
     code = workflow.config.backend === "isolated_python"
-      ? approvedAnalysisCode(method, workflow.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined)
-      : createAnalysisPythonScript(method);
+      ? approvedAnalysisCode(method, workflow.config.execution as {kind:"python"|"notebook";source:string;digest:string}|undefined,commonSample)
+      : createAnalysisPythonScript(method,commonSample);
   return {
     method,
-    ...(method.id === "welch-two-sample" || method.version === "2.0.0" ? {preparation:workflow.config.preparation} : {}),
+    ...(commonSample ? {commonSample} : {}),
+    ...(method.id === "welch-two-sample" || method.id === "ols-hc3" || method.version === "2.0.0" ? {preparation:workflow.config.preparation} : {}),
     code,
     codeDigest: kernelBytesHash(code),
     capabilities: workflow.config.backend === "isolated_python" ? {backend:isolatedAnalysisBackendId(),arbitraryCode:"unknown",notebookExecution:"unknown",executionMode:"selected_visible_python_cells_only",evidence:"documented",reason:"probe_required",network:"denied",subprocesses:"denied",platform:`${process.platform}/${process.arch}`} : analysisBackendCapabilities(),
@@ -64,7 +69,7 @@ export function analysisPlan(runs: KernelRuns, runId: string) {
     expectedArtifacts: [
       "analysis.py",
       "analysis.ipynb",
-      ...(method.id === "welch-two-sample" || method.version === "2.0.0" ? ["preparation.json"] : []),
+      ...(method.id === "welch-two-sample" || method.id === "ols-hc3" || method.version === "2.0.0" ? ["preparation.json"] : []),
       ...(workflow.config.execution ? (workflow.config.execution as {expectedArtifacts:string[]}).expectedArtifacts : workflow.config.backend === "trusted_statistics" || workflow.config.backend === "isolated_python" ? ["statistics.json"] : []),
     ],
     reproductionPackage: "reproduction.json",
@@ -158,16 +163,26 @@ export class AnalysisJobService {
         (m) => m.artifactId === artifactId && m.revisionId === revisionId,
       ) ?? agentFail("permission_denied");
     const source = this.runs.workflowMaterial(run.id, artifactId);
+    const approvedFragmentIds = new Set(material.fragmentIds);
     if (
       !source.fragments.length ||
       source.fragments.length !== material.fragmentIds.length ||
+      approvedFragmentIds.size !== material.fragmentIds.length ||
       source.fragments.some(
-        (fragment) => !material.fragmentIds.includes(fragment.id),
+        (fragment) => !approvedFragmentIds.has(fragment.id),
       )
     )
       agentFail("source_parse_incomplete");
     const broker = new ToolBroker(this.runs, f);
-    for (const fragmentId of material.fragmentIds) {
+    // The fixed OLS Job consumes the verified complete snapshot below. CSV
+    // indexes each cell as a fragment, so reading each one again as an agent
+    // tool would exhaust the budget before the Job can start. Keep one real
+    // located source anchor; the Kernel verifies the complete granted index,
+    // preparation and exact snapshot digest before accepting the result.
+    const provenanceFragments = plan.method.id === "ols-hc3"
+      ? material.fragmentIds.slice(0, 1)
+      : material.fragmentIds;
+    for (const fragmentId of provenanceFragments) {
       let offset: number | null = 0;
       while (offset !== null) {
         signal.throwIfAborted();
@@ -190,7 +205,7 @@ export class AnalysisJobService {
     this.runs.assertFence(f);
     signal.throwIfAborted();
     const snapshot = executionSnapshot(source, String(workflow.config.format));
-    const preparation = plan.method.id === "welch-two-sample" || plan.method.version === "2.0.0" ? previewAnalysisPreparationSource(source, {artifactId, revisionId, format:String(workflow.config.format),method:plan.method}) : null;
+    const preparation = plan.method.id === "welch-two-sample" || plan.method.id === "ols-hc3" || plan.method.version === "2.0.0" ? previewAnalysisPreparationForCommitment(source, {artifactId, revisionId, format:String(workflow.config.format),method:plan.method},workflow.config.preparation) : null;
     if (preparation && (preparation.confirmationDigest !== (workflow.config.preparation as {confirmationDigest:string}).confirmationDigest || preparation.prepared?.status !== "ready")) agentFail("source_changed");
     const isolation = workflow.config.backend === "isolated_python" ? await probeAnalysisIsolation({signal}) : null;
     signal.throwIfAborted(); this.runs.assertFence(f);
@@ -222,6 +237,7 @@ export class AnalysisJobService {
         version: isolation?.environment.version ?? process.versions.node,
         dependencies: isolation ? "standard_library_only" : "none",
         ...(plan.method.id === "welch-two-sample" ? WELCH_EXECUTION_CONTRACT : {}),
+        ...(plan.method.id === "ols-hc3" ? OLS_EXECUTION_CONTRACT : {}),
         python: isolation?.environment.version ?? "not_executed",
         selectedSourceDigest: (workflow.config.execution as {digest?:string}|undefined)?.digest ?? plan.codeDigest,
         inputRepresentation:
@@ -295,7 +311,7 @@ export class AnalysisJobService {
               ],
             }
           : workflow.config.backend === "isolated_python"
-            ? await runIsolatedAnalysis({text:snapshot,format:String(workflow.config.format),method:plan.method,signal,expectedRuntimeIdentityDigest:isolation?.environment.runtimeIdentityDigest,beforeExecute:()=>{signal.throwIfAborted();this.runs.assertFence(f);this.runs.verifyScope(this.runs.read(run.id).scope);},...(workflow.config.execution ? {code:plan.code} : {})})
+            ? await runIsolatedAnalysis({text:snapshot,format:String(workflow.config.format),method:plan.method,commonSample:plan.commonSample,signal,expectedRuntimeIdentityDigest:isolation?.environment.runtimeIdentityDigest,beforeExecute:()=>{signal.throwIfAborted();this.runs.assertFence(f);this.runs.verifyScope(this.runs.read(run.id).scope);},...(workflow.config.execution ? {code:plan.code} : {})})
           : await runTrustedAnalysis({
               text: snapshot,
               format: String(workflow.config.format),

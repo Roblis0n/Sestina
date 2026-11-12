@@ -20,3 +20,4 @@ export * from "./agent/hosts/registry.js";
 export * from "./research-workflows/analysis-backend.js";
 export * from "./research-workflows/analysis-job.js";
 export * from "./research-workflows/bibliography-service.js";
+export * from "./research-workflows/bibliography-selection.js";

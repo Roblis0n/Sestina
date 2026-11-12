@@ -7,7 +7,7 @@ import { decodeManuscriptDraftInput, decodeManuscriptHandoffPreview, decodeManus
 import { desktop } from "../../api/desktop.js";
 import { Button } from "../primitives/Button.js";
 import { ManuscriptMarkdownPreview } from "./ManuscriptMarkdownPreview.js";
-import { markdownFor, withManuscriptDraftHead } from "./manuscript-preview.js";
+import { markdownFor, manuscriptReferenceResolver, withManuscriptDraftHead } from "./manuscript-preview.js";
 import { figureAssetPath } from "./manuscript-preview.js";
 import { decodeFigureList, decodeFigureReadResult, type FigureAssetsDto, type FigureListDto, type FigureReadResultDto } from "../../api/figure-dto.js";
 import { FigureAssetImage } from "./FigureAssetImage.js";
@@ -18,6 +18,7 @@ import { ManuscriptExportContentPreview } from "./ManuscriptExportContentPreview
 import { ManuscriptPdfPreview } from "./ManuscriptPdfPreview.js";
 import { manuscriptExportStatusText, type ManuscriptExportStatus } from "./manuscript-export-status.js";
 import { ManuscriptExternalPanel } from "./ManuscriptExternalPanel.js";
+import { ManuscriptAuthorEvidence } from "./ManuscriptAuthorEvidence.js";
 import { RevisionDeliveryPreview } from "./RevisionDeliveryPreview.js";
 import { selectionFromChoices, sourceSelectionChoices } from "./manuscript-source-selection.js";
 import { decodeOpinionRoundList, type OpinionRoundListRowDto } from "../../api/opinions-dto.js";
@@ -117,8 +118,15 @@ function sourceStateLabel(state: ManuscriptReadDto["sourceStates"][number]["stat
 }
 const isUnsafeSourceUpdate = (changedFields: string[]) => changedFields.some((field) => field.trim().toLowerCase().startsWith("unavailable"));
 function localMessage(error: unknown, en = false) {
-  const code = error instanceof ResearchRoomApiError ? error.code : error instanceof Error ? error.message : "operation_failed";
+  const code = error instanceof ResearchRoomApiError && error.reasons.some((reason) => ["material_unavailable", "material_blob_missing", "material_blob_changed"].includes(reason))
+    ? "material_unavailable" : error instanceof ResearchRoomApiError ? error.code : error instanceof Error ? error.message : "operation_failed";
   const labels: Record<string, [string, string]> = {
+    material_unavailable: ["确切来源已失效或不可访问；无法使用旧草稿恢复访问。", "The exact source is unavailable or invalid; an old draft cannot restore access."],
+    source_changed: ["所选证据或书目关系已变化，请先复核来源并重新选择。", "The selected evidence or bibliography relationship changed. Review the source and select again."],
+    stale_revision: ["稿件已有新草稿，请重新读取后再次选择。", "The manuscript has a newer draft. Reload it before selecting again."],
+    review_preview_changed: ["预览后稿件或来源已变化，请重新预览。", "The manuscript or source changed after the preview. Preview again."],
+    author_evidence_matrix_unavailable: ["所选矩阵版本不可访问。", "The selected matrix revision is unavailable."],
+    author_evidence_row_unavailable: ["无法核实所用矩阵行；原绑定不会改写。", "The cited matrix row could not be verified. The existing link is unchanged."],
     revision_delivery_matrix_mismatch: ["所选回复实际引用的矩阵与所选矩阵不一致，请重新选择对应版本。", "The reply references a different matrix. Select the corresponding adopted matrix version."],
     revision_delivery_manuscript_mismatch: ["所选稿件版本链或修改位置与这份回复的结构化依据不对应。", "The selected manuscript history or changed locations do not match this reply's structured evidence."],
     revision_delivery_change_mismatch: ["已有结构化修改依据不适用于所选稿件，请核对确切版本。", "The structured change evidence does not apply to the selected manuscript version."],
@@ -137,7 +145,7 @@ function FigureUpdateFacts({ value, en, title }: { value: ManuscriptFigureUpdate
     <p>{say("方法／准备", "Method / preparation")}: {JSON.stringify(value.source.method)} · {say("准备定义", "Preparation definition")}: {JSON.stringify(value.source.preparation)} · {say("准备承诺", "Preparation commitment")}: {JSON.stringify(value.source.preparationCommitment)}</p>
     <p>{say("数据／规格／SVG／PNG摘要", "Data / specification / SVG / PNG digests")}: {value.plotDataDigest} · {value.specDigest} · {value.svgDigest} ({value.svgBytes} B) · {value.pngDigest} ({value.pngWidth}×{value.pngHeight}, {value.pngBytes} B)</p>
     <div className="manuscript-preview-table-wrap" tabIndex={0} role="region" aria-label={say("图形数值摘要", "Figure values summary")}><table><thead><tr><th>{say("组别", "Group")}</th><th>{say("原始值", "Raw value")}</th><th>{say("显示值", "Displayed value")}</th><th>n</th><th>{say("单位", "Unit")}</th><th>{say("定义原因", "Definition reason")}</th></tr></thead><tbody>{value.values.map((point, index) => <tr key={`${point.label}:${index}`}><th scope="row">{point.label}</th><td>{point.rawValue === null ? say("未定义", "undefined") : Object.is(point.rawValue, -0) ? "-0" : point.rawValue.toString()}</td><td>{point.valueDisplay ?? say("未定义", "undefined")}</td><td>{point.effectiveN}</td><td>{point.unit ?? say("单位未知", "unit unknown")}</td><td>{point.undefinedReason ?? say("有定义", "defined")}</td></tr>)}</tbody></table></div>
-    {value.metric === "meanDifference" && value.values.map((point, index) => <p key={`${point.label}:${index}`}>{say("95% 置信区间", "95% confidence interval")}: [{point.lower === null || point.lower === undefined ? say("不可估计", "not estimable") : point.lower.toString()}, {point.upper === null || point.upper === undefined ? say("不可估计", "not estimable") : point.upper.toString()}] · {say("零为参考", "zero is the reference")}</p>)}
+    {(value.metric === "meanDifference" || value.metric === "coefficient") && value.values.map((point, index) => <p key={`${point.label}:${index}`}>{say("95% 置信区间", "95% confidence interval")}: [{point.lower === null || point.lower === undefined ? say("不可估计", "not estimable") : point.lower.toString()}, {point.upper === null || point.upper === undefined ? say("不可估计", "not estimable") : point.upper.toString()}] · {say("零为参考", "zero is the reference")}</p>)}
   </section>;
 }
 
@@ -163,6 +171,7 @@ export function ManuscriptPanel({
   onNavigate: (href: string) => void;
 }) {
   const [catalog, setCatalog] = useState<{ manuscripts: ManuscriptSummaryDto[]; sources: ManuscriptSourceChoiceDto[] }>({ manuscripts: [], sources: [] });
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "unavailable">("loading");
   const [selectedSources, setSelectedSources] = useState<Partial<Record<ManuscriptSelectedSourceKind, ManuscriptSourceChoiceDto>>>({});
   const [selectedRevisionEvidence, setSelectedRevisionEvidence] = useState<ManuscriptSourceChoiceDto[]>([]);
   const [newTitle, setNewTitle] = useState("");
@@ -177,7 +186,7 @@ export function ManuscriptPanel({
   const [handoffFigureAssetReads, setHandoffFigureAssetReads] = useState<Record<string, FigureAssetReadState>>({});
   const [handoffFigureRefs, setHandoffFigureRefs] = useState<ManuscriptFigureRef[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<{ zh: string; en: string }>();
   const [notice, setNotice] = useState("");
   const [dirty, setDirty] = useState(false);
   const [locallyEditedBlockIds, setLocallyEditedBlockIds] = useState<string[]>([]);
@@ -190,6 +199,7 @@ export function ManuscriptPanel({
   const [updateSources, setUpdateSources] = useState<Partial<Record<ManuscriptUpdateSourceKind, ManuscriptSourceChoiceDto>>>({});
   const [updateRevisionEvidence, setUpdateRevisionEvidence] = useState<ManuscriptSourceChoiceDto[]>([]);
   const [reproductionResolution, setReproductionResolution] = useState<"" | "keep" | "replace">("");
+  const [resultResolution, setResultResolution] = useState<"" | "keep" | "replace">("");
   const [confirmReproductionRelation, setConfirmReproductionRelation] = useState(false);
   const [bibliographyChoices, setBibliographyChoices] = useState<ManuscriptBibliographyChoicesDto>();
   const [bibliographySelections, setBibliographySelections] = useState<Record<string, ManuscriptBibliographySelectionDto>>({});
@@ -229,8 +239,9 @@ export function ManuscriptPanel({
   dirtyRef.current = dirty;
   const say = (zh: string, english: string) => sayText(en, zh, english);
   const activeSummary = catalog.manuscripts.find((item) => item.manuscriptId === selectedId);
-  const currentMarkdown = useMemo(() => document ? dirty ? markdownFor(document) : view?.markdown ?? markdownFor(document) : "", [document, dirty, view?.markdown]);
+  const currentMarkdown = useMemo(() => document ? dirty ? markdownFor(document, view?.citationReferenceIds, view?.manuscript ?? document) : view?.markdown ?? markdownFor(document) : "", [document, dirty, view]);
   const allBlocks = useMemo(() => document?.sections.flatMap((section) => section.blocks.map((block) => ({ ...block, sectionId: section.id, sectionTitle: section.title }))) ?? [], [document]);
+  const referenceForCitation = useMemo(() => document ? manuscriptReferenceResolver(document, view?.citationReferenceIds, view?.manuscript ?? document) : undefined, [document, view]);
   const bibliographySelectionBytes = new TextEncoder().encode(JSON.stringify(Object.values(bibliographySelections))).byteLength;
   const bibliographySelectionTooLarge = bibliographySelectionBytes > 48_000;
   const figureRefs = useMemo(() => manuscriptFigureRefs(document), [document]);
@@ -241,9 +252,9 @@ export function ManuscriptPanel({
 
   const perform = async (work: () => Promise<void>, safeExportError = false) => {
     if (busy) return;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(undefined); setNotice("");
     try { await work(); }
-    catch (failure) { if (alive.current) setError(safeExportError ? manuscriptExportErrorMessage(failure, en) : `${say("操作未完成。已保存的稿件和你的编辑仍保留。", "The action did not complete. The saved manuscript and your edits are retained.")} (${localMessage(failure, en)})`); }
+    catch (failure) { if (alive.current) setError(safeExportError ? { zh: manuscriptExportErrorMessage(failure, false), en: manuscriptExportErrorMessage(failure, true) } : { zh: `操作未完成。已保存的稿件和你的编辑仍保留。 (${localMessage(failure, false)})`, en: `The action did not complete. The saved manuscript and your edits are retained. (${localMessage(failure, true)})` }); }
     finally { if (alive.current) setBusy(false); }
   };
   const releaseExport = () => {
@@ -313,9 +324,11 @@ export function ManuscriptPanel({
     return () => { cancelled = true; };
   }, [projectId, figureRefsKey, fetchFigureAssets]);
   const loadCatalog = async (openId?: string) => {
-    const result = await researchRoomApi.kernel(projectId, "manuscripts", {}, decodeManuscripts);
+    let result: Awaited<ReturnType<typeof decodeManuscripts>>;
+    try { result = await researchRoomApi.kernel(projectId, "manuscripts", {}, decodeManuscripts); }
+    catch (failure) { if (alive.current) setCatalogStatus("unavailable"); throw failure; }
     if (!alive.current) return;
-    setCatalog(result);
+    setCatalog(result); setCatalogStatus("ready");
     const target = openId ?? selectedId;
     if (target && result.manuscripts.some((item) => item.manuscriptId === target)) {
       const projection = await read(target);
@@ -341,7 +354,8 @@ export function ManuscriptPanel({
   };
   useEffect(() => {
     alive.current = true;
-    void loadCatalog().catch((failure: unknown) => { if (alive.current) setError(`${say("无法读取稿件目录。", "Could not read the manuscript list.")} (${localMessage(failure)})`); });
+    setCatalogStatus("loading");
+    void loadCatalog().catch((failure: unknown) => { if (alive.current) setError({ zh: `无法读取稿件目录。 (${localMessage(failure, false)})`, en: `Could not read the manuscript list. (${localMessage(failure, true)})` }); });
     const beforeUnload = (event: BeforeUnloadEvent) => { if (dirtyRef.current) event.preventDefault(); };
     const beforeNavigate = (event: Event) => {
       if (!dirtyRef.current) return;
@@ -558,7 +572,7 @@ export function ManuscriptPanel({
     const unsafeBlocks = new Set(projection.sourceChanges.flatMap((change) => change.blocks.filter((row) => isUnsafeSourceUpdate(row.changedFields)).map((row) => row.blockId)));
     setAvailableUpdateBlockIds(projection.affectedBlockIds.filter((blockId) => !unsafeBlocks.has(blockId)));
     setUpdateBlockIds([]); if (!reproductionReportId) setUpdateSources({}); setUpdateRevisionEvidence([]); setCompareDraft(undefined); setHandoffPreview(undefined);
-    setReproductionResolution(""); setConfirmReproductionRelation(false);
+    setReproductionResolution(""); setResultResolution(""); setConfirmReproductionRelation(false);
   });
   const updateSourcesNow = () => perform(async () => {
     if (!document || !view) throw Error("manuscript_missing");
@@ -568,7 +582,7 @@ export function ManuscriptPanel({
     if (updateSources.figure && !updateBlockIds.some((blockId) => allBlocks.some((block) => block.id === blockId && block.kind === "figure"))) throw Error("figure_block_selection_required");
     const previewHash = updateCheck.previewHash;
     const previous = view;
-    const sourceChoices = sourceSelectionChoices(updateSources, updateRevisionEvidence).map(choice => choice.kind === "reproduction" ? { ...choice, ...(reproductionResolution ? { conflictResolution: reproductionResolution } : {}), ...(confirmReproductionRelation ? { confirmUncertainRelation: true } : {}) } : choice);
+    const sourceChoices = sourceSelectionChoices(updateSources, updateRevisionEvidence).map(choice => choice.kind === "reproduction" ? { ...choice, ...(reproductionResolution ? { conflictResolution: reproductionResolution } : {}), ...(confirmReproductionRelation ? { confirmUncertainRelation: true } : {}) } : choice.kind === "results" && resultResolution ? { ...choice, conflictResolution: resultResolution } : choice);
     const body = { manuscriptId: document.manuscriptId, draftId: document.draftId, previewHash, blockIds: updateBlockIds, sourceChoices };
     const key = JSON.stringify(body);
     if (updateOperation.current?.key !== key) updateOperation.current = { key, requestId: id() };
@@ -794,15 +808,15 @@ export function ManuscriptPanel({
       <p>{say("把已采纳设计、综述、真实 Results 和复现说明组合成一份可编辑稿件。每个内容块保留自己的材料版本、引文位置或真实运行关系。", "Combine adopted designs, reviews, real Results and reproduction notes into an editable manuscript. Each block keeps its own source revision, citation location or actual run relationship.")}</p>
       <p>{say("缺少的材料会显示为待补；模型写作只能为你选定的章节与来源形成候选，正式采纳仍由你在 Review 完成。", "Missing material stays marked for later. Model writing only proposes edits for the sections and sources you choose; you complete formal adoption in Review.")}</p>
     </header>
-    {error && <p role="alert">{error}</p>}{notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">{en ? error.en : error.zh}</p>}{notice && <p role="status">{notice}</p>}
     <div className="manuscript-layout">
       <aside className="manuscript-list" aria-label={say("稿件列表", "Manuscript list")}>
         <h2>{say("稿件", "Manuscripts")}</h2>
-        {catalog.manuscripts.length ? <ul>{catalog.manuscripts.map((item) => <li key={item.manuscriptId}>
+        {catalogStatus === "unavailable" ? <p role="status">{say("稿件目录不可用，无法判断已有稿件。", "The manuscript list is unavailable, so existing manuscripts cannot be determined.")}</p> : catalog.manuscripts.length ? <ul>{catalog.manuscripts.map((item) => <li key={item.manuscriptId}>
           <Button variant="quiet" aria-pressed={selectedId === item.manuscriptId} disabled={busy || (dirty && selectedId !== item.manuscriptId)} onClick={() => { void selectManuscript(item.manuscriptId); }}>{item.title}</Button>
           <small>{say("草稿版本", "Draft version")} {item.version} · {item.adoption ? say("已采纳", "adopted") : say("尚未采纳", "not adopted")}</small>
-        </li>)}</ul> : <p>{say("尚无稿件。可从已采纳来源建立，也可写一份理论／解释性稿件。", "No manuscript yet. Start from adopted sources or create a theory or interpretive manuscript.")}</p>}
-        {!document && <fieldset className="manuscript-create">
+        </li>)}</ul> : catalogStatus === "loading" ? <p role="status">{say("正在读取稿件目录。", "Loading the manuscript list.")}</p> : <p>{say("尚无稿件。可从已采纳来源建立，也可写一份理论／解释性稿件。", "No manuscript yet. Start from adopted sources or create a theory or interpretive manuscript.")}</p>}
+        {!document && catalogStatus === "ready" && <fieldset className="manuscript-create">
           <legend>{say("建立稿件", "Create manuscript")}</legend>
           <label>{say("稿件标题", "Manuscript title")}<input value={newTitle} disabled={busy || readOnly} onChange={(event) => { setNewTitle(event.target.value); }} /></label>
           <label>{say("稿件语言（与界面语言分开）", "Manuscript language (separate from interface language)")}<input value={newLanguage} disabled={busy || readOnly} onChange={(event) => { setNewLanguage(event.target.value); }} /></label>
@@ -884,6 +898,11 @@ export function ManuscriptPanel({
             })() : <label>{say("作者可编辑文字", "Editable manuscript text")}<textarea aria-label={say("作者可编辑文字", "Editable manuscript text")} rows={Math.min(16, Math.max(4, Math.ceil(block.text.length / 85)))} value={block.text} disabled={busy || readOnly || isHistorical} onChange={(event) => { editBlock(section.id, block.id, event.target.value); }} /></label>}
             <div className="action-row manuscript-block-actions"><Button variant="quiet" disabled={busy || readOnly || isHistorical || blockIndex === 0} aria-label={say(`上移内容块 ${block.id}`, `Move block ${block.id} up`)} onClick={() => { moveBlock(section.id, block.id, -1); }}>↑ {say("上移", "Move up")}</Button><Button variant="quiet" disabled={busy || readOnly || isHistorical || blockIndex === section.blocks.length - 1} aria-label={say(`下移内容块 ${block.id}`, `Move block ${block.id} down`)} onClick={() => { moveBlock(section.id, block.id, 1); }}>↓ {say("下移", "Move down")}</Button><Button variant="quiet" disabled={busy || readOnly || isHistorical} onClick={() => { removeBlock(section.id, block.id); }}>{say("移除内容块", "Remove block")}</Button></div>
             <p className="manuscript-block-status"><strong>{say("内容身份", "Content status")}: {block.kind === "figure" ? say("已采纳图形引用", "Adopted figure reference") : block.editOrigin?.kind === "model_candidate" ? say("模型候选", "model candidate") : block.editOrigin?.kind === "author" ? say("作者文字", "author text") : say("已保存来源内容", "saved source content")}</strong> · {displayedStatus(block)}{block.editKind ? ` · ${block.editKind}` : ""} · <small>{block.id}</small></p>
+            {block.kind !== "figure" && <ManuscriptAuthorEvidence key={`${document.draftId}:${block.id}`} projectId={projectId} document={document} projectionDocument={view.manuscript} citationReferenceIds={view.citationReferenceIds ?? []} block={block} en={en} busy={busy} readOnly={readOnly || isHistorical} dirty={dirty} run={perform} onNavigate={onNavigate} onSaved={async (saved) => {
+              const previous = view; receive(saved); setCompareDraft(previous); setUpdateCheck(undefined); setAvailableUpdateBlockIds([]); setUpdateBlockIds([]);
+              const synced = await refreshCatalogAfterDraft(saved);
+              setNotice(synced ? say("所选作者证据关系已保存为稿件草稿；请检查并通过 Review 决定是否采纳。", "The selected author evidence links were saved as a manuscript draft. Inspect them and decide whether to adopt in Review.") : say("作者证据关系草稿已保存，但版本目录刷新失败；重新读取目录后可确认。", "The author evidence draft was saved, but the version list could not be refreshed. Reload the list to confirm it."));
+            }} />}
             {block.bindings.length > 0 && <details open={false}><summary>{say("真实 Results 数值绑定", "Actual Results numeric bindings")} ({block.bindings.length})</summary><pre>{stringify(block.bindings)}</pre></details>}
             {block.resultRefs.length > 0 && <details><summary>{say("真实运行与产物关系", "Actual run and output links")} ({block.resultRefs.length})</summary><ul>{block.resultRefs.map((ref, i) => <li key={i}><p>{ref.runId} · {ref.jobAttemptId} · {ref.output.candidateId} · {ref.output.digest}</p><Button variant="quiet" onClick={() => { onNavigate(`/project/tasks?run=${encodeURIComponent(ref.runId)}`); }}>{say("打开真实运行", "Open actual run")}</Button></li>)}</ul>{block.resultSources.length > 0 && <details><summary>{say("真实 Results 投影", "Actual Results projections")}</summary><pre>{stringify(block.resultSources)}</pre></details>}</details>}
             {block.citations.length > 0 && <details><summary>{say("精确引文、版本与定位", "Exact citations, revisions and locations")} ({block.citations.length})</summary><ol>{block.citations.map((citation, i) => <li key={`${citation.sourceKey}:${citation.start}:${i}`}><blockquote>{citation.quote}</blockquote><p>{say("来源内位置", "Source position")}: {oneLineRef({ ...citation.sourceRef, fragmentId: citation.sourceRef.fragmentId })} · {citation.start}–{citation.end} · {stringify(citation.locator)}</p><p>{say("稿件内位置", "Manuscript position")}: {citation.manuscriptLocation.sectionId} / {citation.manuscriptLocation.blockId} · {citation.manuscriptLocation.offset}</p><Button variant="quiet" onClick={() => { onNavigate(`/project/materials?artifact=${encodeURIComponent(citation.sourceRef.artifactId)}&revision=${encodeURIComponent(citation.sourceRef.revisionId)}&fragment=${encodeURIComponent(citation.sourceRef.fragmentId)}`); }}>{say("打开确切引文来源", "Open exact citation source")}</Button></li>)}</ol></details>}
@@ -912,7 +931,7 @@ export function ManuscriptPanel({
             const boundRecord = currentBinding ? bibliographyChoices.bibliographies.find((item) => item.artifactId === currentBinding.binding.artifactId && item.revisionId === currentBinding.binding.revisionId) : undefined;
             const boundEntry = boundRecord && currentBinding ? boundRecord.entries.find((item) => item.entry.id === currentBinding.binding.entryId) : undefined;
             const newerBibliography = currentBinding ? bibliographyChoices.bibliographies.find((item) => item.artifactId === currentBinding.binding.artifactId && item.current && item.revisionId !== currentBinding.binding.revisionId) : undefined;
-            const citations = document.sections.flatMap((section) => section.blocks.flatMap((block) => block.citations)).filter((citation) => citation.sourceRef.artifactId === reference.sourceRef.artifactId && citation.sourceRef.revisionId === reference.sourceRef.revisionId);
+            const citations = document.sections.flatMap((section) => section.blocks.flatMap((block) => block.citations)).filter((citation) => referenceForCitation?.(citation)?.id === reference.id);
             return <details className="manuscript-bibliography-reference" key={reference.id}>
               <summary>{reference.title ?? reference.sourceName} · {currentBinding ? say("已关联", "linked") : say("未关联", "unlinked")} · {citations.length} {say("条原文片段", "quoted passages")}</summary>
               <p>{say("稿件引用身份", "Manuscript reference")}: {reference.id} · {say("原文材料", "Source material")}: {reference.sourceName} · {oneLineRef(reference.sourceRef)} · {reference.sourceRef.digest}</p>
@@ -983,7 +1002,7 @@ export function ManuscriptPanel({
 
         <section className="manuscript-review-section">
           <h2>{say("来源变化与逐块复核", "Source changes and block review")}</h2>
-          {versionStatus.length ? <ul className="manuscript-source-status">{versionStatus.map((state, i) => <li key={`${state.key}:${i}`}><strong>{sourceKindLabel(state.kind, en)} · {sourceStateLabel(state.state, en)}</strong><p>{say("来源身份", "Source identity")}: {state.key}</p><p>{state.reason}</p><p>{say("稿件所用版本", "Version used by manuscript")}: {state.selectedRevisionId} · {say("当前可用／已采纳版本", "Current available/adopted version")}: {state.currentRevisionId ?? (state.kind === "reproduction" && state.state === "changed" ? say("尚未明确选择替代报告", "replacement report not selected") : say("不可用", "unavailable"))}</p><p>{say("直接依赖块", "Directly dependent blocks")}: {state.blockIds.length ? state.blockIds.join(", ") : say("没有正文块", "no body blocks")}</p></li>)}</ul> : <p>{say("当前稿件没有需要复核的直接依赖变更。", "No direct source changes need review for this manuscript.")}</p>}
+          {versionStatus.length ? <ul className="manuscript-source-status">{versionStatus.map((state, i) => <li key={`${state.key}:${i}`}><strong>{state.key.startsWith("author_matrix:") ? say("作者证据矩阵", "Author evidence matrix") : sourceKindLabel(state.kind, en)} · {sourceStateLabel(state.state, en)}</strong><p>{say("来源身份", "Source identity")}: {state.key}</p><p>{state.key.startsWith("author_matrix:") ? state.state === "changed" ? say("所用证据或书目关系需作者复核；原文和正文保持。", "Selected evidence or bibliography links need author review; excerpts and author text remain unchanged.") : state.state === "newer_available" ? say("有较新采纳版本；请在相应段落中明确选择新行和摘录。", "A newer adopted revision exists; explicitly select new rows and excerpts in the affected paragraph.") : state.state === "unavailable" ? say("确切作者矩阵或其证据不可访问。", "The exact author matrix or its evidence is unavailable.") : say("所选矩阵关系为当前版本。", "The selected matrix relationship is current.") : state.reason}</p><p>{say("稿件所用版本", "Version used by manuscript")}: {state.selectedRevisionId} · {say("当前可用／已采纳版本", "Current available/adopted version")}: {state.currentRevisionId ?? (state.kind === "reproduction" && state.state === "changed" ? say("尚未明确选择替代报告", "replacement report not selected") : say("不可用", "unavailable"))}</p><p>{say("直接依赖块", "Directly dependent blocks")}: {state.blockIds.length ? state.blockIds.join(", ") : say("没有正文块", "no body blocks")}</p></li>)}</ul> : <p>{say("当前稿件没有需要复核的直接依赖变更。", "No direct source changes need review for this manuscript.")}</p>}
           <Button variant="quiet" disabled={busy || readOnly || isHistorical} onClick={() => void checkUpdates()}>{say("检查直接来源变化", "Check direct source changes")}</Button>
           {updateCheck && <div className="manuscript-update-preview">
             <h3>{say("更新前预览：仅选择直接受影响的块", "Update preview: choose only directly affected blocks")}</h3>
@@ -1005,6 +1024,7 @@ export function ManuscriptPanel({
                 <div className="manuscript-diff-columns"><section><h5>{say("原稿块（保留）", "Previous block (retained)")}</h5>{row.oldBlock.kind === "figure" ? <><p>{row.oldBlock.figureRef?.artifactId}@{row.oldBlock.figureRef?.revisionId}</p><p>{say("图注", "Caption")}: {row.oldBlock.figureCaption}</p><p>{say("替代文本", "Alternative text")}: {row.oldBlock.figureAltText}</p><p>{say("作者解释（保留作者身份）", "Author explanation (retains author attribution)")}: {row.oldBlock.figureAuthorExplanation}</p></> : <pre>{row.oldBlock.text}</pre>}<p>{row.oldBlock.basis} · {row.oldBlock.updateStatus}</p></section>{isUnsafeSourceUpdate(row.changedFields) ? <p role="status">{say("无法在新版本中唯一定位原引文。稿件保留原引文与旧版本依据；此块只需人工复核，不提供替换内容。", "The original citation cannot be uniquely located in the newer revision. The manuscript keeps its citation and old-version basis; review this block manually. No replacement is offered.")}</p> : <section><h5>{say("新来源投影", "New source projection")}</h5>{row.newBlock.kind === "figure" ? <><p>{row.newBlock.figureRef?.artifactId}@{row.newBlock.figureRef?.revisionId}</p><p>{say("图注", "Caption")}: {row.newBlock.figureCaption}</p><p>{say("替代文本", "Alternative text")}: {row.newBlock.figureAltText}</p><p>{say("作者解释（保留作者身份）", "Author explanation (retains author attribution)")}: {row.newBlock.figureAuthorExplanation}</p></> : <pre>{row.newBlock.text}</pre>}<p>{row.newBlock.basis} · {row.newBlock.updateStatus}</p></section>}</div>
               </details>)}
             </section>)}
+            {updateCheck.sourceChanges.some(change => change.blocks.some(row => updateBlockIds.includes(row.blockId) && row.resultConflict?.authorEdited)) && <label>{say("回归结果作者文字处理", "Handle author-edited regression results")}<select aria-label={say("回归结果作者文字处理", "Handle author-edited regression results")} value={resultResolution} onChange={event => { setResultResolution(event.target.value as "" | "keep" | "replace"); }}><option value="">{say("请选择冲突处理", "Choose a conflict resolution")}</option><option value="keep">{say("保留作者文字，明确标为待校准", "Keep author text, explicitly marked for calibration")}</option><option value="replace">{say("明确替换为所选新结果的原文", "Explicitly replace with the selected new result text")}</option></select></label>}
             <fieldset disabled={busy || readOnly || isHistorical} aria-label={say("选择局部更新范围", "Select local update scope")}><legend>{say("选择更新块", "Select blocks to update")}</legend>
               {allBlocks.filter((block) => availableUpdateBlockIds.includes(block.id)).map((block) => <label key={block.id}><input type="checkbox" checked={updateBlockIds.includes(block.id)} onChange={(event) => { toggleUpdateBlock(block.id, event.target.checked); }} />{block.sectionTitle} · {block.id} · {displayedStatus(block)}</label>)}
               {!availableUpdateBlockIds.length && <p>{say("没有受影响块。", "No affected blocks.")}</p>}
@@ -1012,8 +1032,8 @@ export function ManuscriptPanel({
             {sourceGroups("update")}
             {updateSources.reproduction?.candidateId && <Button disabled={busy || readOnly || isHistorical} onClick={() => void checkUpdates(updateSources.reproduction?.candidateId ?? undefined)}>{say("预览所选复现报告变化", "Preview selected reproduction report changes")}</Button>}
             <p>{say("更新会生成另一个可编辑稿件草稿。未选择的块和来源不会被替换。", "Updating creates another editable draft. Unselected blocks and sources are preserved.")}</p>
-            <Button disabled={busy || readOnly || isHistorical || (!updateBlockIds.length && !updateRevisionEvidence.length) || (!Object.values(updateSources).some(Boolean) && !updateRevisionEvidence.length) || Boolean(updateSources.reproduction && !updateCheck.sourceChanges.some(change => change.reproductionComparison?.new.reportId === updateSources.reproduction?.candidateId)) || updateCheck.sourceChanges.some(change => change.blocks.some(row => row.reproductionConflict?.authorEdited) && !reproductionResolution || change.reproductionComparison?.relation === "uncertain" && !confirmReproductionRelation)} onClick={() => void updateSourcesNow()}>{say("只更新所选块／凭据", "Update selected blocks/evidence only")}</Button>
-            <Button variant="quiet" disabled={busy} onClick={() => { setUpdateCheck(undefined); setUpdateSources({}); setUpdateBlockIds([]); setReproductionResolution(""); setConfirmReproductionRelation(false); }}>{say("取消来源更新", "Cancel source update")}</Button>
+            <Button disabled={busy || readOnly || isHistorical || updateCheck.sourceChanges.some(change => change.blocks.some(row => updateBlockIds.includes(row.blockId) && row.resultConflict?.authorEdited) && !resultResolution) || (!updateBlockIds.length && !updateRevisionEvidence.length) || (!Object.values(updateSources).some(Boolean) && !updateRevisionEvidence.length) || Boolean(updateSources.reproduction && !updateCheck.sourceChanges.some(change => change.reproductionComparison?.new.reportId === updateSources.reproduction?.candidateId)) || updateCheck.sourceChanges.some(change => change.blocks.some(row => row.reproductionConflict?.authorEdited) && !reproductionResolution || change.reproductionComparison?.relation === "uncertain" && !confirmReproductionRelation)} onClick={() => void updateSourcesNow()}>{say("只更新所选块／凭据", "Update selected blocks/evidence only")}</Button>
+            <Button variant="quiet" disabled={busy} onClick={() => { setUpdateCheck(undefined); setUpdateSources({}); setUpdateBlockIds([]); setResultResolution(""); setReproductionResolution(""); setConfirmReproductionRelation(false); }}>{say("取消来源更新", "Cancel source update")}</Button>
           </div>}
           <label>{say("采纳理由", "Adoption reason")}<textarea aria-label={say("采纳理由", "Adoption reason")} rows={2} value={adoptionReason} disabled={busy || readOnly || isHistorical} onChange={(event) => { setAdoptionReason(event.target.value); }} /></label>
           <p>{say("正式采纳前会生成可检查的 Review。数字绑定待校准、来源不可用或引用缺失时，稿件会保留相应状态。", "Formal adoption opens an inspectable Review. Numeric bindings needing calibration, unavailable sources and missing citations keep their explicit status.")}</p>

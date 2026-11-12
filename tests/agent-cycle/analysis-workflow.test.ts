@@ -394,8 +394,9 @@ C,bad
       format: "json",
       method,
     });
-    expect(counterexample.statistics?.sum).toBe(56);
-    expect(counterexample.statistics?.mean).toBe(14);
+    if (!counterexample.statistics || "ols" in counterexample.statistics) throw Error("expected_descriptive_statistics");
+    expect(counterexample.statistics.sum).toBe(56);
+    expect(counterexample.statistics.mean).toBe(14);
     expect(counterexample.outputDigest).not.toBe(result.outputDigest);
   });
 

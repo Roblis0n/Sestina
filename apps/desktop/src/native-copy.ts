@@ -14,6 +14,7 @@ export const trustedText = (value:string) => Array.from(value,character=>{
 export function confirmationCopy(input: TrustedConfirmation, language: string) {
   const en = language === "en";
   const labels: Record<string, readonly [string, string, string, string]> = {
+    workflow_register_mutate:["保存这些本地作者文献记录？","Save these local author literature records?","确认并保存文献记录","Confirm and save literature records"],
     workflow_decide:["保存这些逐项人工裁定？","Save these human judgments?","保存人工裁定","Save judgments"],
     workflow_metadata_query:["发送这次文献元数据查询？","Send this bibliography metadata query?","发送这些查询字段","Send these query fields"],
     agent_approve:["批准这项研究任务的执行范围？","Approve this research task scope?","批准任务范围","Approve task scope"],
@@ -69,7 +70,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
   if (!label) throw new Error("invalid_confirmation_action");
   const detail: string[] = [(en ? "Project: " : "项目：") + input.projectId];
   if (input.action === "agent_analysis_approve") detail.push(en ? "Exact input versions, variables, processing rules, code / selected visible notebook cells, environment, limits and output slots:" : "本次输入版本、变量、数据处理规则、代码／选定的可见 Notebook 单元、环境、资源上限和固定输出槽：", JSON.stringify(saved.preview, null, 2), en ? "This grants local execution only. Data and derived results may leave the machine only within the parent task's outbound permission. Results remain candidates for pending Review." : "本次仅批准本地执行。数据及派生结果只能在父任务的外发许可范围内发送。结果仍是待定审议候选。");
-  if(input.action==="workflow_decide"||input.action==="workflow_metadata_query")detail.push(en?"Exact selected items, scope and consequences:":"本次真实选中项、范围与后果：",JSON.stringify(saved,null,2));
+  if(input.action==="workflow_decide"||input.action==="workflow_metadata_query"||input.action==="workflow_register_mutate")detail.push(en?"Exact selected items, scope and consequences:":"本次真实选中项、范围与后果：",JSON.stringify(saved,null,2));
   if(input.action==="agent_host_connect")detail.push(en?"Run only version/help and isolated protocol initialization. No model prompt, account copy or access to existing sessions. Executable:":"仅执行版本、帮助与隔离协议初始化；不发送模型任务，不复制账号，不访问既有会话。可执行文件：",JSON.stringify(saved.input,null,2));
   if(["agent_approve","agent_direction","agent_handoff"].includes(input.action)) {
     const preview=object(saved.preview),run=object(preview.run);

@@ -135,6 +135,9 @@ export interface AgentMaterialScope {
   artifactId: string;
   revisionId: string;
   fragmentIds: string[];
+  /** Optional exact UTF-16 ranges within selected fragments. Absence means the
+   * whole listed fragment is available, preserving historical grants. */
+  selectedRanges?: { fragmentId: string; start: number; end: number }[];
   contentHash: string;
   permissionVersion: number;
   outbound: boolean;
@@ -489,6 +492,7 @@ export function parseAgentScope(input: unknown): AgentScope {
       "artifactId",
       "revisionId",
       "fragmentIds",
+      "selectedRanges",
       "contentHash",
       "permissionVersion",
       "outbound",
@@ -498,6 +502,21 @@ export function parseAgentScope(input: unknown): AgentScope {
     kernelSha(m.contentHash);
     agentInt(m.permissionVersion);
     agentStrings(m.fragmentIds, 20000);
+    if (m.selectedRanges !== undefined) {
+      if (!Array.isArray(m.selectedRanges) || !m.selectedRanges.length || m.selectedRanges.length > 8192) agentFail("invalid_record");
+      const ranges = m.selectedRanges.map((raw) => {
+        const range = kernelRecord(raw, ["fragmentId", "start", "end"]);
+        agentId(range.fragmentId); agentInt(range.start); agentInt(range.end);
+        if (!(m.fragmentIds as string[]).includes(range.fragmentId) || range.end <= range.start) agentFail("invalid_record");
+        return range as { fragmentId: string; start: number; end: number };
+      });
+      if ((m.fragmentIds as string[]).some((id) => !ranges.some((range) => range.fragmentId === id))) agentFail("invalid_record");
+      for (let i = 1; i < ranges.length; i++) {
+        const previous = ranges[i - 1], current = ranges[i];
+        if (!previous || !current) agentFail("invalid_record");
+        if (previous.fragmentId > current.fragmentId || (previous.fragmentId === current.fragmentId && previous.end >= current.start)) agentFail("invalid_record");
+      }
+    }
     if (
       typeof m.outbound !== "boolean" ||
       (!(m.fragmentIds as string[]).length &&
@@ -740,7 +759,9 @@ export function isAgentScopeSubset(
           p.contentHash === m.contentHash &&
           p.permissionVersion === m.permissionVersion &&
           (!m.outbound || p.outbound) &&
-          m.fragmentIds.every((f) => p.fragmentIds.includes(f)),
+          m.fragmentIds.every((f) => p.fragmentIds.includes(f)) &&
+          (!p.selectedRanges || !m.fragmentIds.length || Boolean(m.selectedRanges?.every((range) =>
+            p.selectedRanges?.some((parentRange) => parentRange.fragmentId === range.fragmentId && parentRange.start <= range.start && parentRange.end >= range.end)))),
       ),
     )
   );

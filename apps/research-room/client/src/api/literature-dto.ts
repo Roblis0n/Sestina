@@ -71,6 +71,18 @@ export interface LiteratureInputDto {
   materials: AgentScopeDto["materials"];
   question?: string;
 }
+export type MatrixSelectionRowDto = Pick<LiteratureEntryDto, "id" | "materialId" | "fields" | "note" | "citations" | "unverified"> & { entryId?: string; interpretation?: string; fieldStates?: Record<string, string> };
+export function decodeMatrixSelection(input: unknown): { sourceType: "model_run" | "local_author"; document: { rows: MatrixSelectionRowDto[]; question: string } } {
+  decodeLocalJson(input);
+  const record = (value: unknown): Record<string, unknown> => { if (!value || typeof value !== "object" || Array.isArray(value)) throw Error("invalid_matrix_selection"); return value as Record<string, unknown>; };
+  const value = record(input), document = record(value.document);
+  if (!["model_run", "local_author"].includes(String(value.sourceType)) || !Array.isArray(document.rows) || typeof document.question !== "string") throw Error("invalid_matrix_selection");
+  for (const raw of document.rows) {
+    const row = record(raw), fields = record(row.fields);
+    if (typeof row.id !== "string" || evidenceFields.some((field) => typeof fields[field] !== "string") || !Array.isArray(row.citations) || typeof row.note !== "string" || (value.sourceType === "local_author" && (typeof row.entryId !== "string" || typeof row.interpretation !== "string" || !row.fieldStates))) throw Error("invalid_matrix_selection");
+  }
+  return value as { sourceType: "model_run" | "local_author"; document: { rows: MatrixSelectionRowDto[]; question: string } };
+}
 export function decodeLiterature(input: unknown): LiteratureViewDto {
   decodeLocalJson(input);
   const record = (v: unknown): Record<string, unknown> => {

@@ -1,7 +1,9 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 51;
+export const AGENT_SCHEMA_VERSION = 58;
 export const AGENT_TABLE_SQL = {
+  research_author_matrix_events: `CREATE TABLE research_author_matrix_events (project_id TEXT NOT NULL, matrix_id TEXT NOT NULL, sequence INTEGER NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,matrix_id,sequence), UNIQUE(project_id,matrix_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
+  research_literature_register_events: `CREATE TABLE research_literature_register_events (project_id TEXT NOT NULL, sequence INTEGER NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,sequence), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_continuity: `CREATE TABLE research_continuity (project_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('branch','impact')), record_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,kind,record_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_runs: `CREATE TABLE research_agent_runs (run_id TEXT PRIMARY KEY, project_id TEXT NOT NULL, request_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_agent_grants: `CREATE TABLE research_agent_grants (run_id TEXT NOT NULL, revision INTEGER NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=1048576), PRIMARY KEY(run_id,revision), FOREIGN KEY(run_id) REFERENCES research_agent_runs(run_id)) STRICT`,
@@ -177,4 +179,48 @@ export const migration050: Migration = {
 export const migration051: Migration = {
   version: 51, name: "051-welch-reproduction-opinion-evidence",
   up() { /* Existing immutable material, Run and Review stores; no data rewrite. */ },
+};
+
+/** Multi-column OLS preparation, execution and result identities use existing ledgers. */
+export const migration052: Migration = {
+  version: 52, name: "052-ols-hc3",
+  up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Frozen two-model comparison and common-sample identities extend the ledger. */
+export const migration053: Migration = {
+  version: 53, name: "053-ols-model-comparison",
+  up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Exact single-model OLS reproduction contracts and reports use existing ledgers. */
+export const migration054: Migration = {
+  version: 54, name: "054-ols-reproduction",
+  up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Local author literature decisions and preparation history; no fabricated Run. */
+export const migration055: Migration = {
+  version: 55, name: "055-literature-register",
+  up(db) { db.exec(AGENT_TABLE_SQL.research_literature_register_events); },
+};
+/** Forward gate for independent author-matrix revisions and exact source scopes. */
+export const migration056: Migration = {
+  version: 56,
+  name: "056-author-evidence-matrix",
+  up(db) { db.exec(AGENT_TABLE_SQL.research_author_matrix_events); },
+};
+
+/** Exact author-evidence citation and bibliography identities in manuscript drafts. */
+export const migration057: Migration = {
+  version: 57,
+  name: "057-manuscript-author-evidence",
+  up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Author-selected manuscript changes and response-range evidence associations. */
+export const migration058: Migration = {
+  version: 58,
+  name: "058-opinion-author-basis",
+  up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
 };

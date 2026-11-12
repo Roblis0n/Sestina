@@ -32,6 +32,7 @@
   overflow-x: auto;
 }
 .welch-group-table table,
+.ols-coefficient-table table,
 .welch-contrast-values table {
   width: max-content;
   min-width: 100%;
@@ -41,6 +42,22 @@
   padding: 0.5rem 0.75rem;
   text-align: start;
   border-block-end: 1px solid var(--border-subtle, currentColor);
+}
+.ols-coefficient-table :is(th, td) {
+  padding: 0.5rem 0.75rem;
+  text-align: start;
+  border-block-end: 1px solid var(--border-subtle, currentColor);
+}
+.ols-coefficient-table tbody th {
+  min-width: 12rem;
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+}
+.ols-coefficient-table tbody td {
+  white-space: nowrap;
+}
+.ols-method-editor fieldset {
+  margin-block: 0.75rem;
 }
 .welch-group-table tbody th,
 .welch-contrast-values tbody th {
@@ -263,3 +280,45 @@
 .opinion-diff-panes h6 {
   margin-block: 0.4rem;
 }
+.ols-comparison-panel { margin-block: 1rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.ols-model-pair { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,22rem),1fr)); gap: 1rem; min-inline-size: 0; }
+.ols-model-pair > * { min-inline-size: 0; }
+.ols-model-pair select, .ols-model-pair input { max-inline-size: 100%; box-sizing: border-box; }
+.ols-model-conditions { min-inline-size: 0; padding-block: 0.5rem; overflow-wrap: anywhere; }
+.ols-model-conditions dl > div { margin-block: 0.4rem; }
+.ols-model-conditions dd { margin-inline-start: 0.75rem; }
+.ols-comparison-table table { inline-size: 100%; table-layout: fixed; min-inline-size: 42rem; }
+.ols-comparison-table th:first-child { inline-size: 28%; }
+.ols-comparison-table th:nth-child(2) { inline-size: 18%; }
+.ols-comparison-table th, .ols-comparison-table td { overflow-wrap: anywhere; vertical-align: top; }
+.ols-comparison-table small { display: block; font-weight: normal; margin-block-start: 0.2rem; }
+.ols-common-sample-flow table { inline-size: 100%; min-inline-size: 58rem; table-layout: fixed; overflow-wrap: normal; }
+.ols-common-sample-flow th:first-child, .ols-common-sample-flow th:last-child { inline-size: 14rem; }
+.ols-common-sample-flow th:nth-child(2), .ols-common-sample-flow th:nth-child(3) { inline-size: 8rem; }
+.ols-common-sample-flow th:nth-child(4) { inline-size: 10rem; }
+.ols-common-sample-flow th:nth-child(5) { inline-size: 4rem; }
+.ols-common-sample-flow tbody th { overflow-wrap: anywhere; }
+.ols-cell-evidence { appearance: none; background: transparent; color: inherit; font: inherit; border: 0; padding: 0.2rem; text-align: start; cursor: pointer; text-decoration: underline; text-underline-offset: 0.15em; }
+.ols-cell-evidence:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.literature-register, .literature-metadata-selection, .literature-preparation-summary { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.literature-register article { min-inline-size: 0; margin-block: 1rem; padding-block: 0.65rem; border-block-start: 1px solid var(--border-subtle, currentColor); }
+.literature-register label, .literature-metadata-selection label { display: block; margin-block: 0.5rem; }
+.literature-register select, .literature-register textarea, .literature-metadata-selection select { max-inline-size: 100%; box-sizing: border-box; }
+.literature-register pre, .literature-metadata-selection pre, .literature-preparation-summary pre { max-inline-size: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.author-evidence-matrix, .author-evidence-row, .author-evidence-citation { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.author-evidence-matrix label { display: block; margin-block: 0.55rem; }
+.author-evidence-matrix select, .author-evidence-matrix textarea { max-inline-size: 100%; inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+.author-evidence-matrix .kernel-form-grid > div { min-inline-size: 0; }
+.author-evidence-row { margin-block: 1rem; }
+.author-evidence-matrix article { margin-block: 0.7rem; }
+.author-evidence-matrix blockquote { margin-inline: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.author-evidence-matrix pre { white-space: pre-wrap; overflow-wrap: anywhere; max-inline-size: 100%; }
+.author-source-context { white-space: pre-wrap; font: inherit; line-height: 1.6; }
+.manuscript-author-evidence, .manuscript-author-row, .manuscript-author-excerpt, .manuscript-author-diff { min-inline-size: 0; max-inline-size: 100%; overflow-wrap: anywhere; }
+.manuscript-author-evidence details { margin-block: 0.65rem; }
+.manuscript-author-selection fieldset { min-inline-size: 0; }
+.manuscript-author-selection label { display: block; margin-block: 0.55rem; }
+.manuscript-author-selection select, .manuscript-author-selection textarea { inline-size: 100%; max-inline-size: 100%; min-inline-size: 0; box-sizing: border-box; }
+.manuscript-author-selection input[type="checkbox"] { inline-size: auto; }
+.manuscript-author-evidence blockquote { margin-inline: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.manuscript-author-row { margin-block: 0.85rem; padding-block: 0.5rem; border-block-start: 1px solid var(--border-subtle, currentColor); }

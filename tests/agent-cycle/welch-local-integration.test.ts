@@ -65,6 +65,7 @@ it.skipIf(process.platform !== "win32")("runs actual isolated Welch, adopts a lo
       return projection;
     };
     const first = await execute("welch-first"), beforeCount = f.runs.list().length;
+    if ("ols" in first.statistics) throw Error("expected_welch_statistics");
     expect(first.statistics.welch).toMatchObject({ status: "estimable", estimate: 3, sampleFlow: { selectedRows: 8, unselectedRows: 1, missingValueRows: 1, unitCheck: "checked" } });
     await expect(f.k.createLocalResults({ requestId: "forged", sourceRef: { ...first.ref, methodDigest: "0".repeat(64) }, writingGoal: "Describe the sample." }, f.cap)).rejects.toThrow();
     const interruptedArgs = { requestId: "interrupted-local", sourceRef: first.ref, writingGoal: "Recover an interrupted local draft." };

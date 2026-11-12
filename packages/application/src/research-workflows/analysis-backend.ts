@@ -9,9 +9,11 @@ import {
   createIsolatedAnalysisCode,
   approvedAnalysisCode,
   computeAnalysisStatistics,
+  computeOlsAnalysisResult,
   analysisStatisticsMatch,
   type AnalysisMethod,
   type AnalysisStatistics,
+  type AnalysisOlsResult,
 } from "@sestina/core";
 
 export function analysisBackendCapabilities() {
@@ -31,7 +33,7 @@ export function analysisBackendCapabilities() {
 export interface AnalysisBackendResult {
   status: "completed" | "failed" | "cancelled" | "not_executed";
   reason: string | null;
-  statistics: AnalysisStatistics | null;
+  statistics: AnalysisStatistics | AnalysisOlsResult | null;
   outputText: string | null;
   outputDigest: string | null;
   exitCode: number | null;
@@ -108,7 +110,7 @@ export async function runTrustedAnalysis(input: {
         ],
       };
     const method = parseAnalysisMethod(input.method);
-    if (method.id === "welch-two-sample") return { ...result, reason:"isolated_python_required", safeLog:["Welch analysis requires the managed isolated Python method."] };
+    if (method.id === "welch-two-sample" || method.id === "ols-hc3") return { ...result, reason:"isolated_python_required", safeLog:["This analysis requires the managed isolated Python method."] };
     if (Buffer.byteLength(input.text, "utf8") > limits.maxInputBytes)
       throw new AnalysisWorkflowError("input_limit_exceeded");
     const rows = parseAnalysisDataset(input.text, input.format, method);
@@ -206,6 +208,7 @@ export async function runIsolatedAnalysis(input: {
   text: string;
   format: string;
   method: AnalysisMethod;
+  commonSample?: Parameters<typeof computeOlsAnalysisResult>[3];
   code?: string;
   notebook?: string;
   signal?: AbortSignal;
@@ -239,7 +242,8 @@ export async function runIsolatedAnalysis(input: {
     if (input.code !== undefined && input.notebook !== undefined)
       return { ...empty, reason: "ambiguous_execution_source" };
     const method = parseAnalysisMethod(input.method);
-    if (method.id === "welch-two-sample" && (input.code !== undefined || input.notebook !== undefined)) return {...empty,reason:"custom_source_unsupported"};
+    if (input.commonSample && method.id !== "ols-hc3") return {...empty,reason:"invalid_analysis_input"};
+    if ((method.id === "welch-two-sample" || method.id === "ols-hc3") && (input.code !== undefined || input.notebook !== undefined)) return {...empty,reason:"custom_source_unsupported"};
     const limits = { ...ANALYSIS_LIMITS, ...input.limits };
     for (const [key, value] of Object.entries(limits)) {
       if (
@@ -260,11 +264,11 @@ export async function runIsolatedAnalysis(input: {
             source: input.notebook,
             digest: createHash("sha256").update(input.notebook).digest("hex"),
           })
-        : (input.code ?? createIsolatedAnalysisCode(method));
+        : (input.code ?? createIsolatedAnalysisCode(method,input.commonSample));
     if (Buffer.byteLength(code) > ANALYSIS_ISOLATION_PROFILE.maxCodeBytes)
       return { ...empty, reason: "code_limit_exceeded" };
     // Parsing the data for the known algorithm is independent of process success.
-    const expected = custom && method.id === "descriptive-statistics" && method.version === "1.0.0"
+    const expected = method.id === "ols-hc3" ? computeOlsAnalysisResult(input.text,input.format,method,input.commonSample) : custom && method.id === "descriptive-statistics" && method.version === "1.0.0"
       ? null
       : computeAnalysisStatistics(
           parseAnalysisDataset(input.text, input.format, method),
@@ -273,7 +277,7 @@ export async function runIsolatedAnalysis(input: {
     if (
       expected &&
       (expected.inputRows > limits.maxRows ||
-        expected.groups.length > limits.maxGroups)
+        (!("methodId" in expected) && expected.groups.length > limits.maxGroups))
     )
       return { ...empty, reason: "analysis_limit_exceeded" };
     const executed = await (process.platform === "win32" ? runWindowsIsolatedCode : runLinuxIsolatedCode)({
@@ -327,7 +331,7 @@ export async function runIsolatedAnalysis(input: {
     if (custom) return result;
     return {
       ...result,
-      statistics: observed as AnalysisStatistics,
+      statistics: observed as AnalysisStatistics | AnalysisOlsResult,
       outputText: artifact.text,
       outputDigest: artifact.digest,
       processedRows: expected.processedRows,

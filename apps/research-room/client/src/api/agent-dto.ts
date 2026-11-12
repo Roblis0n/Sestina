@@ -58,6 +58,7 @@ export interface AgentScopeDto {
     artifactId: string;
     revisionId: string;
     fragmentIds: string[];
+    selectedRanges?: { fragmentId: string; start: number; end: number }[];
     contentHash: string;
     permissionVersion: number;
     outbound: boolean;

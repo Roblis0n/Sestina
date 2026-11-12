@@ -21,6 +21,7 @@ it("upgrades a schema41 copy through Results to the current ceiling, keeps the l
     f.k.close();
     const old = new DatabaseSync(path);
     old.exec("DELETE FROM migrations WHERE version>=42");
+    old.exec("DROP TABLE research_literature_register_events"); old.exec("DROP TABLE research_author_matrix_events");
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({

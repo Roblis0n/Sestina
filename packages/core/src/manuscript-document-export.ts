@@ -29,11 +29,16 @@ import {
   kernelRecord,
   kernelSha,
   kernelText,
-  manuscriptReferenceId,
+  manuscriptCitationReferenceId,
+  manuscriptOlsSourceStatus,
+  OLS_AUTHOR_CALIBRATION_NOTE,
+  OLS_HISTORICAL_RESULT_NOTE,
   parseMaterialSourceRef,
   parseResultsSourceRef,
+  resultsSourceId,
   type ManuscriptBasis,
   type ManuscriptBindingStatus,
+  type ManuscriptBlock,
   type ManuscriptBlockKind,
   type ManuscriptCitation,
   type ManuscriptDocument,
@@ -112,6 +117,11 @@ export interface ManuscriptExportBlock {
   readonly sourceRefs: readonly MaterialSourceRef[];
   readonly resultRefs: readonly ResultsSourceRef[];
   readonly bindings: readonly ResultsNumericBinding[];
+  /** Author-owned relationship, never a verification of the paragraph's interpretation. */
+  readonly authorEvidence?: ManuscriptBlock["authorEvidence"];
+  readonly olsSourceStatus?: { readonly historical: boolean; readonly authorCalibration: boolean };
+  /** Present only for the versioned, source-bound two-model table. */
+  readonly tableLayout?: "ols-comparison/1";
   readonly figure?: ManuscriptExportFigure;
 }
 export interface ManuscriptExportSection {
@@ -448,7 +458,23 @@ function sourceIdentity(ref: MaterialSourceRef) {
 function resultIdentity(ref: ResultsSourceRef) {
   return `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} · digest ${ref.output.digest} (${ref.output.bytes} bytes) · manifest ${ref.manifestDigest}`;
 }
-function referenceLines(reference: ManuscriptReference, number: number): string[] {
+function comparisonResultIdentity(ref: ResultsSourceRef) {
+  return `Comparison source ${resultsSourceId(ref)}: ${resultIdentity(ref)} · output candidate ${ref.output.candidateId} · execution ${ref.executionIdentity} · method ${ref.methodDigest} · input ${ref.input.artifactId}@${ref.input.revisionId} · parsed ${ref.input.digest} · original ${ref.input.originalDigest} · parser ${ref.input.parser} · input snapshot ${ref.inputSnapshotDigest}`;
+}
+function comparisonBindingLines(bindings: readonly ResultsNumericBinding[]) {
+  const groups = new Map<string, ResultsNumericBinding[]>();
+  for (const binding of bindings) {
+    const key = JSON.stringify([binding.sourceId, binding.modelId ?? null]);
+    const group = groups.get(key) ?? [];
+    group.push(binding);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(group => {
+    const first = group[0];
+    return `Comparison model ${first?.modelId ?? "unknown"} · source ${first?.sourceId ?? "unknown"}; bindings: ${group.map(binding => `${binding.id} (${binding.termId ?? "model"}, ${binding.metric}, ${binding.fieldPath}, ${binding.displayValue ?? binding.undefinedReason ?? "unknown"}${binding.unit ? ` ${binding.unit}` : ""})`).join("; ")}`;
+  });
+}
+function referenceLines(reference: ManuscriptReference, number: number, hasExplicitLocations = false): string[] {
   if (!reference.bibliographyBinding) {
     const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
     const year = reference.year ?? "年份缺失 / Year metadata missing";
@@ -498,13 +524,15 @@ function referenceLines(reference: ManuscriptReference, number: number): string[
     relationship,
     "书目对应只标识来源文献，不证明全文访问、撤回状态或原文支持某项主张。 / The bibliographic link identifies a work; it does not verify full-text access, retraction status or claim support.",
     scope,
+    ...(hasExplicitLocations ? ["以上范围只适用于所列材料；每条引文的确切材料与范围见来源索引。 / The scope above applies only to the listed material; the exact material and scope of each quotation appear in the source index."] : []),
     ...(missing ? [missing] : []),
     ...(unsupported ? [unsupported] : []),
   ];
 }
 function blockStatusNotes(block: ManuscriptExportBlock): ManuscriptExportWarning[] {
   const notes: ManuscriptExportWarning[] = [];
-  if (block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration") notes.push(warning("needs_calibration", "数值或来源语境待校准；作者文字已保留。 / Numerical values or source context need calibration; authored text is retained."));
+  if (block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration") notes.push(warning("needs_calibration", block.olsSourceStatus?.authorCalibration ? OLS_AUTHOR_CALIBRATION_NOTE : "数值或来源语境待校准；作者文字已保留。 / Numerical values or source context need calibration; authored text is retained."));
+  if (block.olsSourceStatus?.historical) notes.push(warning("ols_historical_result", OLS_HISTORICAL_RESULT_NOTE));
   if (block.updateStatus === "review_required") notes.push(warning("review_required", "此内容依赖有更新或需要人工复核；当前历史版本仍保持不变。 / A dependency has changed or this content needs human review; the exact historical version remains attached."));
   if (block.updateStatus === "missing" || block.basis === "missing") notes.push(warning("missing_content", "待补：此处没有可用的已选来源或已执行结果。 / Missing content: no selected source or executed result is available here."));
   if (block.basis === "adopted_plan") notes.push(warning("adopted_plan", "研究计划（已采纳设计；不代表已执行）。 / Research plan (adopted design; this does not indicate execution)."));
@@ -512,7 +540,10 @@ function blockStatusNotes(block: ManuscriptExportBlock): ManuscriptExportWarning
   if (block.basis === "hypothesis") notes.push(warning("hypothesis", "待检验假设。 / Hypothesis awaiting testing."));
   if (block.basis === "model_candidate") notes.push(warning("model_candidate", "模型候选，待作者采纳。 / Model candidate awaiting author adoption."));
   if (block.basis === "author_claim") notes.push(warning("author_claim", "作者主张。 / Author claim."));
-  if (block.bindingStatus === "unverified") notes.push(warning("unverified_binding", "数值或来源绑定未经核验。 / Numerical or source binding is unverified."));
+  if (block.authorEvidence) notes.push(warning("author_evidence", block.authorEvidence.supportStatus === "needs_review"
+    ? "作者文字已修改，原证据关系保留，需由作者复核对应性；摘录和书目身份不证明解释成立。 / Author text changed; the existing evidence relations are retained and require author review. Quotations and bibliographic identity do not establish the interpretation."
+    : "作者解释尚未独立验证；摘录真实及书目关系已确认并不证明解释成立。 / The author's interpretation is not independently verified; exact quotations and confirmed bibliographic links do not establish it."));
+  if (block.bindingStatus === "unverified" && !block.authorEvidence) notes.push(warning("unverified_binding", "数值或来源绑定未经核验。 / Numerical or source binding is unverified."));
   return notes;
 }
 
@@ -523,6 +554,9 @@ export function createManuscriptExportProjection(
   figures: ReadonlyMap<string, ManuscriptExportFigureInput>,
 ): ManuscriptExportProjection {
   const warnings: ManuscriptExportWarning[] = [], sourceAppendix: ManuscriptExportSourceAppendixEntry[] = [];
+  const references = [...document.references];
+  const referenceIds = new Map(references.map((reference, index) => [reference.id, index + 1]));
+  const explicitLocationReferences = new Set(document.sections.flatMap(section => section.blocks.flatMap(block => block.citations.flatMap(citation => citation.referenceId ? [citation.referenceId] : []))));
   sourceAppendix.push({
     id: `document:${identity.artifactId}:${identity.revisionId}`,
     kind: "document",
@@ -541,6 +575,7 @@ export function createManuscriptExportProjection(
     kind: section.kind,
     title: section.title,
     blocks: section.blocks.map(block => {
+      const olsSourceStatus = manuscriptOlsSourceStatus(document, block);
       const parsed = block.kind === "figure" ? { nodes: [] as ManuscriptExportMarkdownNode[], warnings: [] as ManuscriptExportWarning[] }
         : parseManuscriptMarkdown(block.text, { sectionId: section.id, blockId: block.id });
       warnings.push(...parsed.warnings);
@@ -553,12 +588,23 @@ export function createManuscriptExportProjection(
           : "";
         return { ...rawFigure, number, label, captionText, explanationText };
       })() : undefined;
+      const comparisonPresentation = block.resultsPresentation;
+      const isOlsComparison = comparisonPresentation?.type === "ols-model-comparison";
       const exported: ManuscriptExportBlock = {
         blockId: block.id, kind: block.kind, basis: block.basis, bindingStatus: block.bindingStatus, updateStatus: block.updateStatus,
         originalText: block.text, nodes: parsed.nodes, citations: block.citations, sourceRefs: block.sourceRefs, resultRefs: block.resultRefs,
-        bindings: block.bindings, ...(figure ? { figure } : {}),
+        bindings: block.bindings, ...(block.authorEvidence ? { authorEvidence: block.authorEvidence } : {}),
+        ...(olsSourceStatus.historical || olsSourceStatus.authorCalibration ? { olsSourceStatus } : {}),
+        ...(isOlsComparison ? { tableLayout: "ols-comparison/1" as const } : {}), ...(figure ? { figure } : {}),
       };
       for (const status of blockStatusNotes(exported)) warnings.push({ ...status, sectionId: section.id, blockId: block.id });
+      // Only the new explicit comparison format adds source detail. The old
+      // projection bytes stay unchanged for previously frozen Office returns.
+      const comparisonSources = isOlsComparison ? comparisonPresentation.columns.map(column => {
+        const ref = block.resultRefs.find(item => resultsSourceId(item) === column.sourceId) ?? agentFail("result_unproven");
+        if (!block.bindings.some(binding => binding.sourceId === column.sourceId && binding.modelId === column.modelId)) agentFail("result_unproven");
+        return `Comparison column ${column.label}: model ${column.modelId} · ${comparisonResultIdentity(ref)}`;
+      }) : [];
       const lines = [
         `Section: ${section.id} (${section.title})`,
         `Block: ${block.id}`,
@@ -566,8 +612,24 @@ export function createManuscriptExportProjection(
         `Binding status: ${block.bindingStatus}; update status: ${block.updateStatus}`,
         ...(block.sourceRefs.length ? [`Exact source revisions: ${block.sourceRefs.map(sourceIdentity).join("; ")}`] : []),
         ...(block.citations.length ? [`Citations: ${block.citations.map(citation => `${citation.sourceRef.artifactId}@${citation.sourceRef.revisionId} · ${citation.quote}`).join("; ")}`] : []),
+        ...block.citations.flatMap(citation => {
+          const explicitReferenceId = citation.referenceId;
+          if (!explicitReferenceId) return [];
+          const source = citation.sourceRef, evidence = citation.authorEvidence;
+          return [
+            `Selected quotation / 已选摘录: reference [${referenceIds.get(explicitReferenceId) ?? "?"}] (${explicitReferenceId}); ${source.artifactId}@${source.revisionId}#${source.fragmentId}; fragment UTF-16 [${citation.start}, ${citation.end}); material UTF-16 [${citation.locator.start}, ${citation.locator.end}); ${citation.quote}`,
+            ...(evidence ? [
+              `Author matrix / 作者矩阵: ${evidence.matrixRef.artifactId}@${evidence.matrixRef.revisionId}; adoption receipt ${evidence.adoptionReceiptId}; row ${evidence.rowId} (${evidence.rowDigest}); selected excerpt ${evidence.excerptKey}; bibliography link ${evidence.linkId}.`,
+              `Material scope / 材料范围: ${evidence.providedScope}; part ${evidence.materialPart}; provided coverage ${evidence.providedCoverage}${evidence.gaps.length ? `; gaps: ${evidence.gaps.join("; ")}` : ""}. Selecting this quotation does not establish full-text access or model reading.`,
+              `Matrix link reason / 矩阵材料对应理由: ${evidence.relationReason}; paragraph selection reason / 本段选择理由: ${evidence.confirmationReason}.`,
+            ] : []),
+          ];
+        }),
+        ...(block.authorEvidence ? [`Author relation / 作者说明: ${block.authorEvidence.textKind}; ${block.authorEvidence.relationReason}; support ${block.authorEvidence.supportStatus}; text digest ${block.authorEvidence.boundTextDigest}; bound draft ${block.authorEvidence.boundDraftId}.`] : []),
         ...(block.resultRefs.length ? [`Exact result executions: ${block.resultRefs.map(resultIdentity).join("; ")}`] : []),
         ...(block.bindings.length ? [`Numeric bindings: ${block.bindings.map(binding => `${binding.id} (${binding.metric}, ${binding.displayValue ?? "unknown"}${binding.unit ? ` ${binding.unit}` : ""})`).join("; ")}`] : []),
+        ...comparisonSources,
+        ...(isOlsComparison ? comparisonBindingLines(block.bindings) : []),
       ];
       sourceAppendix.push({ id: `block:${section.id}:${block.id}`, kind: "block", sectionId: section.id, blockId: block.id, title: `${section.title} · ${block.id}`, lines });
       if (figure) sourceAppendix.push({ id: `figure:${figure.figureRef.artifactId}:${figure.figureRef.revisionId}:${section.id}:${block.id}`, kind: "figure", sectionId: section.id, blockId: block.id, figureRef: figure.figureRef, title: figure.caption, lines: [
@@ -579,15 +641,13 @@ export function createManuscriptExportProjection(
       return exported;
     }),
   }));
-  const references = [...document.references];
-  const referenceIds = new Map(references.map((reference, index) => [reference.id, index + 1]));
   for (const reference of references) {
     if (reference.bibliographyBinding) warnings.push(warning("bibliography_identity_only", "书目对应只标识来源文献，不证明全文访问、撤回状态或原文支持某项主张。 / The bibliographic link identifies a work; it does not verify full-text access, retraction status or claim support."));
     const projection = reference.bibliographyProjection;
     sourceAppendix.push({
       id: `reference:${reference.id}`, kind: "reference", referenceId: reference.id, title: `Reference ${referenceIds.get(reference.id)}`,
       lines: [
-        ...referenceLines(reference, referenceIds.get(reference.id) ?? 0),
+        ...referenceLines(reference, referenceIds.get(reference.id) ?? 0, explicitLocationReferences.has(reference.id)),
         ...(projection ? [
           `Bibliography projection: ${projection.schemaVersion}; original format ${projection.format}; entry type ${projection.entryType}; citekey ${projection.citekey}.`,
           `Original bibliographic fields (JSON): ${kernelCanonicalJson(projection.rawFields)}`,
@@ -602,7 +662,7 @@ export function createManuscriptExportProjection(
     content.push({ type: "bibliography_heading", text: "引用记录 / Citation records" });
     for (const reference of references) {
       const number = referenceIds.get(reference.id) ?? 0;
-      content.push({ type: "reference", referenceId: reference.id, number, label: `[${number}]`, lines: referenceLines(reference, number), record: reference });
+      content.push({ type: "reference", referenceId: reference.id, number, label: `[${number}]`, lines: referenceLines(reference, number, explicitLocationReferences.has(reference.id)), record: reference });
     }
   };
   let bibliographyAdded = false;
@@ -645,14 +705,16 @@ export function createManuscriptExportProjection(
 }
 
 function manuscriptReferenceIdForExport(citation: ManuscriptCitation) {
-  return manuscriptReferenceId(citation.sourceRef);
+  return manuscriptCitationReferenceId(citation);
 }
 function statusLabel(code: string) {
   const labels: Record<string, string> = {
     needs_calibration: "待校准 / Needs calibration", review_required: "待复核 / Review required", missing_content: "待补 / Missing",
     adopted_plan: "研究计划 / Research plan", reproduction_report: "复现报告 / Reproduction report", hypothesis: "待检验假设 / Hypothesis",
     model_candidate: "模型候选 / Model candidate", author_claim: "作者主张 / Author claim", unverified_binding: "未经核验 / Unverified",
+    author_evidence: "作者证据关系 / Author evidence relation",
     bibliography_identity_only: "书目身份 / Bibliographic identity",
+    ols_historical_result: "Results 修订 / Results revision",
   };
   return labels[code] ?? "提示 / Note";
 }
@@ -680,7 +742,15 @@ function assertManuscriptExportProjection(input: unknown): ManuscriptExportProje
     kernelRecord(section, ["sectionId", "kind", "title", "blocks"]); kernelText(section.sectionId, 128); kernelText(section.title, 1024);
     boundedArray(section.blocks, 4096);
     for (const block of section.blocks) {
-      kernelRecord(block, ["blockId", "kind", "basis", "bindingStatus", "updateStatus", "originalText", "nodes", "citations", "sourceRefs", "resultRefs", "bindings", "figure"]);
+      kernelRecord(block, ["blockId", "kind", "basis", "bindingStatus", "updateStatus", "originalText", "nodes", "citations", "sourceRefs", "resultRefs", "bindings", "figure", "olsSourceStatus", "tableLayout", "authorEvidence"]);
+      if (block.authorEvidence !== undefined) {
+        const evidence = kernelRecord(block.authorEvidence, ["schemaVersion", "textKind", "relationReason", "boundTextDigest", "boundDraftId", "supportStatus"]);
+        if (evidence.schemaVersion !== "1.0.0" || !["paraphrase", "synthesis", "hypothesis", "evidence_gap"].includes(String(evidence.textKind)) || !["unverified", "needs_review"].includes(String(evidence.supportStatus))) agentFail("invalid_record");
+        kernelText(evidence.relationReason, 8192, true); kernelSha(evidence.boundTextDigest); agentId(evidence.boundDraftId);
+      }
+      if (block.olsSourceStatus) { const status = kernelRecord(block.olsSourceStatus, ["historical", "authorCalibration"]); if (typeof status.historical !== "boolean" || typeof status.authorCalibration !== "boolean" || (!status.historical && !status.authorCalibration)) agentFail("invalid_record"); }
+      const tableLayout: unknown = (block as { tableLayout?: unknown }).tableLayout;
+      if (tableLayout !== undefined && (tableLayout !== "ols-comparison/1" || block.kind !== "table")) agentFail("invalid_record");
       kernelText(block.blockId, 128); kernelText(block.originalText, MANUSCRIPT_EXPORT_LIMITS.blockTextBytes, true);
       boundedArray(block.nodes, MANUSCRIPT_EXPORT_LIMITS.nodesPerBlock);
       boundedArray(block.citations, 512);
@@ -692,10 +762,24 @@ function assertManuscriptExportProjection(input: unknown): ManuscriptExportProje
       for (const ref of block.sourceRefs) parseMaterialSourceRef(ref);
       for (const ref of block.resultRefs) parseResultsSourceRef(ref);
       for (const citation of block.citations) {
-        const row = kernelRecord(citation, ["sourceKey", "start", "end", "quote", "sourceRef", "locator", "manuscriptLocation"]);
+        const row = kernelRecord(citation, ["sourceKey", "start", "end", "quote", "sourceRef", "locator", "manuscriptLocation", "referenceId", "authorEvidence"]);
         kernelText(row.sourceKey, 512);
         const sourceRef = parseMaterialSourceRef(row.sourceRef);
         if (row.sourceKey !== `${sourceRef.artifactId}:${sourceRef.revisionId}:${sourceRef.fragmentId}`) agentFail("relation_mismatch");
+        if (row.referenceId !== undefined) {
+          agentId(row.referenceId);
+          if (!projection.references.some(reference => reference.id === row.referenceId)) agentFail("relation_mismatch");
+        }
+        if (row.authorEvidence !== undefined) {
+          const evidence = kernelRecord(row.authorEvidence, ["schemaVersion", "sourceType", "matrixRef", "adoptionReceiptId", "rowId", "rowDigest", "excerptKey", "linkId", "providedScope", "materialPart", "providedCoverage", "gaps", "relationReason", "confirmationReason"]);
+          if (evidence.schemaVersion !== "1.0.0" || evidence.sourceType !== "local_author" || row.referenceId === undefined) agentFail("invalid_record");
+          const matrix = kernelRecord(evidence.matrixRef, ["artifactId", "revisionId"]);
+          agentId(matrix.artifactId); agentId(matrix.revisionId); agentId(evidence.adoptionReceiptId); agentId(evidence.rowId); agentId(evidence.linkId);
+          kernelSha(evidence.rowDigest); kernelSha(evidence.excerptKey); kernelText(evidence.providedScope, 1024, true); kernelText(evidence.materialPart, 256); kernelText(evidence.providedCoverage, 256);
+          kernelText(evidence.relationReason, 8192); kernelText(evidence.confirmationReason, 2048);
+          if (!Array.isArray(evidence.gaps) || evidence.gaps.length > 128) agentFail("invalid_record");
+          evidence.gaps.forEach(gap => { kernelText(gap, 2048, true); });
+        }
         boundedString(row.quote, MANUSCRIPT_EXPORT_LIMITS.blockTextBytes);
       }
     }
@@ -997,7 +1081,9 @@ function paragraph(children: readonly ParagraphChild[], options: IParagraphOptio
     children,
     run: { font: FONT, size: 22, color: "000000", ...(options.run ?? {}) },
     spacing: { after: 140, line: 300, ...(options.spacing ?? {}) },
-    wordWrap: true,
+    // docx's true emits w:wordWrap=0 and disables Word's normal word wrapping.
+    // Leave that override absent so numeric tokens and Latin words stay whole.
+    wordWrap: false,
     widowControl: true,
   });
 }
@@ -1016,6 +1102,7 @@ function mapInline(
   numbering: { counter: number; config: INumberingOptions["config"][number][] },
   anchor: { sectionId: string; blockId: string; nodeId: string; nodeKind?: ManuscriptDocxReflowAnchor["nodeKind"] } | null = null,
   register: (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => string = () => "",
+  keepComparisonSummary = false,
 ): (Paragraph | Table)[] {
   const bookmarkFor = (target: typeof anchor, kind: ManuscriptDocxReflowAnchor["nodeKind"], text: string, children: readonly ParagraphChild[]) => {
     if (!target) return [...children];
@@ -1058,26 +1145,28 @@ function mapInline(
     }
     return result;
   }
-  return [toWordTable(node, anchor, register)];
+  return [toWordTable(node, anchor, register, keepComparisonSummary)];
 }
 
-function textCell(children: readonly ManuscriptExportInlineNode[], width: number, header = false, bookmark?: { id: string; text: string }) {
+function textCell(children: readonly ManuscriptExportInlineNode[], width: number, header = false, bookmark?: { id: string; text: string }, keepNext = false) {
   const runs = inlineRuns(children, { bold: header });
   return new TableCell({
     width: { size: width, type: WidthType.DXA },
     margins: { top: 80, bottom: 80, left: 100, right: 100 },
-    children: [paragraph([...(bookmark ? [new Bookmark({ id: bookmark.id, children: runs })] : runs)], { spacing: { after: 0, line: 260 } })],
+    children: [paragraph([...(bookmark ? [new Bookmark({ id: bookmark.id, children: runs })] : runs)], { spacing: { after: 0, line: 260 }, ...(keepNext ? { keepNext: true } : {}) })],
   });
 }
 function toWordTable(
   node: ManuscriptExportTableNode,
   anchor: { sectionId: string; blockId: string; nodeId: string } | null = null,
   register: (sectionId: string | null, blockId: string | null, nodeId: string, nodeKind: ManuscriptDocxReflowAnchor["nodeKind"], role: ManuscriptReflowAnchorRole, text: string) => string = () => "",
+  keepComparisonSummary = false,
 ): Table {
   const columns = node.header.length, width = Math.floor(TABLE_WIDTH_TWIPS / columns), widths = node.header.map((_cell, index) => index === columns - 1 ? TABLE_WIDTH_TWIPS - width * (columns - 1) : width);
   const rows = [
-    new TableRow({ tableHeader: true, children: node.header.map((cell, index) => textCell(cell, widths[index] ?? width, true, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.h${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined)) }),
-    ...node.rows.map((row, rowIndex) => new TableRow({ children: row.map((cell, index) => textCell(cell, widths[index] ?? width, false, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.r${rowIndex}.c${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined)) })),
+    new TableRow({ tableHeader: true, ...(keepComparisonSummary ? { cantSplit: true } : {}), children: node.header.map((cell, index) => textCell(cell, widths[index] ?? width, true, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.h${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined)) }),
+    ...node.rows.map((row, rowIndex) => new TableRow({ ...(keepComparisonSummary ? { cantSplit: true } : {}), children: row.map((cell, index) => textCell(cell, widths[index] ?? width, false, anchor ? { id: register(anchor.sectionId, anchor.blockId, `${anchor.nodeId}.r${rowIndex}.c${index}`, "table_cell", "author", inlineVisibleText(cell)), text: inlineVisibleText(cell) } : undefined,
+      keepComparisonSummary && node.rows.length >= 3 && rowIndex >= node.rows.length - 3 && rowIndex < node.rows.length - 1)) })),
   ];
   const border = { style: BorderStyle.SINGLE, size: 4, color: "000000" } as const;
   return new Table({ rows, columnWidths: widths, width: { size: 100, type: WidthType.PERCENTAGE }, layout: "fixed", alignment: AlignmentType.CENTER,
@@ -1177,7 +1266,8 @@ export async function createManuscriptDocx(input: unknown): Promise<Uint8Array> 
     else if (node.type === "markdown_block") {
       const sourceBlock = projection.sections.find(section => section.sectionId === node.sectionId)?.blocks.find(block => block.blockId === node.blockId) ?? agentFail("manuscript_binding_changed");
       for (const [nodeIndex, markdownNode] of node.nodes.entries()) children.push(...mapInline(markdownNode, {}, numbering,
-        nodeIndex < sourceBlock.nodes.length ? { sectionId: node.sectionId, blockId: node.blockId, nodeId: `n${nodeIndex}` } : null, register));
+        nodeIndex < sourceBlock.nodes.length ? { sectionId: node.sectionId, blockId: node.blockId, nodeId: `n${nodeIndex}` } : null, register,
+        sourceBlock.tableLayout === "ols-comparison/1" && nodeIndex === 0));
     }
     else if (node.type === "status_note") {
       const text = `${node.label}：${node.message}`;
