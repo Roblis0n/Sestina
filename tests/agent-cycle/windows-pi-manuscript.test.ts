@@ -336,8 +336,77 @@ async function adoptSelectedLiterature(f: Awaited<ReturnType<typeof agentFixture
   const input = { runId: run.id, candidateId: saved.candidateId }, view = f.k.literatureRead(input, f.cap), draft = await f.k.saveLiterature({ ...input, requestId: "manuscript-literature-edit", expectedDraftId: null, edits: view.rows.map((row) => ({ id: row.id, selected: true, fields: row.fields, note: "" })) }, f.cap), review = await f.k.prepareLiterature({ ...input, draftId: required(draft.draftId, "literature-draft-id"), previewHash: draft.previewHash, reason: "采用合成文献条目作为来源范围测试依据", target: null }, f.cap), effect = required(review.effectDraft, "literature-review-effect");
   f.k.commitEffect(review.id, review.version, effect.previewHash, required(effect.authorityCommandId, "literature-authority-command"), f.cap);
   const artifact = f.k.materials(f.cap).artifacts.find((item) => item.revisions.some((revision) => revision.managedMaterial?.literature?.runId === run.id && revision.managedMaterial.literature.kind === "evidence_matrix"));
-  if (!artifact?.activeRevisionId) throw Error("synthetic_fixture_missing:adopted-literature");
-  return { sourceRef: read.sourceRef, selection: { artifactId: artifact.id, revisionId: artifact.activeRevisionId } };
+  if (!artifact?.activeRevisionId) throw Error("synthetic_fixture_missing:adopted-literature-matrix");
+
+  const writingInput = f.k.literatureInput({
+    matrix: { artifactId: artifact.id, revisionId: artifact.activeRevisionId },
+    entryIds: ["e0"],
+    question: "所选合成来源记录了什么观察？",
+    section: "相关研究",
+    outbound: true,
+  }, f.cap);
+  const writingScope: AgentScope = {
+    ...scope,
+    materials: writingInput.materials,
+    workflow: writingInput.workflow,
+  };
+  const writingRun = f.runs.create({
+    requestId: "manuscript-literature-prose",
+    projectSessionId: "session-manuscript-literature",
+    goal: "将所选合成证据整理为可追溯的综述正文",
+    scope: writingScope,
+  });
+  f.runs.approve(writingRun.id, writingRun.revision, "synthetic-user");
+  const writingBroker = new ToolBroker(f.runs, f.runs.claim(writingRun.id, "literature-prose-fixture"));
+  for (const selected of writingInput.materials) {
+    for (const fragment of selected.fragmentIds) {
+      await writingBroker.call(`writing-read-${selected.artifactId}-${fragment}`, "read_source", {
+        artifactId: selected.artifactId,
+        revisionId: selected.revisionId,
+        fragmentId: fragment,
+        offset: 0,
+        limit: 6000,
+      });
+    }
+  }
+  const writingCandidate = JSON.parse((await writingBroker.call("literature-prose-save", "save_candidate", {
+    name: "literature-draft.json",
+    text: JSON.stringify({
+      schemaVersion: "1.0.0",
+      kind: "literature_draft",
+      workflowRevision: 1,
+      blocks: [{
+        id: "review-paragraph",
+        text: "所选来源记录参与者报告改善，但没有随机分配，因此不能推断因果。",
+        basis: "evidence",
+        entryIds: ["e0"],
+        citations: rows.flatMap((row) => row.citations),
+        limitations: ["合成夹具仅用于权限与来源链测试"],
+      }],
+    }),
+    rootHandle: writingScope.candidateRootHandle,
+    sources: [...writingBroker.sourceRefs.keys()],
+  })).text) as { candidateId: string };
+  const writingIdentity = { runId: writingRun.id, candidateId: writingCandidate.candidateId };
+  const writingView = f.k.literatureRead(writingIdentity, f.cap);
+  const writingDraft = await f.k.saveLiterature({
+    ...writingIdentity,
+    requestId: "manuscript-literature-prose-edit",
+    expectedDraftId: null,
+    edits: writingView.rows.map((row) => ({ id: row.id, selected: true, text: row.text })),
+  }, f.cap);
+  const writingReview = await f.k.prepareLiterature({
+    ...writingIdentity,
+    draftId: required(writingDraft.draftId, "literature-prose-draft-id"),
+    previewHash: writingDraft.previewHash,
+    reason: "采纳保留原始引文的合成综述正文",
+    target: null,
+  }, f.cap);
+  const writingEffect = required(writingReview.effectDraft, "literature-prose-review-effect");
+  f.k.commitEffect(writingReview.id, writingReview.version, writingEffect.previewHash, required(writingEffect.authorityCommandId, "literature-prose-authority-command"), f.cap);
+  const prose = f.k.materials(f.cap).artifacts.find((item) => item.revisions.some((revision) => revision.managedMaterial?.literature?.runId === writingRun.id && revision.managedMaterial.literature.kind === "literature_draft"));
+  if (!prose?.activeRevisionId) throw Error("synthetic_fixture_missing:adopted-literature-prose");
+  return { sourceRef: read.sourceRef, selection: { artifactId: prose.id, revisionId: prose.activeRevisionId } };
 }
 function required<T>(value: T | null | undefined, name: string): T {
   if (value === null || value === undefined) throw Error(`synthetic_fixture_missing:${name}`);

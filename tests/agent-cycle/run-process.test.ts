@@ -42,7 +42,7 @@ async function worker() {
     platform: "node",
     format: "esm",
     outfile: entry,
-    external: ["@primno/dpapi", "@napi-rs/keyring"],
+    external: ["@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas", "@napi-rs/canvas/*"],
     logLevel: "silent",
   });
   return { entry, close: () => rm(root, { recursive: true, force: true }) };

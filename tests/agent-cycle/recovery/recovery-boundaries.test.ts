@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import * as core from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
-import { withTransaction } from "@sestina/storage";
+import { AGENT_SCHEMA_VERSION, withTransaction } from "@sestina/storage";
 
 it("W23 schema 31 backup includes continuity and refuses an older branch ledger", async () => {
   const f = await agentFixture();
@@ -207,7 +207,7 @@ it("W23 future-schema metadata rescue refuses to infer project or privacy author
     withTransaction(f.k.database, () =>
       f.k.database.withKernelWrite("migration", () =>
         f.k.database.run(
-          "INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(40,'synthetic-future','completed','synthetic',1,1)",
+          `INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(${AGENT_SCHEMA_VERSION + 1},'synthetic-future','completed','synthetic',1,1)`,
         ),
       ),
     );

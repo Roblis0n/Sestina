@@ -14,6 +14,15 @@ entry is `docs/agent-cycle/IMPLEMENTATION-STATUS.md`. This authorization does
 not include a new Windows isolation backend, real model calls, installers,
 publication, or multi-platform acceptance.
 
+**2026-11-12 frozen baseline.** Formats 52–58 are integrated in `49127ba4`,
+with the recovery and process tests and verification record in its direct
+successor. The format ceiling is 58. The protected progressive Brief test
+retains its baseline SHA-256, and third-party material remains local via
+`.git/info/exclude`. The full public-gate attempt on `19edad17` stopped at
+one outdated Windows Pi manuscript fixture. The successor records the fixture
+repair and its targeted pass. Continue from the top of
+`docs/agent-cycle/IMPLEMENTATION-STATUS.md` for the exact results and next entry.
+
 The authorized 2026-09-27 S08/S09 agent-cycle implementation builds on the existing S01–S07 implementation and follows
 `docs/agent-cycle/IMPLEMENTATION-STATUS.md` and the accepted 2026-09-22 plan
 package, in W17 → W21 → W22 → W23 order without a stop between the two implementation phases. It supersedes old execution-order and

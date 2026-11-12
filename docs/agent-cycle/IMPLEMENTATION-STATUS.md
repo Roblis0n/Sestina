@@ -1,5 +1,22 @@
+<!-- baseline-freeze-20261112-current-start -->
+# 2026-11-12 格式 52–58 基线冻结与公共门复核：当前唯一接续入口
+
+**格式 52–58 已冻结为两个本地提交，交接中的 13 项持久失败均已由失败转为通过。第 3 次公共门在 Agent-cycle 结束时有 1 项夹具失败，修复后该用例定向通过。整套公共门尚无全绿记录。**
+
+- **提交与原件保护。** `49127ba4` 集成格式 52–58 与 OLS 复现，覆盖 200 个文件。它的直接后继是本节所在的测试与验证记录提交，合并了当时的 `19edad17` 与门后的夹具修复和文档。公共门实际在 `19edad17baed96a89002ede4aba8bd1f415cc8b5` 上执行。最高项目格式为 58。受保护的 `tests/post-0.2/foundation/progressive-brief.test.ts` 相对原基点 `a8c5f4e6` 无差异，SHA-256 为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`。18 个第三方根条目通过本地 `.git/info/exclude` 保留，调试夹具副本留在证据目录的 `removed-tests/`。基线 Git bundle 可验证，101 份未跟踪快照的长度与 SHA-256 均与清单一致。
+- **13 项既有修复。** `recovery/windows-host-format` 6 项，`recovery/designs-format`、`recovery/claim-format`、`recovery/agent-migration`、`recovery/recovery-boundaries` 各 1 项，`run-process` 2 项，`workflow-output-budget` 1 项。恢复夹具按格式 58 核验当前上限并保留历史迁移断言。进程测试将 `@napi-rs/canvas` 外置于 esbuild 测试 worker，实际验证了跨进程争用和中断恢复。预算夹具将 128 条映射缩为 24 条，使规范化结果超过测试授权额且低于单候选 2 MiB 上限，保留原预算和全部断言。证据目录 `.tmp/agent-cycle/baseline-20261112/` 中，`red-all.log` 记录 13 项失败，`fixes/all-13.green.log` 记录 7 文件 29 项通过。
+- **公共门原始结果。** 第 1 次在 public-unit 因 Vitest/tinypool 的 `ERR_IPC_CHANNEL_CLOSED` 中止。第 2 次因用户暂停在 Agent-cycle 中段终止。第 3 次完整到达终止标记，生产 lint、14 项类型检查、61 文件 458 项公共单元测试、W26 离线合同及评分、W25/W26 和当前采用记录审计、G0 冻结合约均通过。Agent-cycle 为 193 文件通过、1 文件失败，938 项通过、1 项失败、0 跳过，退出码 1。后续来源与夹具校验、foundation 等阶段未运行。证据目录中的 `public-gate.final.log` SHA-256 为 `82acdbb237cf6f383b2b7b9586c4e2c302f1e0142477ba712170cf647c129194`。
+- **与 2026-10-31 基线逐用例比较。** 旧 40 项用例失败均未在失败明细中重现，37 项在本次日志中以原名逐项通过，2 项格式迁移测试更名后逐项通过，另 1 项保留原名且所在文件 6 项全过。旧 7 项套件初始化错误均未重现，6 个套件通过，第 7 个套件进入测试后暴露了旧夹具。原始记录新增 1 项用例失败、0 项套件失败，无同名失败诊断变化。`public-gate-comparison.json` SHA-256 为 `e63702ae294bfa77a8398bd639563011dae2b1d554549c1a8575491e82cda171`。
+- **唯一新增失败及修复。** 原始分类 A 环境 0、B 测试夹具 1、C 产品缺陷 0、D 未知 0。`windows-pi-manuscript.test.ts` 的用例在上次基线因 Host 初始化失败而跳过，本次执行到 `KernelManuscripts.create` 时因夹具把已采纳的证据矩阵直接作为综述正文，返回 `literature_prose_required`。夹具现经真实 Kernel、ToolBroker 和 Review 创建并采纳带原文引用的综述正文。使用实际受管 Windows Pi 的来源读取、候选保存、重开及交接断言全部保留，定向 1 文件 1 项通过。修复后无已知残余用例失败，原始公共门仍记录新增 1 项。`windows-pi-manuscript.green.log` SHA-256 为 `19dd4485cfc37c022f17b29505591b65632f15130fb30058c1824ec05450c6e2`。
+- **收尾。** 公共门与定向复验采样确认的 454 个进程身份均已退出，两次复查均无本次监听端口。证据见 `cleanup/attempt3-final-process-verification.json`。本次提交范围为本地基线、测试夹具和验证记录。
+- **下一入口。** 后续如需为修复后的提交取得整套公共门结果，从仓库根目录执行 `node scripts/run-public-shared-gates.mjs`。本节记录本轮基线及后续验证起点。
+
+<!-- baseline-freeze-20261112-current-end -->
+
+---
+
 <!-- opinion-author-basis-current-start -->
-# 2026-10-31 W06 独立作者修改关联与手写回复句级依据：当前唯一接续入口
+# 2026-10-31 W06 独立作者修改关联与手写回复句级依据：历史记录
 
 **A→B 本地作者路径、实际文件交付和直接相关界面验收通过；整体公共门未通过。** 原位接续 HEAD `a8c5f4e6` 的格式57完整混合工作树，最高项目格式现为58。既有 OLS、共同样本、复现、书目、作者矩阵和作者证据稿件保留；受保护的 `tests/post-0.2/foundation/progressive-brief.test.ts` 未改、未暂存，SHA-256 仍为 `5d27e56cfc9fe0568be49c55cfc7ee1cc775188aab1e86c067878d9ae70c00bd`。这是 20261009 执行包 W06 及必要 W02／W05、A02 的局部增量，不代表整个 W06 或发行验收完成。
 

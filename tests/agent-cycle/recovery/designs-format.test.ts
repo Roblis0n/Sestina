@@ -13,8 +13,8 @@ import {
 import { AGENT_SCHEMA_VERSION, migration044 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades schema43 to design provenance format44, preserves its ledger, restores and fences the prior writer", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(44);
+it("upgrades schema43 through the design provenance format44 gate to the current format, preserves its ledger, restores and fences the prior writer", async () => {
+  expect(AGENT_SCHEMA_VERSION).toBe(58);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -32,12 +32,12 @@ it("upgrades schema43 to design provenance format44, preserves its ledger, resto
         if (point === "validated") expect(await readFile(path)).toEqual(original);
       },
     });
-    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 43, targetSchema: 44 });
+    expect(result).toMatchObject({ state: "upgraded", sourceSchema: 43, targetSchema: AGENT_SCHEMA_VERSION });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(beforeRun);
-    expect(k.schemaVersion).toBe(44);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const journal = k.database.all<{ version: number; name: string; status: string }>("SELECT version,name,status FROM migrations ORDER BY version");
-    expect(journal.at(-1)).toEqual({ version: 44, name: "044-research-design-provenance", status: "completed" });
+    expect(journal.at(-1)).toEqual({ version: 58, name: "058-opinion-author-basis", status: "completed" });
     const schemaAfter = k.database.all("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name");
     expect(schemaAfter).toEqual(schemaBefore);
     k.close();
@@ -57,7 +57,7 @@ it("upgrades schema43 to design provenance format44, preserves its ledger, resto
 
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(44);
+    expect(backup.value.databaseSchemaVersion).toBe(58);
     const restore = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true };
     const preview = await previewProjectStateRestore(restore);
     if (!preview.ok) throw Error(JSON.stringify(preview.error));
@@ -65,7 +65,7 @@ it("upgrades schema43 to design provenance format44, preserves its ledger, resto
       expectedStateHash: preview.value.currentStateHash,
       expectedManifestHash: preview.value.manifestHash,
     })).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(44);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(58);
 
     const exec = vi.fn();
     migration044.up({ exec } as never);

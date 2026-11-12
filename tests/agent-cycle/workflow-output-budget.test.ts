@@ -8,7 +8,14 @@ it("S07 accounts for source-rich normalized candidate bytes instead of a fixed J
   try {
     const m = f.scope.materials[0]!;
     const key = `${m.artifactId}:${m.revisionId}:fragment-1`;
-    const mappings = Array.from({ length: 128 }, (_, index) => ({
+    // The 2026-10-16 claim-dependency contract embeds each row's full dependency
+    // certificate (all mappings) in the normalized candidate, so wrapped bytes grow
+    // roughly quadratically with row/mapping count. 24 source-rich mappings keep the
+    // wrapped artifact (~264 KB measured) above the fixed JSON allowance below while
+    // staying under the product's 2 MiB per-candidate cap; 128x128 now normalizes to
+    // multiple MiB and can never be saved, which is a stale fixture scale, not a budget
+    // rule this test may bypass.
+    const mappings = Array.from({ length: 24 }, (_, index) => ({
       id: `claim-${index}`,
       sourceKey: key,
       start: 0,

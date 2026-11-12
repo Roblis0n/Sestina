@@ -13,14 +13,16 @@ import {
 import { AGENT_SCHEMA_VERSION, migration040 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
-it("upgrades a schema39 copy to 40, keeps the ledger exact, backs up/restores and rejects the previous writer ceiling", async () => {
+it("upgrades a schema39 copy through the claim revision format40 gate to the current format, keeps the ledger exact, backs up/restores and rejects the previous writer ceiling", async () => {
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
       before = f.runs.details(f.run.id);
     f.k.close();
     const old = new DatabaseSync(path);
-    old.exec("DELETE FROM migrations WHERE version=40");
+    old.exec("DELETE FROM migrations WHERE version>=40");
+    old.prepare("DROP TABLE research_literature_register_events").run();
+    old.prepare("DROP TABLE research_author_matrix_events").run();
     old.close();
     const original = await readFile(path);
     const result = await migrateAgentProject({
@@ -33,11 +35,11 @@ it("upgrades a schema39 copy to 40, keeps the ledger exact, backs up/restores an
     expect(result).toMatchObject({
       state: "upgraded",
       sourceSchema: 39,
-      targetSchema: 40,
+      targetSchema: AGENT_SCHEMA_VERSION,
     });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(before);
-    expect(k.schemaVersion).toBe(40);
+    expect(k.schemaVersion).toBe(58);
     k.close();
     const writer = vi.fn(),
       unchanged = await readFile(path);
@@ -64,7 +66,7 @@ it("upgrades a schema39 copy to 40, keeps the ledger exact, backs up/restores an
       kernelRecovery: true,
     });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(40);
+    expect(backup.value.databaseSchemaVersion).toBe(58);
     const restore = {
         projectRoot: f.root,
         backupId: backup.value.backupId,
@@ -80,8 +82,8 @@ it("upgrades a schema39 copy to 40, keeps the ledger exact, backs up/restores an
         expectedManifestHash: preview.value.manifestHash,
       }),
     ).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(40);
-    expect(AGENT_SCHEMA_VERSION).toBe(40);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(58);
+    expect(AGENT_SCHEMA_VERSION).toBe(58);
     const exec = vi.fn();
     migration040.up({ exec } as never);
     expect(exec).not.toHaveBeenCalled();
