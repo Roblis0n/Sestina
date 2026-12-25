@@ -114,10 +114,11 @@ it.skipIf(process.platform !== "win32")("runs actual isolated Welch, adopts a lo
       showSampleStandardDeviation: false, precision: 3, title: "Synthetic mean difference", caption: "Two-sided Welch interval.", altText: "B minus A with a 95 percent confidence interval.", authorExplanation: "" };
     const figurePreview = await f.k.figures("preview", { sourceId: first.sourceId, settings: figureSettings }, f.cap) as FigurePreviewResult;
     expect(figurePreview.status).toBe("ready");
-    expect(figurePreview.plotData?.points[0]).toMatchObject({ rawValue: 3, label: "B − A", effectiveN: 7,
+    if (figurePreview.plotData?.kind !== "welch-mean-difference-ci") throw Error("expected_welch_contrast_figure");
+    expect(figurePreview.plotData.points[0]).toMatchObject({ rawValue: 3, label: "B − A", effectiveN: 7,
       contrastInterval: { confidenceLevel: 0.95 } });
-    expect(typeof figurePreview.plotData?.points[0]?.contrastInterval?.lower).toBe("number");
-    expect(typeof figurePreview.plotData?.points[0]?.contrastInterval?.upper).toBe("number");
+    expect(typeof figurePreview.plotData.points[0]?.contrastInterval?.lower).toBe("number");
+    expect(typeof figurePreview.plotData.points[0]?.contrastInterval?.upper).toBe("number");
     const figure = await f.k.figures("save", { requestId: "welch-figure-save", previewHash: figurePreview.previewHash, settings: figureSettings }, f.cap) as { document: FigureDocument };
     expect(figure.document.spec.kind).toBe("welch-mean-difference-ci");
     const figureReview = await f.k.figures("prepare", { figureId: figure.document.figureId, draftId: figure.document.draftId,

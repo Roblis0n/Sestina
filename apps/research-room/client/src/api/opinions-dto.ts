@@ -2,12 +2,15 @@ import { decodeLocalJson } from "./kernel-dto.js";
 import type { MaterialSourceRefDto } from "./material-dto.js";
 import type { ResultsSourceRefDto } from "./results-dto.js";
 import type { ReproductionRule } from "./reproduction-dto.js";
-import { decodeManuscriptDocument, type ManuscriptDocumentDto, type ManuscriptCitationDto, type ManuscriptReferenceDto } from "./manuscript-dto.js";
+import { decodeFigureAnalysisRef, decodeManuscriptDocument, decodeManuscriptStatementReview, type ManuscriptDocumentDto, type ManuscriptCitationDto, type ManuscriptReferenceDto, type ManuscriptStatementReviewDto } from "./manuscript-dto.js";
 import { decodeExternalComments, decodeExternalLocator, type ExternalCommentDto, type ExternalLocatorDto } from "./manuscript-external-dto.js";
+import { decodeManuscriptMappingBasis, type ManuscriptMappingBasisDto } from "./manuscript-mapping-basis-dto.js";
+import { decodeAnalysisUnitsEvidence, type AnalysisUnitsEvidenceDto } from "./analysis-units-dto.js";
 
 const DOCX_COMMENT_TEXT_LIMIT = 2_097_152;
 const DOCX_COMMENT_ROUND_TEXT_BYTES_LIMIT = 8_388_608;
 const STRUCTURED_CONFLICT_TEXT_LIMIT = 2_097_152;
+export const wordFollowUpIndexBytes = 2 * 1024 * 1024;
 
 export type OpinionCategoryDto =
   | "clarification"
@@ -35,6 +38,7 @@ export interface OpinionCommentDto {
   supersededBy: string | null;
   sourceRef: MaterialSourceRefDto | null;
   origin?: OpinionDocxCommentOriginDto;
+  followUp?: { originalCommentId: string; originalItemId: string };
   start: number;
   end: number;
 }
@@ -106,6 +110,90 @@ export interface OpinionDocxImportPreviewDto {
   parserVersion: string;
   manuscript: OpinionManuscriptBindingDto;
   comments: ExternalCommentDto[];
+}
+type WordReportedState = "resolved" | "open" | "unknown";
+const wordReportedStates = ["resolved", "open", "unknown"] as const;
+const knownWordStates = ["resolved", "open"] as const;
+interface WordFollowUpSentReply { responseId: string; revisionId: string; text: string; author: string }
+interface WordFollowUpFile { candidateId: string; name: string; digest: string }
+export interface OpinionWordThreadStateDto {
+  id: string; itemId: string; originalCommentId: string;
+  sent: WordFollowUpFile; returned: WordFollowUpFile;
+  externalState: { sent: typeof knownWordStates[number]; returned: typeof knownWordStates[number] };
+  reply: WordFollowUpSentReply & { artifactId: string; receiptId: string };
+  manuscript: OpinionManuscriptBindingDto;
+  indexCandidateId: string; indexDigest: string;
+}
+export interface OpinionFollowUpReplyRefDto {
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+  responseId: string;
+}
+export interface OpinionFollowUpReplyDto extends OpinionFollowUpReplyRefDto {
+  adoptedAt?: string;
+  draftCandidateId?: string;
+  text: string;
+  authorClaimBindings?: OpinionClaimBindingDto[];
+  authorAssociations?: OpinionAuthorAssociationDto[];
+  authorBasisIssues?: { associationId: string; reason: string }[];
+}
+export function opinionReplyKey(ref: OpinionFollowUpReplyRefDto) {
+  return JSON.stringify([ref.artifactId, ref.revisionId, ref.receiptId, ref.responseId]);
+}
+/** Keep the complete adopted text, including unbound text and overlapping author selections. */
+export function replySegments(reply: Pick<OpinionFollowUpReplyDto, "text" | "authorClaimBindings">) {
+  const bindings = reply.authorClaimBindings ?? [];
+  const offsets = [...new Set([0, reply.text.length, ...bindings.flatMap(row => [row.start, row.end])])].sort((a, b) => a - b);
+  return offsets.slice(1).map((end, i) => {
+    const start = offsets[i] ?? 0;
+    return { start, text: reply.text.slice(start, end), bindings: bindings.filter(row => row.start <= start && row.end >= end) };
+  });
+}
+export interface OpinionFollowUpDecisionDto {
+  itemId: string;
+  action: "end" | "resume";
+  decidedAt: string;
+  actorId: string;
+  reason?: string;
+  availableReplies?: OpinionFollowUpReplyRefDto[];
+}
+interface WordFollowUpFirstReply {
+  responseId: string;
+  revisionId: string;
+  text: string;
+  claimBindings: OpinionClaimBindingDto[];
+  authorAssociations: OpinionAuthorAssociationDto[];
+}
+interface WordHistoryMessageDto {
+  text: string; author: string; paragraphId: string; durableId: string;
+  reply?: WordFollowUpFirstReply & { itemId: string; roundCandidateId: string; matrixRevisionId: string; receiptId: string };
+}
+interface WordFollowUpConversation {
+  messages?: WordHistoryMessageDto[];
+  original: { commentId: string; text: string; quote: string };
+  firstReply: WordFollowUpFirstReply;
+  historyManuscript?: OpinionManuscriptBindingDto;
+  priorRound?: {
+    followUp: { text: string; author: string };
+    secondReply: { text: string; revisionId: string; responseId: string };
+  };
+  latestRound?: { followUp: { text: string; author: string }; thirdReply: WordFollowUpSentReply };
+}
+export interface OpinionWordFollowUpPreviewDto extends WordFollowUpConversation {
+  candidateId: string;
+  draftId: string;
+  itemId: string;
+  sentCandidateId: string;
+  returnCandidateId: string;
+  sentDigest: string;
+  returnedDigest: string;
+  manuscript: OpinionManuscriptBindingDto;
+  externalState: { sent: WordReportedState; returned: WordReportedState };
+  differences: { code: string; sent: unknown; returned: unknown }[];
+  followUps: { id: string; text: string; author: string; date: string; alreadyImported: boolean; supported: boolean }[];
+  stateRecord?: { id: string; alreadyRecorded: boolean; sentReply: WordFollowUpSentReply };
+  previewHash: string;
 }
 export interface OpinionTargetDto {
   status: "unlocated" | "needs_confirmation" | "confirmed";
@@ -261,6 +349,7 @@ export interface OpinionResponseDto {
   bindingHistory?: OpinionClaimBindingDto[];
   unverifiedClaims: string[];
 }
+export interface OpinionAuthorBasisSuggestionDto { associationId: string; start: number; end: number; text: string }
 
 export interface OpinionClaimBindingDto {
   id: string;
@@ -282,6 +371,35 @@ export type OpinionAuthorFactDto = {
   before: { start: number; end: number; text: string } | null;
   afterText: { start: number; end: number; text: string } | null;
 } | {
+  kind: "manuscript_statement_review";
+  base: OpinionAuthorVersionDto;
+  after: OpinionAuthorVersionDto;
+  review: ManuscriptStatementReviewDto;
+} | {
+  kind: "manuscript_mapping_observation";
+  version: OpinionAuthorVersionDto;
+  basis: ManuscriptMappingBasisDto;
+} | {
+  kind: "supplementary_group_comparison";
+  version: OpinionAuthorVersionDto;
+  originalItemId: string;
+  oldSourceRef: ResultsSourceRefDto;
+  newSourceRef: ResultsSourceRefDto;
+  group: { kind: "group"; group: string } | { kind: "missing"; group: null };
+  before: { effectiveRows: number; mean: number | null };
+  after: { effectiveRows: number; mean: number | null };
+} | {
+  kind: "word_follow_up_overall_statistics";
+  version: OpinionAuthorVersionDto;
+  originalItemId: string;
+  oldSourceRef: ResultsSourceRefDto;
+  newSourceRef: ResultsSourceRefDto;
+} | {
+  kind: "analysis_units";
+  version: OpinionAuthorVersionDto;
+  via?: ResultsSourceRefDto;
+  referenceVersion?: number;
+} & AnalysisUnitsEvidenceDto | {
   kind: "citation_added" | "citation_removed";
   base: OpinionAuthorVersionDto;
   after: OpinionAuthorVersionDto;
@@ -302,6 +420,20 @@ export interface OpinionAuthorLinkPreviewDto extends OpinionAuthorChoicesDto { a
 export type OpinionAuthorBasisStateDto = "current" | "historical" | "needs_review" | "unavailable";
 export interface OpinionAuthorBasisStatusDto { associationId: string; status: OpinionAuthorBasisStateDto; reasons: string[]; sourceNewer: boolean }
 export interface OpinionAuthorClaimStatusDto { responseId: string; bindingId: string; status: OpinionAuthorBasisStateDto; reasons: string[] }
+interface OpinionTaskReferenceDto { title: string | null; authors: string[]; year: number | null; doi: string | null }
+type OpinionTaskBasisDto = { id: string; itemId: string; reason: string } & (
+  | Pick<Extract<OpinionAuthorFactDto, { kind: "text_change" }>, "kind" | "before" | "afterText">
+  | { kind: "citation_added" | "citation_removed"; reference: OpinionTaskReferenceDto }
+  | { kind: "current_excerpt"; reference: OpinionTaskReferenceDto; excerpt: { sourceRef: MaterialSourceRefDto; start: number; end: number } }
+);
+export interface OpinionAuthorTaskPreviewDto {
+  previewHash: string;
+  context: {
+    items: { id: string; text: string; disposition: string; reason: string }[];
+    authorBasis: OpinionTaskBasisDto[];
+    excerpts: Record<string, string>;
+  };
+}
 export interface OpinionAuthorClaimPreviewDto {
   previewHash: string;
   responseId: string;
@@ -333,11 +465,17 @@ export interface OpinionRoundDto {
   targetReviews: OpinionTargetReviewDto[];
   authorAssociations?: OpinionAuthorAssociationDto[];
   authorAssociationHistory?: OpinionAuthorAssociationDto[];
+  wordThreadStates?: OpinionWordThreadStateDto[];
+  followUpHistory?: OpinionFollowUpDecisionDto[];
   items: OpinionItemDto[];
   unprocessed: { commentId: string; start: number; end: number; text: string; reason: string }[];
   responses: OpinionResponseDto[];
 }
+export function opinionFollowUpEnded(round: OpinionRoundDto, itemId: string): boolean {
+  return round.followUpHistory?.filter((decision) => decision.itemId === itemId).at(-1)?.action === "end";
+}
 export interface OpinionMatrixRefDto {
+  draftVersion?: number;
   artifactId: string;
   revisionId: string;
   receiptId: string;
@@ -387,7 +525,34 @@ export interface OpinionSourceRefreshPreviewDto {
   groups: OpinionSourceRefreshGroupDto[];
   exactMappings: { oldCommentId: string; newCommentId: string }[];
 }
+export interface OpinionReplySubmissionDto {
+  canReviewBasis?: boolean;
+  responseId: string;
+  itemIds: string[];
+  selectedResponseIds: string[];
+  conflictingResponseIds: string[];
+  staleReasons: string[];
+  applicableMatrices: OpinionMatrixRefDto[];
+}
+export interface OpinionPendingReplyReviewDto {
+  reviewId: string;
+  candidateId: string;
+  draftId: string;
+  draftVersion: number;
+  roundId: string;
+  responseIds: string[];
+  itemIds: string[];
+  matrix: OpinionMatrixRefDto;
+  frozenResponses: OpinionResponseDto[];
+  frozenAuthorAssociations: OpinionAuthorAssociationDto[];
+  matchesCurrentDraft: boolean;
+  canContinue: boolean;
+  conflictReasons: string[];
+}
 export interface OpinionWorkspaceDto {
+  pendingReplyReviewConflicts?: { reviewId: string; itemIds: string[]; reason: string }[];
+  replySubmissions?: OpinionReplySubmissionDto[];
+  pendingReplyReviews?: OpinionPendingReplyReviewDto[];
   candidateId: string;
   roundCandidateId: string;
   round: OpinionRoundDto;
@@ -399,23 +564,35 @@ export interface OpinionWorkspaceDto {
   availableReproductions?: OpinionReproductionRefDto[];
   reproductionStatuses?: OpinionReproductionStatusDto[];
   authorBasisStatuses?: OpinionAuthorBasisStatusDto[];
+  replySuggestions?: Record<string, { runId: string; candidateId: string; suggestions: OpinionAuthorBasisSuggestionDto[] }>;
   claimStatuses?: OpinionAuthorClaimStatusDto[];
   pendingRevisionLinks: OpinionPendingRevisionLinkDto[];
+}
+export interface OpinionFollowUpSummaryDto {
+  itemId: string;
+  text: string;
+  ended: boolean;
+  latestDecision?: Pick<OpinionFollowUpDecisionDto, "action" | "reason" | "decidedAt">;
 }
 export interface OpinionRoundListRowDto {
   candidateId: string;
   roundCandidateId?: string;
+  manuscriptTitle?: string;
+  roundCreatedAt?: string;
+  followUpItems?: OpinionFollowUpSummaryDto[];
   title: string;
   manuscript: { artifactId: string; revisionId: string };
   version: number;
   draftId: string | null;
   previewHash?: string | null;
   status?: "available" | "unavailable";
-  unavailableReason?: "bound_source_forgotten";
+  unavailableReason?: "bound_source_forgotten" | "material_unavailable" | "receipt_missing" | "source_missing" |
+    "receipt_mismatch" | "source_changed" | "material_blob_missing" | "material_blob_changed";
 }
 
 export function decodeOpinionRoundList(input: unknown): OpinionRoundListRowDto[] {
-  const values = array(decodeLocalJson(input));
+  const values = array(decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT));
+  const roots = new Set<string>();
   return values.map((raw) => {
     const row = record(raw), manuscript = record(row.manuscript);
     const status = row.status ?? "available";
@@ -425,10 +602,25 @@ export function decodeOpinionRoundList(input: unknown): OpinionRoundListRowDto[]
       !int(row.version) || !(row.draftId === null || identity(row.draftId)) ||
       (row.previewHash !== undefined && row.previewHash !== null && !digest(row.previewHash)) ||
       !oneOf(status, ["available", "unavailable"] as const) ||
-      (status === "unavailable" && (row.draftId !== null || row.unavailableReason !== "bound_source_forgotten")) ||
+      (row.roundCreatedAt !== undefined && (!text(row.roundCreatedAt, 64) || !Number.isFinite(Date.parse(row.roundCreatedAt)))) ||
+      (status === "unavailable" && (row.draftId !== null || !oneOf(row.unavailableReason, ["bound_source_forgotten", "material_unavailable",
+        "receipt_missing", "source_missing", "receipt_mismatch", "source_changed", "material_blob_missing", "material_blob_changed"] as const))) ||
       (status === "available" && row.unavailableReason !== undefined)
     ) throw Error("invalid_opinions_projection");
-    return { ...row, status } as unknown as OpinionRoundListRowDto;
+    const root = row.roundCandidateId ?? row.candidateId;
+    if (roots.has(root) || (row.manuscriptTitle !== undefined && !text(row.manuscriptTitle, 4096))) throw Error("invalid_opinions_projection");
+    roots.add(root);
+    const ids = new Set<string>();
+    const followUpItems = row.followUpItems === undefined ? undefined : array(row.followUpItems).map((raw): OpinionFollowUpSummaryDto => {
+      const item = record(raw);
+      if (status === "unavailable" || !identity(item.itemId) || ids.has(item.itemId) ||
+          !text(item.text, DOCX_COMMENT_TEXT_LIMIT) || typeof item.ended !== "boolean") throw Error("invalid_opinions_projection");
+      ids.add(item.itemId);
+      const latestDecision = item.latestDecision === undefined ? undefined : parseDecisionSummary(record(item.latestDecision));
+      if (item.ended !== (latestDecision?.action === "end")) throw Error("invalid_opinions_projection");
+      return { itemId: item.itemId, text: item.text, ended: item.ended, ...(latestDecision ? { latestDecision } : {}) };
+    });
+    return { ...row, status, ...(followUpItems ? { followUpItems } : {}) } as unknown as OpinionRoundListRowDto;
   });
 }
 
@@ -587,6 +779,75 @@ function array(value: unknown, max = 10000): unknown[] {
   if (!Array.isArray(value) || value.length > max) throw Error("invalid_opinions_projection");
   return value;
 }
+function parseFollowUpReplyRef(input: unknown): OpinionFollowUpReplyRefDto {
+  const value = record(input);
+  if (!identity(value.artifactId) || !identity(value.revisionId) || !identity(value.receiptId) || !identity(value.responseId))
+    throw Error("invalid_opinions_projection");
+  return { artifactId: value.artifactId, revisionId: value.revisionId, receiptId: value.receiptId, responseId: value.responseId };
+}
+export function decodeOpinionFollowUpEvidence(input: unknown, itemId?: string, projectId?: string) {
+  decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
+  const payload = record(input), keys = new Set<string>();
+  const readRef = (raw: unknown) => {
+    const ref = parseFollowUpReplyRef(raw), key = opinionReplyKey(ref);
+    if (keys.has(key)) throw Error("invalid_opinions_projection");
+    keys.add(key);
+    return ref;
+  };
+  const replies = array(payload.replies).map((raw): OpinionFollowUpReplyDto => {
+    const value = record(raw), ref = readRef(value), body = value.text;
+    if (!text(body, DOCX_COMMENT_TEXT_LIMIT) || value.draftCandidateId !== undefined && !identity(value.draftCandidateId)) throw Error("invalid_opinions_projection");
+    const authorClaimBindings = array(value.authorClaimBindings ?? []).map(parseOpinionClaimBinding);
+    const authorAssociations = array(value.authorAssociations ?? []).map(parseAuthorAssociation);
+    const authorBasisIssues = array(value.authorBasisIssues ?? []).map(raw => {
+      const issue = record(raw);
+      if (!identity(issue.associationId) || !identity(issue.reason)) throw Error("invalid_opinions_projection");
+      return { associationId: issue.associationId, reason: issue.reason };
+    });
+    if (new Set(authorAssociations.map(row => row.id)).size !== authorAssociations.length ||
+        new Set(authorClaimBindings.map(row => row.id)).size !== authorClaimBindings.length ||
+        authorAssociations.some(row => (itemId !== undefined && row.itemId !== itemId) ||
+          (projectId !== undefined && (row.fact.kind === "word_follow_up_overall_statistics" || row.fact.kind === "supplementary_group_comparison") && row.fact.oldSourceRef.projectId !== projectId) ||
+          (projectId !== undefined && row.fact.kind === "analysis_units" && row.fact.sourceRef.projectId !== projectId)) ||
+        authorClaimBindings.some(binding => binding.kind !== "author_basis" || !binding.text || body.slice(binding.start, binding.end) !== binding.text ||
+          (itemId !== undefined && !binding.author?.itemIds.includes(itemId)) ||
+          !(authorAssociations.some(row => row.id === binding.referenceId && binding.author?.itemIds.includes(row.itemId)) ||
+            authorBasisIssues.some(issue => issue.associationId === binding.referenceId)))) throw Error("invalid_opinions_projection");
+    if (value.adoptedAt !== undefined && (!text(value.adoptedAt, 64) || !Number.isFinite(Date.parse(value.adoptedAt))))
+      throw Error("invalid_opinions_projection");
+    return { ...ref, text: body,
+      ...(value.adoptedAt === undefined ? {} : { adoptedAt: value.adoptedAt }),
+      ...(value.draftCandidateId === undefined ? {} : { draftCandidateId: value.draftCandidateId }),
+      ...(value.authorClaimBindings === undefined ? {} : { authorClaimBindings }),
+      ...(value.authorAssociations === undefined ? {} : { authorAssociations }),
+      ...(value.authorBasisIssues === undefined ? {} : { authorBasisIssues }) };
+  });
+  const unavailableReplies = array(payload.unavailableReplies ?? []).map(raw => {
+    const { reason } = record(raw);
+    if (!identity(reason)) throw Error("invalid_opinions_projection");
+    return { ...readRef(raw), reason };
+  });
+  const unavailableReasons = array(payload.unavailableReasons ?? []).map(reason => {
+    if (!identity(reason)) throw Error("invalid_opinions_projection");
+    return reason;
+  });
+  return { replies, unavailableReplies, unavailableReasons };
+}
+export function decodeOpinionFollowUpReplies(input: unknown) {
+  return decodeOpinionFollowUpEvidence(input).replies;
+}
+function parseDecisionSummary(value: Record<string, unknown>) {
+  if (!oneOf(value.action, ["end", "resume"] as const) ||
+      !text(value.decidedAt, 64) || !Number.isFinite(Date.parse(value.decidedAt)) ||
+      !(value.reason === undefined || text(value.reason, 4096))) throw Error("invalid_opinions_projection");
+  return { action: value.action, decidedAt: value.decidedAt, ...(value.reason === undefined ? {} : { reason: value.reason }) };
+}
+function parseFollowUpDecision(input: unknown): OpinionFollowUpDecisionDto {
+  const value = record(input);
+  if (!identity(value.itemId) || !identity(value.actorId)) throw Error("invalid_opinions_projection");
+  const availableReplies = value.availableReplies === undefined ? undefined : array(value.availableReplies, 10000).map(parseFollowUpReplyRef);
+  return { itemId: value.itemId, ...parseDecisionSummary(value), actorId: value.actorId, ...(availableReplies === undefined ? {} : { availableReplies }) };
+}
 function parseReproductionEvidence(input: unknown): OpinionReproductionRefDto {
   const value = record(input);
   const allowed = ["schemaVersion", "reportId", "contractId", "contractDigest", "targetId", "targetDigest", "comparisonDigest", "artifactId", "revisionId", "receiptId", "candidateId", "reportDigest", "runId", "timing", "sourceRef", "executionStatus", "metric", "reportedText", "value", "actual", "rawActual", "absoluteDifference", "relativeDifference", "unit", "precision", "judgment", "comparisonReason", "undefinedReason", "missing", "rule", "mappingSummary", "scope", "ols"];
@@ -701,6 +962,7 @@ function parseComment(input: unknown): OpinionCommentDto {
   const { docxOrigin, ...commentFields } = value;
   const originInput = docxOrigin ?? value.origin;
   const origin = originInput === undefined ? undefined : parseDocxCommentOrigin(originInput);
+  const followUp = value.followUp === undefined ? undefined : record(value.followUp);
   const sourceStatus = value.sourceStatus ?? "current", supersededBy = value.supersededBy ?? null;
   if (
     !identity(value.id) || !text(value.text, origin ? DOCX_COMMENT_TEXT_LIMIT : undefined) || (sourceRef === null) !== (origin?.kind === "docx_comment") ||
@@ -710,6 +972,7 @@ function parseComment(input: unknown): OpinionCommentDto {
     !oneOf(sourceStatus, ["current", "superseded"] as const) ||
     !(supersededBy === null || identity(supersededBy)) ||
     (sourceStatus === "current" && supersededBy !== null) ||
+    (followUp !== undefined && (!origin || !identity(followUp.originalCommentId) || !identity(followUp.originalItemId))) ||
     !int(value.start) || !int(value.end) || value.end < value.start ||
     value.end - value.start !== value.text.length ||
     (sourceRef !== null && sourceRef.fragmentId.length === 0)
@@ -750,8 +1013,90 @@ function parseManuscriptBinding(input: unknown, hasDigest = false): OpinionManus
   if (!identity(binding.manuscriptId) || !identity(binding.draftId) || !identity(binding.artifactId) || !identity(binding.revisionId) || !identity(binding.receiptId) || (hasDigest && !digest(binding.documentDigest))) throw Error("invalid_opinions_projection");
   return binding as unknown as OpinionManuscriptBindingDto & { documentDigest?: string };
 }
+export function decodeOpinionManuscriptChoices(input: unknown): { versions: OpinionStructuredManuscriptChoiceDto[] } {
+  const draftKeys = new Set<string>(), heads = new Set<string>();
+  const versions = array(record(decodeLocalJson(input)).versions).map((raw): OpinionStructuredManuscriptChoiceDto => {
+    const value = record(raw), identity = parseManuscriptBinding(value), { title, version, current } = value;
+    const key = JSON.stringify([identity.manuscriptId, identity.draftId]);
+    if (!text(title, 4096) || !int(version) || version < 1 || typeof current !== "boolean" ||
+        draftKeys.has(key) || current && heads.has(identity.manuscriptId)) throw Error("invalid_opinions_projection");
+    draftKeys.add(key);
+    if (current) heads.add(identity.manuscriptId);
+    return { manuscriptId: identity.manuscriptId, draftId: identity.draftId, artifactId: identity.artifactId, revisionId: identity.revisionId,
+      receiptId: identity.receiptId, title, version, current };
+  });
+  return { versions };
+}
+export function decodeOpinionStatementReviewFact(input: unknown): Extract<OpinionAuthorFactDto, { kind: "manuscript_statement_review" }> {
+  const fact = record(input);
+  const base = parseManuscriptBinding(fact.base), after = parseManuscriptBinding(fact.after);
+  const review = decodeManuscriptStatementReview(fact.review);
+  if (fact.kind !== "manuscript_statement_review" || !identity(fact.sectionId) || !identity(fact.blockId) ||
+    base.artifactId !== after.artifactId || base.manuscriptId !== after.manuscriptId || base.revisionId === after.revisionId ||
+    base.draftId === after.draftId || review.target.artifactId !== base.artifactId ||
+    review.target.revisionId !== base.revisionId || review.target.draftId !== base.draftId || review.target.blockId !== fact.blockId)
+    throw Error("invalid_opinions_projection");
+  return { kind: fact.kind, sectionId: fact.sectionId, blockId: fact.blockId, base, after, review };
+}
+export function decodeOpinionMappingObservationFact(input: unknown): Extract<OpinionAuthorFactDto, { kind: "manuscript_mapping_observation" }> {
+  const fact = record(input), version = parseManuscriptBinding(fact.version), basis = decodeManuscriptMappingBasis(fact.basis);
+  if (fact.kind !== "manuscript_mapping_observation" || !identity(fact.sectionId) || !identity(fact.blockId) ||
+      fact.sectionId !== basis.sectionId || fact.blockId !== basis.blockId ||
+      version.manuscriptId !== basis.version.manuscriptId || version.draftId !== basis.version.draftId ||
+      version.artifactId !== basis.version.artifactId || version.revisionId !== basis.version.revisionId ||
+      version.receiptId !== basis.version.receiptId || basis.observation.status !== "included" ||
+      basis.observation.value === null || basis.observation.group !== basis.mapping.after || basis.mapping.newReference.record === null)
+    throw Error("invalid_opinions_projection");
+  return { kind: fact.kind, sectionId: fact.sectionId, blockId: fact.blockId, version, basis };
+}
+export function decodeOpinionOverallStatisticsFact(input: unknown): Extract<OpinionAuthorFactDto, { kind: "word_follow_up_overall_statistics" }> {
+  const fact = record(input), version = parseManuscriptBinding(fact.version);
+  const oldSourceRef = decodeFigureAnalysisRef(fact.oldSourceRef), newSourceRef = decodeFigureAnalysisRef(fact.newSourceRef);
+  if (fact.kind !== "word_follow_up_overall_statistics" || !identity(fact.sectionId) || !identity(fact.blockId) || !identity(fact.originalItemId) ||
+      oldSourceRef.projectId !== newSourceRef.projectId || oldSourceRef.runId === newSourceRef.runId ||
+      oldSourceRef.sourceKind !== "analysis-job" || newSourceRef.sourceKind !== "analysis-job" ||
+      oldSourceRef.output.name !== "statistics.json" || newSourceRef.output.name !== "statistics.json") throw Error("invalid_opinions_projection");
+  return { kind: fact.kind, version, sectionId: fact.sectionId, blockId: fact.blockId, originalItemId: fact.originalItemId, oldSourceRef, newSourceRef };
+}
+export function decodeOpinionSupplementaryGroupFact(input: unknown): Extract<OpinionAuthorFactDto, { kind: "supplementary_group_comparison" }> {
+  const fact = record(input), version = parseManuscriptBinding(fact.version), selected = record(fact.group);
+  const oldSourceRef = decodeFigureAnalysisRef(fact.oldSourceRef), newSourceRef = decodeFigureAnalysisRef(fact.newSourceRef);
+  if (fact.kind !== "supplementary_group_comparison" || !identity(fact.sectionId) || !identity(fact.blockId) || !identity(fact.originalItemId) ||
+      oldSourceRef.projectId !== newSourceRef.projectId || oldSourceRef.runId === newSourceRef.runId ||
+      [oldSourceRef, newSourceRef].some(ref => !ref.input || ref.sourceKind !== "analysis-job" || ref.output.name !== "statistics.json"))
+    throw Error("invalid_opinions_projection");
+  const group = selected.kind === "missing" && selected.group === null ? { kind: "missing", group: null } as const :
+    selected.kind === "group" && typeof selected.group === "string" && selected.group.length > 0 && selected.group.length <= 512
+      ? { kind: "group", group: selected.group } as const : undefined;
+  if (!group) throw Error("invalid_opinions_projection");
+  function sample(value: unknown) {
+    const { effectiveRows, mean } = record(value);
+    if (typeof effectiveRows !== "number" || !Number.isSafeInteger(effectiveRows) || effectiveRows < 0 ||
+        !(mean === null || typeof mean === "number" && Number.isFinite(mean)) ||
+        (effectiveRows === 0) !== (mean === null)) throw Error("invalid_opinions_projection");
+    return { effectiveRows, mean };
+  }
+  return { kind: fact.kind, version, sectionId: fact.sectionId, blockId: fact.blockId, originalItemId: fact.originalItemId,
+    oldSourceRef, newSourceRef, group, before: sample(fact.before), after: sample(fact.after) };
+}
+export function decodeOpinionAnalysisUnitsFact(input: unknown): Extract<OpinionAuthorFactDto, { kind: "analysis_units" }> {
+  const fact = record(input), version = parseManuscriptBinding(fact.version);
+  const units = decodeAnalysisUnitsEvidence(fact), sourceRef = decodeFigureAnalysisRef(fact.sourceRef);
+  const via = fact.via === undefined ? undefined : decodeFigureAnalysisRef(fact.via);
+  if (fact.kind !== "analysis_units" || !identity(fact.sectionId) || !identity(fact.blockId) ||
+      via && (via.projectId !== sourceRef.projectId || via.runId === sourceRef.runId) ||
+      fact.referenceVersion !== undefined && (!int(fact.referenceVersion) || fact.referenceVersion < 1))
+    throw Error("invalid_opinions_projection");
+  return { ...units, kind: fact.kind, version, sectionId: fact.sectionId, blockId: fact.blockId, sourceRef,
+    ...(via ? { via } : {}), ...(typeof fact.referenceVersion === "number" ? { referenceVersion: fact.referenceVersion } : {}) };
+}
 function parseAuthorFact(input: unknown): OpinionAuthorFactDto {
   const fact = record(input);
+  if (fact.kind === "manuscript_statement_review") return decodeOpinionStatementReviewFact(fact);
+  if (fact.kind === "manuscript_mapping_observation") return decodeOpinionMappingObservationFact(fact);
+  if (fact.kind === "word_follow_up_overall_statistics") return decodeOpinionOverallStatisticsFact(fact);
+  if (fact.kind === "supplementary_group_comparison") return decodeOpinionSupplementaryGroupFact(fact);
+  if (fact.kind === "analysis_units") return decodeOpinionAnalysisUnitsFact(fact);
   if (!identity(fact.sectionId) || !identity(fact.blockId) || !oneOf(fact.kind, ["text_change", "citation_added", "citation_removed", "current_excerpt"] as const)) throw Error("invalid_opinions_projection");
   if (fact.kind === "current_excerpt") parseManuscriptBinding(fact.version);
   else { parseManuscriptBinding(fact.base); parseManuscriptBinding(fact.after); }
@@ -794,6 +1139,160 @@ function parseOpinionClaimBinding(input: unknown): OpinionClaimBindingDto {
   } else if (binding.author !== undefined) throw Error("invalid_opinions_projection");
   return binding as unknown as OpinionClaimBindingDto;
 }
+function wordHistoryMessages(raw: unknown): WordHistoryMessageDto[] {
+  const seen = new Set<string>();
+  return array(raw).map(input => {
+    const message = record(input);
+    const { text: body, author, durableId, paragraphId } = message;
+    if (!text(body, DOCX_COMMENT_TEXT_LIMIT) || typeof author !== "string" || author.length > 256 ||
+        !identity(durableId) || !identity(paragraphId) || seen.has(durableId)) throw Error("invalid_opinions_projection");
+    seen.add(durableId);
+    const row = { text: body, author, durableId, paragraphId };
+    if (message.formalReply === undefined) {
+      if (message.replyRevisionId !== undefined) throw Error("invalid_opinions_projection");
+      return row;
+    }
+    const formal = record(message.formalReply), replies = record(formal.replies), matrix = record(formal.matrix);
+    const { itemId, roundCandidateId } = formal;
+    if (!identity(itemId) || !identity(roundCandidateId) || !identity(matrix.revisionId) || !identity(replies.revisionId) ||
+        !identity(replies.receiptId) || replies.revisionId !== message.replyRevisionId || !identity(message.responseId))
+      throw Error("invalid_opinions_projection");
+    const claimBindings = array(formal.claimBindings).map(parseOpinionClaimBinding);
+    const authorAssociations = array(formal.authorAssociations).map(parseAuthorAssociation);
+    if (claimBindings.some(binding => body.slice(binding.start, binding.end) !== binding.text) ||
+        authorAssociations.some(association => association.itemId !== itemId)) throw Error("invalid_opinions_projection");
+    return { ...row, reply: { itemId, roundCandidateId, matrixRevisionId: matrix.revisionId, receiptId: replies.receiptId,
+      revisionId: replies.revisionId, responseId: message.responseId, text: body, claimBindings, authorAssociations } };
+  });
+}
+function parseWordFollowUpConversation(value: Record<string, unknown>): WordFollowUpConversation {
+  const original = record(value.original), reply = record(value.firstReply);
+  if (!identity(original.commentId) || !text(original.text, DOCX_COMMENT_TEXT_LIMIT) || !text(original.quote, DOCX_COMMENT_TEXT_LIMIT) ||
+    !identity(reply.responseId) || !identity(reply.revisionId) || !text(reply.text, DOCX_COMMENT_TEXT_LIMIT))
+    throw Error("invalid_opinions_projection");
+  const claimBindings = array(reply.claimBindings).map(parseOpinionClaimBinding);
+  const replyText = reply.text;
+  if (claimBindings.some(binding => replyText.slice(binding.start, binding.end) !== binding.text))
+    throw Error("invalid_opinions_projection");
+  let priorRound: WordFollowUpConversation["priorRound"];
+  if (value.priorRound !== undefined) {
+    const prior = record(value.priorRound), followUp = record(prior.followUp), secondReply = record(prior.secondReply);
+    if (!text(followUp.text, DOCX_COMMENT_TEXT_LIMIT) || !text(followUp.author, 256) ||
+        !text(secondReply.text, DOCX_COMMENT_TEXT_LIMIT) || !identity(secondReply.revisionId) || !identity(secondReply.responseId))
+      throw Error("invalid_opinions_projection");
+    priorRound = { followUp: { text: followUp.text, author: followUp.author },
+      secondReply: { text: secondReply.text, revisionId: secondReply.revisionId, responseId: secondReply.responseId } };
+  }
+  let latestRound: WordFollowUpConversation["latestRound"];
+  if (value.latestRound !== undefined) {
+    const latest = record(value.latestRound), followUp = record(latest.followUp);
+    if (!text(followUp.text, DOCX_COMMENT_TEXT_LIMIT) || !text(followUp.author, 256))
+      throw Error("invalid_opinions_projection");
+    latestRound = { followUp: { text: followUp.text, author: followUp.author }, thirdReply: parseWordFollowUpSentReply(latest.thirdReply) };
+  }
+  return {
+    original: { commentId: original.commentId, text: original.text, quote: original.quote },
+    ...(value.messages === undefined ? {} : { messages: wordHistoryMessages(value.messages) }),
+    firstReply: { responseId: reply.responseId, revisionId: reply.revisionId, text: replyText, claimBindings,
+      authorAssociations: array(reply.authorAssociations).map(parseAuthorAssociation) },
+    ...(value.historyManuscript === undefined ? {} : { historyManuscript: parseManuscriptBinding(value.historyManuscript) }),
+    ...(priorRound ? { priorRound } : {}),
+    ...(latestRound ? { latestRound } : {}),
+  };
+}
+function parseWordFollowUpSentReply(input: unknown): WordFollowUpSentReply {
+  const { responseId, revisionId, text: replyText, author } = record(input);
+  if (!identity(responseId) || !identity(revisionId) || !text(replyText, DOCX_COMMENT_TEXT_LIMIT) || !text(author, 256))
+    throw Error("invalid_opinions_projection");
+  return { responseId, revisionId, text: replyText, author };
+}
+export function decodeOpinionWordFollowUpIndex(input: unknown, history: OpinionManuscriptBindingDto) {
+  const value = decodeLocalJson(input, 0, wordFollowUpIndexBytes), index = record(value), target = parseManuscriptBinding(index.manuscript);
+  const multiThread = index.schemaVersion === "2.1.0";
+  const modern = multiThread || index.schemaVersion === "2.0.0";
+  const word = index.wordReplies ?? index.wordThreadTransfer;
+  const source = modern && word ? record(word).manuscript : undefined;
+  const manuscript = source ? parseManuscriptBinding(source) : target;
+  if (index.format !== "sestina-revision-delivery" || (!modern && index.schemaVersion !== "1.0.0") ||
+      new TextEncoder().encode(JSON.stringify(value)).byteLength > wordFollowUpIndexBytes ||
+      target.manuscriptId !== history.manuscriptId || target.artifactId !== history.artifactId ||
+      manuscript.manuscriptId !== history.manuscriptId || manuscript.artifactId !== history.artifactId ||
+      multiThread && !source ||
+      index.wordThreadTransfer !== undefined && (record(index.wordThreadTransfer).targetRevisionId !== manuscript.revisionId ||
+        modern && !sameOpinionManuscriptBinding(manuscript, target)))
+    throw Error("invalid_opinions_projection");
+  return { value, manuscript };
+}
+function parseFollowUpFile(input: unknown): WordFollowUpFile {
+  const value = record(input);
+  if (!identity(value.candidateId) || !text(value.name, 1024) || !digest(value.digest)) throw Error("invalid_opinions_projection");
+  return { candidateId: value.candidateId, name: value.name, digest: value.digest };
+}
+function parseWordThreadState(input: unknown): OpinionWordThreadStateDto {
+  const value = record(input), state = record(value.externalState), reply = record(value.reply);
+  const { id, itemId, originalCommentId, indexCandidateId, indexDigest } = value;
+  if (!identity(id) || !identity(itemId) || !identity(originalCommentId) || !identity(indexCandidateId) || !digest(indexDigest) ||
+      !oneOf(state.sent, knownWordStates) || !oneOf(state.returned, knownWordStates) || state.sent === state.returned ||
+      !identity(reply.artifactId) || !identity(reply.receiptId)) throw Error("invalid_opinions_projection");
+  return { id, itemId, originalCommentId, indexCandidateId, indexDigest, externalState: { sent: state.sent, returned: state.returned },
+    sent: parseFollowUpFile(value.sent), returned: parseFollowUpFile(value.returned), manuscript: parseManuscriptBinding(value.manuscript),
+    reply: { ...parseWordFollowUpSentReply(reply), artifactId: reply.artifactId, receiptId: reply.receiptId } };
+}
+export function decodeOpinionWordFollowUpRead(input: unknown): WordFollowUpConversation & {
+  roundCandidateId?: string;
+  deliveries: { historyId: string; name: string; createdAt: string }[];
+  manuscript?: OpinionManuscriptBindingDto; sent: { candidateId: string; name: string; digest: string };
+  returned: { candidateId: string; name: string; digest: string }; returnedState: WordReportedState;
+} {
+  const value = record(input);
+  const message = record(record(value.root).root);
+  if (!oneOf(message.externalState, wordReportedStates)) throw Error("invalid_opinions_projection");
+  const origins = value.deliveries ?? [];
+  if (!Array.isArray(origins) || (value.roundCandidateId !== undefined && !identity(value.roundCandidateId))) throw Error("invalid_opinions_projection");
+  const deliveries = origins.map(input => {
+    const { historyId, name, createdAt } = record(input);
+    if (!identity(historyId) || !text(name, 1024) || !text(createdAt, 64) || !Number.isFinite(Date.parse(createdAt))) throw Error("invalid_opinions_projection");
+    return { historyId, name, createdAt };
+  });
+  return { ...parseWordFollowUpConversation(value), deliveries,
+    ...(value.roundCandidateId ? { roundCandidateId: value.roundCandidateId } : {}),
+    ...(value.manuscript === undefined ? {} : { manuscript: parseManuscriptBinding(value.manuscript) }),
+    sent: parseFollowUpFile(value.sent), returned: parseFollowUpFile(value.returned), returnedState: message.externalState };
+}
+export function decodeOpinionWordFollowUpPreview(input: unknown): OpinionWordFollowUpPreviewDto {
+  const value = record(input), state = record(value.externalState);
+  const { candidateId, draftId, itemId, sentCandidateId, returnCandidateId, sentDigest, returnedDigest, previewHash } = value;
+  if (!identity(candidateId) || !identity(draftId) || !identity(itemId) || !identity(sentCandidateId) || !identity(returnCandidateId) ||
+    !digest(sentDigest) || !digest(returnedDigest) || !digest(previewHash) || !oneOf(state.sent, wordReportedStates) || !oneOf(state.returned, wordReportedStates))
+    throw Error("invalid_opinions_projection");
+  const conversation = parseWordFollowUpConversation(value);
+  const differences = array(value.differences).map(raw => {
+    const row = record(raw);
+    if (!identity(row.code)) throw Error("invalid_opinions_projection");
+    return { code: row.code, sent: decodeLocalJson(row.sent ?? null, 0, DOCX_COMMENT_TEXT_LIMIT),
+      returned: decodeLocalJson(row.returned ?? null, 0, DOCX_COMMENT_TEXT_LIMIT) };
+  });
+  let stateRecord: OpinionWordFollowUpPreviewDto["stateRecord"];
+  if (value.stateRecord !== undefined) {
+    const { id, alreadyRecorded, sentReply } = record(value.stateRecord);
+    const reply = parseWordFollowUpSentReply(sentReply);
+    if (!identity(id) || typeof alreadyRecorded !== "boolean" || differences.length > 0 ||
+      !oneOf(state.sent, knownWordStates) || !oneOf(state.returned, knownWordStates) || state.sent === state.returned ||
+      conversation.latestRound && JSON.stringify(reply) !== JSON.stringify(conversation.latestRound.thirdReply))
+      throw Error("invalid_opinions_projection");
+    stateRecord = { id, alreadyRecorded, sentReply: reply };
+  }
+  return { ...conversation, candidateId, draftId, itemId, sentCandidateId, returnCandidateId, sentDigest, returnedDigest,
+    previewHash, manuscript: parseManuscriptBinding(value.manuscript), externalState: { sent: state.sent, returned: state.returned },
+    differences, ...(stateRecord ? { stateRecord } : {}),
+    followUps: array(value.followUps).map(raw => {
+      const row = record(raw);
+      if (!identity(row.id) || !text(row.text, DOCX_COMMENT_TEXT_LIMIT) || !text(row.author, 256) || !text(row.date, 64) ||
+        typeof row.alreadyImported !== "boolean" || typeof row.supported !== "boolean") throw Error("invalid_opinions_projection");
+      return { id: row.id, text: row.text, author: row.author, date: row.date, alreadyImported: row.alreadyImported, supported: row.supported };
+    }),
+  };
+}
 const AUTHOR_BASIS_STATES = ["current", "historical", "needs_review", "unavailable"] as const;
 function parseAuthorStatus(input: unknown): OpinionAuthorBasisStatusDto {
   const value = record(input);
@@ -827,6 +1326,40 @@ export function decodeOpinionAuthorClaimPreview(input: unknown): OpinionAuthorCl
   const associations = array(value.associations, 128).map(parseAuthorAssociation), sourceStatus = array(value.sourceStatus, 128).map(parseAuthorStatus);
   if (!associations.length || new Set(associations.map((entry) => entry.id)).size !== associations.length || sourceStatus.some((status) => !associations.some((entry) => entry.id === status.associationId))) throw Error("invalid_opinions_projection");
   return { previewHash: value.previewHash, responseId: value.responseId, start: value.start, end: value.end, text: value.text, associations, reason: value.reason, sourceStatus, scientificValidity: "not_established" };
+}
+export function decodeOpinionAuthorTaskPreview(input: unknown): OpinionAuthorTaskPreviewDto {
+  decodeLocalJson(input, 0, 2_097_152);
+  const value = record(input), context = record(value.context), excerpts = record(context.excerpts);
+  if (!digest(value.previewHash)) throw Error("invalid_opinions_projection");
+  const items = array(context.items, 128).map(raw => {
+    const item = record(raw);
+    if (!identity(item.id) || !text(item.text, 16384) || !text(item.disposition, 32) || !text(item.reason, 4096)) throw Error("invalid_opinions_projection");
+    return { id: item.id, text: item.text, disposition: item.disposition, reason: item.reason };
+  });
+  const authorBasis = array(context.authorBasis, 128).map(raw => {
+    const basis = record(raw);
+    if (!identity(basis.id) || !items.some(item => item.id === basis.itemId) || !text(basis.reason, 4096)) throw Error("invalid_opinions_projection");
+    if (basis.kind === "text_change") {
+      for (const part of [basis.before, basis.afterText]) {
+        if (part === null) continue;
+        const range = record(part);
+        if (!int(range.start) || !int(range.end) || !text(range.text, 2_097_152) || range.end - range.start !== range.text.length) throw Error("invalid_opinions_projection");
+      }
+    } else {
+      const reference = record(basis.reference);
+      if (!oneOf(basis.kind, ["citation_added", "citation_removed", "current_excerpt"] as const) ||
+        (reference.title !== null && !text(reference.title, 4096)) || (reference.doi !== null && !text(reference.doi, 4096)) ||
+        (reference.year !== null && !int(reference.year)) || !Array.isArray(reference.authors) || reference.authors.some(author => !text(author, 512)))
+        throw Error("invalid_opinions_projection");
+      if (basis.kind === "current_excerpt") {
+        const excerpt = record(basis.excerpt), quote = excerpts[basis.id];
+        parseSourceRef(excerpt.sourceRef);
+        if (!int(excerpt.start) || !int(excerpt.end) || !text(quote, 16384) || excerpt.end - excerpt.start !== quote.length) throw Error("invalid_opinions_projection");
+      }
+    }
+    return basis as unknown as OpinionTaskBasisDto;
+  });
+  return { previewHash: value.previewHash, context: { items, authorBasis, excerpts: excerpts as Record<string, string> } };
 }
 const SOURCE_UPDATE_STATUSES = ["exact_preserved", "exact_unconfirmed_pending", "changed_pending", "added_pending", "removed_pending", "ambiguous_pending"] as const;
 function parseSourceUpdates(input: unknown): OpinionSourceUpdateDto[] {
@@ -897,6 +1430,33 @@ function parseItem(input: unknown, comments: Map<string, OpinionCommentDto>): Op
   }
   return value as unknown as OpinionItemDto;
 }
+function parseResponses(input: unknown, itemIds: ReadonlySet<string>): OpinionResponseDto[] {
+  const responses = array(input).map((raw) => {
+    const response = record(raw);
+    const responseItemIds = array(response.itemIds, 128).map((id) => {
+      if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
+      return id;
+    });
+    if (!identity(response.id) || typeof response.selected !== "boolean" || !text(response.text, 65536) || !oneOf(response.status, ["draft", "needs_calibration", "verified"] as const) || !Array.isArray(response.staleReasons) || response.staleReasons.some((reason) => !text(reason, 2048)) || !Array.isArray(response.claimBindings) || !Array.isArray(response.unverifiedClaims)) throw Error("invalid_opinions_projection");
+    let basisReview: OpinionResponseDto["basisReview"];
+    if (response.basisReview !== undefined) {
+      const review = record(response.basisReview), reviewItemIds = array(review.itemIds, 128).map((id) => {
+        if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
+        return id;
+      });
+      if (!identity(review.id) || !digest(review.basisDigest) || !text(review.reason, 16384) || !review.reason.trim() ||
+        new Set(reviewItemIds).size !== reviewItemIds.length || !reviewItemIds.length) throw Error("invalid_opinions_projection");
+      basisReview = { id: review.id, itemIds: reviewItemIds, basisDigest: review.basisDigest, reason: review.reason };
+    }
+    const claimBindings = response.claimBindings.map((input) => parseOpinionClaimBinding(input));
+    const bindingHistory = array(response.bindingHistory ?? [], 512).map((input) => parseOpinionClaimBinding(input));
+    const unverifiedClaims = response.unverifiedClaims.map((claim) => { if (!text(claim, 4096)) throw Error("invalid_opinions_projection"); return claim; });
+    if (response.status === "verified" && (response.staleReasons.length > 0 || unverifiedClaims.length > 0)) throw Error("invalid_opinions_projection");
+    return { ...response, itemIds: responseItemIds, ...(basisReview ? { basisReview } : {}), claimBindings, ...(response.bindingHistory === undefined ? {} : { bindingHistory }), unverifiedClaims } as unknown as OpinionResponseDto;
+  });
+  if (new Set(responses.map((item) => item.id)).size !== responses.length) throw Error("invalid_opinions_projection");
+  return responses;
+}
 function parseRound(input: unknown): OpinionRoundDto {
   const value = record(input), manuscript = record(value.manuscript);
   if (
@@ -933,30 +1493,7 @@ function parseRound(input: unknown): OpinionRoundDto {
   }
   const items = array(value.items).map((item) => parseItem(item, commentMap)), itemIds = new Set(items.map((item) => item.id));
   if (itemIds.size !== items.length) throw Error("invalid_opinions_projection");
-  const responses = array(value.responses).map((raw) => {
-    const response = record(raw);
-    const responseItemIds = array(response.itemIds, 128).map((id) => {
-      if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
-      return id;
-    });
-    if (!identity(response.id) || typeof response.selected !== "boolean" || !text(response.text, 65536) || !oneOf(response.status, ["draft", "needs_calibration", "verified"] as const) || !Array.isArray(response.staleReasons) || response.staleReasons.some((reason) => !text(reason, 2048)) || !Array.isArray(response.claimBindings) || !Array.isArray(response.unverifiedClaims)) throw Error("invalid_opinions_projection");
-    let basisReview: OpinionResponseDto["basisReview"];
-    if (response.basisReview !== undefined) {
-      const review = record(response.basisReview), reviewItemIds = array(review.itemIds, 128).map((id) => {
-        if (!identity(id) || !itemIds.has(id)) throw Error("invalid_opinions_projection");
-        return id;
-      });
-      if (!identity(review.id) || !digest(review.basisDigest) || !text(review.reason, 16384) || !review.reason.trim() ||
-        new Set(reviewItemIds).size !== reviewItemIds.length || !reviewItemIds.length) throw Error("invalid_opinions_projection");
-      basisReview = { id: review.id, itemIds: reviewItemIds, basisDigest: review.basisDigest, reason: review.reason };
-    }
-    const claimBindings = response.claimBindings.map((input) => parseOpinionClaimBinding(input));
-    const bindingHistory = array(response.bindingHistory ?? [], 512).map((input) => parseOpinionClaimBinding(input));
-    const unverifiedClaims = response.unverifiedClaims.map((claim) => { if (!text(claim, 4096)) throw Error("invalid_opinions_projection"); return claim; });
-    if (response.status === "verified" && (response.staleReasons.length > 0 || unverifiedClaims.length > 0)) throw Error("invalid_opinions_projection");
-    return { ...response, itemIds: responseItemIds, ...(basisReview ? { basisReview } : {}), claimBindings, ...(response.bindingHistory === undefined ? {} : { bindingHistory }), unverifiedClaims } as unknown as OpinionResponseDto;
-  });
-  if (new Set(responses.map((item) => item.id)).size !== responses.length) throw Error("invalid_opinions_projection");
+  const responses = parseResponses(value.responses, itemIds);
   const targetReviews = array(value.targetReviews ?? []).map((raw) => {
     const review = record(raw), previousTarget = parseTarget(review.previousTarget), newTarget = parseTarget(review.newTarget);
     if (!identity(review.id) || !identity(review.itemId) || !itemIds.has(review.itemId) || newTarget.status !== "confirmed" || !Array.isArray(review.reviewedChangeIds) || review.reviewedChangeIds.some((id) => !identity(id)) || !text(review.reason, 16384) || !review.reason.trim()) throw Error("invalid_opinions_projection");
@@ -989,6 +1526,12 @@ function parseRound(input: unknown): OpinionRoundDto {
   const authorAssociations = array(value.authorAssociations ?? [], 10000).map(parseAuthorAssociation);
   if (new Set(authorAssociations.map((entry) => entry.id)).size !== authorAssociations.length || authorAssociations.some((entry) => !itemIds.has(entry.itemId))) throw Error("invalid_opinions_projection");
   const authorAssociationHistory = array(value.authorAssociationHistory ?? [], 10000).map(parseAuthorAssociation);
+  const wordThreadStates = array(value.wordThreadStates ?? [], 10000).map(parseWordThreadState);
+  const followUpHistory = array(value.followUpHistory ?? [], 10000).map(parseFollowUpDecision);
+  if (new Set(wordThreadStates.map(state => state.id)).size !== wordThreadStates.length ||
+      wordThreadStates.some(state => !items.some(item => item.id === state.itemId && item.commentId === state.originalCommentId) ||
+        state.manuscript.manuscriptId !== structuredManuscript?.manuscriptId ||
+        state.manuscript.artifactId !== structuredManuscript.artifactId)) throw Error("invalid_opinions_projection");
   return {
     ...value,
     manuscript: { ...manuscript, ...(structuredManuscript ? { structured: structuredManuscript } : {}) },
@@ -997,6 +1540,8 @@ function parseRound(input: unknown): OpinionRoundDto {
     targetReviews,
     ...(value.authorAssociations === undefined ? {} : { authorAssociations }),
     ...(value.authorAssociationHistory === undefined ? {} : { authorAssociationHistory }),
+    ...(value.wordThreadStates === undefined ? {} : { wordThreadStates }),
+    ...(value.followUpHistory === undefined ? {} : { followUpHistory }),
     items,
     unprocessed,
     responses,
@@ -1012,6 +1557,9 @@ function sameTargetLocation(left: OpinionTargetDto, right: OpinionTargetDto): bo
 function parseMatrices(input: unknown): OpinionMatrixRefDto[] {
   return array(input).map((raw) => {
     const matrix = record(raw);
+    if ((matrix.draftVersion !== undefined && !int(matrix.draftVersion)) ||
+        (matrix.adoptedAt !== undefined && (!text(matrix.adoptedAt, 64) || !Number.isFinite(Date.parse(matrix.adoptedAt)))))
+      throw Error("invalid_opinions_projection");
     if (!identity(matrix.artifactId) || !identity(matrix.revisionId) || !identity(matrix.receiptId) || !identity(matrix.roundCandidateId) || !identity(matrix.draftCandidateId) || !identity(matrix.roundId) || !Array.isArray(matrix.itemIds) || matrix.itemIds.some((id) => !identity(id)) || typeof matrix.active !== "boolean" || !Array.isArray(matrix.invalidationReasons) || matrix.invalidationReasons.some((reason) => !text(reason, 2048))) throw Error("invalid_opinions_projection");
     return matrix as unknown as OpinionMatrixRefDto;
   });
@@ -1048,6 +1596,57 @@ function parsePendingRevisionLinks(input: unknown): OpinionPendingRevisionLinkDt
 function parseInvalidations(input: unknown): Record<string, unknown>[] {
   return array(input).map((row) => record(row));
 }
+function projectionIds(input: unknown) {
+  const ids = array(input);
+  if (!ids.every(identity) || ids.length !== new Set(ids).size) throw Error("invalid_opinions_projection");
+  return ids;
+}
+function projectionReasons(input: unknown) {
+  const reasons = array(input);
+  if (!reasons.every((reason): reason is string => text(reason, 2048))) throw Error("invalid_opinions_projection");
+  return reasons;
+}
+function parseReplyReviews(value: Record<string, unknown>, round: OpinionRoundDto) {
+  const forRound = (matrix: OpinionMatrixRefDto) =>
+    matrix.roundCandidateId === value.roundCandidateId && matrix.roundId === round.roundId;
+  const responses = new Map(round.responses.map(row => [row.id, row]));
+  const replySubmissions = array(value.replySubmissions ?? []).map((raw): OpinionReplySubmissionDto => {
+    const row = record(raw), response = identity(row.responseId) && responses.get(row.responseId);
+    const itemIds = projectionIds(row.itemIds), selectedResponseIds = projectionIds(row.selectedResponseIds);
+    const conflictingResponseIds = projectionIds(row.conflictingResponseIds), applicableMatrices = parseMatrices(row.applicableMatrices);
+    if (!response || itemIds.length !== response.itemIds.length || itemIds.some(id => !response.itemIds.includes(id)) ||
+        selectedResponseIds.some(id => !responses.get(id)?.selected) || conflictingResponseIds.some(id => !responses.get(id)?.selected) ||
+        !applicableMatrices.every(forRound)) throw Error("invalid_opinions_projection");
+    if (row.canReviewBasis !== undefined && typeof row.canReviewBasis !== "boolean") throw Error("invalid_opinions_projection");
+    return { responseId: response.id, itemIds, selectedResponseIds, conflictingResponseIds, applicableMatrices,
+      ...(row.canReviewBasis !== undefined ? { canReviewBasis: row.canReviewBasis } : {}),
+      staleReasons: projectionReasons(row.staleReasons) };
+  });
+  const pendingReplyReviews = array(value.pendingReplyReviews ?? []).map((raw): OpinionPendingReplyReviewDto => {
+    const row = record(raw), [matrix] = parseMatrices([row.matrix]);
+    const responseIds = projectionIds(row.responseIds), itemIds = projectionIds(row.itemIds);
+    const frozenResponses = parseResponses(row.frozenResponses, new Set(itemIds));
+    const frozenAuthorAssociations = array(row.frozenAuthorAssociations).map(parseAuthorAssociation);
+    if (!identity(row.reviewId) || !identity(row.candidateId) || !identity(row.draftId) || !int(row.draftVersion) ||
+        row.roundId !== round.roundId || !matrix || !forRound(matrix) || typeof row.canContinue !== "boolean" ||
+        typeof row.matchesCurrentDraft !== "boolean" || row.matchesCurrentDraft !== (row.draftId === value.draftId) ||
+        !responseIds.length || !itemIds.length || frozenResponses.length !== responseIds.length ||
+        frozenResponses.some(response => !response.selected || !responseIds.includes(response.id)) ||
+        itemIds.some(id => !frozenResponses.some(reply => reply.itemIds.includes(id)))) throw Error("invalid_opinions_projection");
+    return { reviewId: row.reviewId, candidateId: row.candidateId, draftId: row.draftId, draftVersion: row.draftVersion,
+      roundId: row.roundId, responseIds, itemIds, matrix, frozenResponses, frozenAuthorAssociations,
+      matchesCurrentDraft: row.matchesCurrentDraft, canContinue: row.canContinue, conflictReasons: projectionReasons(row.conflictReasons) };
+  });
+  const pendingReplyReviewConflicts = array(value.pendingReplyReviewConflicts ?? []).map(raw => {
+    const row = record(raw), itemIds = projectionIds(row.itemIds);
+    if (!identity(row.reviewId) || !itemIds.length || !identity(row.reason)) throw Error("invalid_opinions_projection");
+    return { reviewId: row.reviewId, itemIds, reason: row.reason };
+  });
+  const reviewIds = [...pendingReplyReviews, ...pendingReplyReviewConflicts].map(row => row.reviewId);
+  if (new Set(replySubmissions.map(row => row.responseId)).size !== replySubmissions.length ||
+      new Set(reviewIds).size !== reviewIds.length) throw Error("invalid_opinions_projection");
+  return { replySubmissions, pendingReplyReviews, pendingReplyReviewConflicts };
+}
 export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
   decodeLocalJson(input, 0, DOCX_COMMENT_TEXT_LIMIT);
   const value = record(input);
@@ -1065,7 +1664,20 @@ export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
       !round.responses.some((response) => response.id === status.responseId && response.claimBindings.some((binding) => binding.id === status.bindingId))) throw Error("invalid_opinions_projection");
     return status as unknown as OpinionAuthorClaimStatusDto;
   });
+  const replySuggestions = Object.fromEntries(Object.entries(record(value.replySuggestions ?? {})).map(([responseId, raw]) => {
+    const candidate = record(raw);
+    if (!round.responses.some(response => response.id === responseId) || !identity(candidate.runId) || !identity(candidate.candidateId))
+      throw Error("invalid_opinions_projection");
+    const suggestions = array(candidate.suggestions, 128).map(input => {
+      const suggestion = record(input);
+      if (!identity(suggestion.associationId) || !int(suggestion.start) || !int(suggestion.end) || !text(suggestion.text, 4096) ||
+        suggestion.end <= suggestion.start || suggestion.end - suggestion.start !== suggestion.text.length) throw Error("invalid_opinions_projection");
+      return { associationId: suggestion.associationId, start: suggestion.start, end: suggestion.end, text: suggestion.text };
+    });
+    return [responseId, { runId: candidate.runId, candidateId: candidate.candidateId, suggestions }] as const;
+  }));
   return {
+    ...parseReplyReviews(value, round),
     candidateId: value.candidateId,
     roundCandidateId: value.roundCandidateId,
     round,
@@ -1078,6 +1690,7 @@ export function decodeOpinionWorkspace(input: unknown): OpinionWorkspaceDto {
     reproductionStatuses: parseReproductionStatuses(value.reproductionStatuses ?? [], round),
     authorBasisStatuses,
     claimStatuses,
+    replySuggestions,
     pendingRevisionLinks,
   };
 }

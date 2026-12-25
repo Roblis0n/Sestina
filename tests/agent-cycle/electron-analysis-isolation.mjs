@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -338,7 +339,8 @@ const adoptFile = async (fixture) => {
   report.stage = `adopt_${fixture.format}`;
   const path = join(area, fixture.name);
   await writeFile(path, fixture.text);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "file");
   await chooseFile(path, "选择本地文件");
   const candidate = page
     .getByRole("listitem")
@@ -479,6 +481,7 @@ const ledgerProof = (detail) => {
 const workflowRead = (runId) =>
   command("workflow_read", { input: { runId, offset: 0, limit: 20 } });
 const selectRun = async (goal) => {
+  await showTaskList(page);
   await page
     .getByRole("listitem")
     .filter({ hasText: goal })
@@ -653,8 +656,9 @@ const notebookFixture = {
 async function exerciseAnalysis(fixture, material) {
   const caseName = fixture.caseName ?? fixture.format;
   report.stage = `prepare_${caseName}`;
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const form = page.locator(".kernel-workflow-panel");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "research");
+  const form = page.locator("#research-workflow-inputs");
   if ((await form.getAttribute("open")) === null)
     await form.locator("summary").first().click();
   await form.getByLabel("工作流", { exact: true }).selectOption("analysis");
@@ -996,8 +1000,8 @@ async function exerciseAnalysis(fixture, material) {
 
 async function missingHostProbe() {
   report.stage = "missing_host_no_model_probe";
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
+  await openHostPanel(page);
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const card = page.getByRole("region", { name: "Antigravity", exact: true });
   await expect(card).toBeVisible();
@@ -1036,8 +1040,9 @@ async function missingHostProbe() {
 
 async function affectedAppearance() {
   report.stage="affected_analysis_appearance";
-  await page.getByRole("button",{name:"研究任务",exact:true}).click();
-  const form=page.locator(".kernel-workflow-panel");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "research");
+  const form=page.locator("#research-workflow-inputs");
   if(await form.getAttribute("open")===null) await form.locator("summary").first().click();
   await form.getByLabel("工作流",{exact:true}).selectOption("analysis");
   await form.getByLabel("执行方式",{exact:true}).selectOption("isolated_python");
@@ -1045,11 +1050,11 @@ async function affectedAppearance() {
   await form.getByLabel("明确选择的完整代码或 Notebook JSON",{exact:true}).fill(longCode);
   report.appearance=[];
   for(const en of [false,true]) {
-    await page.getByRole("button",{name:en?"EN":"中文",exact:true}).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     for(const [theme,zh,label] of [["light","浅色","Light"],["dark","深色","Dark"],["high_contrast","高对比","High contrast"]]) {
       const width=theme==="high_contrast"?1100:1440;
       await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows()[0].setSize(width,1000),width);
-      await page.getByRole("button",{name:en?"Appearance":"外观",exact:true}).click();
+      await openPreferences(page);
       await page.getByRole("radio",{name:en?label:zh,exact:true}).check();
       await page.getByRole("button",{name:en?"Apply appearance":"应用外观",exact:true}).click();
       await page.evaluate(()=>{document.documentElement.style.fontSize="200%";});
@@ -1066,7 +1071,7 @@ async function affectedAppearance() {
       await page.evaluate(()=>{document.documentElement.style.fontSize="";});
     }
   }
-  await page.getByRole("button",{name:"中文",exact:true}).click();
+  await switchLanguage(page, "zh-CN");
   report.records.push("affected_analysis_ui_en_zh_three_themes_long_content_keyboard_200_percent");
 }
 
@@ -1201,7 +1206,7 @@ async function journey() {
   await selectProject();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   for (const run of report.runs) {
-    await page.getByRole("button", { name: "研究任务", exact: true }).click();
+    await (await projectSection(page, "研究任务")).click();
     await selectRun(run.goal);
     assert.deepEqual(
       ledgerProof(await inspectRun(run.runId)),
@@ -1233,7 +1238,7 @@ async function journey() {
   await page.waitForFunction(()=>Boolean(window.sestinaDesktop));
   await selectProject();
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
-  await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
+  await expect((await projectSection(page, "研究任务"))).toBeVisible();
   for(const run of report.runs) assert.deepEqual(ledgerProof(await inspectRun(run.runId)),before.get(run.runId));
   report.records.push("application_process_exited_and_restarted_same_saved_runs_no_reexecution");
   if (!representative) await affectedAppearance();
@@ -1276,7 +1281,7 @@ async function journey() {
     await shot("schema33-managed-backup-before-upgrade");
   }
   await page.getByRole("button",{name:"打开项目",exact:true}).click();
-  await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible();
+  await expect((await projectSection(page, "研究任务"))).toBeVisible();
   const migrated=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
   try {assert.equal(migrated.prepare("SELECT max(version) version FROM migrations").get().version,36);} finally {migrated.close();}
   const expectedPriorRuns=previousReport?.runs??report.runs;
@@ -1335,7 +1340,7 @@ async function journey() {
     assert.equal(report.recoveryNativeConfirmation?.response,1);
     await shot("schema33-restored-and-verified");
     await recovery.getByRole("button",{name:"打开恢复后的项目",exact:true}).click();
-    await expect(page.getByRole("button",{name:"研究任务",exact:true})).toBeVisible({timeout:30000});
+    await expect((await projectSection(page, "研究任务"))).toBeVisible({timeout:30000});
     const restored=new DatabaseSync(join(oldProject,".sestina/state.sqlite"),{readOnly:true});
     try {assert.equal(restored.prepare("SELECT max(version) version FROM migrations").get().version,36);} finally {restored.close();}
     const afterRestore=await command("agent_list");

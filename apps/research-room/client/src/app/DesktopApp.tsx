@@ -4,8 +4,8 @@ import { desktop } from "../api/desktop.js";
 import type {
   AppLanguage,
   ProviderSaveInput,
-  ProviderStatusDto,
 } from "../api/dto.js";
+import { useProviderSettings } from "./useProviderSettings.js";
 import { AppChrome } from "../components/product/AppChrome.js";
 import { localizedError } from "../i18n/copy.js";
 import { LanguageScreen } from "../screens/LanguageScreen.js";
@@ -24,15 +24,16 @@ export function App() {
     "boot",
   );
   const [language, setLanguage] = useState<AppLanguage>("en");
-  const [provider, setProvider] = useState<ProviderStatusDto>();
-  const [secondProvider, setSecondProvider] = useState<ProviderStatusDto>();
+  const {
+    provider, setProvider, secondProvider, setSecondProvider,
+    providerOpen, setProviderOpen, secondOpen, setSecondOpen,
+    connectionError, retry,
+  } = useProviderSettings(true, language);
   const [busy, setBusy] = useState(0);
   const [notice, setNotice] = useState<{
     message: string;
     tone: "ready" | "warning" | "danger";
   }>();
-  const [providerOpen, setProviderOpen] = useState(false);
-  const [secondOpen, setSecondOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [appearance, setAppearance] = useState(readAppearancePreferences);
   const [workspaceKey, setWorkspaceKey] = useState(0);
@@ -51,17 +52,23 @@ export function App() {
       setBusy((value) => Math.max(0, value - 1));
     }
   }
-  async function enterKernel(next: AppLanguage) {
+  function enterKernel(next: AppLanguage) {
     setLanguage(next);
-    const [primary, second] = await Promise.all([
-      researchRoomApi.provider(),
-      researchRoomApi.secondOpinionProvider(),
-    ]);
-    setProvider(primary);
-    setSecondProvider(second);
     if (window.location.pathname === "/")
       window.history.replaceState({}, "", "/project/today");
     setPhase("kernel");
+  }
+  function showSettings(section: string) {
+    if (section === "appearance") {
+      setAppearanceOpen(true);
+      return;
+    }
+    if (section !== "provider" && section !== "second_opinion") return;
+    if (section === "provider") {
+      setProviderOpen(true);
+    } else {
+      setSecondOpen(true);
+    }
   }
   useEffect(() => {
     let active = true;
@@ -86,7 +93,7 @@ export function App() {
         const status = await researchRoomApi.status();
         if (!isActive()) return;
         if (status.languagePreference === null) setPhase("language");
-        else await enterKernel(status.languagePreference);
+        else enterKernel(status.languagePreference);
       } catch (error) {
         if (isActive()) {
           setPhase("fatal");
@@ -101,6 +108,9 @@ export function App() {
   useEffect(() => {
     document.documentElement.lang = language;
   }, [language]);
+  useEffect(() => {
+    if (phase !== "boot") window.dispatchEvent(new Event("sestina:first-screen-ready"));
+  }, [phase]);
   useEffect(() => {
     const imported = (event: Event) => {
       const value = (event as CustomEvent).detail as {
@@ -128,7 +138,7 @@ export function App() {
         await researchRoomApi.saveLanguage(next);
         if (phase === "language") {
           await researchRoomApi.status();
-          await enterKernel(next);
+          enterKernel(next);
         } else setLanguage(next);
       } catch (error) {
         showNotice(localizedError(next, error), "danger");
@@ -196,19 +206,17 @@ export function App() {
           language={language}
           provider={provider}
           secondOpinionProvider={secondProvider}
-          runtime={notice?.tone === "danger" ? "degraded" : "ready"}
           busy={busy > 0}
           providerOpen={providerOpen}
           secondOpinionProviderOpen={secondOpen}
+          connectionError={connectionError}
+          onReloadConnection={retry}
           appearanceOpen={appearanceOpen}
-          recoveryOpen={false}
-          recoveryAvailable={false}
           appearance={appearance}
           onLanguage={(next) => void changeLanguage(next)}
           onProviderOpen={setProviderOpen}
           onSecondOpinionProviderOpen={setSecondOpen}
           onAppearanceOpen={setAppearanceOpen}
-          onRecoveryOpen={() => undefined}
           onAppearance={applyAppearance}
           onSaveProvider={(input) => saveProvider(input)}
           onSaveSecondOpinionProvider={(input) => saveProvider(input, true)}
@@ -218,9 +226,6 @@ export function App() {
             removeProvider(true, false)
           }
           onDeleteSecondOpinionProviderSecret={() => removeProvider(true, true)}
-          onTestSecondOpinionProvider={() => Promise.resolve()}
-          onRecoveryRestored={() => Promise.resolve()}
-          onNotice={showNotice}
           onError={(message) => {
             showNotice(message, "danger");
           }}
@@ -272,11 +277,7 @@ export function App() {
         <KernelProjectWorkspace
           key={workspaceKey}
           language={language}
-          onSettings={(section) => {
-            if (section === "provider") setProviderOpen(true);
-            else if (section === "second_opinion") setSecondOpen(true);
-            else if (section === "appearance") setAppearanceOpen(true);
-          }}
+          onSettings={showSettings}
           onBack={() => {
             window.history.replaceState({}, "", "/project/today");
             setWorkspaceKey((value) => value + 1);

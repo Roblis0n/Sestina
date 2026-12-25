@@ -296,7 +296,7 @@ function ProjectBriefEditor({
   if (!view || !fields)
     return (
       <section>
-        <h1>{en ? "Research Brief" : "研究简报"}</h1>
+        <h1 tabIndex={-1}>{en ? "Research Brief" : "研究简报"}</h1>
         <p role="status">{error || (en ? "Loading…" : "正在读取…")}</p>
         <Button
           onClick={() =>
@@ -733,17 +733,15 @@ function ProjectBriefEditor({
   return (
     <section className="project-brief-panel" aria-busy={busy}>
       <header>
-        <h1>{en ? "Research Brief" : "研究简报"}</h1>
+        <h1 tabIndex={-1}>{en ? "Research Brief" : "研究简报"}</h1>
         <p>
           {view.active
             ? view.active.projectQuestion || view.active.currentTask
-            : en
-              ? "Start with a question or a task. Add details when needed."
-              : "先写下一个问题或当前任务，需要时再补充细节。"}
+            : en ? "No saved Brief." : "暂无已保存简报。"}
         </p>
         <div className="brief-actions">
-          <Button
-            disabled={busy || readOnly || Boolean(historyVersionId)}
+          {!readOnly && !historyVersionId && <Button
+            disabled={busy}
             onClick={() => {
               setEditing(!editing);
               setNotice("");
@@ -756,7 +754,7 @@ function ProjectBriefEditor({
               : en
                 ? "Edit Brief"
                 : "修改简报"}
-          </Button>
+          </Button>}
           <Button
             disabled={busy}
             onClick={() =>
@@ -770,7 +768,7 @@ function ProjectBriefEditor({
           </Button>
         </div>
       </header>
-      <KernelMemoryDrawer projectId={projectId} en={en} />
+      <KernelMemoryDrawer projectId={projectId} en={en} readOnly={readOnly} />
       <details>
         <summary>
           {en
@@ -811,7 +809,7 @@ function ProjectBriefEditor({
               ? "The project Brief is saved. Its local file needs refreshing from the saved version."
               : "项目简报已经保存，本地简报文件需要按已保存版本刷新。"}
           </p>
-          <Button
+          {!readOnly && <Button
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -826,7 +824,7 @@ function ProjectBriefEditor({
             }
           >
             {en ? "Refresh local Brief file" : "刷新本地简报文件"}
-          </Button>
+          </Button>}
         </aside>
       ) : null}
       {error ? (
@@ -835,7 +833,7 @@ function ProjectBriefEditor({
         </p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {editing || !view.active ? (
+      {!readOnly && (editing || !view.active) ? (
         <div
           className="brief-form"
         >
@@ -1395,7 +1393,7 @@ function ProjectBriefEditor({
           ))}
         </dl>
       )}
-      {draft?.effectDraft && !draftDirty ? (
+      {!readOnly && draft?.effectDraft && !draftDirty ? (
         <section className="brief-preview">
           <h2>{en ? "Check changes" : "核对修改"}</h2>
           <p>{reason}</p>

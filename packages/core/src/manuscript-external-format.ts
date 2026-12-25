@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { posix as path } from "node:path";
 import { unzipSync } from "fflate";
 import { SaxesParser } from "saxes";
+import { applyManuscriptExternalWordRevisions, manuscriptObjectNumbering, manuscriptObjectReferencePattern, renderManuscriptMarkdown, renderManuscriptObjectReferences, type ManuscriptDocument, type ManuscriptExternalWordRevision } from "@sestina/research";
 import {
   createManuscriptDocxReflowManifest,
   type ManuscriptDocxReflowAnchor,
@@ -10,10 +11,11 @@ import {
   type ManuscriptExportInlineNode,
   type ManuscriptExportMarkdownNode,
   type ManuscriptExportProjection,
+  manuscriptDocxObjectAnchors,
   parseManuscriptMarkdown,
 } from "./manuscript-document-export.js";
 
-export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.9" as const;
+export const MANUSCRIPT_EXTERNAL_PARSER_VERSION = "1.0.11" as const;
 export const MANUSCRIPT_EXTERNAL_LIMITS = Object.freeze({
   sourceBytes: 32 * 1024 * 1024,
   zipEntries: 4096,
@@ -47,6 +49,7 @@ export interface ManuscriptExternalFormatBlock {
   readonly externalFigureCaption?: string;
   readonly baseFigureAuthorExplanation?: string;
   readonly externalFigureAuthorExplanation?: string;
+  readonly wordRevisions?: readonly ManuscriptExternalWordRevision[];
 }
 export type ManuscriptExternalLocator = string | Readonly<Record<string, string | number | boolean | null>>;
 export interface ManuscriptExternalUnmapped { readonly id: string; readonly text: string; readonly reason: string; readonly locator?: ManuscriptExternalLocator }
@@ -171,6 +174,21 @@ export function wrapManuscriptHandoffBlock(input: { sectionId: string; blockId: 
   return `<!-- sestina:${part}:start:${anchor}:${b64u(input.sectionId)}:${b64u(input.blockId)}:${digest} -->${input.body}<!-- sestina:${part}:end:${anchor} -->`;
 }
 
+export function renderManuscriptHandoffMarkdown(document: ManuscriptDocument, projection: ManuscriptExportProjection, anchored = false): string {
+  const reviewRequired = new Set(projection.sections.flatMap(section => section.blocks
+    .filter(block => block.authorStatement?.status === "review_required").map(block => block.blockId)));
+  const displayedDocument = { ...document, sections: document.sections.map(section => ({ ...section, blocks: section.blocks.map(block =>
+    block.updateStatus === "needs_calibration" && reviewRequired.has(block.id) ? { ...block, updateStatus: "review_required" as const } : block,
+  ) })) };
+  const markdown = renderManuscriptMarkdown(displayedDocument, {
+    includeOlsSourceStatus: true,
+    ...(anchored ? { wrapBlock: block => wrapManuscriptHandoffBlock(block, projection) } : {}),
+    wrapStructuredBlock: block => reviewRequired.has(block.blockId)
+      ? `${block.body}\n\n> 作者说明待复核 / Author statement needs review.` : block.body,
+  });
+  return anchored ? decorateManuscriptHandoffMarkdown(markdown, projection) : markdown;
+}
+
 function markdownFigureAnchorId(sectionId: string, blockId: string, part: string) { return `mf_${sha(`${sectionId}\0${blockId}\0${part}`).slice(0, 24)}`; }
 function escapeMarkdownInline(value: string) {
   let escaped = value.replaceAll("\\", "\\\\");
@@ -219,6 +237,22 @@ function parseMarkdown(bytes: Uint8Array, projection: ManuscriptExportProjection
   let source: string;
   try { source = utf8.decode(bytes); } catch { throw new ManuscriptExternalFormatError("external_manuscript_encoding_invalid", "Markdown snapshot is not valid UTF-8"); }
   const result = resultBase("markdown", bytes), manifestMatch = manifestPattern.exec(source), localManifest = createManuscriptMarkdownReflowManifest(projection);
+  const objectNumbers = manuscriptObjectNumbering({
+    language: projection.identity.language,
+    sections: projection.sections.map(section => ({ blocks: section.blocks.map(block => ({ id: block.blockId, kind: block.kind })) })),
+  });
+  const renderedText = (text: string) => renderManuscriptObjectReferences(text, objectNumbers, projection.identity.language);
+  const restoreReferences = (baseline: string, candidate: string): string | null => {
+    if (candidate === renderedText(baseline)) return baseline;
+    const tokens = [...new Set([...baseline.matchAll(manuscriptObjectReferencePattern())].map(match => match[0]))];
+    for (const token of tokens) {
+      const rendered = renderedText(token);
+      if (!rendered.includes("](#sestina-") || baseline.includes(rendered) ||
+          candidate.split(rendered).length !== baseline.split(token).length) return null;
+      candidate = candidate.replaceAll(rendered, token);
+    }
+    return candidate;
+  };
   if (!manifestMatch) {
     for (const chunk of splitMarkdownCandidates(source)) addUnmapped(result, chunk.text, "legacy_markdown_requires_explicit_block_mapping", `markdown:line:${chunk.startLine}-${chunk.endLine}`);
     return result;
@@ -312,15 +346,16 @@ function parseMarkdown(bytes: Uint8Array, projection: ManuscriptExportProjection
     if (status !== "verified") result.unsupported.push({ code: `${status}_anchor`, message: `The ${status} Markdown locator needs explicit review; missing blocks are not treated as deletions.`, locator: `markdown:${section.sectionId}/${block.blockId}` });
     let externalText = block.originalText, externalCaption: string | undefined, externalExplanation: string | undefined, finalStatus: ManuscriptExternalFormatBlock["anchorStatus"] = status;
     if (status === "verified" && !block.figure && textMarker) {
+      const restored = restoreReferences(block.originalText, textMarker.text);
       if (Buffer.byteLength(textMarker.text, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) {
         finalStatus = "invalid";
         result.unsupported.push({ code: "block_text_limit", message: "The edited block exceeds the supported text size and remains a complete unmapped candidate.", locator: `markdown:${textMarker.anchor}` });
         addUnmappedChunks(result, textMarker.text, "block_text_limit_requires_manual_review", `markdown:${textMarker.anchor}`);
-      } else if (!sameMarkdownShape(block.originalText, textMarker.text)) {
+      } else if (restored === null || !sameMarkdownShape(block.originalText, restored)) {
         finalStatus = "invalid";
         result.unsupported.push({ code: "markdown_structure_changed", message: "Paragraph, list, table, or citation structure changed inside an author block; only supported text edits can be returned.", locator: `markdown:${textMarker.anchor}` });
         addUnmappedChunks(result, textMarker.text, "markdown_structure_changed_requires_manual_review", `markdown:${textMarker.anchor}`);
-      } else externalText = textMarker.text;
+      } else externalText = restored;
     }
     if (status === "verified" && block.figure) {
       if (capMarker) {
@@ -335,7 +370,7 @@ function parseMarkdown(bytes: Uint8Array, projection: ManuscriptExportProjection
       }
     }
     for (const marker of anchors) {
-      const blockBase = marker.part === "text" ? block.originalText : marker.part === "figure_caption" ? escapeMarkdownInline(block.figure?.caption ?? "") : escapeMarkdownInline(block.figure?.authorExplanation ?? "").replaceAll("\n", "\n> ");
+      const blockBase = marker.part === "text" ? renderedText(block.originalText) : marker.part === "figure_caption" ? escapeMarkdownInline(block.figure?.caption ?? "") : escapeMarkdownInline(block.figure?.authorExplanation ?? "").replaceAll("\n", "\n> ");
       replacements.push({ start: marker.markerStart, end: marker.markerEnd, text: blockBase });
     }
     result.blocks.push({ sectionId: section.sectionId, blockId: block.blockId, kind: block.kind, baseText: block.originalText, externalText,
@@ -419,7 +454,7 @@ function sameMarkdownShape(baseline: string, external: string) {
     const preserveUnsupportedReferences = (source: string) => /(?<!\\)\[[^\]\r\n]*\]\s*\[[^\]\r\n]*\]/.test(source)
       || /(?<!\\)\[\^[^\]\r\n]+\]/.test(source)
       || /^[ \t]{0,3}\[[^\]\r\n]+\]:[ \t]*(?:<[^>\r\n]+>|[^ \t\r\n]+)/m.test(source);
-    const comparisonSource = (source: string) => preserveUnsupportedReferences(source) ? source : escapeLiteralBrackets(source);
+    const comparisonSource = (source: string) => preserveUnsupportedReferences(source) || manuscriptObjectReferencePattern().test(source) ? source : escapeLiteralBrackets(source);
     return JSON.stringify(parseManuscriptMarkdown(comparisonSource(baseline)).nodes.map(markdownShapeNode)) === JSON.stringify(parseManuscriptMarkdown(comparisonSource(external)).nodes.map(markdownShapeNode));
   } catch { return false; }
 }
@@ -604,7 +639,29 @@ function parseCommentExtensions(xml: Uint8Array, part: string, budget: { nodes: 
   return extensions;
 }
 
-interface DocxAnchorText { readonly name: string; readonly id: string; readonly text: string; readonly startOrder: number; readonly endOrder: number; readonly tableDepth: number; readonly paragraphDepth: number; readonly cellDepth: number }
+interface WordObjectLink extends SourceRange { readonly target: string | null }
+type WordObjectReferences = ReadonlyMap<string, { readonly label: string; readonly target: string | null }>;
+
+interface DocxAnchorText {
+  readonly name: string; readonly id: string; text: string; rejectedText: string;
+  readonly startOrder: number; endOrder: number;
+  readonly tableDepth: number; paragraphDepth: number; readonly cellDepth: number;
+  startParagraph: number; endParagraph: number; directParagraph: boolean;
+  readonly links: WordObjectLink[];
+}
+type WordRevisionReason = "tracked_changes" | "word_revision_cross_paragraph" | "word_revision_ambiguous_anchor" | "word_revision_table" |
+  "word_revision_generated" | "word_revision_unsupported_content" | "word_revision_baseline_mismatch" | "word_object_reference_target_mismatch";
+interface DocxBookmarkPosition { readonly name: string; readonly offset: number }
+interface DocxRevisionFragment {
+  readonly kind: "ins" | "del" | "move";
+  readonly order: number; endOrder: number;
+  readonly paragraph: number;
+  readonly bookmark?: DocxBookmarkPosition;
+  readonly author: string; readonly date: string;
+  reason?: WordRevisionReason;
+  text: string;
+}
+type AnchoredDocxRevision = DocxRevisionFragment & { readonly bookmark: DocxBookmarkPosition };
 interface DocxCommentRange {
   readonly id: string;
   readonly startOrder: number;
@@ -618,38 +675,84 @@ interface DocxCommentRange {
   text: string;
 }
 interface DocxManualTextNode { readonly text: string; readonly nodeKind: "paragraph" | "table_cell"; readonly locator: ManuscriptExternalLocator }
-interface DocxDocumentScan { readonly anchors: DocxAnchorText[]; readonly allText: string[]; readonly unanchoredText: string[]; readonly manualNodes: DocxManualTextNode[]; readonly duplicateAnchorNames: ReadonlySet<string>; readonly imageRelIds: string[]; readonly usedRelationshipIds: string[]; readonly commentRanges: readonly DocxCommentRange[]; readonly commentReferences: ReadonlyMap<string, number>; readonly issues: ManuscriptExternalIssue[]; readonly tableCells: number }
+interface DocxDocumentScan { readonly anchors: DocxAnchorText[]; readonly allText: string[]; readonly unanchoredText: string[]; readonly manualNodes: DocxManualTextNode[]; readonly duplicateAnchorNames: ReadonlySet<string>; readonly imageRelIds: string[]; readonly usedRelationshipIds: string[]; readonly commentRanges: readonly DocxCommentRange[]; readonly commentReferences: ReadonlyMap<string, number>; readonly issues: ManuscriptExternalIssue[]; readonly tableCells: number; readonly revisions: readonly DocxRevisionFragment[]; readonly revisedBookmarks: ReadonlySet<string> }
+const wordMoveTags = new Set(["moveFrom", "moveTo", "moveFromRangeStart", "moveFromRangeEnd", "moveToRangeStart", "moveToRangeEnd"]);
+const wordRevisionMessages: Record<WordRevisionReason, string> = {
+  tracked_changes: "A tracked Word change lies outside a supported paragraph.",
+  word_revision_cross_paragraph: "A tracked move or paragraph boundary change needs manual review.",
+  word_revision_ambiguous_anchor: "The Word revision cannot be tied to one intact exported paragraph bookmark and original range.",
+  word_revision_table: "Tracked changes in Word tables require separate review.",
+  word_revision_generated: "Tracked changes to generated export content require separate review.",
+  word_revision_unsupported_content: "The tracked edit contains unsupported markup or changes the paragraph's structure.",
+  word_revision_baseline_mismatch: "The paragraph with tracked revisions does not match the frozen export after the pending changes are set aside.",
+  word_object_reference_target_mismatch: "A Word table or figure reference cannot be matched to its original target in the frozen export.",
+};
+const wordRevisionIssue = (code: WordRevisionReason, order: number): ManuscriptExternalIssue => ({ code, message: wordRevisionMessages[code], locator: `word/document.xml:${order}` });
 function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number }): DocxDocumentScan {
-  const anchors: { name: string; id: string; text: string; startOrder: number; endOrder: number; tableDepth: number; paragraphDepth: number; cellDepth: number }[] = [];
+  const anchors: DocxAnchorText[] = [];
   const active = new Map<string, number[]>(), idToName = new Map<string, string>(), allText: string[] = [], unanchoredText: string[] = [], manualNodes: DocxManualTextNode[] = [], duplicateAnchorNames = new Set<string>(), imageRelIds: string[] = [], usedRelationshipIds: string[] = [], issues: ManuscriptExternalIssue[] = [],
     commentRanges: DocxCommentRange[] = [], activeCommentRanges = new Map<string, DocxCommentRange[]>(), commentReferences = new Map<string, number>();
-  const stack: string[] = []; let order = 0, tableDepth = 0, paragraphDepth = 0, cellDepth = 0, tableCells = 0, paragraphOrdinal = 0, cellOrdinal = 0, paragraphText = "", cellText = "", tDepth = 0, textLength = 0, documentOffset = 0;
+  const stack: string[] = [], revisions: DocxRevisionFragment[] = [], revisedBookmarks = new Set<string>(), revisedParagraphs = new Set<number>();
+  let order = 0, tableDepth = 0, paragraphDepth = 0, cellDepth = 0, tableCells = 0, paragraphOrdinal = 0, cellOrdinal = 0, paragraphText = "", cellText = "", tDepth = 0, deletedDepth = 0, textLength = 0, documentOffset = 0, paragraphOrder = 0;
+  let activeRevision: { fragment: DocxRevisionFragment; depth: number } | undefined;
+  let pendingBodyBookmark: number | undefined, relocatedBookmark: number | undefined;
+  let hyperlink: { depth: number; bookmark: DocxBookmarkPosition; target: string | null } | undefined;
+  let field: { paragraph: number; bookmark?: DocxBookmarkPosition; stage: "instruction" | "result"; instruction: string; inInstruction: boolean; target: string | null; start?: DocxBookmarkPosition; invalid: boolean } | undefined;
   const word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main", rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const drawing = "http://schemas.openxmlformats.org/drawingml/2006/main", math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-  const appendText = (value: string) => {
+  const localBookmark = (value: string) => /^sestina_n_(?:[0-9a-f]{30}|[0-9a-f]{32})$/.test(value);
+  const fieldIssue = () => issues.push({ code: "field_code", message: "Word field codes are not executed or imported.", locator: `word/document.xml:${order}` });
+  const appendText = (value: string, visible = true, rejected = true) => {
     if (!value) return;
     textLength += value.length;
     if (textLength > MANUSCRIPT_EXTERNAL_LIMITS.textBytes) throw new Error("DOCX body text exceeds the parser limit");
-    allText.push(value);
-    documentOffset += value.length;
-    for (const rows of activeCommentRanges.values()) for (const range of rows) range.text += value;
     const destinations = [...active.values()].flat();
-    if (!destinations.length) unanchoredText.push(value);
+    if (visible) {
+      allText.push(value);
+      documentOffset += value.length;
+      for (const rows of activeCommentRanges.values()) for (const range of rows) range.text += value;
+      if (!destinations.length) unanchoredText.push(value);
+      if (cellDepth) cellText += value;
+      else if (paragraphDepth) paragraphText += value;
+    }
     for (const index of destinations) {
       const anchor = anchors[index]; if (!anchor) throw new Error("DOCX text locator refers to a missing anchor row");
-      anchor.text += value;
+      if (visible) anchor.text += value;
+      if (rejected) anchor.rejectedText += value;
     }
-    if (cellDepth) cellText += value;
-    else if (paragraphDepth) paragraphText += value;
   };
-  const activeAnchorPosition = () => {
+  const activeAnchorPosition = (rejected = false): DocxBookmarkPosition | undefined => {
     const indices = [...active.values()].flat();
     if (indices.length !== 1) return undefined;
     const anchor = anchors[indices[0] ?? -1];
-    return anchor ? { name: anchor.name, offset: anchor.text.length } : undefined;
+    return anchor ? { name: anchor.name, offset: (rejected ? anchor.rejectedText : anchor.text).length } : undefined;
   };
   parseXml(xml, "word/document.xml", budget, tag => {
-    stack.push(tag.local); order += 1;
+    const parent = stack.at(-1), element = tag.uri === word ? tag.local : "";
+    stack.push(element); order += 1;
+    if (parent === "body" && pendingBodyBookmark !== undefined && element !== "p") pendingBodyBookmark = undefined;
+    const moving = wordMoveTags.has(element), tracking = moving || element === "ins" || element === "del";
+    if (field && tag.uri !== word) field.invalid = true;
+    if (activeRevision) {
+      const { fragment, depth } = activeRevision, relative = stack.length - depth;
+      const textElement = fragment.kind === "del" ? "delText" : "t";
+      const valid = relative === 1 ? element === "r" : relative === 2 ? parent === "r" && (element === textElement || element === "rPr")
+        : stack[depth + 1] === "rPr" && !tracking && !["rPrChange", "bookmarkStart", "bookmarkEnd", "t", "delText", "drawing", "object", "pict", "fldChar", "instrText", "sym"].includes(element);
+      if (moving) fragment.reason = "word_revision_cross_paragraph";
+      else if (!valid) fragment.reason ??= "word_revision_unsupported_content";
+    } else if (tracking) {
+      if (revisions.length >= 4096) throw new Error("DOCX contains too many tracked changes");
+      const bookmark = activeAnchorPosition(true);
+      const reason = moving || stack.includes("pPr") ? "word_revision_cross_paragraph" : tableDepth ? "word_revision_table"
+        : !paragraphDepth ? "tracked_changes" : parent !== "p" || paragraphDepth !== 1 ? "word_revision_unsupported_content" : undefined;
+      const fragment: DocxRevisionFragment = { kind: moving ? "move" : element as "ins" | "del", order, endOrder: order, paragraph: paragraphOrder,
+        ...(bookmark ? { bookmark } : {}), author: xmlAttributeNS(tag, word, "author"), date: xmlAttributeNS(tag, word, "date"), reason, text: "" };
+      revisions.push(fragment);
+      activeRevision = { fragment, depth: stack.length };
+      if (paragraphOrder) revisedParagraphs.add(paragraphOrder);
+      for (const name of active.keys()) revisedBookmarks.add(name);
+      if (reason === "tracked_changes") issues.push(wordRevisionIssue(reason, order));
+    }
     for (const key of ["id", "embed", "link"]) {
       const value = Object.values(tag.attributes).find(attr => attr.local === key && attr.uri === rel)?.value;
       if (value) usedRelationshipIds.push(value);
@@ -658,8 +761,16 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
       if (tag.local === "tbl") { tableDepth += 1; if (tableDepth > 1) issues.push({ code: "nested_table", message: "Nested DOCX tables are outside the supported return format.", locator: `word/document.xml:${order}` }); }
       if (tag.local === "tr") { /* row structure is inspected below */ }
       if (tag.local === "tc") { cellDepth += 1; tableCells += 1; if (cellDepth === 1) { cellOrdinal += 1; cellText = ""; } }
-      if (tag.local === "p") { if (!paragraphDepth && !cellDepth) { paragraphOrdinal += 1; paragraphText = ""; } paragraphDepth += 1; }
-      if (["ins", "del", "moveFrom", "moveTo"].includes(tag.local)) issues.push({ code: "tracked_changes", message: "Unaccepted or tracked Word revisions are not interpreted.", locator: `word/document.xml:${order}` });
+      if (tag.local === "p") {
+        if (!paragraphDepth) { paragraphOrder = order; if (!cellDepth) { paragraphOrdinal += 1; paragraphText = ""; } }
+        paragraphDepth += 1;
+        if (parent === "body" && pendingBodyBookmark !== undefined) {
+          const anchor = anchors[pendingBodyBookmark];
+          if (anchor) { anchor.paragraphDepth = 1; anchor.startParagraph = paragraphOrder; anchor.directParagraph = true; relocatedBookmark = pendingBodyBookmark; }
+          pendingBodyBookmark = undefined;
+        }
+        if (activeRevision) revisedParagraphs.add(paragraphOrder);
+      }
       if (tag.local === "commentRangeStart") {
         const id = xmlAttributeNS(tag, word, "id");
         if (!id) issues.push({ code: "comment_range_identity_missing", message: "A Word comment range start has no comment id.", locator: `word/document.xml:${order}` });
@@ -684,7 +795,47 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
         if (!id) issues.push({ code: "comment_reference_identity_missing", message: "A Word comment reference has no comment id.", locator: `word/document.xml:${order}` });
         else commentReferences.set(id, (commentReferences.get(id) ?? 0) + 1);
       }
-      if (["fldChar", "instrText", "fldSimple"].includes(tag.local)) issues.push({ code: "field_code", message: "Word field codes are not executed or imported.", locator: `word/document.xml:${order}` });
+      if (field && tag.local !== "fldChar") {
+        const inProperties = stack.includes("rPr");
+        const allowed = inProperties || (tag.local === "r" && parent === "p") ||
+          (parent === "r" && (field.stage === "instruction" ? tag.local === "instrText" : tag.local === "t"));
+        if (!allowed) field.invalid = true;
+        if (tag.local === "instrText") {
+          if (field.stage !== "instruction" || parent !== "r") field.invalid = true;
+          field.inInstruction = true;
+        }
+      }
+      if (tag.local === "fldSimple") fieldIssue();
+      if (tag.local === "instrText" && !field) fieldIssue();
+      if (tag.local === "fldChar") {
+        const type = xmlAttributeNS(tag, word, "fldCharType"), direct = parent === "r" && stack.at(-3) === "p";
+        if (type === "begin" && !field) {
+          const bookmark = activeAnchorPosition(true);
+          field = { paragraph: paragraphOrder, ...(bookmark ? { bookmark } : {}), stage: "instruction", instruction: "", inInstruction: false, target: null,
+            invalid: !direct || !bookmark || Boolean(activeRevision) || Boolean(hyperlink) };
+        } else if (field && type === "separate" && field.stage === "instruction") {
+          const match = /^\s*HYPERLINK\s+\\l\s+"(sestina_n_(?:[0-9a-f]{30}|[0-9a-f]{32}))"\s*$/.exec(field.instruction);
+          field.target = match?.[1] ?? null;
+          field.start = activeAnchorPosition(true);
+          field.invalid ||= !direct || !field.target || !field.start || field.start.name !== field.bookmark?.name || paragraphOrder !== field.paragraph;
+          field.stage = "result";
+        } else if (field && type === "end") {
+          const end = activeAnchorPosition(true), start = field.start;
+          field.invalid ||= !direct || field.stage !== "result" || !start || end?.name !== start.name || paragraphOrder !== field.paragraph || end.offset <= start.offset;
+          if (field.invalid || !start || !end) fieldIssue();
+          else {
+            const rows = active.get(start.name), anchor = rows?.length === 1 ? anchors[rows[0] ?? -1] : undefined;
+            if (anchor) anchor.links.push({ target: field.target, start: start.offset, end: end.offset });
+            else fieldIssue();
+          }
+          field = undefined;
+        } else { if (field) field.invalid = true; else fieldIssue(); }
+      }
+      if (tag.local === "hyperlink") {
+        const bookmark = activeAnchorPosition(true), target = xmlAttributeNS(tag, word, "anchor"), relationship = xmlAttributeNS(tag, rel, "id");
+        if (hyperlink) hyperlink.target = null;
+        else if (bookmark) hyperlink = { depth: stack.length, bookmark, target: parent === "p" && !activeRevision && !field && !relationship && localBookmark(target) ? target : null };
+      }
       if (["gridSpan", "vMerge", "hMerge"].includes(tag.local)) issues.push({ code: "complex_table", message: "Merged or span-based DOCX table cells are outside the supported return format.", locator: `word/document.xml:${order}` });
       if (["object", "altChunk", "subDoc"].includes(tag.local)) issues.push({ code: "unsupported_embedded_content", message: "Embedded objects, linked content, or subdocuments are not interpreted.", locator: `word/document.xml:${order}` });
       if (tag.local === "bookmarkStart") {
@@ -693,8 +844,11 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
           const priorName = idToName.get(id);
           if (!id || active.has(name) || priorName) { duplicateAnchorNames.add(name); if (priorName) duplicateAnchorNames.add(priorName); issues.push({ code: "duplicate_anchor", message: "A DOCX bookmark is duplicated or malformed.", locator: `word/document.xml:${name || order}` }); }
           else {
-            const index = anchors.push({ name, id, text: "", startOrder: order, endOrder: -1, tableDepth, paragraphDepth, cellDepth }) - 1;
+            const index = anchors.push({ name, id, text: "", rejectedText: "", startOrder: order, endOrder: -1, tableDepth, paragraphDepth, cellDepth,
+              startParagraph: paragraphOrder, endParagraph: 0, directParagraph: parent === "p", links: [] }) - 1;
             active.set(name, [index]); idToName.set(id, name);
+            if (parent === "body" && !tableDepth && !paragraphDepth) pendingBodyBookmark = index;
+            if (activeRevision) revisedBookmarks.add(name);
           }
         }
       }
@@ -703,13 +857,19 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
         if (index !== undefined && name !== undefined) {
           const anchor = anchors[index]; if (!anchor) throw new Error("DOCX bookmark end refers to a missing anchor row");
           anchor.endOrder = order;
+          anchor.endParagraph = paragraphOrder;
+          anchor.directParagraph &&= parent === "p";
           if (!active.get(name)?.length) active.delete(name);
           idToName.delete(id);
         }
       }
       if (tag.local === "t" && paragraphDepth) tDepth += 1;
-      if (tag.local === "tab" && paragraphDepth) appendText("\t");
-      if ((tag.local === "cr" || tag.local === "br" && !["page", "column"].includes(xmlAttribute(tag, "type"))) && paragraphDepth) appendText("\n");
+      if (tag.local === "delText" && paragraphDepth) {
+        deletedDepth += 1;
+        if (!activeRevision) issues.push(wordRevisionIssue("tracked_changes", order));
+      }
+      if (!activeRevision && tag.local === "tab" && paragraphDepth) appendText("\t");
+      if (!activeRevision && (tag.local === "cr" || tag.local === "br" && !["page", "column"].includes(xmlAttribute(tag, "type"))) && paragraphDepth) appendText("\n");
     }
     if (tag.uri === drawing && tag.local === "blip") {
       const embed = Object.values(tag.attributes).find(attr => attr.local === "embed" && attr.uri === rel)?.value;
@@ -720,10 +880,25 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
     if (tag.uri === math && ["oMath", "oMathPara"].includes(tag.local)) issues.push({ code: "unsupported_formula", message: "Word equations are not imported as manuscript text.", locator: `word/document.xml:${order}` });
   }, tag => {
     if (tag.uri === word) {
+      if (tag.local === "instrText" && field) field.inInstruction = false;
+      if (tag.local === "hyperlink" && hyperlink?.depth === stack.length) {
+        const end = activeAnchorPosition(true), rows = active.get(hyperlink.bookmark.name), anchor = rows?.length === 1 ? anchors[rows[0] ?? -1] : undefined;
+        if (anchor) anchor.links.push({ target: end?.name === hyperlink.bookmark.name && end.offset > hyperlink.bookmark.offset ? hyperlink.target : null,
+          start: hyperlink.bookmark.offset, end: end?.name === hyperlink.bookmark.name ? end.offset : hyperlink.bookmark.offset });
+        hyperlink = undefined;
+      }
       if (tag.local === "t" && tDepth) tDepth -= 1;
+      if (tag.local === "delText" && deletedDepth) deletedDepth -= 1;
       if (tag.local === "p" && paragraphDepth) {
+        if (field?.paragraph === paragraphOrder) { fieldIssue(); field = undefined; }
+        if (relocatedBookmark !== undefined) {
+          const anchor = anchors[relocatedBookmark];
+          if (anchor && anchor.endParagraph !== paragraphOrder) { anchor.paragraphDepth = 0; anchor.directParagraph = false; }
+          relocatedBookmark = undefined;
+        }
         if (paragraphDepth === 1 && !cellDepth && paragraphText.trim()) manualNodes.push({ text: paragraphText, nodeKind: "paragraph", locator: { nodeKind: "paragraph", location: paragraphOrdinal } });
         paragraphDepth -= 1;
+        if (!paragraphDepth) paragraphOrder = 0;
       }
       if (tag.local === "tc" && cellDepth) {
         if (cellDepth === 1 && cellText.trim()) manualNodes.push({ text: cellText, nodeKind: "table_cell", locator: { nodeKind: "table_cell", location: cellOrdinal } });
@@ -731,15 +906,25 @@ function scanDocumentXml(xml: Uint8Array, budget: { nodes: number; bytes: number
       }
       if (tag.local === "tbl" && tableDepth) tableDepth -= 1;
     }
+    if (activeRevision?.depth === stack.length) {
+      activeRevision.fragment.endOrder = order;
+      activeRevision = undefined;
+    }
     stack.pop();
   }, text => {
-    if (!tDepth) return;
-    appendText(text);
+    if (field?.inInstruction) { field.instruction += text; return; }
+    if (!tDepth && !deletedDepth) return;
+    const fragment = activeRevision?.fragment;
+    if (!fragment) { if (tDepth) appendText(text); return; }
+    fragment.text += text;
+    appendText(text, !deletedDepth && fragment.kind !== "del", fragment.kind === "del");
   });
+  if (field) fieldIssue();
   if (active.size || idToName.size || anchors.some(anchor => anchor.endOrder < anchor.startOrder)) issues.push({ code: "unclosed_anchor", message: "One or more DOCX bookmarks have no matching end locator." });
   for (const ranges of activeCommentRanges.values()) for (const range of ranges) issues.push({ code: "comment_range_end_missing", message: "A Word comment range has no matching end locator.", locator: `word/document.xml:${range.startOrder}` });
   if (unanchoredText.length) issues.push({ code: "unanchored_docx_text", message: "Visible DOCX text outside Sestina locators remains unmapped and is not imported." });
-  return { anchors: anchors.map(({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth }) => ({ name, id, text, startOrder, endOrder, tableDepth, paragraphDepth, cellDepth })), allText, unanchoredText, manualNodes, duplicateAnchorNames, imageRelIds, usedRelationshipIds, commentRanges, commentReferences, issues, tableCells };
+  for (const anchor of anchors) if (revisedParagraphs.has(anchor.startParagraph) || revisedParagraphs.has(anchor.endParagraph)) revisedBookmarks.add(anchor.name);
+  return { anchors, allText, unanchoredText, manualNodes, duplicateAnchorNames, imageRelIds, usedRelationshipIds, commentRanges, commentReferences, issues, tableCells, revisions, revisedBookmarks };
 }
 
 function readCustomManifest(bytes: Uint8Array, budget: { nodes: number; bytes: number }): ManuscriptDocxReflowManifest | null {
@@ -751,7 +936,7 @@ function readCustomManifest(bytes: Uint8Array, budget: { nodes: number; bytes: n
 }
 
 function addManualDocxCandidates(result: ReturnType<typeof resultBase>, scan: DocxDocumentScan, projection: ManuscriptExportProjection, reason: string) {
-  const unsafe = scan.imageRelIds.length > 0 || scan.issues.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula"].includes(issue.code)) ||
+  const unsafe = scan.imageRelIds.length > 0 || scan.revisions.length > 0 || scan.issues.some(issue => ["tracked_changes", "field_code", "complex_table", "nested_table", "unsupported_embedded_content", "unsupported_formula"].includes(issue.code)) ||
     result.unsupported.some(issue => ["embedded_content"].includes(issue.code));
   if (unsafe) {
     for (const node of scan.manualNodes) addUnmapped(result, node.text, "unsupported_docx_structure", node.locator);
@@ -777,6 +962,97 @@ function addManualDocxCandidates(result: ReturnType<typeof resultBase>, scan: Do
       node.locator);
   }
   if (!scan.manualNodes.length && scan.allText.length) addUnmappedChunks(result, scan.allText.join(""), "unsupported_docx_unstructured_text", "docx:word/document.xml");
+}
+
+function anchoredWordRevisions(scan: DocxDocumentScan, expected: ReadonlyMap<string, ManuscriptDocxReflowAnchor>,
+  rows: ReadonlyMap<string, readonly DocxAnchorText[]>, status: ReadonlyMap<string, ManuscriptExternalFormatBlock["anchorStatus"]>, result: ReturnType<typeof resultBase>) {
+  const byBookmark = new Map<string, AnchoredDocxRevision[]>(), unresolvedParagraphs = new Set<number>();
+  for (const fragment of scan.revisions) {
+    if (fragment.reason === "tracked_changes") continue;
+    const bookmark = fragment.bookmark, name = bookmark?.name, anchor = name ? expected.get(name) : undefined, row = name ? rows.get(name)?.[0] : undefined;
+    const reason = fragment.reason ?? (anchor?.role === "generated" ? "word_revision_generated" : anchor?.nodeKind === "table_cell" ? "word_revision_table"
+      : anchor && (anchor.role !== "author" || anchor.nodeKind !== "paragraph") ? "word_revision_unsupported_content"
+      : !name || !anchor || !row || status.get(name) !== "verified" || !row.directParagraph || row.tableDepth !== 0 ||
+        row.startParagraph !== fragment.paragraph || row.endParagraph !== fragment.paragraph || row.endOrder <= fragment.endOrder
+        ? "word_revision_ambiguous_anchor" : undefined);
+    if (reason || !bookmark || !name || !fragment.text || /[\r\n\t]/.test(fragment.text)) {
+      result.unsupported.push(wordRevisionIssue(reason ?? "word_revision_unsupported_content", fragment.order));
+      unresolvedParagraphs.add(fragment.paragraph);
+    } else {
+      const list = byBookmark.get(name) ?? [];
+      list.push({ ...fragment, bookmark });
+      byBookmark.set(name, list);
+    }
+  }
+  for (const [name, [first]] of byBookmark) if (first && unresolvedParagraphs.has(first.paragraph)) {
+    byBookmark.delete(name);
+    result.unsupported.push(wordRevisionIssue("word_revision_ambiguous_anchor", first.order));
+  }
+  return byBookmark;
+}
+
+function wordParagraphRevisions(block: ManuscriptExportBlock, anchor: ManuscriptDocxReflowAnchor, row: DocxAnchorText,
+  fragments: readonly AnchoredDocxRevision[], rawDigest: string, objectReferences: WordObjectReferences): readonly ManuscriptExternalWordRevision[] | WordRevisionReason {
+  const baseline = anchorBaseText(block, anchor.nodeId), range = locateNodeSource(block, block.originalText, anchor.nodeId);
+  if (baseline === null || !range) return "word_revision_unsupported_content";
+  if (row.rejectedText !== baseline || sha(baseline) !== anchor.textDigest) return "word_revision_baseline_mismatch";
+  const raw = block.originalText.slice(range.start, range.end);
+  if (containsUnsupportedInlineStructure(raw)) return "word_revision_unsupported_content";
+  const boundaries = raw === baseline ? undefined : markdownVisibleMap(raw, objectReferences);
+  const links = boundaries?.links ?? [];
+  if (links.length && (links.length !== row.links.length || links.some((link, index) => {
+    const returned = row.links[index];
+    return !link.target || returned?.target !== link.target || returned.start !== link.start || returned.end !== link.end;
+  }))) return "word_object_reference_target_mismatch";
+  if (raw !== baseline && boundaries?.text !== baseline) return "word_revision_unsupported_content";
+  const offsets = new Map<number, { before: number; after: number }>();
+  if (boundaries) {
+    let position = 0;
+    for (const [index, segment] of graphemes(baseline).entries()) {
+      const previous = boundaries.spans[index - 1], next = boundaries.spans[index];
+      if (next) offsets.set(position, { before: previous?.end ?? 0, after: next.start });
+      position += segment.length;
+    }
+    offsets.set(position, { before: boundaries.spans.at(-1)?.end ?? 0, after: raw.length });
+  }
+  const groups: { order: number; offset: number; deletedText: string; insertedText: string }[] = [];
+  let previous: DocxRevisionFragment | undefined;
+  for (const fragment of fragments) {
+    const offset = fragment.bookmark.offset;
+    let group = groups.at(-1);
+    // Word saves replacements as adjacent deletion and insertion wrappers in either order.
+    if (!group || !previous || previous.endOrder + 1 !== fragment.order || group.offset + group.deletedText.length !== offset ||
+        !fragment.author || fragment.author !== previous.author || fragment.date !== previous.date) {
+      group = { order: fragment.order, offset, deletedText: "", insertedText: "" };
+      groups.push(group);
+    }
+    if (fragment.kind === "del") group.deletedText += fragment.text;
+    else group.insertedText += fragment.text;
+    previous = fragment;
+  }
+  const revisions: ManuscriptExternalWordRevision[] = [];
+  for (const group of groups) {
+    const { offset, deletedText, insertedText } = group, endOffset = offset + deletedText.length;
+    if (deletedText === insertedText) continue;
+    if (links.some(link => offset < link.end && link.start < endOffset)) return "word_revision_unsupported_content";
+    if (!wellFormedOffset(baseline, offset) || !wellFormedOffset(baseline, endOffset) || baseline.slice(offset, endOffset) !== deletedText)
+      return "word_revision_ambiguous_anchor";
+    const start = boundaries ? offsets.get(offset)?.after : offset, end = boundaries ? offsets.get(endOffset)?.before : endOffset;
+    if (start === undefined || end === undefined || start > end || raw.slice(start, end) !== deletedText) return "word_revision_unsupported_content";
+    const prior = revisions.at(-1);
+    if (prior && (range.start + start <= prior.start || range.start + start < prior.end)) return "word_revision_ambiguous_anchor";
+    revisions.push({ id: `wordrev_${sha(`${rawDigest}\0${anchor.bookmark}\0${group.order}`).slice(0, 24)}`, bookmark: anchor.bookmark,
+      start: range.start + start, end: range.start + end, deletedText, insertedText });
+  }
+  if (revisions.length) {
+    const changed = applyManuscriptExternalWordRevisions(raw, revisions.map(revision => ({ ...revision, start: revision.start - range.start, end: revision.end - range.start })));
+    if (Buffer.byteLength(changed, "utf8") > MANUSCRIPT_EXTERNAL_LIMITS.blockTextBytes) return "word_revision_unsupported_content";
+    if (changed.trim() || row.text.trim()) {
+      const nodes = parseManuscriptMarkdown(changed).nodes, node = nodes[0];
+      if (nodes.length !== 1 || node?.type !== "paragraph" || visibleInline(node.children, objectReferences) !== row.text) return "word_revision_unsupported_content";
+    }
+  }
+  return revisions;
 }
 
 function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, handoffManifest: unknown): ManuscriptExternalFormatResult {
@@ -858,6 +1134,8 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
   if (manifest && !manifestMatches) result.unsupported.push({ code: "handoff_baseline_mismatch", message: "The DOCX custom property does not match the selected local manuscript revision." });
   if (manifest && handoffManifest !== undefined && JSON.stringify(handoffManifest) !== JSON.stringify(expected)) result.warnings.push({ code: "external_manifest_ignored", message: "A separately supplied external manifest did not replace the local projection used for identity and baseline verification." });
   if (!manifestMatches) {
+    for (const fragment of scan.revisions) if (fragment.reason !== "tracked_changes")
+      result.unsupported.push(wordRevisionIssue(fragment.reason ?? "word_revision_baseline_mismatch", fragment.order));
     addManualDocxCandidates(result, scan, projection, "legacy_docx_candidate_requires_manual_mapping");
     result.comments = parseDocxComments({ comments: parsedComments, extensions: parsedExtensions, scan, expected, projection, anchorRows,
       anchorStatus: new Map(), commentsRelationshipVerified, extensionsRelationshipVerified, mappingAllowed: false, result });
@@ -912,6 +1190,14 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
       }
     }
   }
+  const objectAnchors = manuscriptDocxObjectAnchors(projection, expected);
+  const numbering = manuscriptObjectNumbering({ language: projection.identity.language,
+    sections: projection.sections.map(section => ({ blocks: section.blocks.map(block => ({ id: block.blockId, kind: block.kind })) })) });
+  const objectReferences: WordObjectReferences = new Map([...numbering.values()].map(({ kind, blockId, label }) => {
+    const key = `sestina-object:${kind}:${blockId}`, target = objectAnchors.get(key);
+    return [key, { label, target: target && status.get(target) === "verified" ? target : null }];
+  }));
+  const trackedByBookmark = anchoredWordRevisions(scan, expectedByBookmark, anchorRows, status, result);
   result.comments = parseDocxComments({ comments: parsedComments, extensions: parsedExtensions, scan, expected, projection, anchorRows, anchorStatus: status,
     commentsRelationshipVerified, extensionsRelationshipVerified, mappingAllowed: !globalUnsafe, result });
   for (const [name, rows] of anchorRows) if (!expectedByBookmark.has(name)) for (const row of rows) addUnmapped(result, row.text, "unknown_docx_bookmark_content", `docx:${name}`);
@@ -924,8 +1210,21 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
   const pendingPatches = new Map<string, MarkdownNodePatch[]>();
   for (const section of projection.sections) for (const block of section.blocks) {
     const key = `${section.sectionId}\0${block.blockId}`, anchors = blockAnchorMap.get(key) ?? [], allVerified = anchors.every(anchor => status.get(anchor.bookmark) === "verified");
+    const hasTrackedContent = anchors.some(anchor => scan.revisedBookmarks.has(anchor.bookmark)), wordRevisions: ManuscriptExternalWordRevision[] = [];
     let candidateText = block.originalText, caption: string | undefined, explanation: string | undefined, changed = false, contentInvalid = false;
-    if (block.figure) {
+    if (hasTrackedContent) {
+      for (const anchor of anchors) {
+        const fragments = trackedByBookmark.get(anchor.bookmark), first = fragments?.[0], row = anchorRows.get(anchor.bookmark)?.[0];
+        if (fragments && first && row && allVerified && !block.figure && block.kind !== "table") {
+          const revisions = wordParagraphRevisions(block, anchor, row, fragments, result.rawDigest, objectReferences);
+          if (typeof revisions === "string") result.unsupported.push(wordRevisionIssue(revisions, first.order));
+          else wordRevisions.push(...revisions);
+        } else if (first) result.unsupported.push(wordRevisionIssue(block.kind === "table" ? "word_revision_table" : "word_revision_ambiguous_anchor", first.order));
+        else if (row && !scan.revisedBookmarks.has(anchor.bookmark) && anchor.role === "author" && sha(row.text) !== anchor.textDigest)
+          result.unsupported.push(wordRevisionIssue("word_revision_baseline_mismatch", row.startOrder));
+      }
+    }
+    else if (block.figure) {
       const cap = anchors.find(anchor => anchor.role === "figure_caption"), exp = anchors.find(anchor => anchor.role === "figure_author_explanation");
       if (cap && status.get(cap.bookmark) === "verified") {
         const raw = externalText.get(cap.bookmark) ?? "", expectedPrefix = `${block.figure.label}. `;
@@ -974,13 +1273,14 @@ function parseDocx(bytes: Uint8Array, projection: ManuscriptExportProjection, ha
       externalText: changed ? candidateText : block.originalText, locator: `docx:word/document.xml#${section.sectionId}/${block.blockId}`,
       anchorStatus: anchorState, nodeKind: block.figure ? "figure" : block.kind === "table" ? "table" : "markdown_block",
       sourceShapeDigest: sha(JSON.stringify(block.nodes)),
+      ...(wordRevisions.length ? { wordRevisions } : {}),
       ...(block.figure ? { baseFigureCaption: block.figure.caption, ...(caption !== undefined ? { externalFigureCaption: caption } : {}),
         baseFigureAuthorExplanation: block.figure.authorExplanation, ...(explanation !== undefined ? { externalFigureAuthorExplanation: explanation } : {}) } : {}) });
   }
   return result;
 }
 
-function anchorBaseText(block: ManuscriptExportBlock, nodeId: string): string | null {
+export function anchorBaseText(block: ManuscriptExportBlock, nodeId: string): string | null {
   const parts = nodeId.split("."); const top = /^n(\d+)$/.exec(parts.shift() ?? "");
   if (!top) return null;
   let node: ManuscriptExportMarkdownNode | undefined = block.nodes[Number(top[1])];
@@ -1129,7 +1429,8 @@ function parseDocxComments(input: {
           targetStart = offsetStart - prefix.length, targetEnd = offsetEnd - prefix.length, state = input.anchorStatus.get(bookmark);
         if (state !== "verified" || rows.length !== 1) {
           mappingStatus = "requires_confirmation"; reasons.push(state === "duplicate" ? "target_anchor_duplicated" : "target_anchor_not_verified");
-        } else if (baseline === null || renderedBaseline === null || row?.text !== renderedBaseline || !wellFormedOffset(renderedBaseline, offsetStart) || !wellFormedOffset(renderedBaseline, offsetEnd) || offsetEnd <= offsetStart) {
+        } else if (baseline === null || renderedBaseline === null || row?.text !== renderedBaseline || input.scan.revisedBookmarks.has(bookmark) ||
+          !wellFormedOffset(renderedBaseline, offsetStart) || !wellFormedOffset(renderedBaseline, offsetEnd) || offsetEnd <= offsetStart) {
           mappingStatus = "requires_confirmation"; reasons.push("external_target_text_changed_or_range_invalid");
         } else if (offsetStart < prefix.length || offsetEnd > prefix.length + baseline.length) {
           mappingStatus = "requires_confirmation"; reasons.push("comment_range_in_export_label_or_trailing_content");
@@ -1175,9 +1476,9 @@ function parseDocxComments(input: {
   }
   return mappings;
 }
-function visibleInline(nodes: readonly ManuscriptExportInlineNode[]): string {
-  return nodes.map(node => node.type === "text" || node.type === "code" ? node.text : node.type === "emphasis" || node.type === "strong" ? visibleInline(node.children)
-    : node.type === "link" ? node.displayText : node.type === "unsupported" ? node.raw : node.type === "break" ? "\n" : "").join("");
+function visibleInline(nodes: readonly ManuscriptExportInlineNode[], objectReferences?: WordObjectReferences): string {
+  return nodes.map(node => node.type === "text" || node.type === "code" ? node.text : node.type === "emphasis" || node.type === "strong" ? visibleInline(node.children, objectReferences)
+    : node.type === "link" ? objectReferences?.get(node.href)?.label ?? node.displayText : node.type === "unsupported" ? node.raw : node.type === "break" ? "\n" : "").join("");
 }
 
 interface MarkdownNodePatch { readonly range: SourceRange; readonly text: string }
@@ -1395,29 +1696,54 @@ function markdownFormattingDelimiters(chars: readonly string[]): Map<number, num
   }
   return ranges;
 }
-function markdownVisibleMap(raw: string): VisibleSourceMap | null {
-  const chars = Array.from(raw), offsets: number[] = []; let utf16 = 0;
-  for (const char of chars) { offsets.push(utf16); utf16 += char.length; }
+function markdownVisibleMap(raw: string, objectReferences?: WordObjectReferences): (VisibleSourceMap & { links: WordObjectLink[] }) | null {
+  const chars: string[] = [], offsets: number[] = [], objects = new Map<number, { label: string; target: string | null }>();
+  let utf16 = 0;
+  const appendSource = (end: number) => {
+    for (const char of raw.slice(utf16, end)) { chars.push(char); offsets.push(utf16); utf16 += char.length; }
+  };
+  if (objectReferences?.size) for (const match of raw.matchAll(manuscriptObjectReferencePattern())) {
+    const object = objectReferences.get(`sestina-object:${match[1]}:${match[2]}`);
+    if (!object) continue;
+    appendSource(match.index);
+    objects.set(chars.length, object);
+    chars.push("x");
+    offsets.push(utf16);
+    utf16 += match[0].length;
+  }
+  appendSource(raw.length);
   offsets.push(utf16);
   const formattingDelimiters = markdownFormattingDelimiters(chars); if (!formattingDelimiters) return null;
-  const visible: string[] = [], spans: SourceRange[] = []; let i = 0;
+  const visible: string[] = [], spans: SourceRange[] = [], links: WordObjectLink[] = [];
+  let i = 0, visibleOffset = 0;
+  const appendVisible = (value: string, sourceStart: number, sourceEnd: number) => {
+    visible.push(value);
+    spans.push({ start: offsets[sourceStart] ?? 0, end: offsets[sourceEnd] ?? raw.length });
+    visibleOffset += value.length;
+  };
   const isWord = (character: string | undefined) => Boolean(character && /[\p{L}\p{N}]/u.test(character));
   const escapablePunctuation = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
   while (i < chars.length) {
     const char = chars[i] ?? "";
-    if (char === "\\" && i + 1 < chars.length && escapablePunctuation.includes(chars[i + 1] ?? "")) { visible.push(chars[i + 1] ?? ""); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 2] ?? raw.length }); i += 2; continue; }
+    const object = objects.get(i);
+    if (object) {
+      links.push({ start: visibleOffset, end: visibleOffset + object.label.length, target: object.target });
+      for (const labelChar of object.label) appendVisible(labelChar, i, i + 1);
+      i += 1;
+      continue;
+    }
+    if (char === "\\" && i + 1 < chars.length && escapablePunctuation.includes(chars[i + 1] ?? "")) { appendVisible(chars[i + 1] ?? "", i, i + 2); i += 2; continue; }
     const formattingLength = formattingDelimiters.get(i);
     if (formattingLength) { i += formattingLength; continue; }
     if (char === "_" && isWord(chars[i - 1]) && isWord(chars[i + (chars[i + 1] === "_" ? 2 : 1)])) {
-      const count = chars[i + 1] === "_" ? 2 : 1; visible.push("_".repeat(count));
-      for (let offset = 0; offset < count; offset += 1) spans.push({ start: offsets[i + offset] ?? 0, end: offsets[i + offset + 1] ?? raw.length });
+      const count = chars[i + 1] === "_" ? 2 : 1;
+      for (let offset = 0; offset < count; offset += 1) appendVisible("_", i + offset, i + offset + 1);
       i += count; continue;
     }
     if (char === "[" && !visible.length) return null;
-    if (char === "\n") { visible.push("\n"); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 1] ?? raw.length }); i += 1; continue; }
-    visible.push(char); spans.push({ start: offsets[i] ?? 0, end: offsets[i + 1] ?? raw.length }); i += 1;
+    appendVisible(char, i, i + 1); i += 1;
   }
-  return { ...mergeVisibleGraphemes(visible, spans, raw.length), hasFormatting: formattingDelimiters.size > 0 };
+  return { ...mergeVisibleGraphemes(visible, spans, raw.length), hasFormatting: formattingDelimiters.size > 0, links };
 }
 
 export function parseExternalManuscriptSnapshot(input: ParseExternalManuscriptSnapshotInput): ManuscriptExternalFormatResult {

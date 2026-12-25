@@ -28,7 +28,7 @@ import {
 } from "@sestina/core";
 import { HostDraftBridge } from "./host-draft-bridge.js";
 import { TaskHandoff } from "./agent/handoff-envelope.js";
-import { KERNEL_READ_ONLY_COMMANDS, type KernelApplicationPort } from "@sestina/application-ports";
+import { KERNEL_COMMAND_DEFINITIONS, KERNEL_READ_ONLY_COMMANDS, type KernelApplicationPort, type KernelCommandName } from "@sestina/application-ports";
 import { AgentRunService } from "./agent/run-service.js";
 import { HostRuntimeAdapter } from "./agent/hosts/runtime-adapter.js";
 import { HostRegistry } from "./agent/hosts/registry.js";
@@ -44,6 +44,30 @@ import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER, analysisPlan } from "./res
 import { analysisPlansForApplication } from "./research-workflows/pi-analysis-job.js";
 import { ANALYSIS_AGENT_TOOLS, RESULTS_TOOLS } from "@sestina/core";
 import { prepareBibliographyMetadataQuery, queryBibliographyMetadata, type BibliographyMetadataCapability, type BibliographyMetadataQuery } from "./research-workflows/bibliography-service.js";
+
+const KERNEL_REQUEST_FIELDS = [
+  "action", "projectId", "sessionGeneration",
+  ...new Set(Object.values(KERNEL_COMMAND_DEFINITIONS).flatMap((definition) => [...definition.fields])),
+];
+
+type MaterialList = ReturnType<ResearchDeliberationKernel["materials"]>;
+type MaterialMetadata = MaterialList["candidates"][number]["material"];
+
+/** Provenance detail is read through the dedicated, access-checked paged join command. */
+function materialProjection(material: MaterialMetadata) {
+  const { tableJoin, ...rest } = material;
+  return tableJoin ? { ...rest, tableJoin: { schemaVersion: tableJoin.schemaVersion, kind: tableJoin.kind } } : rest;
+}
+
+function materialArtifactProjection(artifact: MaterialList["artifacts"][number]) {
+  return {
+    ...artifact,
+    revisions: artifact.revisions.map(revision => {
+      const material = revision.managedMaterial;
+      return material ? { ...revision, managedMaterial: materialProjection(material) } : revision;
+    }),
+  };
+}
 
 // Project leases serialize processes; this map also coalesces concurrent calls in this process.
 const metadataQueries = new Map<string, { queryDigest: string; pending: Promise<unknown> }>();
@@ -89,8 +113,10 @@ export class KernelApplicationApi implements KernelApplicationPort {
     return this.#disposed;
   }
   status() {
+    const title = this.#kernel?.projectTitle;
     return {
       projectId: this.#kernel?.projectId ?? null,
+      ...(title !== undefined && title.trim().length > 0 && title.length <= 1_048_576 ? { projectTitle: title } : {}),
       sessionGeneration: this.#epoch,
       automaticSend: false,
       readOnly: this.#readOnly,
@@ -149,12 +175,28 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(!this.#kernel || this.#maintaining || expectedSession!==this.#epoch)throw new KernelApplicationFault("authority_required",["project_session_changed"]);
     return this.#kernel.exportMaterial(input,this.#capability);
   }
-  exportAgentCandidate(input:unknown,expectedSession:number){
-    if(!this.#kernel||!this.#runs||this.#maintaining||expectedSession!==this.#epoch)throw new KernelApplicationFault("authority_required",["project_session_changed"]);
-    const v=kernelRecord(input,["runId","candidateId"]);agentId(v.runId);agentId(v.candidateId);
-    const text=this.#runs.candidateText(v.runId,v.candidateId),candidate=this.#runs.repository.record(v.runId,"candidate",v.candidateId)??agentFail("relation_mismatch");
-    kernelText(candidate.payload.name,128);kernelText(candidate.payload.digest,64);
-    return {name:candidate.payload.name,digest:candidate.payload.digest,bytes:Buffer.from(text,"utf8")};
+  exportAgentCandidate(input: unknown, expectedSession: number) {
+    if (!this.#kernel || this.#maintaining || expectedSession !== this.#epoch)
+      throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    return this.#kernel.exportAgentCandidate(input, this.#capability);
+  }
+  /** Registration and source bytes originate in the desktop file picker or a verified local export. */
+  async revisionArchive(operation: "preview" | "register" | "history" | "relocate" | "word" | "return" | "saveReturn", input: unknown,
+    projectId: string, expectedSession: number, bytes?: Uint8Array) {
+    const kernel = this.#kernel;
+    if (!kernel || this.#maintaining || this.#disposed || kernel.projectId !== projectId || expectedSession !== this.#epoch
+      || (this.#readOnly && operation !== "history" && operation !== "preview"))
+      throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    const result = await kernel.revisionArchive(operation, input, this.#capability, bytes);
+    if (kernel !== this.#kernel || expectedSession !== this.#epoch)
+      throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    return result;
+  }
+  prepareManuscriptHandoff(input: unknown, expectedPreviewHash: unknown, projectId: string, expectedSession: number, ordinaryDocx?: Uint8Array) {
+    const kernel = this.#kernel;
+    if (!kernel || this.#maintaining || this.#disposed || kernel.projectId !== projectId || expectedSession !== this.#epoch)
+      throw new KernelApplicationFault("authority_required", ["project_session_changed"]);
+    return kernel.prepareManuscriptHandoff(input, expectedPreviewHash, this.#capability, ordinaryDocx);
   }
   async intakeSelectedMaterial(input: unknown, bytes: Uint8Array, expectedSession: number) {
     const kernel = this.#kernel;
@@ -318,12 +360,9 @@ export class KernelApplicationApi implements KernelApplicationPort {
       this.#readOnly = body.readOnly === true;
       if(!this.#readOnly && openedKernel.schemaVersion>=28) {this.#runs=await openedKernel.agentRuns(this.#capability);this.#runs.recover(this.options.exclusiveLease===true);}
       return {
-        projectId: this.#kernel.projectId,
-        sessionGeneration: this.#epoch,
+        ...this.status(),
         schema: this.#kernel.schemaVersion,
         mode: "persistent_review",
-        automaticSend: false,
-        readOnly: this.#readOnly,
       };
     } catch (error) {
       if (openedKernel) {
@@ -374,45 +413,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       throw new KernelApplicationFault("illegal_transition", [
         "kernel_project_not_open",
       ]);
-    const body = kernelRecord(input, [
-      "action",
-      "sessionGeneration",
-      "projectId",
-      "reviewId",
-      "expectedVersion",
-      "suggestion",
-      "sourceReviewId",
-      "selection",
-      "useProvider",
-      "confirmed",
-      "manifestIdentityHash",
-      "payload",
-      "previewHash",
-      "authorityCommandId",
-      "limit",
-      "cursor",
-      "receiptId",
-      "attemptId",
-      "originalAssessmentHash",
-      "reason",
-      "query",
-      "effectKind",
-      "targetKinds",
-      "requestedCorrection",
-      "findingIndex",
-      "envelope",
-      "commandId",
-      "expectedRevision",
-      "input",
-      "trigger",
-      "objectIds",
-      "sourceKind",
-      "sourceId",
-      "planHash",
-      "resume",
-      "copyAction",
-      "objectRef",
-    ]);
+    const body = kernelRecord(input, KERNEL_REQUEST_FIELDS);
     if (body.projectId !== k.projectId)
       throw new KernelFault("relation_mismatch");
     if (
@@ -427,106 +428,14 @@ export class KernelApplicationApi implements KernelApplicationPort {
       throw new KernelApplicationFault("authority_required", [
         "project_read_only",
       ]);
-    const fields: Record<string, readonly string[]> = {
-      backup_project:[],
-      figures_sources:["input"], figures_preview:["input"], figures_save:["input"], figures_read:["input"], figures_list:["input"], figures_prepare:["input"],
-      manuscripts:[], manuscript_read:["input"], manuscript_create:["input"], manuscript_save:["input"], manuscript_draft_input:["input"], manuscript_save_candidate:["input"], manuscript_prepare_adoption:["input"], manuscript_record_adoption:["input"], manuscript_check_updates:["input"], manuscript_update:["input"], manuscript_author_evidence_choices:["input"], manuscript_author_evidence_preview:["input"], manuscript_author_evidence_save:["input"], manuscript_bibliography_choices:["input"], manuscript_bibliography_preview:["input"], manuscript_bibliography_save:["input"], manuscript_handoff_preview:["input"], manuscript_export_projection:["input"],
-      manuscript_external_list:["input"], manuscript_external_read:["input"], manuscript_external_compare:["input"], manuscript_external_save:["input"],
-      workflow_opinions_docx_preview:["input"], workflow_opinions_docx_import:["input"],
-      workflow_opinions_author_choices:["input"], workflow_opinions_author_link_preview:["input"], workflow_opinions_author_link_save:["input"], workflow_opinions_author_claim_preview:["input"], workflow_opinions_author_claim_save:["input"],
-      agent_memory_proposal:["input"],
-      branch_list:["input"],branch_create:["input"],branch_compare:["input"],branch_adopt:["input"],branch_abandon:["input"],
-      impact_preview:["input"],impact_prepare:["input"],
-      workflow_text_revision:["input"],workflow_text_revision_save:["input"],workflow_text_revision_prepare:["input"],
-      reproduction_list:["input"],reproduction_read:["input"],reproduction_save:["input"],reproduction_prefill:["input"],reproduction_sources:["input"],reproduction_compare:["input"],reproduction_report:["input"],reproduction_save_report:["input"],reproduction_prepare:["input"],reproduction_export:["input"],
-      workflow_ols_common_preview:["input"],workflow_ols_comparison_preview:["input"],workflow_ols_comparison_local:["input"],
-      workflow_analysis_preview:["input"],workflow_results_sources:["input"],workflow_results_input:["input"],workflow_results_local:["input"],workflow_results_read:["input"],workflow_results_save:["input"],workflow_results_compare:["input"],workflow_results_prepare:["input"],
-      workflow_opinions_delivery_choices:["input"],workflow_opinions_list:[],workflow_opinions_open:["input"],workflow_opinions_read:["input"],workflow_opinions_save:["input"],workflow_opinions_preview:["input"],workflow_opinions_adoptions:["input"],workflow_opinions_link_adoption:["input"],workflow_opinions_apply_reply_candidate:["input"],workflow_opinions_prepare_matrix:["input"],workflow_opinions_prepare_replies:["input"],workflow_opinions_decompose_input:["input"],workflow_opinions_reply_input:["input"],workflow_opinions_revision:["input"],workflow_opinions_revision_save:["input"],workflow_opinions_revision_prepare:["input"],workflow_opinions_revision_recover:["input"],workflow_opinions_source_preview:["input"],workflow_opinions_source_refresh:["input"],workflow_opinions_target_reanchor:["input"],workflow_opinions_review_response_basis:["input"],
-      workflow_research_design_list:[],workflow_research_design_read:["input"],workflow_research_design_create:["input"],workflow_research_design_save:["input"],workflow_research_design_draft_input:["input"],workflow_research_design_save_candidate:["input"],workflow_research_design_adoption_preview:["input"],workflow_research_design_prepare_adoption:["input"],workflow_research_design_record_adoption:["input"],workflow_research_design_step_readiness:["input"],workflow_research_design_prepare_step:["input"],workflow_research_design_link_run:["input"],
-      workflow_author_matrix_open:["input"],workflow_author_matrix_read:["input"],workflow_author_matrix_material:["input"],workflow_author_matrix_save:["input"],workflow_author_matrix_prepare:["input"],workflow_author_matrix_export:["input"],workflow_literature_matrix:["input"],
-      workflow_register_read:["input"],workflow_register_sources:["input"],workflow_register_preview:["input"],workflow_register_mutate:["input","confirmed"],workflow_register_export:["input"],workflow_metadata_choices:["input"],workflow_metadata_selection_preview:["input"],workflow_metadata_selection_import:["input"],workflow_literature_read:["input"],workflow_literature_input:["input"],workflow_literature_save:["input"],workflow_literature_prepare:["input"],workflow_literature_claims:["input"],workflow_read:["input"],workflow_decision_preview:["input"],workflow_decide:["input","confirmed"],workflow_review:["input"],workflow_bibliography_import:["input"],workflow_bibliography_export:["input"],workflow_metadata_preview:["input"],workflow_metadata_query:["input","confirmed"],
-      agent_handoff_context:[],agent_handoff_import:["input"],agent_hosts:[],agent_host_connect:["input","confirmed"],agent_host_disconnect:["input"],agent_task_control:["input"],agent_list: [], agent_options: [], agent_create:["input"],agent_preview:["input"],agent_approve:["input","confirmed"],agent_read:["input"],agent_start:["input"],agent_pause:["input"],agent_cancel:["input"],agent_revoke:["input"],agent_direction:["input","confirmed"],agent_candidate:["input"],agent_review:["input"],agent_handoff:["input","confirmed"],agent_analysis_plans:["input"],agent_analysis_preview:["input"],agent_analysis_approve:["input","confirmed"],
-      enable_host_bridge: [],
-      legacy_history: ["sourceKind", "limit", "cursor"],
-      convert_legacy: ["sourceKind", "sourceId", "suggestion"],
-      revoke_host_bridge: [],
-      import_envelope: ["envelope"],
-      memory: [],
-      materials: [],
-      material_source: ["input"],
-      intake_material: ["input"],
-      preview_forget_material: ["objectRef"],
-      forget_material: ["commandId", "expectedRevision", "input"],
-      privacy_status: [],
-      privacy_copy_preview: [],
-      privacy_cleanup: ["planHash", "resume", "confirmed", "copyAction"],
-      recall_memory: ["trigger", "objectIds"],
-      govern_memory: ["commandId", "expectedRevision", "input"],
-      brief: [],
-      publish_brief: [],
-      memory_source: ["objectRef"],
-      relationships: ["query"],
-      artifact_context: ["objectRef"],
-      coverage: ["reviewId", "effectKind", "targetKinds"],
-      brief_conflict: ["reviewId"],
-      correction_history: ["reviewId"],
-      create: ["suggestion", "sourceReviewId"],
-      read: ["reviewId"],
-      manifest: ["reviewId"],
-      list: ["limit", "cursor"],
-      workspace: ["query"],
-      rebuild_views: [],
-      legacy_detail: ["sourceKind", "sourceId"],
-      lookup: ["authorityCommandId"],
-      edit: ["reviewId", "expectedVersion", "suggestion"],
-      prepare_manifest: [
-        "reviewId",
-        "expectedVersion",
-        "selection",
-        "useProvider",
-      ],
-      confirm_manifest: [
-        "reviewId",
-        "expectedVersion",
-        "manifestIdentityHash",
-        "confirmed",
-      ],
-      skip_assessment: ["reviewId", "expectedVersion", "selection"],
-      prepare_attempt: ["reviewId", "expectedVersion"],
-      start_attempt: [
-        "reviewId",
-        "expectedVersion",
-        "manifestIdentityHash",
-        "confirmed",
-      ],
-      cancel_attempt: ["reviewId", "expectedVersion"],
-      cancel: ["reviewId", "expectedVersion"],
-      prepare_effect: ["reviewId", "expectedVersion", "payload"],
-      commit: [
-        "reviewId",
-        "expectedVersion",
-        "previewHash",
-        "authorityCommandId",
-        "confirmed",
-      ],
-      prepare_compensation: ["receiptId", "payload"],
-      append_correction: [
-        "requestedCorrection",
-        "findingIndex",
-        "reviewId",
-        "expectedVersion",
-        "attemptId",
-        "originalAssessmentHash",
-        "reason",
-      ],
-    };
-    if (typeof action !== "string" || !Object.hasOwn(fields, action))
+    if (typeof action !== "string" || !Object.hasOwn(KERNEL_COMMAND_DEFINITIONS, action))
       throw new KernelFault("invalid_record");
+    const definition = KERNEL_COMMAND_DEFINITIONS[action as KernelCommandName];
     kernelRecord(body, [
       "action",
       "projectId",
       "sessionGeneration",
-      ...(fields[action] ?? []),
+      ...definition.fields,
     ]);
     if (
       ["confirm_manifest", "start_attempt", "commit"].includes(action) &&
@@ -553,10 +462,26 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action === "manuscripts") { kernelRecord(body.input ?? {}, []); return k.manuscripts(cap); }
     if(action === "workflow_opinions_docx_preview") return k.opinionDocxPreview(body.input, cap);
     if(action === "workflow_opinions_docx_import") return k.opinionDocxImport(body.input, cap);
+    if(action === "workflow_opinions_word_follow_up_preview") return k.opinionWordFollowUpPreview(body.input, cap);
+    if(action === "workflow_opinions_word_follow_up_import") return k.opinionWordFollowUpImport(body.input, cap);
+    if(action === "workflow_opinions_word_follow_up_read") return k.opinionWordFollowUpRead(body.input, cap);
+    if (action === "workflow_opinions_follow_up_replies") return k.opinionFollowUpReplies(body.input, cap);
+    if (action === "workflow_opinions_follow_up_save") return k.opinionFollowUpSave(body.input, cap);
     if(action === "manuscript_external_list") return k.manuscriptExternalList(body.input, cap);
     if(action === "manuscript_external_read") return k.manuscriptExternalRead(body.input, cap);
     if(action === "manuscript_external_compare") return k.manuscriptExternalCompare(body.input, cap);
     if(action === "manuscript_external_save") return k.manuscriptExternalSave(body.input, cap);
+    if (action === "manuscript_edit_workspace") return k.manuscriptEditWorkspace(body.input, cap);
+    if (action === "manuscript_edit_preview") return k.manuscriptEditPreview(body.input, cap);
+    if (action === "manuscript_edit_compare") return k.manuscriptEditCompare(body.input, cap);
+    if (action === "manuscript_edit_pending") return k.manuscriptEditPending(body.input, cap);
+    if (action === "manuscript_edit_save") return k.manuscriptEditSave(body.input, cap);
+    if (action === "manuscript_collation_workspace") return k.manuscriptCollationWorkspace(body.input, cap);
+    if (action === "manuscript_collation_save") return k.manuscriptCollationSave(body.input, cap);
+    if (action === "manuscript_collation_opinion") return k.manuscriptCollationOpinion(body.input, cap);
+    if (action === "analysis_units") return k.analysisUnits(body.input, cap);
+    if (action === "run_subject_means") return k.runSubjectMeans(body.input, cap);
+    if (action === "read_subject_means") return k.readSubjectMeans(body.input, cap);
     if(action === "manuscript_read") return k.manuscriptRead(body.input, cap);
     if(action === "manuscript_create") return k.manuscriptCreate(body.input, cap);
     if(action === "manuscript_save") return k.manuscriptSave(body.input, cap);
@@ -569,10 +494,19 @@ export class KernelApplicationApi implements KernelApplicationPort {
     if(action === "manuscript_author_evidence_choices") return k.manuscriptAuthorEvidenceChoices(body.input, cap);
     if(action === "manuscript_author_evidence_preview") return k.manuscriptAuthorEvidencePreview(body.input, cap);
     if(action === "manuscript_author_evidence_save") return k.manuscriptAuthorEvidenceSave(body.input, cap);
+    if(action === "manuscript_author_statement_preview") return k.manuscriptAuthorStatementPreview(body.input, cap);
+    if(action === "manuscript_author_statement_save") return k.manuscriptAuthorStatementSave(body.input, cap);
+    if(action === "manuscript_executed_method_preview") return k.manuscriptExecutedMethodPreview(body.input, cap);
+    if(action === "manuscript_mapping_basis_read") return k.manuscriptMappingBasisRead(body.input, cap);
+    if(action === "manuscript_executed_method_append") return k.manuscriptExecutedMethodAppend(body.input, cap);
     if(action === "manuscript_bibliography_choices") return k.manuscriptBibliographyChoices(body.input, cap);
     if(action === "manuscript_bibliography_preview") return k.manuscriptBibliographyPreview(body.input, cap);
     if(action === "manuscript_bibliography_save") return k.manuscriptBibliographySave(body.input, cap);
     if(action === "manuscript_handoff_preview") return k.manuscriptHandoffPreview(body.input, cap);
+    if (action === "revision_delivery_workspace") return k.revisionDeliveryWorkspace(body.input, cap);
+    if (action === "revision_delivery_save_draft") return k.revisionDeliverySaveDraft(body.input, cap);
+    if(action === "manuscript_figure_observation_choices") return k.manuscriptFigureObservationChoices(body.input, cap);
+    if(action === "manuscript_figure_observation_preview") return k.manuscriptFigureObservationPreview(body.input, cap);
     if(action === "manuscript_export_projection") return k.manuscriptExportProjection(body.input, cap);
     if(typeof action==="string" && action.startsWith("workflow_")) {
       if(action==="workflow_register_read")return k.literatureRegisterRead(body.input,cap);
@@ -638,6 +572,35 @@ export class KernelApplicationApi implements KernelApplicationPort {
         try{return await pending;}finally{if(metadataQueries.get(key)?.pending===pending)metadataQueries.delete(key);}
       }
       if(action==="workflow_analysis_preview")return k.previewAnalysisPreparation(body.input,cap);
+      if (action === "workflow_table_join_preview") return k.previewAnalysisTableJoin(body.input, cap);
+      if (action === "workflow_table_join_save") {
+        if (body.confirmed !== true) agentFail("authority_required");
+        return k.saveAnalysisTableJoin(body.input, cap);
+      }
+      if (action === "workflow_table_join_read") return k.readAnalysisTableJoin(body.input, cap);
+      if (action === "workflow_table_join_analysis_choices") return k.analysisTableJoinAnalysisChoices(body.input, cap);
+      if (action === "workflow_observation_correction") return k.observationCorrection(body.input, cap);
+      if (action === "workflow_table_join_analysis_reuse") return k.analysisTableJoinAnalysisReuse(body.input, cap);
+      if (action === "workflow_table_join_result_choices") return k.analysisTableJoinResultChoices(body.input, cap);
+      if (action === "workflow_table_join_results_compare") return k.compareAnalysisTableJoinResults(body.input, cap);
+      if (action === "workflow_table_join_results_observations") return k.analysisTableJoinObservations(body.input, cap);
+      if (action === "workflow_table_join_results_draft_choices") return k.tableJoinDraftChoices(body.input, cap);
+      if (action === "workflow_table_join_results_draft_preview") return k.previewTableJoinDraftUpdate(body.input, cap);
+      if (action === "workflow_table_join_results_draft_save") {
+        if (body.confirmed !== true) agentFail("authority_required");
+        return k.saveTableJoinDraftUpdate(body.input, cap);
+      }
+      if (action === "workflow_table_join_author_review_preview") return k.previewTableJoinAuthorReview(body.input, cap);
+      if (action === "workflow_table_join_author_review_save") {
+        if (body.confirmed !== true) agentFail("authority_required");
+        return k.saveTableJoinAuthorReview(body.input, cap);
+      }
+      if (action === "workflow_table_join_reference_choices") return k.analysisTableJoinReferenceChoices(body.input, cap);
+      if (action === "workflow_table_join_reference_impact") return k.previewAnalysisTableJoinReferenceImpact(body.input, cap);
+      if (action === "workflow_table_join_reference_save") {
+        if (body.confirmed !== true) agentFail("authority_required");
+        return k.saveAnalysisTableJoinReferenceImpact(body.input, cap);
+      }
       if(action==="workflow_results_sources")return k.resultsSources(body.input,cap);
       if(action==="workflow_ols_common_preview")return k.previewOlsCommonSample(body.input,cap);
       if(action==="workflow_ols_comparison_preview")return k.previewOlsComparison(body.input,cap);
@@ -658,11 +621,13 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="workflow_text_revision_save")return k.saveClaimRevision(body.input,cap);
       if(action==="workflow_text_revision_prepare")return k.prepareClaimRevision(body.input,cap);
       if(action==="workflow_opinions_list"){kernelRecord(body.input??{},[]);return k.opinionList(cap);}
+      if (action === "workflow_opinions_manuscripts") return k.opinionManuscripts(cap);
       if(action==="workflow_opinions_author_choices")return k.opinionAuthorChoices(body.input,cap);
       if(action==="workflow_opinions_author_link_preview")return k.opinionAuthorLinkPreview(body.input,cap);
       if(action==="workflow_opinions_author_link_save")return k.opinionAuthorLinkSave(body.input,cap);
       if(action==="workflow_opinions_author_claim_preview")return k.opinionAuthorClaimPreview(body.input,cap);
       if(action==="workflow_opinions_author_claim_save")return k.opinionAuthorClaimSave(body.input,cap);
+      if(action==="workflow_opinions_dismiss_reply_suggestion")return k.opinionDismissReplySuggestion(body.input,cap);
       if(action==="workflow_opinions_open")return k.opinionOpen(body.input,cap);
       if(action==="workflow_opinions_read")return k.opinionRead(body.input,cap);
       if(action==="workflow_opinions_save")return k.opinionSave(body.input,cap);
@@ -673,6 +638,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="workflow_opinions_apply_reply_candidate")return k.applyOpinionReplyCandidate(body.input,cap);
       if(action==="workflow_opinions_decompose_input")return k.opinionDecomposeInput(body.input,cap);
       if(action==="workflow_opinions_reply_input")return k.opinionReplyInput(body.input,cap);
+      if(action==="workflow_opinions_reply_context_preview")return k.opinionReplyContextPreview(body.input,cap);
       if(action==="workflow_opinions_prepare_matrix")return k.prepareOpinionMatrix(body.input,cap);
       if(action==="workflow_opinions_prepare_replies")return k.prepareOpinionReplies(body.input,cap);
       if(action==="workflow_opinions_revision")return k.opinionRevision(body.input,cap);
@@ -695,6 +661,7 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="workflow_research_design_step_readiness")return k.researchDesignStepReadiness(body.input,cap);
       if(action==="workflow_research_design_prepare_step")return k.researchDesignPrepareStep(body.input,cap);
       if(action==="workflow_research_design_link_run")return k.researchDesignLinkRun(body.input,cap);
+      if(action==="workflow_read"&&this.#readOnly){const v=kernelRecord(body.input,["runId","offset","limit"]);agentId(v.runId);return k.agentWorkflowRead(v.runId,Number(v.offset??0),Number(v.limit??20),cap);}
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="workflow_decision_preview")return runs.workflowDecisionPreview(body.input);
       if(action==="workflow_decide"){if(body.confirmed!==true)agentFail("authority_required");return runs.workflowDecide(body.input,"local-research-owner");}
@@ -734,6 +701,12 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_host_connect"){if(body.confirmed!==true)agentFail("authority_required");return this.#hosts.connect(body.input);}
       if(action==="agent_host_disconnect"){const v=kernelRecord(body.input,["product"]);kernelText(v.product,40);return this.#hosts.disconnect(v.product as HostProduct);}
       if(action==="agent_options")return {provider:this.options.agentTransport?await this.options.agentTransport.identity():null,budget:AGENT_DEFAULT_BUDGET,toolLimits:AGENT_TOOL_LIMITS,tools:AGENT_TOOLS,capabilities:new PiRuntimeAdapter().describeCapabilities()};
+      if(this.#readOnly&&action==="agent_list")return k.agentRunList(cap);
+      if(this.#readOnly&&(action==="agent_read"||action==="agent_candidate")){
+        const v=kernelRecord(body.input,action==="agent_read"?["runId","before"]:["runId","candidateId","offset","limit"]);agentId(v.runId);
+        if(action==="agent_read"){if(v.before!==undefined)kernelInteger(v.before);return k.agentRunInspect(v.runId,v.before,cap);}
+        agentId(v.candidateId);return k.agentCandidatePage(v.runId,v.candidateId,Number(v.offset??0),Number(v.limit??6000),cap);
+      }
       if(action==="agent_list"&&!this.#runs&&k.schemaVersion<28)return [];
       const runs=this.#runs??=await k.agentRuns(cap);
       if(action==="agent_list")return runs.list();
@@ -801,10 +774,25 @@ export class KernelApplicationApi implements KernelApplicationPort {
       if(action==="agent_revoke")return service.stop(run.id,"revoke");
       agentFail("invalid_record");
     }
-    if (action === "materials") return k.materials(cap);
-    if (action === "material_source") return k.readMaterialSource(body.input, cap);
+    if (action === "materials") {
+      const list = k.materials(cap);
+      return {
+        ...list,
+        artifacts: list.artifacts.map(materialArtifactProjection),
+        candidates: list.candidates.map(candidate => ({ ...candidate, material: materialProjection(candidate.material) })),
+      };
+    }
+    if (action === "material_source") {
+      const source = k.readMaterialSource(body.input, cap);
+      return { ...source, material: materialProjection(source.material) };
+    }
     if (action === "intake_material") return k.intakeMaterial(body.input, cap);
-    if (action === "preview_forget_material") { const ref=kernelRecord(body.objectRef,["id"]);kernelText(ref.id,160);return k.previewForgetMaterial(ref.id,cap); }
+    if (action === "preview_forget_material") {
+      const ref = kernelRecord(body.objectRef, ["id"]);
+      kernelText(ref.id, 160);
+      const preview = k.previewForgetMaterial(ref.id, cap);
+      return { ...preview, artifact: materialArtifactProjection(preview.artifact) };
+    }
     if (action === "forget_material") { kernelText(body.commandId,160);kernelInteger(body.expectedRevision);return k.forgetMaterial(body.commandId,body.expectedRevision,body.input,cap); }
     if (action === "workspace") return k.workspace(body.query, cap);
     if (action === "legacy_detail") {

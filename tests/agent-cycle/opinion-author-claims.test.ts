@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
-import { KernelManuscripts } from "@sestina/core";
+import { KernelManuscripts, WORKFLOW_TOOL_LIMITS } from "@sestina/core";
 import { KernelOpinions } from "../../packages/core/src/kernel-opinions.js";
+import { ToolBroker } from "../../packages/application/src/agent/tool-broker.js";
 import { agentFixture } from "./agent-fixture.js";
 
 it("binds the second identical author sentence to an adopted local change without certifying the whole reply", async () => {
@@ -82,8 +83,21 @@ it("binds the second identical author sentence to an adopted local change withou
       return { artifactId, revisionId, receiptId: receipt.id };
     };
     const matrix = commit(matrixReview);
-    expect(() => f.k.opinionReplyInput({ candidateId: saved.candidateId, draftId: saved.draftId, matrix,
-      scope: ["item-one"], evidenceRefs: [], selectedResults: [], outbound: true }, f.cap)).toThrow("opinion_author_basis_local_only");
+    const replyTask = { candidateId: saved.candidateId, draftId: saved.draftId, matrix,
+      scope: ["item-one"], evidenceRefs: [], selectedResults: [] };
+    expect(() => f.k.opinionReplyInput({ ...replyTask, outbound: true }, f.cap)).toThrow("opinion_author_basis_local_only");
+    const authorAssociationIds = [association.id];
+    const taskPreview = f.k.opinionReplyContextPreview({ ...replyTask, authorAssociationIds }, f.cap);
+    expect(taskPreview.context.items).toEqual([expect.objectContaining({ id: "item-one", text: "Clarify scope.", reason: "Clarify wording" })]);
+    expect(taskPreview.context.authorBasis).toEqual([expect.objectContaining({
+      id: association.id, itemId: "item-one", reason: "Scope clarified in the adopted manuscript.",
+      kind: "text_change", before: expect.objectContaining({ text: "" }), afterText: expect.objectContaining({ text: " to this setting" }),
+    })]);
+    expect(() => f.k.opinionReplyInput({ ...replyTask, authorAssociationIds, outbound: true }, f.cap)).toThrow("opinion_author_basis_local_only");
+    const prepared = f.k.opinionReplyInput({ ...replyTask, authorAssociationIds, previewHash: taskPreview.previewHash, outbound: true }, f.cap);
+    expect(prepared.materials).toEqual([]);
+    expect(JSON.stringify(prepared.workflow)).not.toContain("The sample is limited.");
+    expect(() => f.k.opinionReplyInput({ ...replyTask, authorAssociationIds, previewHash: "f".repeat(64), outbound: true }, f.cap)).toThrow("opinion_author_basis_local_only");
     const replies = commit(await f.k.prepareOpinionReplies({ candidateId: saved.candidateId, draftId: saved.draftId, matrix,
       scope: ["item-one"], requestId: "author-claim-reply-review", reason: "Adopt the author's own response" }, f.cap));
     if (!after.adoption) throw Error("missing_after_adoption");
@@ -112,5 +126,45 @@ it("binds the second identical author sentence to an adopted local change withou
     expect(edited.round.responses[0]?.claimBindings.map(binding => binding.start)).toEqual([0]);
     expect(edited.round.responses[0]?.bindingHistory?.map(binding => binding.start)).toEqual([input.start]);
     expect(edited.round.responses[0]?.staleReasons).not.toContain("A linked opinion or manuscript source changed.");
+    const historicalDelivery = opinions.deliverySelection({ manuscriptId: after.manuscript.manuscriptId, draftId: after.manuscript.draftId,
+      artifactId: after.adoption.artifactId, revisionId: after.adoption.revisionId, matrix, replies, reportIds: [] });
+    expect(historicalDelivery.wordReplySelection.replyRevisionId).toBe(replies.revisionId);
+    expect(historicalDelivery.wordReplySelection.items[0]?.response?.text).toBe(text);
+    expect(historicalDelivery.wordReplySelection.items[0]?.opinionStatus).toBe("needs_review");
+    expect(historicalDelivery.wordReplySelection.items[0]?.calibrationStatus).toBe(edited.round.responses[0]?.status);
+
+    expect(() => f.k.opinionReplyInput({ ...replyTask, authorAssociationIds, previewHash: taskPreview.previewHash, outbound: true }, f.cap)).toThrow("stale_revision");
+    const replyScope = { ...f.scope, materials: prepared.materials, tools: ["read_source", "save_candidate"], toolLimits: WORKFLOW_TOOL_LIMITS, workflow: prepared.workflow };
+    expect(() => f.runs.verifyScope({ ...replyScope, tools: ["read_source", "save_candidate"], materials: f.scope.materials })).toThrow("opinion_author_basis_local_only");
+    const run = f.runs.create({ requestId: "author-claim-pi-reply", projectSessionId: "synthetic", goal: "Draft a response", scope: replyScope });
+    f.runs.approve(run.id, run.revision, "author");
+    const fence = f.runs.claim(run.id, "coordinator"), broker = new ToolBroker(f.runs, fence);
+    const revisedSentence = "We revised the scope.", unsupported = "We reanalyzed the data.";
+    const proposal = { associationId: association.id, start: 0, end: revisedSentence.length, text: revisedSentence };
+    const result = await broker.call("save-author-reply", "save_candidate", { name: "opinion-reply.json", rootHandle: replyScope.candidateRootHandle, sources: [],
+      text: JSON.stringify({ revision: 1, responses: [{ id: "opinion-response", itemIds: ["item-one"], text: `${revisedSentence} ${unsupported}`,
+        claimBindings: [], unverifiedClaims: [], authorBasisSuggestions: [proposal] }] }) });
+    expect(f.runs.finish(fence).status).toBe("completed");
+    const apply = { candidateId: edited.candidateId, draftId: edited.draftId, runId: run.id, agentCandidateId: JSON.parse(result.text).candidateId };
+    const applied = await opinions.applyReplyCandidate(apply);
+    const modelReply = applied.round.responses.find(row => row.id !== "reply-one")!;
+    expect(applied.round.responses.find(row => row.id === "reply-one")?.text).toBe(edited.round.responses[0]?.text);
+    expect(modelReply.claimBindings).toEqual([]);
+    expect(modelReply.unverifiedClaims.join(" ")).toContain(unsupported);
+    expect(applied.replySuggestions[modelReply.id]?.suggestions).toEqual([proposal]);
+    const confirmer = { candidateId: applied.candidateId, draftId: applied.draftId, responseId: modelReply.id, ...proposal,
+      associationIds: [association.id], suggestion: proposal, reason: "Confirm the exact reply sentence." };
+    const { associationId: _associationId, ...confirmation } = confirmer;
+    void _associationId;
+    const confirmationPreview = opinions.authorClaimPreview(confirmation);
+    const confirmed = await opinions.authorClaimSave({ ...confirmation, previewHash: confirmationPreview.previewHash, requestId: "confirm-pi-author-reply" });
+    expect(confirmed.round.responses.find(row => row.id === modelReply.id)?.claimBindings).toEqual([expect.objectContaining({ text: revisedSentence, kind: "author_basis" })]);
+    expect(confirmed.replySuggestions[modelReply.id]).toBeUndefined();
+    const reloaded = await opinions.applyReplyCandidate(apply);
+    expect(reloaded.draftId).toBe(confirmed.draftId);
+    const forget = f.k.previewForgetMaterial(commentArtifact.id, f.cap);
+    f.k.forgetMaterial("author-claim-forget-comment", forget.projectRevision,
+      { artifactId: commentArtifact.id, expectedVersion: forget.artifact.version, reason: "Withdraw the selected synthetic comment" }, f.cap);
+    expect(f.runs.read(run.id).forgotten).toBe(true);
   } finally { await f.close(); }
 });

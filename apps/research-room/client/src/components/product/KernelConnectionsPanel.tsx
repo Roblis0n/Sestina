@@ -12,10 +12,12 @@ import { desktop } from "../../api/desktop.js";
 export function KernelConnectionsPanel({
   projectId,
   en,
+  readOnly,
   onReview,
 }: {
   projectId: string;
   en: boolean;
+  readOnly: boolean;
   onReview: (review: KernelReviewDto) => void;
 }) {
   const [envelope, setEnvelope] = useState("");
@@ -43,14 +45,15 @@ export function KernelConnectionsPanel({
   }
   return (
     <section>
-      <h1>{en ? "Draft connections" : "草稿连接"}</h1>
-      <p>
+      <h2>{en ? "Draft connections" : "草稿连接"}</h2>
+      {!readOnly && <p>
         {en
           ? "Imported suggestions stay drafts. Connections cannot send assessments, edit research objects, or confirm changes. File references are labels; importing does not read files."
           : "导入建议只保存为草稿。连接不能发送评估、修改研究对象或确认变更。文件引用仅作来源提示，导入不会读取文件。"}
-      </p>
+      </p>}
       {error ? <p role="alert">{error}</p> : null}
       {desktop() ? <DesktopIntegration en={en} projectId={projectId} /> : null}
+      {readOnly ? <p>{en ? "Reopen with write access to import a draft." : "以可写方式打开项目即可导入草稿。"}</p> : <>
       <details>
         <summary>{en ? "Import a structured draft" : "导入结构化草稿"}</summary>
         <label>
@@ -144,6 +147,7 @@ export function KernelConnectionsPanel({
           </dl>
         </section>
       ) : null}
+      </>}
     </section>
   );
 }

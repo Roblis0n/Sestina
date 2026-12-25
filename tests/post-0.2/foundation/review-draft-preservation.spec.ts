@@ -33,6 +33,7 @@ test("F04: focus and explicit state refresh retain unsaved suggestion text", asy
     });
     await editor.fill("Synthetic unsaved revision 中文");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await page.getByText("Version details", { exact: true }).click();
     await page
       .getByRole("button", { name: "Reload state", exact: true })
       .click();

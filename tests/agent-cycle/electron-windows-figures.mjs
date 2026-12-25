@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as playwrightExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -41,7 +42,7 @@ const launch = async () => {
   page = await app.firstWindow(); page.setDefaultTimeout(90000);
   page.on("pageerror", error => report.errors.push(error.message));
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-  if (await page.getByRole("button", { name: "中文", exact: true }).count()) await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
 };
 const shutdown = async () => {
   if (!app) return;
@@ -60,7 +61,7 @@ const pickProject = async () => {
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 90000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 90000 });
 };
 const adoptReview = async label => {
   await page.waitForURL(/\/project\/reviews\/[^/]+$/);
@@ -75,8 +76,8 @@ const adoptReview = async label => {
   await screenshot(label);
 };
 const appearance = async (en, theme) => {
-  await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
-  await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+  await switchLanguage(page, en ? "en" : "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: theme === "light" ? (en ? "Light" : "浅色") : theme === "dark" ? (en ? "Dark" : "深色") : (en ? "High contrast" : "高对比"), exact: true }).check();
   await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
 };
@@ -116,7 +117,8 @@ const inspectUi = async (name, ensureVisible) => {
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 const figurePanel = () => page.getByRole("region", { name: /^(描述性汇总图形|Descriptive summary figures)$/ });
 const openFigures = async () => {
-  await page.getByRole("button", { name: /^(研究任务|Research tasks)$/ }).click();
+  await (await projectSection(page, /^(研究任务|Research tasks)$/)).click();
+  await ensureTaskWorkflow(page, "results");
   const workflow = page.locator("details.results-workflow");
   if (!(await workflow.evaluate(element => element.open))) await workflow.locator("summary").first().click();
   await workflow.getByRole("button", { name: /^(刷新实际结果|Refresh actual results)$/ }).click();

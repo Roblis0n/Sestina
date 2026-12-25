@@ -20,6 +20,7 @@ import type { MaterialListDto } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
 import { resultMetricLabel } from "./ResultsWorkflowPanel.js";
 import { OlsComparisonTable, OlsSampleRelation } from "./OlsComparisonTable.js";
+import { AnalysisTableJoinAuthorReview } from "./AnalysisTableJoinAuthorReview.js";
 
 function ResultsDiff({ before, after }: { before: string; after: string }) {
   const oldText = Array.from(before),
@@ -56,6 +57,7 @@ export function ResultsDraftPanel({
   materials,
   onReview,
   initialView,
+  historicalOnly = false,
 }: {
   projectId: string;
   runId: string;
@@ -65,6 +67,7 @@ export function ResultsDraftPanel({
   materials: MaterialListDto;
   onReview: (r: KernelReviewDto) => void;
   initialView?: ResultsViewDto;
+  historicalOnly?: boolean;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const [view, setView] = useState<ResultsViewDto | undefined>(initialView),
@@ -80,13 +83,16 @@ export function ResultsDraftPanel({
     [updateColumn, setUpdateColumn] = useState<"" | "left" | "right">(initialView?.comparison?.olsColumnChange?.column ?? ""),
     [baseline, setBaseline] = useState(initialView?.comparisonTarget?.revisionId ?? ""),
     [busy, setBusy] = useState(false),
+    [authorReviewOpen, setAuthorReviewOpen] = useState(false),
+    [authorReviewDirty, setAuthorReviewDirty] = useState(false),
     [error, setError] = useState(""),
     [evidence, setEvidence] = useState<ResultsSourceDto>(),
+    [inspectedVersion, setInspectedVersion] = useState<ResultsViewDto>(),
     [before, setBefore] = useState(initialView?.baselineMarkdown ?? "");
   const dirtyRef = useRef(false),
     saveKey = useRef<{ key: string; requestId: string } | null>(null),
     prepareKey = useRef<{ key: string; requestId: string } | null>(null);
-  dirtyRef.current = dirty;
+  dirtyRef.current = dirty || authorReviewDirty;
   useEffect(() => {
     const leave = (e: Event) => {
       if (dirtyRef.current) {
@@ -203,6 +209,7 @@ export function ResultsDraftPanel({
       saveKey.current = null;
     });
   const blockTitle = (block: ResultsBlockDto) => {
+    if (view?.localDescriptive && block.id === "descriptive-interpretation") return say("作者说明", "Author explanation");
     if (block.id === "ols-method" || block.id.startsWith("ols-method-")) return `${say("回归方法与样本说明", "Regression method and sample")}${block.id.endsWith("left") ? say(" · 左模型", " · Left model") : block.id.endsWith("right") ? say(" · 右模型", " · Right model") : ""}`;
     if (!block.id.startsWith("ols-term_")) return label(block.kind);
     const termId = view?.bindings.find(binding => block.bindingIds.includes(binding.id) && binding.termId)?.termId;
@@ -236,6 +243,13 @@ export function ResultsDraftPanel({
           r.id === a.activeRevisionId && Boolean(r.managedMaterial?.results),
       ),
   );
+  const tableJoinTarget = view?.comparison?.tableJoin ? view.comparisonTarget : null;
+  if (inspectedVersion) return <section data-testid="results-inspected-version" aria-label={say("已采纳 Results 版本", "Adopted Results version")}>
+    <p>{say("已采纳版本，只读", "Adopted version, read only")}</p>
+    <Button type="button" variant="quiet" onClick={() => { setInspectedVersion(undefined); }}>{say("返回当前 Results 草稿", "Back to current Results draft")}</Button>
+    <ResultsDraftPanel projectId={projectId} runId={inspectedVersion.runId} candidateId={inspectedVersion.candidateId}
+      en={en} readOnly materials={materials} onReview={onReview} initialView={inspectedVersion} historicalOnly />
+  </section>;
   return (
     <section
       className="results-draft"
@@ -346,7 +360,7 @@ export function ResultsDraftPanel({
             </section>
           )}
           {blocks.map((b) => (
-            <fieldset key={b.id} data-result-block={b.id} disabled={busy || readOnly}>
+            <fieldset key={b.id} data-result-block={b.id} disabled={busy}>
               <legend>
                 {blockTitle(b)} · {label(b.updateStatus)} ·{" "}
                 {label(b.bindingStatus)}
@@ -379,7 +393,7 @@ export function ResultsDraftPanel({
                             ),
                           ].map((metric) => (
                             <th key={metric}>
-                              {resultMetricLabel(metric, en)}
+                              {view.localDescriptive && metric === "nonmissingRows" ? say("有效观测数", "Valid observations") : resultMetricLabel(metric, en)}
                             </th>
                           ))}
                         </tr>
@@ -428,7 +442,9 @@ export function ResultsDraftPanel({
                                       }}
                                     >
                                       {binding.displayValue ??
-                                        say("未知", "Unknown")}
+                                        (binding.undefinedReason === "no_valid_values"
+                                          ? say("无法计算（没有有效数值）", "Not estimable (no valid values)")
+                                          : say("未知", "Unknown"))}
                                     </Button>
                                   ) : (
                                     say("不适用", "Not applicable")
@@ -443,11 +459,14 @@ export function ResultsDraftPanel({
                   </div>
                 )}
               <label>
-                {label(b.kind)}
+                {view.localDescriptive && b.id === "descriptive-interpretation" ? blockTitle(b) : label(b.kind)}
                 <textarea
                   aria-label={blockTitle(b)}
                   rows={b.kind === "table" ? 8 : 3}
                   value={b.text}
+                  readOnly={readOnly || authorReviewOpen || Boolean(view.authorStatementReview) || Boolean(view.authorStatementReviewTarget) ||
+                    Boolean(view.localDescriptive && (b.kind === "table" ||
+                      (b.id === "descriptive-interpretation" && b.updateStatus === "review_required" && view.comparison?.tableJoin)))}
                   onChange={(e) => {
                     const text = e.target.value,
                       saved = view.blocks.find((old) => old.id === b.id);
@@ -471,6 +490,46 @@ export function ResultsDraftPanel({
                   }}
                 />
               </label>
+              {view.localDescriptive && b.kind === "table" && <p>{say("表格数值来自所选运行。请在其他文字块中写下你的解释。", "Table values come from the selected run. Write your interpretation in the other text blocks.")}</p>}
+              {view.localDescriptive && b.id === "descriptive-interpretation" && view.authorStatementReview && <section
+                aria-label={say("作者说明的复核依据", "Author explanation review basis")}
+                data-testid="table-join-author-review-basis">
+                <p>{say("作者选择", "Author choice")} {view.authorStatementReview.decision.kind === "old_only"
+                  ? b.sourceIds.length > 1 ? say("保留原句的原适用范围", "Original text and its original scope") : say("保留原句，仅描述旧版", "Original text, describing the old run only")
+                  : view.authorStatementReview.decision.kind === "new" ? say("引用新版", "Cites the new run")
+                    : say("引用两次结果比较", "Cites the comparison of both runs")}</p>
+                {view.authorStatementReview.decision.kind === "comparison" && <p>{say("所选组", "Selected group")} {view.authorStatementReview.decision.group.kind === "missing"
+                  ? say("缺失分组", "Missing group") : view.authorStatementReview.decision.group.group}</p>}
+                <p>{say("作者选择的依据", "Reason for the author's choice")} {view.authorStatementReview.reason}</p>
+                <p>{say("科学解释为作者判断。", "Scientific interpretation is the author's judgment.")}</p>
+              </section>}
+              {view.localDescriptive && b.id === "descriptive-interpretation" && view.priorAuthorStatementReview && <section
+                aria-label={say("先前版本的作者复核依据", "Author review basis from the previous revision")}
+                data-testid="table-join-prior-author-review-basis">
+                <p>{say("原理由所属的正式 Results 版本", "Adopted Results version of the original reason")} v{view.priorAuthorStatementReview.version.version} · {view.priorAuthorStatementReview.version.revisionId}</p>
+                <p>{say("原理由", "Original reason")} · {view.priorAuthorStatementReview.review.reason}</p>
+              </section>}
+              {view.localDescriptive && b.id === "descriptive-interpretation" && b.sourceIds.length > 0 && <section
+                aria-label={say("作者说明的来源", "Author explanation sources")} data-testid="table-join-author-sources">
+                <p>{say("作者说明引用", "Author explanation cites")}</p>
+                <ul>{b.sourceIds.map(sourceId => view.sources.find(source => source.sourceId === sourceId)).filter(source => source !== undefined)
+                  .map(source => <li key={source.sourceId}>Run {source.ref.runId} · {source.ref.output.name} · {say("输出摘要", "Output digest")} {source.ref.output.digest}</li>)}</ul>
+              </section>}
+              {view.localDescriptive && b.id === "descriptive-interpretation" && b.updateStatus === "review_required" &&
+                view.comparison?.tableJoin && view.authorStatementReviewTarget && !historicalOnly && !readOnly &&
+                  <AnalysisTableJoinAuthorReview projectId={projectId} en={en} view={view} originalText={b.text}
+                    target={view.authorStatementReviewTarget} disabled={busy || dirty}
+                    onOpenChange={setAuthorReviewOpen} onDirtyChange={setAuthorReviewDirty} onDraft={draft => {
+                      setBefore(view.markdown);
+                      receive(draft);
+                      setComparison(draft.comparison ? { base: draft, comparison: draft.comparison } : undefined);
+                      setUpdateIds(draft.updateBlockIds ?? []);
+                      setTarget(draft.comparisonTarget?.artifactId ?? "");
+                      setBaseline(draft.comparisonTarget?.revisionId ?? "");
+                      setNewSource(draft.comparison?.newSource.sourceId ?? "");
+                      setSources(draft.sources);
+                      setReason("");
+                    }} />}
               {dirty &&
                 b.text !== view.blocks.find((old) => old.id === b.id)?.text && (
                   <p role="status">
@@ -531,12 +590,12 @@ export function ResultsDraftPanel({
               </pre>
             </details>
           )}
-          <Button disabled={busy || readOnly} onClick={() => void save()}>
+          {!historicalOnly && !view.authorStatementReviewTarget && <Button disabled={busy || readOnly || authorReviewOpen || Boolean(view.authorStatementReview)} onClick={() => void save()}>
             {say(
               "保存 Results 草稿并查看完整差异",
               "Save Results draft and inspect full diff",
             )}
-          </Button>
+          </Button>}
           {dirty && (
             <p role="status">
               {say(
@@ -567,7 +626,9 @@ export function ResultsDraftPanel({
                   <ResultsDiff before={before} after={view.markdown} />
                 </details>
               )}
-              <label>
+              {!historicalOnly && <>{view.localDescriptive ? <p>
+                {tableJoinTarget ? say("修订已采纳 Results 文稿", "Revise adopted Results manuscript") + ` · ${tableJoinTarget.artifactId} · ${tableJoinTarget.revisionId}` : say("Results 保存目标：新建 Markdown 受管材料", "Results adoption target: new managed Markdown material")}
+              </p> : <label>
                 {say("Results 保存目标", "Results adoption target")}
                 <select
                   value={target}
@@ -587,7 +648,7 @@ export function ResultsDraftPanel({
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
               <label>
                 {say("Results 采纳理由", "Results adoption reason")}
                 <textarea
@@ -603,7 +664,7 @@ export function ResultsDraftPanel({
                 />
               </label>
               <Button
-                disabled={busy || readOnly || !reason.trim() || !view.draftId}
+                disabled={busy || readOnly || authorReviewOpen || !reason.trim() || !view.draftId}
                 onClick={() =>
                   void act(async () => {
                     const a = materials.artifacts.find((a) => a.id === target),
@@ -611,9 +672,9 @@ export function ResultsDraftPanel({
                         runId: view.runId,
                         candidateId: view.candidateId,
                         expectedDraftId: view.draftId,
-                        target: a
+                        target: tableJoinTarget ?? (!view.localDescriptive && a
                           ? { artifactId: a.id, revisionId: a.activeRevisionId }
-                          : null,
+                          : null),
                         reason,
                         ...(comparison
                           ? {
@@ -645,9 +706,10 @@ export function ResultsDraftPanel({
               >
                 {say("将 Results 送入正式审议", "Send Results to Review")}
               </Button>
+              </>}
             </>
           )}
-          {view.adopted.map((ref) => (
+          {!historicalOnly && view.adopted.map((ref) => (
             <div key={ref.revisionId} className="kernel-actions">
               <p>
                 {say("已采纳稿件修订", "Adopted manuscript revision")}:{" "}
@@ -659,9 +721,17 @@ export function ResultsDraftPanel({
               <Button onClick={() => void act(() => exportCopy(ref))}>
                 {say("导出 Results Markdown", "Export Results Markdown")}
               </Button>
+              {view.localDescriptive && <Button data-testid="results-open-adopted" data-results-revision={ref.revisionId} disabled={busy || dirty || authorReviewOpen} onClick={() => void act(async () => {
+                const adopted = await researchRoomApi.kernel(projectId, "workflow_results_read", {
+                  input: { runId: view.runId, candidateId: view.candidateId, target: { artifactId: ref.artifactId, revisionId: ref.revisionId } },
+                }, decodeResults);
+                if (adopted.runId !== view.runId || adopted.candidateId !== view.candidateId ||
+                    !adopted.adopted.some(item => item.artifactId === ref.artifactId && item.revisionId === ref.revisionId)) throw Error("result_unproven");
+                setInspectedVersion(adopted);
+              })}>{say("打开此采纳版本", "Open this adopted revision")}</Button>}
             </div>
           ))}
-          <details className="results-comparison">
+          {!historicalOnly && !view.localDescriptive && <details className="results-comparison">
             <summary>
               {say(
                 "新分析结果 → 稿件影响与选择更新",
@@ -844,10 +914,10 @@ export function ResultsDraftPanel({
                 </Button>
               </>
             )}
-          </details>
-          <Button disabled={busy || dirty} onClick={() => void load()}>
+          </details>}
+          {!historicalOnly && <Button disabled={busy || dirty || authorReviewOpen} onClick={() => void load()}>
             {say("重新读取 Results 保存状态", "Reload saved Results state")}
-          </Button>
+          </Button>}
         </>
       )}
     </section>

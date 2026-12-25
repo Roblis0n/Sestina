@@ -5,7 +5,7 @@ import {
   SESTINA_SKILL_BUNDLE_HASH,
   SESTINA_SKILL_GENERATED_FILES,
   SESTINA_SKILL_KNOWN_BUNDLE_HASHES,
-} from "@sestina/skills";
+} from "@sestina/skills/research-integrity";
 
 export const CODEX_SKILL_RELATIVE_ROOT = ".agents/skills/sestina-research-integrity";
 export const CODEX_SKILL_RELATIVE_FILES = Object.freeze([

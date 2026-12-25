@@ -97,7 +97,7 @@ export interface KernelReviewDto {
   attemptIds: string[];
   manifestId: string | null;
   terminalOutcome?: {
-    resultingObjects: ObjectReferenceDto[];
+    resultingObjects: (ObjectReferenceDto | { kind: "revision"; id: string; version: number })[];
     receiptId: string | null;
   } | null;
 }

@@ -94,8 +94,10 @@ it("binds immutable figure saves and Reviews to a verified Results source, rejec
     };
     const preview = await f.k.figures("preview", { sourceId: source.sourceId, settings }, f.cap) as FigurePreviewResult;
     expect(preview.status).toBe("ready");
-    expect(preview.plotData?.points.map((point) => point.rawValue)).toEqual([3, -3]);
-    expect(preview.spec?.source.ref).toEqual(source.ref);
+    if (preview.plotData?.kind !== "descriptive-summary-point" || preview.spec?.kind !== "descriptive-summary-point")
+      throw Error("expected_descriptive_figure");
+    expect(preview.plotData.points.map((point) => point.rawValue)).toEqual([3, -3]);
+    expect(preview.spec.source.ref).toEqual(source.ref);
 
     const saveInput = { requestId: "figure-save-first", previewHash: preview.previewHash, settings };
     const firstResult = await f.k.figures("save", saveInput, f.cap);

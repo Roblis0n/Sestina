@@ -17,7 +17,8 @@ import {
   type MaterialSourceRef,
   parseMaterialSourceRef,
   parseOpinionDecompositionOutput,
-  parseOpinionReplyOutput,
+  parseStoredOpinionReplyOutput,
+  opinionTaskAuthorContext,
   parseDesignDraftPayload,
   parseManuscriptDraftConfig,
   parseManuscriptDraftPayload,
@@ -99,8 +100,8 @@ export function workflowReads(runs: KernelRuns, f: AgentFence) {
   }
   return ranges;
 }
-/** Opinion proposals count only material that the approved Run actually read in full. */
-export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence) {
+/** Legacy proposals require full fragments. Author excerpts are checked per suggestion. */
+export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence, candidateId?: string) {
   const run = runs.assertFence(f), workflow = run.scope.workflow;
   if (!workflow || !["opinion_decompose", "opinion_reply"].includes(workflow.kind)) agentFail("permission_denied");
   const scope = runs.scopeFor(f), required: MaterialSourceRef[] = workflow.kind === "opinion_reply"
@@ -112,18 +113,40 @@ export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence
         return parseMaterialSourceRef(source.sourceRef);
       });
     });
-  if (!required.length) agentFail("source_missing");
-  const unique = new Map(required.map((ref) => [sourceKey(ref), ref]));
-  if (unique.size !== required.length) agentFail("invalid_record");
-  const ranges = new Map<string, { start: number; end: number }[]>();
-  for (const ref of unique.values()) {
+  const authorContext = workflow.kind === "opinion_reply" && opinionTaskAuthorContext(workflow.config);
+  if (!required.length && !authorContext) agentFail("source_missing");
+  const readPage = (ref: MaterialSourceRef, offset: number, limit: number) => runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, offset, limit);
+  const lengths = new Map<string, number>();
+  for (const ref of required) {
     const grant = scope.materials.find((material) => material.artifactId === ref.artifactId && material.revisionId === ref.revisionId);
     if (!grant?.outbound || !grant.fragmentIds.includes(ref.fragmentId)) agentFail("outbound_permission_denied");
-    const actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, 0, 1);
+    const actual = readPage(ref, 0, 1);
     if (kernelHash(parseMaterialSourceRef(actual.sourceRef)) !== kernelHash(ref)) agentFail("source_changed");
+    lengths.set(sourceKey(ref), actual.totalCharacters);
   }
-  for (const attempt of runs.repository.records(run.id, "attempt")) {
-    if (attempt.actorKind !== "runtime" || attempt.projectId !== runs.projectId || attempt.runId !== f.runId ||
+  const attempts = runs.repository.records(run.id, "attempt");
+  const cutoff = authorContext ? opinionCandidateSaveAttemptIndex(attempts, candidateId) : attempts.length;
+  const ranges = opinionSourceReadCoverage(runs.projectId, f, required, attempts.slice(0, cutoff), readPage);
+  if (!authorContext) for (const [key, length] of lengths) {
+    if (!covers(ranges.get(key) ?? [], 0, length)) agentFail("source_not_read");
+  }
+  return ranges;
+}
+
+export function opinionCandidateSaveAttemptIndex(attempts: AgentRecord[], candidateId: string | undefined) {
+  const index = attempts.findIndex(attempt => `candidate:${String(attempt.payload.requestId)}` === candidateId &&
+    (attempt.payload.input as { name?: string } | null)?.name === "save_candidate");
+  return index >= 0 ? index : agentFail("result_unproven");
+}
+
+export function opinionSourceReadCoverage(projectId: string, f: Omit<AgentFence, "coordinatorId">,
+  required: MaterialSourceRef[], attempts: AgentRecord[],
+  readPage: (ref: MaterialSourceRef, offset: number, limit: number) => ReturnType<KernelRuns["source"]>) {
+  const unique = new Map(required.map(ref => [sourceKey(ref), ref]));
+  if (unique.size !== required.length) agentFail("invalid_record");
+  const ranges = new Map<string, { start: number; end: number }[]>();
+  for (const attempt of attempts) {
+    if (attempt.actorKind !== "runtime" || attempt.projectId !== projectId || attempt.runId !== f.runId ||
       attempt.runEpoch !== f.runEpoch || attempt.goalRevision !== f.goalRevision || attempt.grantRevision !== f.grantRevision ||
       attempt.taskId !== f.taskId || attempt.agentId !== f.agentId || attempt.payload.type !== "tool" ||
       !["settled", "response_received"].includes(String(attempt.payload.state))) continue;
@@ -139,19 +162,16 @@ export function verifyOpinionWorkflowSourceReads(runs: KernelRuns, f: AgentFence
       if (!Array.isArray(recordedSources) || recordedSources.length !== 1 || kernelHash(recordedSources[0]) !== kernelHash(ref)) continue;
       const result = kernelRecord(attempt.payload.result, ["text", "sources", "sourceKey", "progressKey"]),
         page = kernelRecord(JSON.parse(String(result.text)), ["text", "sourceRef", "offset", "nextOffset", "totalCharacters", "outbound", "sourceKey"]),
-        actual = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, offset, limit),
-        key = sourceKey(ref), start = Number(page.offset), end = start + String(page.text).length;
+        actual = readPage(ref, offset, limit), key = sourceKey(ref), start = actual.offset, end = start + actual.text.length;
       if (page.sourceKey !== key || page.sourceRef === undefined || kernelHash(page.sourceRef) !== kernelHash(ref) ||
-        result.sourceKey !== key || page.outbound !== true || start !== offset || page.totalCharacters !== actual.totalCharacters ||
-        String(page.text) !== actual.text || page.nextOffset !== actual.nextOffset ||
+        kernelHash(actual.sourceRef) !== kernelHash(ref) ||
+        result.sourceKey !== key || page.outbound !== true || !actual.outbound || page.offset !== start || page.totalCharacters !== actual.totalCharacters ||
+        page.text !== actual.text || page.nextOffset !== actual.nextOffset || end <= start ||
         !Array.isArray(result.sources) || result.sources.length !== 1 || kernelHash(result.sources[0]) !== kernelHash(ref)) continue;
       ranges.set(key, [...(ranges.get(key) ?? []), { start, end }]);
     } catch { /* malformed, stale or unrelated reads cannot establish source use */ }
   }
-  for (const ref of unique.values()) {
-    const source = runs.source(f, ref.artifactId, ref.revisionId, ref.fragmentId, 0, 1);
-    if (!covers(ranges.get(sourceKey(ref)) ?? [], 0, source.totalCharacters)) agentFail("source_not_read");
-  }
+  return ranges;
 }
 /** Manuscript writing uses only explicitly selected source fragments, fully
  * read through this Run. The workflow itself may legitimately select none. */
@@ -196,7 +216,7 @@ export function verifyManuscriptDraftSourceReads(runs: KernelRuns, f: AgentFence
   for (const key of unique.keys()) if (!covers(ranges.get(key) ?? [], 0, totals.get(key) ?? 0)) agentFail("source_not_fully_read");
   return required;
 }
-function covers(
+export function covers(
   ranges: { start: number; end: number }[],
   start: number,
   end: number,
@@ -214,6 +234,7 @@ export function normalizeWorkflowResult(
   f: AgentFence,
   text: string,
   sources: unknown[],
+  candidateId?: string,
 ) {
   const run = runs.assertFence(f),
     workflow = run.scope.workflow ?? agentFail("invalid_record");
@@ -251,10 +272,10 @@ export function normalizeWorkflowResult(
     return JSON.stringify({ format: "sestina-workflow-result", schemaVersion: "1.0.0", identity, executionStatus: "completed", adoptionStatus: "not_adopted", result: document, resultDigest: kernelHash({ identity, document }) });
   }
   if (workflow.kind === "opinion_decompose" || workflow.kind === "opinion_reply") {
-    verifyOpinionWorkflowSourceReads(runs, f);
+    const reads = verifyOpinionWorkflowSourceReads(runs, f, candidateId);
     const selectedResults = workflow.kind === "opinion_reply" ? workflow.config.selectedResults as unknown[] : [];
     const resultReadProof = selectedResults.length ? verifyOpinionReplyResultReads(runs, f, selectedResults) : [];
-    return normalizeOpinionWorkflowResult(runs, f, workflow.kind, text, sources as MaterialSourceRef[], resultReadProof);
+    return normalizeOpinionWorkflowResult(runs, f, workflow.kind, text, sources as MaterialSourceRef[], resultReadProof, reads);
   }
   if (workflow.kind === "analysis")
     return normalizeAnalysisResult(
@@ -921,15 +942,8 @@ function opinionWorkflowRead(
           const parsed = parseOpinionDecompositionOutput({ revision: value.revision, items, unprocessed: value.unprocessed });
           return [{ candidate, itemCount: parsed.items.length, unresolvedCount: parsed.unprocessed.length }];
         }
-        if (value.revision !== 1 || !Array.isArray(value.responses)) return [];
-        const responses = value.responses.map((raw) => {
-          const response = kernelRecord(raw, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims", "status"]);
-          if (response.status !== "needs_calibration") agentFail("invalid_record");
-          const proposalResponse = Object.fromEntries(Object.entries(response).filter(([key]) => key !== "status"));
-          return proposalResponse;
-        });
-        const parsed = parseOpinionReplyOutput({ revision: value.revision, responses });
-        return [{ candidate, itemCount: parsed.responses.length, unresolvedCount: parsed.responses.filter((response) => response.unverifiedClaims.length > 0).length }];
+        const parsed = parseStoredOpinionReplyOutput(value);
+        return [{ candidate, itemCount: parsed.responses.length, unresolvedCount: parsed.responses.filter(response => response.unverifiedClaims.length > 0 || response.authorBasisSuggestions?.length).length }];
       } catch {
         // Malformed, stale or non-normalized candidate text is not complete workflow output.
         return [];

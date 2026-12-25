@@ -1,7 +1,49 @@
 import { test, expect } from "@playwright/test";
-import { createResearchRoomServer } from "../../../apps/research-room/dist/server.js";
-import { migrateKernelProject } from "../../../packages/core/src/index.js";
+import { createResearchRoomServer as builtServer } from "../../../apps/research-room/dist/server.js";
+import type { createResearchRoomServer, RunningResearchRoomServer } from "../../../apps/research-room/src/server.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createKernelProject, migrateKernelProject } from "../../../packages/core/src/index.js";
 import { productionUiProject } from "../ui-factory.js";
+
+function startEnglishRoom() {
+  const createServer = builtServer as typeof createResearchRoomServer;
+  return createServer({
+    languagePreferenceStore: { readLanguage: () => Promise.resolve("en"), writeLanguage: () => Promise.resolve() },
+  }).start();
+}
+
+test("read-only navigation shows available actions and only loads the active workspace", async ({ page }) => {
+  const root = await mkdtemp(join(tmpdir(), "sestina-readonly-navigation-"));
+  let server: RunningResearchRoomServer | undefined;
+  try {
+    await createKernelProject({ projectPath: root, title: "Reading project", confirmed: true });
+    server = await startEnglishRoom();
+    await page.goto(server.origin + "/project/today");
+    await page.getByRole("textbox", { name: "Project folder" }).fill(root);
+    await page.getByRole("button", { name: "Browse read-only" }).click();
+    await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New review" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Edit Brief" })).toHaveCount(0);
+    const workspaceReads: string[] = [];
+    page.on("request", request => {
+      if (!request.url().endsWith("/api/kernel/reviews")) return;
+      const body = request.postDataJSON() as { action?: string; query?: { view: string } } | null;
+      if (body?.action === "workspace" && body.query) workspaceReads.push(body.query.view);
+    });
+    await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Configure assessment service" })).toBeVisible();
+    expect(workspaceReads).toHaveLength(0);
+    await page.getByRole("link", { name: "Project", exact: true }).click();
+    await expect(page.getByRole("link", { name: "Materials and sources" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Research tasks" })).toBeVisible();
+    await expect.poll(() => workspaceReads).toEqual(["project"]);
+  } finally {
+    await server?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("G9: no-provider decision, evidence, issue and direction journeys locate real saved results", async ({
   page,
@@ -9,12 +51,7 @@ test("G9: no-provider decision, evidence, issue and direction journeys locate re
   test.setTimeout(90000);
   const f = await productionUiProject();
   await migrateKernelProject({ projectRoot: f.root });
-  const server = await createResearchRoomServer({
-    languagePreferenceStore: {
-      readLanguage: async () => "en",
-      writeLanguage: async () => {},
-    },
-  }).start();
+  const server = await startEnglishRoom();
   const button = (name: string) =>
       page.getByRole("button", { name, exact: true }),
     textbox = (name: string) =>

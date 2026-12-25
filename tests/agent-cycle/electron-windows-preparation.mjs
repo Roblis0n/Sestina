@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -119,8 +120,7 @@ const launch = async () => {
   page.setDefaultTimeout(25000);
   page.on("pageerror", (error) => report.errors.push(`renderer:${error.message}`));
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-  if (await page.getByRole("button", { name: "中文", exact: true }).count())
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
 };
 const shutdown = async () => {
   if (!app) return;
@@ -143,7 +143,7 @@ const pickProject = async (create) => {
   } else {
     await page.getByRole("button", { name: "打开项目", exact: true }).click();
   }
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 60000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 60000 });
   await expect.poll(async () => (await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus())).value?.projectId).toBeTruthy();
 };
 const screenshot = async (name, target = page) => {
@@ -172,17 +172,18 @@ const trusted = async (trigger, required, name, nextWindow = false) => {
 const addMaterial = async (name, contents) => {
   const path = join(area, name);
   await writeFile(path, contents, "utf8");
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
   }, path);
-  await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
   await trusted(() => page.getByRole("button", { name: "确认并保存", exact: true }).click(), [name], `material-${name}`);
   await expect(page.getByRole("heading", { name: "保存结果", exact: true })).toBeVisible();
 };
 const workflowForm = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "research");
   const heading = page.getByText("科研工作流：引用核查、资料筛选与数据分析", { exact: true }),
     form = page.locator("#research-workflow-inputs");
   if ((await form.getAttribute("open")) === null) await heading.click();
@@ -191,8 +192,8 @@ const workflowForm = async () => {
   return form;
 };
 const configurePi = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const access = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first(),
+  await (await projectSection(page, "研究任务")).click();
+  await ensureHostPanel(page); const access = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first(),
     card = page.getByRole("region", { name: "Pi CLI", exact: true });
   if (!(await access.evaluate((element) => element.open))) await access.locator("summary").click();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
@@ -219,7 +220,7 @@ const configurePi = async () => {
   await page.getByLabel("请求授权方式", { exact: true }).selectOption("delegated_task");
 };
 const selectRun = async (runId) => {
-  await page.getByRole("button", { name: /^(研究任务|Research tasks)$/, exact: true }).click();
+  await (await projectSection(page, /^(研究任务|Research tasks)$/)).click();
   const discardDialog = page.getByRole("dialog");
   if (await discardDialog.count()) {
     const discard = discardDialog.getByRole("button", { name: /^(放弃修改并离开|Discard changes and leave)$/, exact: true });
@@ -227,7 +228,7 @@ const selectRun = async (runId) => {
   }
   const rows = await read("agent_list"), index = rows.findIndex((run) => run.id === runId);
   assert.ok(index >= 0, `run_missing:${runId}`);
-  await page.getByRole("region", { name: /^(研究任务|Research tasks)$/ }).locator(":scope > ul > li > button").nth(index).click();
+  await showTaskList(page); await page.getByRole("region", { name: /^(研究任务|Research tasks)$/ }).locator(".task-browser__list > ul > li > button").nth(index).click();
   await expect(page.getByRole("heading", { name: rows[index].goal, exact: true })).toBeVisible();
 };
 const checkArrowRightScroll = async (region, name) => {
@@ -781,7 +782,7 @@ const createManuscriptAndHandoff = async (resultsArtifact, { title = "同一合�
     await checkpoint("initial-manuscript-adopted-before-rule-change");
     return adopted;
   }
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "读取已采纳版本", exact: true }).click();
   const adoptedRevisionSelect = panel.getByLabel(/^(选择稿件采纳版本|Choose adopted manuscript revision)$/);
@@ -847,8 +848,8 @@ const createManuscriptAndHandoff = async (resultsArtifact, { title = "同一合�
   await checkpoint("desktop-acceptance-complete");
 };
 const appearance = async (en, theme) => {
-  await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
-  await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+  await switchLanguage(page, en ? "en" : "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: theme === "light" ? (en ? "Light" : "浅色") : theme === "dark" ? (en ? "Dark" : "深色") : (en ? "High contrast" : "高对比"), exact: true }).check();
   await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
 };

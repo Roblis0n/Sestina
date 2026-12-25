@@ -26,19 +26,32 @@ export interface ExternalCommentDto {
 }
 export interface ExternalMappingDto { unmappedId: string; sectionId: string; blockId: string }
 export interface ExternalBaselineDto { manuscriptId: string; draftId: string; artifactId: string; revisionId: string; receiptId: string; revisionDigest: string }
+export interface ExternalWordRevisionDto {
+  id: string; bookmark: string; start: number; end: number; deletedText: string; insertedText: string;
+}
+export interface ExternalSavedWordSelectionDto { draftId: string; wordRevisionIds: string[] }
+export type ExternalWordHistoryDto = ExternalSavedWordSelectionDto & (
+  { kind: "adopted"; adoption: ManuscriptAdoptionDto } | { kind: "draft" | "unconfirmed" }
+);
 export interface ExternalSnapshotDto {
   candidateId: string; format: "markdown" | "docx"; name: string; createdAt: string; rawDigest: string; parserVersion: string;
   baseline: ExternalBaselineDto; authorMetadata: Record<string, unknown>;
   comments: ExternalCommentDto[];
   unmapped: ExternalUnmappedDto[]; unsupported: ExternalIssueDto[]; warnings: ExternalIssueDto[];
   savedDraftIds?: string[];
+  savedWordSelections?: ExternalSavedWordSelectionDto[];
+  wordRevisionHistory?: ExternalWordHistoryDto[];
+  wordRevisionHistoryIncomplete?: true;
 }
 export type ExternalCandidateSummaryDto = { candidateId: string; name: string; format: "markdown" | "docx"; createdAt: string; rawDigest: string; baselineDraftId: string; available?: true } | { candidateId: string; available: false; reason: string };
 export interface ExternalBlockDto {
   sectionId: string; blockId: string; kind: string; baseText: string; currentText: string; externalText: string;
-  status: "unchanged" | "external_only" | "local_only" | "conflict" | "converged"; impacts: string[];
+  status: "unchanged" | "external_only" | "local_only" | "conflict" | "converged" | "word_merged"; impacts: string[];
   baseFigureCaption?: string; currentFigureCaption?: string; externalFigureCaption?: string;
   baseFigureAuthorExplanation?: string; currentFigureAuthorExplanation?: string; externalFigureAuthorExplanation?: string;
+  wordRevisions?: ExternalWordRevisionDto[];
+  wordMerge?: { kind: "merged"; text: string; edits: { revisionId: string; start: number; end: number }[] } |
+    { kind: "conflict"; revisionIds: string[]; reason: "overlap_or_ambiguous" | "source_changed" | "alignment_limit" };
 }
 export interface ExternalComparisonDto {
   snapshot: ExternalSnapshotDto; head: { draftId: string; adoption: ManuscriptAdoptionDto }; previewHash: string;
@@ -70,6 +83,11 @@ function array(value: unknown, limit = 20000): unknown[] { if (!Array.isArray(va
 function issues(value: unknown) { for (const raw of array(value)) { const item = record(raw); strings(item, ["code", "message"]); if (item.locator !== undefined) decodeExternalLocator(item.locator); } }
 function unmapped(value: unknown) { const ids = new Set<string>(); for (const raw of array(value)) { const item = record(raw); strings(item, ["id", "text", "reason"]); if (item.locator !== undefined) decodeExternalLocator(item.locator); if (ids.has(String(item.id))) fail(); ids.add(String(item.id)); } }
 function digest(value: unknown) { if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) fail(); }
+function wordRevisionIds(value: unknown): string[] {
+  const ids = array(value);
+  if (ids.some(id => typeof id !== "string" || !/^wordrev_[a-f0-9]{24}$/.test(id)) || new Set(ids).size !== ids.length) fail();
+  return ids as string[];
+}
 function commentAuthor(value: unknown): ExternalCommentDto["reportedAuthor"] {
   const author = record(value);
   if (!(author.author === null || typeof author.author === "string") || !(author.initials === null || typeof author.initials === "string")) fail();
@@ -130,6 +148,30 @@ export function decodeExternalSnapshot(value: unknown): ExternalSnapshotDto {
   record(v.authorMetadata); unmapped(v.unmapped); issues(v.unsupported); issues(v.warnings);
   const parsedComments = comments(v.comments ?? []);
   if (v.savedDraftIds !== undefined && array(v.savedDraftIds).some(item => typeof item !== "string")) fail();
+  if (v.savedWordSelections !== undefined) {
+    const draftIds = new Set<string>();
+    for (const raw of array(v.savedWordSelections)) {
+      const selection = record(raw); strings(selection, ["draftId"]); wordRevisionIds(selection.wordRevisionIds);
+      if (draftIds.has(String(selection.draftId))) fail();
+      draftIds.add(String(selection.draftId));
+    }
+  }
+  if (v.wordRevisionHistoryIncomplete !== undefined && v.wordRevisionHistoryIncomplete !== true) fail();
+  if (v.wordRevisionHistory !== undefined) {
+    const selections = new Map((v.savedWordSelections as ExternalSavedWordSelectionDto[] | undefined)?.map(item => [item.draftId, new Set(item.wordRevisionIds)]));
+    const seen = new Set<string>();
+    for (const raw of array(v.wordRevisionHistory)) {
+      const entry = record(raw); strings(entry, ["draftId"]);
+      const draftId = String(entry.draftId), ids = wordRevisionIds(entry.wordRevisionIds);
+      if (!["draft", "adopted", "unconfirmed"].includes(String(entry.kind)) || !ids.length || ids.some(id => !selections.get(draftId)?.has(id) || seen.has(`${draftId}:${id}`))) fail();
+      for (const id of ids) seen.add(`${draftId}:${id}`);
+      if (entry.kind === "adopted") {
+        const adoption = record(entry.adoption);
+        strings(adoption, ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId", "reviewId", "revisionDigest"]); digest(adoption.revisionDigest);
+        if (adoption.artifactKind !== "manuscript" || adoption.draftId !== draftId || adoption.manuscriptId !== baseline.manuscriptId || adoption.artifactId !== baseline.artifactId) fail();
+      } else if (entry.adoption !== undefined) fail();
+    }
+  }
   return { ...v, comments: parsedComments } as unknown as ExternalSnapshotDto;
 }
 export function decodeExternalCandidates(value: unknown): { candidates: ExternalCandidateSummaryDto[] } {
@@ -145,11 +187,43 @@ export function decodeExternalCandidates(value: unknown): { candidates: External
 export function decodeExternalComparison(value: unknown): ExternalComparisonDto {
   const v = record(value), snapshot = decodeExternalSnapshot(v.snapshot); digest(v.previewHash);
   const head = record(v.head), adoption = record(head.adoption); strings(head, ["draftId"]); strings(adoption, ["artifactId", "revisionId", "receiptId", "reviewId", "revisionDigest"]); digest(adoption.revisionDigest);
-  const ids = new Set<string>();
+  const ids = new Set<string>(), revisionIds = new Set<string>();
   for (const raw of array(v.blocks)) {
     const block = record(raw); strings(block, ["sectionId", "blockId", "kind", "baseText", "currentText", "externalText", "status"]);
-    if (!["unchanged", "external_only", "local_only", "conflict", "converged"].includes(String(block.status)) || array(block.impacts).some(item => typeof item !== "string")) fail();
+    if (!["unchanged", "external_only", "local_only", "conflict", "converged", "word_merged"].includes(String(block.status)) || array(block.impacts).some(item => typeof item !== "string")) fail();
     for (const field of ["baseFigureCaption", "currentFigureCaption", "externalFigureCaption", "baseFigureAuthorExplanation", "currentFigureAuthorExplanation", "externalFigureAuthorExplanation"]) if (block[field] !== undefined && typeof block[field] !== "string") fail();
+    const blockRevisionIds = new Set<string>();
+    if (block.wordRevisions !== undefined) for (const rawRevision of array(block.wordRevisions)) {
+      const revision = record(rawRevision);
+      strings(revision, ["id", "bookmark", "deletedText", "insertedText"]);
+      wordRevisionIds([revision.id]);
+      if (!(revision.bookmark as string).length || (revision.bookmark as string).length > 256 ||
+        !Number.isSafeInteger(revision.start) || !Number.isSafeInteger(revision.end) || Number(revision.start) < 0 ||
+        Number(revision.end) < Number(revision.start) || Number(revision.end) > (block.baseText as string).length ||
+        (block.baseText as string).slice(Number(revision.start), Number(revision.end)) !== revision.deletedText ||
+        revisionIds.has(String(revision.id))) fail();
+      revisionIds.add(String(revision.id));
+      blockRevisionIds.add(String(revision.id));
+    }
+    const merge = block.wordMerge === undefined ? undefined : record(block.wordMerge);
+    if (block.status === "word_merged" && merge?.kind !== "merged") fail();
+    if (merge?.kind === "merged") {
+      const text = merge.text;
+      if (typeof text !== "string" || !["word_merged", "external_only", "unchanged"].includes(String(block.status))) return fail();
+      const edits = array(merge.edits), editedIds = new Set<string>();
+      let end = 0;
+      for (const rawEdit of edits) {
+        const edit = record(rawEdit), revisionId = String(edit.revisionId);
+        if (!blockRevisionIds.has(revisionId) || editedIds.has(revisionId) || !Number.isSafeInteger(edit.start) || !Number.isSafeInteger(edit.end) ||
+          Number(edit.start) < end || Number(edit.end) < Number(edit.start) || Number(edit.end) > text.length) fail();
+        editedIds.add(revisionId); end = Number(edit.end);
+      }
+      if (!edits.length) fail();
+    } else if (merge?.kind === "conflict") {
+      wordRevisionIds(merge.revisionIds);
+      const ids = array(merge.revisionIds);
+      if (!ids.length || ids.some(id => !blockRevisionIds.has(String(id))) || block.status !== "conflict" || !["overlap_or_ambiguous", "source_changed", "alignment_limit"].includes(String(merge.reason))) fail();
+    } else if (merge) fail();
     const key = `${String(block.sectionId)}:${String(block.blockId)}`; if (ids.has(key)) fail(); ids.add(key);
   }
   unmapped(v.unmapped); issues(v.unsupported); issues(v.warnings);

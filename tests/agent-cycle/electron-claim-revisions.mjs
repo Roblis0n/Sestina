@@ -1,3 +1,4 @@
+import { projectSection, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -200,9 +201,9 @@ async function launch() {
   page = await app.firstWindow();
   page.setDefaultTimeout(25000);
   await page.waitForFunction(() => !!window.sestinaDesktop);
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await expect(
-    page.getByRole("button", { name: "外观", exact: true }),
+    page.getByRole("button", { name: "偏好设置", exact: true }),
   ).toBeVisible();
   page.on("pageerror", (e) => errors.push(`renderer:${e.message}`));
 }
@@ -299,8 +300,8 @@ async function selectProject(create = false) {
     .toBe(true);
 }
 async function addMaterial(name, text, target) {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
   await page.getByLabel("内容", { exact: true }).fill(text);
   await page.getByRole("button", { name: "保存候选", exact: true }).click();
   if (target)
@@ -340,14 +341,15 @@ async function material(name) {
 }
 const key = (m, f = "fragment-1") => `${m.artifactId}:${m.revisionId}:${f}`;
 async function selectRun(id) {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
+  await (await projectSection(page, "研究任务")).click();
   const runs = (await command("agent_list")).filter((r) => r.goal === goal),
     index = runs.findIndex((r) => r.id === id);
   assert.ok(index >= 0);
+  await showTaskList(page);
   await page
     .getByRole("region", { name: "研究任务", exact: true })
-    .locator(":scope > ul > li > button")
+    .locator(".task-browser__list > ul > li > button")
     .filter({ hasText: goal })
     .nth(index)
     .click();
@@ -490,16 +492,9 @@ try {
       .click();
     await expect(panel.locator("ins")).toHaveText("甲仅为相关观察😀。");
     for (const en of [false, true]) {
-      await page
-        .getByRole("button", { name: en ? "EN" : "中文", exact: true })
-        .click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       for (const theme of ["light", "dark", "high_contrast"]) {
-        await page
-          .getByRole("button", {
-            name: en ? "Appearance" : "外观",
-            exact: true,
-          })
-          .click();
+        await openPreferences(page);
         await page.locator(`input[name="theme"][value="${theme}"]`).check();
         await page
           .getByRole("button", {
@@ -577,8 +572,8 @@ try {
     await addMaterial("合成稿.md", original);
     await addMaterial("依据甲.txt", "来源甲：相关观察。\n");
     await addMaterial("独立依据.txt", "来源乙丙：不依赖来源甲的独立描述。\n");
-    await page.getByRole("button", { name: "研究任务", exact: true }).click();
-    await page.getByText("外部助手接入与能力", { exact: true }).click();
+    await (await projectSection(page, "研究任务")).click();
+    await openHostPanel(page);
     await page
       .getByRole("button", { name: "发现本机入口", exact: true })
       .click();
@@ -811,16 +806,9 @@ try {
     ).toHaveValue("甲仅为相关观察😀。");
     await shot("stale-baseline-input-retained");
     for (const en of [false, true]) {
-      await page
-        .getByRole("button", { name: en ? "EN" : "中文", exact: true })
-        .click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       for (const theme of ["light", "dark", "high_contrast"]) {
-        await page
-          .getByRole("button", {
-            name: en ? "Appearance" : "外观",
-            exact: true,
-          })
-          .click();
+        await openPreferences(page);
         await page.locator(`input[name="theme"][value="${theme}"]`).check();
         await page
           .getByRole("button", {
@@ -866,7 +854,7 @@ try {
         });
       }
     }
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     records.push("built_zh_en_three_themes_keyboard_200percent");
     stage = "full-reopen";
     const beforeReopen = requests.length;

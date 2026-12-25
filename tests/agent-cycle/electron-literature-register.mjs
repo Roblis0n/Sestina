@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -55,14 +56,14 @@ const launch = async (create) => {
   page = await app.firstWindow(); page.setDefaultTimeout(60000);
   page.on("pageerror", (error) => report.errors.push(error.message));
   page.on("request", (request) => { if (/^https?:/iu.test(request.url()) && !["localhost", "127.0.0.1", "sestina.local", "::1"].includes(new URL(request.url()).hostname)) report.externalRequests.push(request.url()); });
-  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await click(page, "中文");
+  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await switchLanguage(page, "zh-CN");
   report.pids.push(...(await app.evaluate(({ app: instance }) => instance.getAppMetrics())).map(({ pid, creationTime, type }) => ({ pid, creationTime, type, profile })));
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.restore(); win.setContentSize(1440, 1000); win.focus(); });
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await click(page, "选择文件夹");
   if (create) { await page.getByText("在此文件夹创建项目", { exact: true }).click(); await page.getByLabel("项目名称", { exact: true }).fill("合成文献清单研究项目"); await page.getByRole("checkbox").check(); await click(page, "创建项目"); }
   else await click(page, "打开项目");
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 120000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 120000 });
   await expect.poll(async () => { try { await read("agent_list"); return true; } catch { return false; } }).toBe(true);
 };
 const shutdown = async () => {
@@ -84,14 +85,14 @@ const approveReview = async (name) => {
   report.receipts.push(id);
 };
 const addMaterial = async (name, text) => {
-  await click(page, "材料与来源"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name); await page.getByLabel("内容", { exact: true }).fill(text); await click(page, "保存候选");
+  await (await projectSection(page, "材料与来源")).click(); await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name); await page.getByLabel("内容", { exact: true }).fill(text); await click(page, "保存候选");
   const row = page.locator(".kernel-review-list li").filter({ hasText: name }).last(); await click(row, "准备采纳审议"); await approveReview(`adopt-${report.receipts.length}`);
   const artifact = (await read("materials")).artifacts.find((item) => item.title === name); assert.ok(artifact?.activeRevisionId); return { artifactId: artifact.id, revisionId: artifact.activeRevisionId, name };
 };
 const taskPanel = () => page.locator("#research-workflow-inputs");
 const register = () => page.locator(".literature-register");
-const goRegister = async () => { await click(page, "研究任务"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = register(); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); await expect(panel.getByText("总条目", { exact: false }).first()).toBeVisible(); return panel; };
-const goBibliography = async () => { await click(page, "研究任务"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = page.getByText("文献格式交换与元数据核对", { exact: true }).locator(".."); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); return panel; };
+const goRegister = async () => { await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = register(); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); await expect(panel.getByText("总条目", { exact: false }).first()).toBeVisible(); return panel; };
+const goBibliography = async () => { await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = page.getByText("文献格式交换与元数据核对", { exact: true }).locator(".."); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); return panel; };
 const entries = (changed = false) => [
   { id: "only-meta", type: "article-journal", title: "仅有元数据的记录", author: [{ family: "Lin" }], DOI: "10.1234/meta" },
   { id: "abstract", type: "article-journal", title: "只有摘要的记录", author: [{ literal: "合成摘要作者" }], DOI: "10.1234/abstract" },
@@ -104,7 +105,7 @@ const importBibliography = async (changed = false, target = "") => {
   await panel.getByLabel("交换格式", { exact: true }).selectOption("csl-json"); await panel.getByLabel("原始条目", { exact: true }).fill(JSON.stringify(records)); await click(panel, "保存书目候选并检查冲突");
   await expect(panel).toContainText("冲突与不同版本关系");
   const candidate = (await read("materials")).candidates.filter((item) => item.material.name === "书目记录.json").at(-1); assert.ok(candidate);
-  await click(page, "材料与来源"); await click(page, "重新读取材料");
+  await (await projectSection(page, "材料与来源")).click();
   if (target) await page.getByRole("combobox", { name: /^采纳方式/u }).selectOption(target);
   const listed = (await read("materials")).candidates, index = listed.findIndex((item) => item.id === candidate.id); assert.ok(index >= 0);
   await click(page.locator(".kernel-review-list li").nth(index), "准备采纳审议");
@@ -122,13 +123,13 @@ const link = async (id, material, part) => { const current = (await view()).entr
 const appearance = async (name, target) => {
   for (const en of [false, true]) for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) for (const size of [100, 200]) {
     if (report.appearance.some((item) => item.name === name && item.en === en && item.theme === theme && item.width === width && item.size === size)) continue;
-    await click(page, en ? "EN" : "中文"); await click(page, en ? "Appearance" : "外观"); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await click(page, en ? "Apply appearance" : "应用外观");
+    await switchLanguage(page, en ? "en" : "zh-CN"); await openPreferences(page); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await click(page, en ? "Apply appearance" : "应用外观");
     await app.evaluate(({ BrowserWindow }, n) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(n, 980); }, width); await page.evaluate((percent) => { document.documentElement.style.fontSize = `${percent}%`; }, size);
     await expect(target).toBeVisible(); await target.scrollIntoViewIfNeeded(); const focus = target.locator('input,button,select,textarea,[tabindex="0"]').first(); await focus.focus(); await page.keyboard.press("Tab"); await page.keyboard.press("Shift+Tab");
     const measured = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth, focused: document.activeElement !== document.body }));
     assert.ok(measured.scrollWidth <= measured.clientWidth + 2 && measured.focused, `layout_or_focus:${name}:${en}:${theme}:${width}:${size}`); await shot(`${name}-${en ? "en" : "zh"}-${theme}-${width}-${size}`); report.appearance.push({ name, en, theme, width, size, ...measured });
   }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await click(page, "中文");
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await switchLanguage(page, "zh-CN");
 };
 try {
   const exists = await stat(join(project, ".sestina/state.sqlite")).then(() => true, () => false); if (exists && !resume) throw Error("existing_synthetic_project_preserved_use_resume"); if (!exists && resume) throw Error("resume_project_missing");

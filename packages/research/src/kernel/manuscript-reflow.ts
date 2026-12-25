@@ -11,6 +11,15 @@ export interface ManuscriptExternalAuthorMetadata {
   readonly fileAuthor?: string | null;
   readonly revisionAuthors?: readonly string[];
 }
+export interface ManuscriptExternalWordRevision {
+  readonly id: string;
+  readonly bookmark: string;
+  /** UTF-16 range in the block's frozen baseText. An insertion has start === end. */
+  readonly start: number;
+  readonly end: number;
+  readonly deletedText: string;
+  readonly insertedText: string;
+}
 export interface ManuscriptExternalFormatBlock {
   readonly sectionId: string;
   readonly blockId: string;
@@ -25,6 +34,7 @@ export interface ManuscriptExternalFormatBlock {
   readonly externalFigureCaption?: string;
   readonly baseFigureAuthorExplanation?: string;
   readonly externalFigureAuthorExplanation?: string;
+  readonly wordRevisions?: readonly ManuscriptExternalWordRevision[];
 }
 export interface ManuscriptExternalComment {
   readonly commentId: string;
@@ -145,8 +155,47 @@ function parseAuthorMetadata(value: unknown): ManuscriptExternalAuthorMetadata {
   v.revisionAuthors?.forEach(author => { kernelText(author, 1024, true); });
   return { kind: v.kind, ...(v.fileAuthor !== undefined ? { fileAuthor: v.fileAuthor } : {}), ...(v.revisionAuthors !== undefined ? { revisionAuthors: v.revisionAuthors } : {}) };
 }
+function parseWordRevisionId(value: unknown): string {
+  if (typeof value !== "string" || !/^wordrev_[a-f0-9]{24}$/.test(value)) throw new KernelFault("invalid_record");
+  return value;
+}
+export function parseManuscriptExternalWordRevisionIds(value: unknown): readonly string[] {
+  const ids = boundedArray(value ?? [], 4096, parseWordRevisionId);
+  if (new Set(ids).size !== ids.length) throw new KernelFault("invalid_record");
+  return freezeKernel(ids.sort());
+}
+export function applyManuscriptExternalWordRevisions(baseText: string, revisions: readonly ManuscriptExternalWordRevision[]): string {
+  let cursor = 0;
+  const parts: string[] = [];
+  for (const revision of [...revisions].sort((a, b) => a.start - b.start)) {
+    const text = Array.from(revision.insertedText, character => "\\`*_~<>[]$#|".includes(character) ? `\\${character}` : character).join("");
+    parts.push(baseText.slice(cursor, revision.start), text);
+    cursor = revision.end;
+  }
+  return parts.join("") + baseText.slice(cursor);
+}
+function parseWordRevisions(value: unknown, baseText: string): ManuscriptExternalWordRevision[] {
+  const revisions = boundedArray(value, 4096, raw => {
+    const r = kernelRecord(raw, ["id", "bookmark", "start", "end", "deletedText", "insertedText"]);
+    const id = parseWordRevisionId(r.id);
+    if (typeof r.bookmark !== "string" || !/^sestina_n_[a-f0-9]{30,32}$/.test(r.bookmark)) throw new KernelFault("invalid_record");
+    kernelInteger(r.start, 0); kernelInteger(r.end, 0);
+    kernelText(r.deletedText, 2_097_152, true); kernelText(r.insertedText, 2_097_152, true);
+    if (r.start > r.end || r.end > baseText.length || r.deletedText !== baseText.slice(r.start, r.end) ||
+        r.deletedText === r.insertedText || /[\r\n\t]/.test(r.deletedText + r.insertedText) ||
+        (r.start !== 0 && /[\uDC00-\uDFFF]/.test(baseText[r.start] ?? "")) || (r.end !== 0 && /[\uDC00-\uDFFF]/.test(baseText[r.end] ?? "")))
+      throw new KernelFault("invalid_record");
+    return { id, bookmark: r.bookmark, start: r.start, end: r.end, deletedText: r.deletedText, insertedText: r.insertedText };
+  });
+  if (revisions.some((revision, i) => {
+    const previous = revisions[i - 1];
+    return previous && (revision.start <= previous.start || revision.start < previous.end);
+  }))
+    throw new KernelFault("invalid_record");
+  return revisions;
+}
 function parseExternalBlock(value: unknown): ManuscriptExternalFormatBlock {
-  const b = kernelRecord(value, ["sectionId", "blockId", "kind", "baseText", "externalText", "locator", "anchorStatus", "nodeKind", "sourceShapeDigest", "baseFigureCaption", "externalFigureCaption", "baseFigureAuthorExplanation", "externalFigureAuthorExplanation"]);
+  const b = kernelRecord(value, ["sectionId", "blockId", "kind", "baseText", "externalText", "locator", "anchorStatus", "nodeKind", "sourceShapeDigest", "baseFigureCaption", "externalFigureCaption", "baseFigureAuthorExplanation", "externalFigureAuthorExplanation", "wordRevisions"]);
   kernelText(b.sectionId, 128); kernelText(b.blockId, 128); kernelText(b.kind, 64); kernelText(b.nodeKind, 64);
   kernelText(b.baseText, 2_097_152, true); kernelText(b.externalText, 2_097_152, true);
   if (!["verified", "missing", "duplicate", "moved", "invalid", "manual", "unmapped", "legacy_unmapped"].includes(String(b.anchorStatus))) throw new KernelFault("invalid_record");
@@ -158,7 +207,10 @@ function parseExternalBlock(value: unknown): ManuscriptExternalFormatBlock {
     return text;
   };
   const baseFigureCaption = optionalText("baseFigureCaption"), externalFigureCaption = optionalText("externalFigureCaption"),
-    baseFigureAuthorExplanation = optionalText("baseFigureAuthorExplanation"), externalFigureAuthorExplanation = optionalText("externalFigureAuthorExplanation");
+    baseFigureAuthorExplanation = optionalText("baseFigureAuthorExplanation"), externalFigureAuthorExplanation = optionalText("externalFigureAuthorExplanation"),
+    wordRevisions = b.wordRevisions === undefined ? undefined : parseWordRevisions(b.wordRevisions, b.baseText);
+  if (wordRevisions && (!wordRevisions.length || b.anchorStatus !== "verified" || b.externalText !== b.baseText || b.nodeKind !== "markdown_block"))
+    throw new KernelFault("invalid_record");
   return { sectionId: b.sectionId, blockId: b.blockId, kind: b.kind, baseText: b.baseText, externalText: b.externalText,
     locator: parseLocator(b.locator), anchorStatus: b.anchorStatus as ManuscriptExternalAnchorStatus, nodeKind: b.nodeKind,
     ...(b.sourceShapeDigest !== undefined ? { sourceShapeDigest: b.sourceShapeDigest } : {}),
@@ -166,6 +218,7 @@ function parseExternalBlock(value: unknown): ManuscriptExternalFormatBlock {
     ...(externalFigureCaption !== undefined ? { externalFigureCaption } : {}),
     ...(baseFigureAuthorExplanation !== undefined ? { baseFigureAuthorExplanation } : {}),
     ...(externalFigureAuthorExplanation !== undefined ? { externalFigureAuthorExplanation } : {}),
+    ...(wordRevisions ? { wordRevisions } : {}),
   };
 }
 function parseUnmapped(value: unknown): ManuscriptExternalUnmappedBlock {
@@ -257,12 +310,17 @@ function boundedArray<T>(value: unknown, limit: number, parse: (input: unknown) 
   if (!Array.isArray(value) || value.length > limit) throw new KernelFault("invalid_record");
   return value.map(parse);
 }
+function validateWordRevisionIds(blocks: readonly ManuscriptExternalFormatBlock[], format: ManuscriptExternalFileFormat) {
+  const ids = blocks.flatMap(block => block.wordRevisions?.map(revision => revision.id) ?? []);
+  if ((ids.length && format !== "docx") || ids.length > 4096 || new Set(ids).size !== ids.length) throw new KernelFault("invalid_record");
+}
 
 export function parseManuscriptExternalFormatResult(input: unknown): ManuscriptExternalFormatResult {
   const v = kernelRecord(input, ["format", "parserVersion", "rawDigest", "rawBytes", "authorMetadata", "blocks", "comments", "unmapped", "unsupported", "warnings"]);
   if (v.format !== "markdown" && v.format !== "docx") throw new KernelFault("invalid_record");
   kernelText(v.parserVersion, 160); kernelSha(v.rawDigest); kernelInteger(v.rawBytes, 0);
   const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), comments = boundedArray(v.comments ?? [], 20_000, parseExternalComment), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
+  validateWordRevisionIds(blocks, v.format);
   if (new Set(blocks.map(block => `${block.sectionId}\0${block.blockId}`)).size !== blocks.length || new Set(unmapped.map(block => block.id)).size !== unmapped.length) throw new KernelFault("invalid_record");
   return freezeKernel({ format: v.format, parserVersion: v.parserVersion, rawDigest: v.rawDigest, rawBytes: v.rawBytes,
     authorMetadata: parseAuthorMetadata(v.authorMetadata), blocks, comments, unmapped, unsupported, warnings });
@@ -281,6 +339,7 @@ export function parseManuscriptExternalSnapshot(input: unknown, projectId?: stri
   if (typeof b.candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(b.candidateId)) throw new KernelFault("invalid_record");
   if (b.projectId !== v.projectId || b.manuscriptId !== v.manuscriptId) throw new KernelFault("relation_mismatch");
   const blocks = boundedArray(v.blocks, 20_000, parseExternalBlock), comments = boundedArray(v.comments ?? [], 20_000, parseExternalComment), unmapped = boundedArray(v.unmapped, 20_000, parseUnmapped), unsupported = boundedArray(v.unsupported, 4096, parseIssue), warnings = boundedArray(v.warnings, 4096, parseIssue);
+  validateWordRevisionIds(blocks, v.fileFormat);
   if (new Set(blocks.map(block => `${block.sectionId}\0${block.blockId}`)).size !== blocks.length || new Set(unmapped.map(block => block.id)).size !== unmapped.length) throw new KernelFault("invalid_record");
   return freezeKernel({ format: MANUSCRIPT_EXTERNAL_SNAPSHOT_FORMAT, schemaVersion: MANUSCRIPT_EXTERNAL_SNAPSHOT_SCHEMA, projectId: v.projectId, manuscriptId: v.manuscriptId,
     snapshotId: v.snapshotId, rawCandidateId: v.rawCandidateId, fileFormat: v.fileFormat, name: v.name, createdAt: v.createdAt, rawDigest: v.rawDigest, parserVersion: v.parserVersion,

@@ -1,3 +1,4 @@
+import { projectSection, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -64,7 +65,7 @@ const launch = async () => {
   page.setDefaultTimeout(20000);
   page.on("pageerror", (e) => report.errors.push(e.message));
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await expect(
     page.getByRole("button", { name: "选择文件夹", exact: true }),
   ).toBeVisible();
@@ -153,7 +154,7 @@ const pickProject = async () => {
 const panel = () =>
   page.getByRole("region", { name: "论文结果复现", exact: true });
 const go = async () => {
-  await page.getByRole("button", { name: "论文结果复现", exact: true }).click();
+  await (await projectSection(page, "论文结果复现")).click();
   await expect(
     panel().getByRole("button", { name: "刷新实际记录", exact: true }),
   ).toBeEnabled();
@@ -175,14 +176,14 @@ const currentGroups = async () => (await read("reproduction_list")).groups;
 const importMaterial = async (name, content) => {
   const path = join(area, name);
   await writeFile(path, content);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({
       canceled: false,
       filePaths: [path],
     });
   }, path);
-  await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
   await trusted(
     () => page.getByRole("button", { name: "确认并保存", exact: true }).click(),
@@ -644,20 +645,13 @@ try {
   if (!report.appearanceChecked) {
     report.viewports = [];
     for (const en of [false, true]) {
-      await page
-        .getByRole("button", { name: en ? "EN" : "中文", exact: true })
-        .click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       for (const [theme, zh, english] of [
         ["light", "浅色", "Light"],
         ["dark", "深色", "Dark"],
         ["high_contrast", "高对比", "High contrast"],
       ]) {
-        await page
-          .getByRole("button", {
-            name: en ? "Appearance" : "外观",
-            exact: true,
-          })
-          .click();
+        await openPreferences(page);
         await page
           .getByRole("radio", { name: en ? english : zh, exact: true })
           .check();
@@ -754,7 +748,7 @@ try {
     report.appearanceChecked = true;
     await checkpoint("appearance");
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   const beforeRuns = await read("agent_list");
   await shutdown();
   await launch();

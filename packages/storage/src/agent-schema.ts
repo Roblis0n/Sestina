@@ -1,6 +1,6 @@
 import type { Migration } from "./migrator.js";
 
-export const AGENT_SCHEMA_VERSION = 58;
+export const AGENT_SCHEMA_VERSION = 59;
 export const AGENT_TABLE_SQL = {
   research_author_matrix_events: `CREATE TABLE research_author_matrix_events (project_id TEXT NOT NULL, matrix_id TEXT NOT NULL, sequence INTEGER NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,matrix_id,sequence), UNIQUE(project_id,matrix_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
   research_literature_register_events: `CREATE TABLE research_literature_register_events (project_id TEXT NOT NULL, sequence INTEGER NOT NULL, request_id TEXT NOT NULL, input_hash TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data) AND length(data)<=2097152), PRIMARY KEY(project_id,sequence), UNIQUE(project_id,request_id), FOREIGN KEY(project_id) REFERENCES research_projects(project_id)) STRICT`,
@@ -223,4 +223,11 @@ export const migration058: Migration = {
   version: 58,
   name: "058-opinion-author-basis",
   up() { /* Compatibility gate only; no DDL or historical record rewrite. */ },
+};
+
+/** Managed CSV joins include source-version and record provenance. */
+export const migration059: Migration = {
+  version: 59,
+  name: "059-csv-table-join",
+  up() { /* Format gate only; no DDL or historical record rewrite. */ },
 };

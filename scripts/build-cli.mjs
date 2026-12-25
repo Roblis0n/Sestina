@@ -16,6 +16,7 @@ await build({
   platform: "node",
   format: "esm",
   target: "node24",
+  external: ["@napi-rs/canvas"],
   outfile: resolve(outputDirectory, "cli.js"),
   banner: {
     js: "import { createRequire as __sestinaCreateRequire } from 'node:module';\nconst require = __sestinaCreateRequire(import.meta.url);",

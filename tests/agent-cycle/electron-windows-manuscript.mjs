@@ -1,3 +1,4 @@
+import { projectSection, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -59,11 +60,11 @@ const launch = async () => {
   page = await app.firstWindow(); page.setDefaultTimeout(20000);
   page.on("pageerror", error => report.errors.push(error.message));
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究稿件", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "研究稿件"))).toBeVisible();
 };
 const shutdown = async () => {
   if (!app) return; const previous = app; app = undefined;
@@ -77,7 +78,7 @@ const shot = async name => {
   const path = join(area, `${name}.png`); await writeFile(path, Buffer.from(png, "base64")); report.screenshots.push(path);
 };
 const panel = () => page.getByRole("region", { name: "研究稿件", exact: true });
-const go = async () => { await page.getByRole("button", { name: "研究稿件", exact: true }).click(); await expect(panel()).toBeVisible(); };
+const go = async () => { await (await projectSection(page, "研究稿件")).click(); await expect(panel()).toBeVisible(); };
 const button = name => panel().getByRole("button", { name, exact: true }).click();
 const selected = async () => {
   const catalog = await command("manuscripts");
@@ -116,7 +117,7 @@ const trustedAction = async (trigger, required, credential = false) => {
   }
 };
 const configurePi = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const connections = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first();
   if (!(await connections.evaluate(element => element.open))) await connections.locator("summary").click();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
@@ -355,9 +356,9 @@ try {
     await button("生成交接包预览");
     report.viewports = [];
     for (const en of [false, true]) {
-      await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) {
-        await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+        await openPreferences(page);
         await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
         await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
         for (const width of [1100, 1440]) {
@@ -378,7 +379,7 @@ try {
         }
       }
     }
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     await page.keyboard.press("Tab"); assert.ok(await page.locator(":focus").count());
     const before = await selected(); assert.equal(before.manuscript.language, "zh-CN"); assert.ok(before.markdown.includes(report.authorText));
     report.appearanceChecked = true; await checkpoint("appearance");

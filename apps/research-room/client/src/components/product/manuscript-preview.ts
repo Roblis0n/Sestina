@@ -1,4 +1,5 @@
 import type { ManuscriptCitationDto, ManuscriptCitationReferenceIdDto, ManuscriptDocumentDto, ManuscriptReadDto, ManuscriptsDto } from "../../api/manuscript-dto.js";
+import { manuscriptObjectNumbering, manuscriptObjectReferenceAnchor, manuscriptObjectReferenceLabel, manuscriptObjectReferencePattern, type ManuscriptObjectKind } from "../../api/manuscript-reference-display.js";
 
 export function figureAssetPath(artifactId: string, revisionId: string) {
   return `figures/${artifactId}/${revisionId}/figure.svg`;
@@ -39,6 +40,8 @@ export function manuscriptReferenceResolver(document: ManuscriptDocumentDto, pro
 
 export function markdownFor(document: ManuscriptDocumentDto, projection: readonly ManuscriptCitationReferenceIdDto[] = [], projectionDocument: ManuscriptDocumentDto = document): string {
   const bibliographyNumber = new Map(document.references.map((reference, index) => [reference.id, index + 1]));
+  const numbering = manuscriptObjectNumbering(document);
+  const showObjects = document.sections.some(section => section.blocks.some(block => Boolean(block.tableTitle) || manuscriptObjectReferencePattern().test(block.text)));
   const referenceFor = manuscriptReferenceResolver(document, projection, projectionDocument);
   const references = document.references.map((reference, index) => {
     const authors = reference.authors.length ? reference.authors.join(", ") : "作者缺失 / Author metadata missing";
@@ -53,8 +56,7 @@ export function markdownFor(document: ManuscriptDocumentDto, projection: readonl
   const sections = document.sections.map((section) => {
     const body = section.blocks.map((block) => {
       if (block.kind === "figure" && block.figureRef) {
-        const number = document.sections.flatMap((entry) => entry.blocks).filter((entry) => entry.kind === "figure").findIndex((entry) => entry.id === block.id) + 1;
-        const label = isEnglish(document.language) ? `Figure ${number}` : `图 ${number}`;
+        const label = numbering.get(block.id)?.label ?? "";
         const authorExplanation = block.figureAuthorExplanation ?? "";
         const explanation = authorExplanation.trim()
           ? `\n\n> ${isEnglish(document.language) ? "Author explanation (not assessed):" : "作者解释（未评估）："} ${authorExplanation}`
@@ -65,7 +67,12 @@ export function markdownFor(document: ManuscriptDocumentDto, projection: readonl
       const status = block.updateStatus === "needs_calibration" || block.bindingStatus === "needs_calibration" ? "\n\n> [!CAUTION] 数值或来源语境待校准；作者文字已保留。" : block.updateStatus === "missing" || block.basis === "missing" ? "\n\n> [!NOTE] 待补：此处没有可用的已选来源或已执行结果。" : block.basis === "adopted_plan" ? "\n\n> 研究计划（已采纳设计；不代表已执行）。" : block.basis === "reproduction_report" ? "\n\n> 复现报告原文；请区分真实运行、事后对照、技术演示、未比较项与作者解释。" : block.basis === "hypothesis" || block.basis === "model_candidate" || block.basis === "author_claim" ? `\n\n> ${block.basis === "hypothesis" ? "待检验假设" : block.basis === "model_candidate" ? "模型候选，待作者采纳" : "作者主张"}。` : "";
       const citationMarks = block.citations.map((citation) => `[${bibliographyNumber.get(referenceFor(citation)?.id ?? "") ?? "?"}]`).join("");
       const sourceMarks = block.resultRefs.length ? `\n\n> 结果来源：${block.resultRefs.map((ref) => `${ref.sourceKind}/${ref.runId}/${ref.jobAttemptId} · ${ref.output.name} (${ref.output.digest.slice(0, 12)})`).join("；")}` : "";
-      return `${block.text}${citationMarks}${status}${sourceMarks}`;
+      const body = block.text.replace(manuscriptObjectReferencePattern(), (_token, rawKind: string, blockId: string) => {
+        const kind = rawKind as ManuscriptObjectKind, target = { kind, blockId }, label = manuscriptObjectReferenceLabel(numbering, target, document.language);
+        return numbering.get(blockId)?.kind === kind ? `[${label}](#${manuscriptObjectReferenceAnchor(target)})` : label;
+      });
+      const title = block.kind === "table" && showObjects ? `**${numbering.get(block.id)?.label ?? ""}${block.tableTitle ? `. ${block.tableTitle}` : ""}**\n\n` : "";
+      return `${title}${body}${citationMarks}${status}${sourceMarks}`;
     }).filter(Boolean);
     if (section.kind === "references" && references.length > 0) body.push(references);
     return `## ${section.title}${body.length ? `\n\n${body.join("\n\n")}` : ""}`;

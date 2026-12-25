@@ -8,7 +8,6 @@ import type {
   PreparedReviewDto,
   ProjectOpenResultDto,
   ProviderSaveInput,
-  ProviderStatusDto,
   ResearchRoomReceiptDto,
   ResearchRoomStateDto,
   SelectedDirectoryPreviewDto,
@@ -31,6 +30,8 @@ import { ProjectShell } from "../screens/ProjectShell.js";
 import { StartCenter } from "../screens/StartCenter.js";
 import { KernelProjectWorkspace } from "../screens/KernelProjectWorkspace.js";
 import { desktop } from "../api/desktop.js";
+import { isKernelEntry } from "./kernel-entry.js";
+import { useProviderSettings } from "./useProviderSettings.js";
 
 type Phase =
   "boot" | "language" | "start" | "brief" | "shell" | "fatal" | "kernel";
@@ -52,9 +53,13 @@ export function App() {
   const [phase, setPhase] = useState<Phase>("boot");
   const [status, setStatus] = useState<StatusDto>();
   const [language, setLanguage] = useState<AppLanguage>("zh-CN");
-  const [provider, setProvider] = useState<ProviderStatusDto>();
-  const [secondOpinionProvider, setSecondOpinionProvider] =
-    useState<ProviderStatusDto>();
+  const {
+    provider, setProvider,
+    secondProvider: secondOpinionProvider, setSecondProvider: setSecondOpinionProvider,
+    providerOpen, setProviderOpen,
+    secondOpen: secondOpinionProviderOpen, setSecondOpen: setSecondOpinionProviderOpen,
+    connectionError, retry, loadBoth,
+  } = useProviderSettings(phase === "kernel", language);
   const [state, setState] = useState<ResearchRoomStateDto>();
   const [openedProject, setOpenedProject] = useState<{
     readonly id: string;
@@ -68,9 +73,6 @@ export function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorSelection, setInspectorSelection] =
     useState<InspectorSelection>();
-  const [providerOpen, setProviderOpen] = useState(false);
-  const [secondOpinionProviderOpen, setSecondOpinionProviderOpen] =
-    useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
@@ -127,25 +129,20 @@ export function App() {
     async (initialStatus: StatusDto, activeLanguage: AppLanguage) => {
       setStatus(initialStatus);
       setLanguage(activeLanguage);
-      const [providerStatus, secondOpinionProviderStatus] = await Promise.all([
-        researchRoomApi.provider(),
-        researchRoomApi.secondOpinionProvider(),
-      ]);
-      setProvider(providerStatus);
-      setSecondOpinionProvider(secondOpinionProviderStatus);
+      const path = window.location.pathname;
+      const projectPath = path.startsWith("/project/");
+      if (!projectPath) await loadBoth();
       const kernelSession = (await researchRoomApi.kernelSession()) as {
         projectId: string | null;
       };
       if (
-        /^\/project\/(kernel|today|reviews|state|search|settings|history)(\/|$)/.test(
-          window.location.pathname,
-        ) ||
-        (kernelSession.projectId &&
-          window.location.pathname.startsWith("/project/"))
+        isKernelEntry(path) ||
+        (kernelSession.projectId && projectPath)
       ) {
         setPhase("kernel");
         return;
       }
+      if (projectPath) await loadBoth();
       if (!initialStatus.projectOpen) {
         setPhase("start");
         setRuntime("ready");
@@ -181,7 +178,7 @@ export function App() {
       setRuntime("ready");
       showNotice(t(activeLanguage, "restored"), "ready");
     },
-    [showNotice],
+    [loadBoth, showNotice],
   );
 
   useEffect(() => {
@@ -575,7 +572,10 @@ export function App() {
   const chrome =
     phase !== "language" && phase !== "boot" ? (
       <AppChrome
-        Recovery={RecoveryDialog}
+        recovery={{
+          Dialog: RecoveryDialog, open: recoveryOpen, available: recoveryAvailable,
+          setOpen: setRecoveryOpen, onRestored: recoveryRestored, onNotice: showNotice,
+        }}
         candidate={phase === "kernel"}
         language={language}
         provider={provider}
@@ -584,15 +584,13 @@ export function App() {
         busy={busy}
         providerOpen={providerOpen}
         secondOpinionProviderOpen={secondOpinionProviderOpen}
+        {...(phase === "kernel" ? { connectionError, onReloadConnection: retry } : {})}
         appearanceOpen={appearanceOpen}
-        recoveryOpen={recoveryOpen}
-        recoveryAvailable={recoveryAvailable}
         appearance={appearance}
         onLanguage={(next) => void changeLanguage(next)}
         onProviderOpen={setProviderOpen}
         onSecondOpinionProviderOpen={setSecondOpinionProviderOpen}
         onAppearanceOpen={setAppearanceOpen}
-        onRecoveryOpen={setRecoveryOpen}
         onAppearance={applyAppearance}
         onSaveProvider={saveProvider}
         onDeleteProviderConfig={deleteProviderConfig}
@@ -601,8 +599,6 @@ export function App() {
         onDeleteSecondOpinionProviderConfig={deleteSecondOpinionProviderConfig}
         onDeleteSecondOpinionProviderSecret={deleteSecondOpinionProviderSecret}
         onTestSecondOpinionProvider={testSecondOpinionProvider}
-        onRecoveryRestored={recoveryRestored}
-        onNotice={showNotice}
         onError={(message) => {
           showNotice(message, "danger");
         }}
@@ -692,7 +688,16 @@ export function App() {
           }}
           onBack={() => {
             window.history.replaceState({}, "", "/");
-            setPhase("start");
+            setPhase("boot");
+            void runBusy(async () => {
+              try {
+                await loadBoth();
+                setPhase("start");
+              } catch (error) {
+                setPhase("fatal");
+                handleFailure(error);
+              }
+            });
           }}
         />
       ) : null}

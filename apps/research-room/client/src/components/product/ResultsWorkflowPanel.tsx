@@ -1,4 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  decodeAnalysisTableJoinOriginalMethod,
+  type AnalysisTableJoinOriginalMethodDto,
+} from "../../api/analysis-table-join-dto.js";
 import { OlsResultsTable } from "./OlsResultsTable.js";
 import { OlsComparisonPanel } from "./OlsComparisonPanel.js";
 import { researchRoomApi } from "../../api/client.js";
@@ -20,8 +24,15 @@ import {
 } from "../../api/results-dto.js";
 import type { MaterialListDto } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
+import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+import type { OpinionResultsTaskPrefill } from "./opinion-task-handoff.js";
 import { ResultsFigurePanel } from "./ResultsFigurePanel.js";
 import { ResultsDraftPanel } from "./ResultsDraftPanel.js";
+import { AnalysisTableJoinSource } from "./AnalysisTableJoinPreview.js";
+import { AnalysisTableJoinImpact } from "./AnalysisTableJoinImpact.js";
+import { AnalysisTableJoinActualComparison } from "./AnalysisTableJoinActualComparison.js";
+import { AnalysisUnitsForResult } from "./AnalysisUnits.js";
+import { ResearchWorkflowPanel } from "./ResearchWorkflowPanel.js";
 
 export const resultMetricLabel = (id: string, en: boolean) =>
   ({
@@ -57,7 +68,14 @@ export function ResultsWorkflowPanel({
   managedPi,
   materials,
   runs,
+  visible = true,
+  designStepPrefill,
+  opinionPrefill,
+  onOpinionPrefillApplied,
+  onUseIndependentResults,
+  onReturnDesign,
   onCreated,
+  onAnalysisCreated,
   onReview,
 }: {
   projectId: string;
@@ -67,11 +85,19 @@ export function ResultsWorkflowPanel({
   managedPi: AgentScopeDto["managedPi"] | undefined;
   materials: MaterialListDto;
   runs: AgentRunDto[];
+  visible?: boolean;
+  designStepPrefill?: ResearchDesignStepPrefillDto;
+  opinionPrefill?: OpinionResultsTaskPrefill;
+  onOpinionPrefillApplied?: (prefill: OpinionResultsTaskPrefill) => void;
+  onUseIndependentResults?: () => void;
+  onReturnDesign?: () => void;
   onCreated: (r: AgentRunDto) => void;
+  onAnalysisCreated: (r: AgentRunDto) => void;
   onReview: (review: KernelReviewDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
   const [sources, setSources] = useState<ResultsSourceDto[]>([]),
+    [localDescriptiveSourceIds, setLocalDescriptiveSourceIds] = useState<string[]>([]),
     [localDrafts, setLocalDrafts] = useState<NonNullable<ResultsSourcesDto["localDrafts"]>>([]),
     [unavailableDrafts, setUnavailableDrafts] = useState<NonNullable<ResultsSourcesDto["unavailableLocalDrafts"]>>([]),
     [localChoice, setLocalChoice] = useState(""),
@@ -85,6 +111,17 @@ export function ResultsWorkflowPanel({
     [localResult, setLocalResult] = useState<ResultsViewDto>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const [independentFromDesign, setIndependentFromDesign] = useState(false);
+  const [originalAnalysis, setOriginalAnalysis] = useState<{ runId: string; config: AnalysisTableJoinOriginalMethodDto }>();
+  const currentSelection = useRef({ sourceId: "", opening: false });
+  const resultsVisible = useRef(visible);
+  const reuseButton = useRef<HTMLButtonElement>(null);
+  const restoreReuseFocus = useRef(false);
+  const opinionApplied = useRef<OpinionResultsTaskPrefill | undefined>(undefined);
+  const onOpinionApplied = useRef(onOpinionPrefillApplied);
+  onOpinionApplied.current = onOpinionPrefillApplied;
+  const userEdited = useRef(false);
   const root = useRef<HTMLDetailsElement>(null),
     pending = useRef<{
       key: string;
@@ -94,6 +131,20 @@ export function ResultsWorkflowPanel({
     dirty = useRef(false),
     localPending = useRef<{ key: string; requestId: string } | null>(null);
   dirty.current = Boolean(selected || goal);
+  useLayoutEffect(() => { resultsVisible.current = visible; }, [visible]);
+  useLayoutEffect(() => {
+    if (!originalAnalysis && restoreReuseFocus.current) {
+      reuseButton.current?.focus();
+      restoreReuseFocus.current = false;
+    }
+  }, [originalAnalysis]);
+  const selectResult = (sourceId: string) => {
+    currentSelection.current = { sourceId, opening: false };
+    setOriginalAnalysis(undefined);
+    setSelected(sourceId);
+  };
+  const canOpenAnalysis = (origin: typeof currentSelection.current, sourceId: string) =>
+    resultsVisible.current && currentSelection.current === origin && origin.sourceId === sourceId && !origin.opening;
   const reset = () => {
     setPreview(undefined);
   };
@@ -103,9 +154,8 @@ export function ResultsWorkflowPanel({
     try {
       await work();
     } catch (e) {
-      setError(
-        `${say("操作未完成，选择与输入已保留。", "The operation did not complete; your input is retained.")} (${e && typeof e === "object" && "code" in e ? String(e.code) : e instanceof Error ? e.message : "operation_failed"})`,
-      );
+      const code = e && typeof e === "object" && "code" in e ? String(e.code) : e instanceof Error ? e.message : "operation_failed";
+      setError(`${say("操作未完成，选择与输入已保留。", "The operation did not complete; your input is retained.")} (${code})`);
     } finally {
       setBusy(false);
     }
@@ -118,8 +168,10 @@ export function ResultsWorkflowPanel({
       decodeResultsSources,
     );
     setSources(v.sources);
+    setLocalDescriptiveSourceIds(v.localDescriptiveSourceIds ?? []);
     setLocalDrafts(v.localDrafts ?? []);
     setUnavailableDrafts(v.unavailableLocalDrafts ?? []);
+    setSourcesLoaded(true);
     return v.sources;
   };
   useEffect(() => {
@@ -127,6 +179,28 @@ export function ResultsWorkflowPanel({
       await load();
     });
   }, [projectId, runs.length]);
+  useEffect(() => {
+    if (designStepPrefill?.prefill.workflow.kind !== "results_draft" || !sourcesLoaded) return;
+    const config = designStepPrefill.prefill.workflow.config as {
+      selectedSources?: { sourceId?: string }[];
+      metrics?: string[];
+      groups?: string[];
+      includeMissingGroup?: boolean;
+      writingGoal?: string;
+    };
+    const sourceId = config.selectedSources?.[0]?.sourceId;
+    if (!sourceId || !sources.some((source) => source.sourceId === sourceId)) {
+      setError(say("设计绑定的结果已不可用，请返回设计核对来源。", "The result bound to this design is unavailable. Return to the design and check its source."));
+      return;
+    }
+    selectResult(sourceId);
+    setMetrics(config.metrics ?? []);
+    setGroups(config.groups ?? []);
+    setIncludeMissingGroup(config.includeMissingGroup === true);
+    setGoal(config.writingGoal ?? "");
+    setOutbound(false);
+    setPreview(undefined);
+  }, [designStepPrefill, sources, sourcesLoaded]);
   useEffect(() => {
     const choose = (event: Event) => {
       const ref = (
@@ -136,8 +210,12 @@ export function ResultsWorkflowPanel({
           planId?: string;
         }>
       ).detail;
+      const opening = { ...currentSelection.current, opening: true };
+      currentSelection.current = opening;
+      setOriginalAnalysis(undefined);
       void act(async () => {
-        const choices = await load(),
+        try {
+          const choices = await load(),
           chosen = choices.find(
             (s) =>
               s.ref.runId === ref.runId &&
@@ -145,22 +223,27 @@ export function ResultsWorkflowPanel({
               (!ref.candidateId ||
                 s.ref.output.candidateId === ref.candidateId),
           );
-        if (chosen) {
-          setSelected(chosen.sourceId);
-          setGroups((chosen.statistics.groups ?? []).map((g) => g.group).filter((group): group is string => group !== null));
-          setMetrics([...resultsMetricsForMethod(chosen.method)]);
-          setIncludeMissingGroup(false);
-          reset();
-        } else
-          setError(
-            say(
-              "该运行暂无可核验的受支持统计产物。",
-              "This run has no verifiable supported statistics output.",
-            ),
-          );
-        if (root.current) {
-          root.current.open = true;
-          root.current.scrollIntoView({ block: "start" });
+          if (currentSelection.current !== opening) return;
+          if (chosen) {
+            selectResult(chosen.sourceId);
+            setGroups((chosen.statistics.groups ?? []).map((g) => g.group).filter((group): group is string => group !== null));
+            setMetrics([...resultsMetricsForMethod(chosen.method)]);
+            setIncludeMissingGroup(false);
+            reset();
+          } else
+            setError(
+              say(
+                "该运行暂无可核验的受支持统计产物。",
+                "This run has no verifiable supported statistics output.",
+              ),
+            );
+          if (root.current) {
+            root.current.open = true;
+            root.current.scrollIntoView({ block: "start" });
+          }
+        } finally {
+          if (currentSelection.current === opening)
+            currentSelection.current = { sourceId: opening.sourceId, opening: false };
         }
       });
     };
@@ -172,6 +255,7 @@ export function ResultsWorkflowPanel({
         if (d)
           d.discard = () => {
             dirty.current = false;
+            userEdited.current = false;
           };
       }
     };
@@ -182,9 +266,49 @@ export function ResultsWorkflowPanel({
       window.removeEventListener("sestina-before-navigate", leave);
     };
   }, [projectId]);
+  useEffect(() => {
+    if (!opinionPrefill || opinionApplied.current === opinionPrefill) return;
+    if (userEdited.current) {
+      setError(say("当前结果表单有未保存的编辑，请先处理后再从意见重试。", "This results form has unsaved edits. Resolve them before retrying from the opinion."));
+      return;
+    }
+    let active = true;
+    void load().then((choices) => {
+      if (!active) return;
+      if (userEdited.current) throw Error("results_unsaved_edits");
+      const chosen = choices.find((source) => source.ref.runId === opinionPrefill.source.runId && source.ref.output.candidateId === opinionPrefill.source.candidateId);
+      if (!chosen) throw Error("result_source_missing");
+      selectResult(chosen.sourceId);
+      setGroups((chosen.statistics.groups ?? []).map((group) => group.group).filter((group): group is string => group !== null));
+      setMetrics([...resultsMetricsForMethod(chosen.method)]);
+      setIncludeMissingGroup(false);
+      setPreview(undefined);
+      setError("");
+      opinionApplied.current = opinionPrefill;
+      onOpinionApplied.current?.(opinionPrefill);
+      if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+    }).catch((failure: unknown) => {
+      if (!active) return;
+      setError(failure instanceof Error && failure.message === "results_unsaved_edits"
+        ? say("当前结果表单有未保存的编辑，请先处理后再从意见重试。", "This results form has unsaved edits. Resolve them before retrying from the opinion.")
+        : say("无法读取意见所选的结果，请核对来源后重试。", "Could not read the result selected from the opinion. Check its source and retry."));
+    });
+    return () => { active = false; };
+  }, [opinionPrefill, projectId]);
   const chosen = sources.find((s) => s.sourceId === selected);
   const availableMetrics = chosen ? resultsMetricsForMethod(chosen.method) : [];
+  const exactRunInput = chosen?.ref.input;
+  const derivedInput = exactRunInput?.artifactId && exactRunInput.revisionId &&
+    materials.artifacts.some((artifact) => !artifact.tombstone && artifact.id === exactRunInput.artifactId &&
+      artifact.revisions.some((revision) => revision.id === exactRunInput.revisionId && revision.managedMaterial?.tableJoin))
+    ? { artifactId: exactRunInput.artifactId, revisionId: exactRunInput.revisionId }
+    : undefined;
   const availableGroups = chosen?.statistics.groups?.flatMap((group) => group.group === null ? [] : [group.group]) ?? [];
+  const canReuseOriginal = chosen?.ref.sourceKind === "analysis-job" && chosen.status === "completed" &&
+    chosen.method.id === "descriptive-statistics" && chosen.method.version === "2.0.0" &&
+    runs.some(run => run.id === chosen.ref.runId && run.scope.workflow?.kind === "analysis" &&
+      run.scope.workflow.config.backend === "trusted_statistics");
+  const canCreateLocalDescriptive = Boolean(chosen && localDescriptiveSourceIds.includes(chosen.sourceId));
   const hasMissingGroupBucket =
     chosen?.method.version === "2.0.0" &&
     chosen.method.variables.group !== null &&
@@ -197,13 +321,39 @@ export function ResultsWorkflowPanel({
           "Analysis results → tables and Results manuscript",
         )}
       </summary>
+      {originalAnalysis && (
+        <ResearchWorkflowPanel projectId={projectId} en={en} readOnly={readOnly} materials={materials} provider={null}
+          originalAnalysis={{
+            ...originalAnalysis,
+            onBack: () => {
+              restoreReuseFocus.current = true;
+              setOriginalAnalysis(undefined);
+            },
+          }}
+          onCreated={run => { setOriginalAnalysis(undefined); onAnalysisCreated(run); }}
+          onReview={onReview} />
+      )}
+      <div hidden={Boolean(originalAnalysis)}>
       <p>
         {say(
           "选择真实已执行的受管分析产物。表格与受管数字来自实际输出；观察、解释候选和局限分开，数值一致不证明科学解释成立。",
           "Select an actual executed managed analysis output. Tables and managed numbers come from that output. Observations, proposed interpretations and limitations remain separate; numerical agreement does not establish scientific validity.",
         )}
       </p>
-      <fieldset disabled={busy || readOnly}>
+      {designStepPrefill && (chosen?.method.id === "welch-two-sample" || chosen?.method.id === "ols-hc3") && <section aria-label={say("独立本地结果", "Independent local results")}>
+        <p role="status">{say(
+          "此结果类型使用本地生成，不能创建关联设计步骤的任务。可返回设计，或保留所选结果和写作目标继续独立的本地结果流程；独立流程不会关联此设计步骤。",
+          "This result type uses local generation and cannot create a task linked to the design step. Return to the design, or continue independent local generation with the selected result and writing goal. The independent flow is not linked to the design step.",
+        )}</p>
+        {onReturnDesign && <Button variant="quiet" onClick={onReturnDesign}>{say("返回设计", "Return to design")}</Button>}
+        {onUseIndependentResults && <Button onClick={() => { setIndependentFromDesign(true); onUseIndependentResults(); }}>{say("继续独立的本地结果流程", "Continue with independent local results")}</Button>}
+      </section>}
+      {independentFromDesign && !designStepPrefill ? <p role="status">{say("当前为独立结果流程，未关联原设计步骤。", "This is an independent results flow and is not linked to the design step.")}</p> : null}
+      {derivedInput && canReuseOriginal && (
+        <AnalysisTableJoinActualComparison key={chosen.sourceId} projectId={projectId} resultRef={chosen.ref} en={en}
+          readOnly={readOnly} sources={sources} onDraft={setLocalResult} onRefresh={load} onReview={onReview} />
+      )}
+      <fieldset disabled={busy || readOnly} onChangeCapture={() => { userEdited.current = true; }}>
         <legend>{say("结果写作范围", "Results writing scope")}</legend>
         <Button
           onClick={() =>
@@ -223,9 +373,10 @@ export function ResultsWorkflowPanel({
               "Select analysis job and output",
             )}
             value={selected}
+            disabled={Boolean(designStepPrefill)}
             onChange={(e) => {
               const s = sources.find((v) => v.sourceId === e.target.value);
-              setSelected(e.target.value);
+              selectResult(e.target.value);
               setGroups(s?.statistics.groups?.map((g) => g.group).filter((group): group is string => group !== null) ?? []);
               setMetrics(s ? [...resultsMetricsForMethod(s.method)] : []);
               setIncludeMissingGroup(false);
@@ -276,12 +427,66 @@ export function ResultsWorkflowPanel({
             {chosen.notes.map((n, i) => (
               <p key={i}>{n}</p>
             ))}
+            <AnalysisUnitsForResult key={chosen.sourceId} source={chosen} projectId={projectId} en={en} readOnly={readOnly} />
+            {derivedInput && chosen.method.id === "descriptive-statistics" && chosen.method.version === "2.0.0" &&
+              chosen.method.variables.group !== null && (
+                <div className="workflow-table-scroll analysis-table-join-table" role="region" tabIndex={0} aria-label={say("派生表分组统计", "Derived table group statistics")}>
+                  <table data-testid="results-table-join-groups">
+                    <caption>{say("派生表分组统计", "Derived table group statistics")}</caption>
+                    <thead>
+                      <tr><th scope="col">{say("组别", "Group")}</th><th scope="col">{say("有效观测数", "Valid observations")}</th><th scope="col">{resultMetricLabel("mean", en)}</th></tr>
+                    </thead>
+                    <tbody>
+                      {chosen.statistics.groups?.map((group) => (
+                        <tr key={JSON.stringify(group.group)}>
+                          <th scope="row">{group.group ?? <em>{say("分组缺失", "Missing group")}</em>}</th>
+                          <td>{displayStatistic(group.nonmissingRows, en)}</td>
+                          <td>{displayStatistic(group.mean, en)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            {derivedInput && (
+              <AnalysisTableJoinSource
+                key={chosen.sourceId}
+                projectId={projectId}
+                artifactId={derivedInput.artifactId}
+                revisionId={derivedInput.revisionId}
+                en={en}
+                inResults
+                renderAfter={baseline => (
+                  <AnalysisTableJoinImpact
+                    projectId={projectId}
+                    resultRef={chosen.ref}
+                    baseline={baseline}
+                    en={en}
+                    readOnly={readOnly}
+                    onReview={onReview}
+                    reuseButton={reuseButton}
+                    onPrepare={canReuseOriginal && !designStepPrefill ? async (table, signal) => {
+                      const origin = currentSelection.current;
+                      if (!canOpenAnalysis(origin, chosen.sourceId)) return false;
+                      const config = await researchRoomApi.kernel(projectId, "workflow_table_join_analysis_reuse",
+                        { input: { resultRef: chosen.ref, table } }, decodeAnalysisTableJoinOriginalMethod, signal);
+                      if (signal.aborted || !canOpenAnalysis(origin, chosen.sourceId)) return false;
+                      if (config.table.artifactId !== table.artifactId || config.table.revisionId !== table.revisionId)
+                        throw Error("invalid_analysis_table_join_projection");
+                      setOriginalAnalysis({ runId: chosen.ref.runId, config });
+                      return true;
+                    } : undefined}
+                  />
+                )}
+              />
+            )}
             {chosen.method.id !== "welch-two-sample" && chosen.method.id !== "ols-hc3" && <fieldset>
               <legend>{say("选择指标", "Select metrics")}</legend>
               {availableMetrics.map((m) => (
                 <label key={m}>
                   <input
                     type="checkbox"
+                    disabled={Boolean(designStepPrefill)}
                     checked={metrics.includes(m)}
                     onChange={(e) => {
                       setMetrics(
@@ -302,6 +507,7 @@ export function ResultsWorkflowPanel({
                 <label data-testid="results-missing-group">
                   <input
                     type="checkbox"
+                    disabled={Boolean(designStepPrefill)}
                     checked={includeMissingGroup}
                     onChange={(event) => {
                       setIncludeMissingGroup(event.target.checked);
@@ -315,6 +521,7 @@ export function ResultsWorkflowPanel({
                 <label key={group}>
                   <input
                     type="checkbox"
+                    disabled={Boolean(designStepPrefill)}
                     checked={groups.includes(group)}
                     onChange={(e) => {
                       setGroups(
@@ -359,6 +566,7 @@ export function ResultsWorkflowPanel({
             aria-label={say("Results 写作目标", "Results writing goal")}
             rows={3}
             value={goal}
+            readOnly={Boolean(designStepPrefill)}
             onChange={(e) => {
               setGoal(e.target.value);
               reset();
@@ -405,25 +613,28 @@ export function ResultsWorkflowPanel({
                 },
                 decodeLocalJson,
               );
-              setPreview(p as unknown as ResultsInputDto);
+              const prepared = p as unknown as ResultsInputDto;
+              setPreview(prepared);
             })
           }
         >
           {say("核对结果写作外发内容", "Inspect Results writing context")}
         </Button>}
-        {(chosen?.method.id === "welch-two-sample" || chosen?.method.id === "ols-hc3") && <Button
-          disabled={!goal.trim()}
+        {!designStepPrefill && chosen && (canCreateLocalDescriptive || chosen.method.id === "welch-two-sample" || chosen.method.id === "ols-hc3") && <Button
+          data-testid={canCreateLocalDescriptive ? "results-create-local-descriptive" : undefined}
+          disabled={!canCreateLocalDescriptive && !goal.trim()}
           onClick={() => void act(async () => {
-            const key = JSON.stringify({ sourceRef: chosen.ref, writingGoal: goal });
+            const writingGoal = goal.trim() ? goal : say("描述统计结果", "Descriptive statistics results");
+            const key = JSON.stringify({ sourceRef: chosen.ref, writingGoal });
             if (localPending.current?.key !== key) localPending.current = { key, requestId: crypto.randomUUID() };
             const result = await researchRoomApi.kernel(projectId, "workflow_results_local", {
-              input: { requestId: localPending.current.requestId, sourceRef: chosen.ref, writingGoal: goal },
+              input: { requestId: localPending.current.requestId, sourceRef: chosen.ref, writingGoal },
             }, decodeResults);
             setLocalResult(result);
             localPending.current = null;
             await load();
           })}
-        >{say("生成本地结果表与观察稿", "Generate local results table and observations")}</Button>}
+        >{canCreateLocalDescriptive ? say("生成本地描述统计结果稿", "Generate local descriptive results draft") : say("生成本地结果表与观察稿", "Generate local results table and observations")}</Button>}
         {preview && (
           <section
             aria-label={say("结果写作外发预览", "Results outbound preview")}
@@ -442,7 +653,8 @@ export function ResultsWorkflowPanel({
                   const input = {
                       workflow: preview.workflow,
                       materials: preview.materials ?? [],
-                      goal,
+                      goal: designStepPrefill?.prefill.goal ?? goal,
+                      ...(designStepPrefill ? { context: designStepPrefill.prefill.context, designOrigin: designStepPrefill.origin } : {}),
                       budget: {
                         requests: 16,
                         tools: 80,
@@ -466,7 +678,7 @@ export function ResultsWorkflowPanel({
                     {
                       input: {
                         ...input,
-                        requestId: pending.current.requestId,
+                        requestId: designStepPrefill?.requestId ?? pending.current.requestId,
                         validUntil: pending.current.validUntil,
                       },
                     },
@@ -474,7 +686,8 @@ export function ResultsWorkflowPanel({
                   );
                   pending.current = null;
                   dirty.current = false;
-                  setSelected("");
+                  userEdited.current = false;
+                  selectResult("");
                   setGoal("");
                   setPreview(undefined);
                   onCreated(r);
@@ -494,7 +707,7 @@ export function ResultsWorkflowPanel({
           </p>
         )}
       </fieldset>
-      {localResult && <ResultsDraftPanel key={`${localResult.runId}:${localResult.candidateId}`} projectId={projectId} runId={localResult.runId} candidateId={localResult.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} initialView={localResult} />}
+      {localResult && <ResultsDraftPanel key={`${localResult.runId}:${localResult.candidateId}:${localResult.draftId ?? "base"}:${localResult.previewHash}`} projectId={projectId} runId={localResult.runId} candidateId={localResult.candidateId} en={en} readOnly={readOnly} materials={materials} onReview={onReview} initialView={localResult} />}
       <OlsComparisonPanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} runs={runs} onCreated={onCreated} onDraft={setLocalResult} refresh={load} />
       <ResultsFigurePanel projectId={projectId} en={en} readOnly={readOnly} sources={sources} onReview={onReview} />
       {error && (
@@ -502,6 +715,7 @@ export function ResultsWorkflowPanel({
           {error}
         </p>
       )}
+      </div>
     </details>
   );
 }

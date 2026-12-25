@@ -34,6 +34,24 @@ function document(sections: ManuscriptDocumentDto["sections"], references: Manus
 }
 
 describe("manuscript local Markdown preview", () => {
+  it("shows live table and figure labels from the manuscript language and order", () => {
+    const table = block({ id: "table-target", kind: "table", text: "| 组别 | 均值 |\n| --- | --- |\n| 甲 | 40 |", tableTitle: "第 3 次运行的分组均值", citations: [] });
+    const figure = block({ id: "figure-target", kind: "figure", text: "", citations: [],
+      figureRef: { artifactId: "rart_123456789ABCDEFGHJKMNPQRS", revisionId: "rrev_123456789ABCDEFGHJKMNPQRS" },
+      figureCaption: "第 2、3 次运行", figureAltText: "分组均值", figureAuthorExplanation: "" });
+    const prose = block({ id: "author", kind: "prose", citations: [], text: "[[sestina:table:table-target]]列出均值。[[sestina:figure:figure-target]]比较两次运行。" });
+    const earlier = block({ ...table, id: "table-earlier", tableTitle: "较早的表" });
+    const one = markdownFor(document([{ id: "section-1", kind: "results", title: "结果", blocks: [prose, table, figure] }], []));
+    expect(one).toContain("[表 1](#sestina-table-table-target)列出均值。");
+    expect(one).toContain("[图 1](#sestina-figure-figure-target)比较两次运行。");
+    expect(one).toContain("**表 1. 第 3 次运行的分组均值**");
+    const reordered = markdownFor(document([{ id: "section-1", kind: "results", title: "结果", blocks: [prose, earlier, table, figure] }], []));
+    expect(reordered).toContain("[表 2](#sestina-table-table-target)列出均值。");
+    expect(reordered).toContain("[图 1](#sestina-figure-figure-target)比较两次运行。");
+    const removed = markdownFor(document([{ id: "section-1", kind: "results", title: "结果", blocks: [prose, figure] }], []));
+    expect(removed).toContain("〔表已移除，请重新选择〕列出均值。");
+  });
+
   it("keeps adopted figure identity, package-relative assets, caption, alt text, and order in the rendered manuscript", () => {
     const first = block({
       id: "figure-block-1", kind: "figure", text: "", sourceRefs: [], citations: [], resultRefs: [],

@@ -4,8 +4,9 @@ import { resolve } from "node:path";
 // Production exports only: never inherit the historical fixture-entry alias.
 export default defineConfig({
   resolve: {
-    alias: Object.fromEntries(
-      [
+    alias: Object.fromEntries([
+      ["@sestina/research/manuscript-object-references", resolve("packages/research/src/kernel/manuscript-object-references.ts")],
+      ...[
         "core",
         "research",
         "research-store",
@@ -19,7 +20,7 @@ export default defineConfig({
         `@sestina/${name}`,
         resolve(`packages/${name}/src/index.ts`),
       ]),
-    ),
+    ]),
   },
   test: {
     include: ["tests/agent-cycle/**/*.test.ts"],

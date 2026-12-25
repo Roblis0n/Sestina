@@ -7,7 +7,7 @@ import { AGENT_SCHEMA_VERSION } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
 it("upgrades a format 55 project without changing its author screening history and rejects the old writer", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(58);
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
   const f = await agentFixture();
   try {
     new KernelLiteratureRegister(f.k.database, f.k.projectId).rules({ requestId: "rules", expectedRevision: 0, question: "Synthetic question", rules: "Synthetic inclusion rule" });
@@ -22,7 +22,7 @@ it("upgrades a format 55 project without changing its author screening history a
     const before = await readFile(path);
     expect(await migrateAgentProject({ projectRoot: f.root, faultInjection: async point => {
       if (point === "validated") expect(await readFile(path)).toEqual(before);
-    } })).toMatchObject({ state: "upgraded", sourceSchema: 55, targetSchema: 58 });
+    } })).toMatchObject({ state: "upgraded", sourceSchema: 55, targetSchema: AGENT_SCHEMA_VERSION });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect(k.database.all("SELECT project_id,sequence,request_id,input_hash,data FROM research_literature_register_events ORDER BY sequence")).toEqual(history);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(runs);

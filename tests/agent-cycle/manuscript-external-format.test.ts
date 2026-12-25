@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { unzipSync, zipSync } from "../../packages/core/node_modules/fflate/esm/index.mjs";
 import { expect, it } from "vitest";
-import { parseManuscriptExternalFormatResult, renderManuscriptMarkdown, type ManuscriptDocument } from "@sestina/research";
+import { applyManuscriptExternalWordRevisions, parseManuscriptExternalFormatResult, renderManuscriptMarkdown, type ManuscriptDocument } from "@sestina/research";
 import {
   createManuscriptExportProjection,
   createManuscriptDocx,
@@ -10,10 +10,12 @@ import {
   type ManuscriptExportProjection,
 } from "../../packages/core/src/manuscript-document-export.js";
 import {
+  MANUSCRIPT_EXTERNAL_PARSER_VERSION,
   decorateManuscriptHandoffMarkdown,
   parseExternalManuscriptSnapshot,
   wrapManuscriptHandoffBlock,
 } from "../../packages/core/src/manuscript-external-format.js";
+import { locateWordThreadSelection } from "../../packages/core/src/kernel-word-thread-transfer.js";
 
 const sha = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex");
 const identity = {
@@ -45,7 +47,7 @@ function block(id: string, kind: "custom" | "table", text: string) {
   };
 }
 
-function fixture() {
+function fixture(prose = "The result is **stable** across groups.") {
   const document = {
   format: "sestina-manuscript-draft",
     schemaVersion: "1.0.0",
@@ -63,7 +65,7 @@ function fixture() {
       kind: "results",
       title: "Results",
       blocks: [
-        block("block-prose", "custom", "The result is **stable** across groups."),
+        block("block-prose", "custom", prose),
         block("block-table", "table", "| Measure | Value |\n| --- | --- |\n| Mean | 2.0 |"),
       ],
     }],
@@ -73,6 +75,23 @@ function fixture() {
   const projection = createManuscriptExportProjection(document, identity, new Map());
   return { document, projection, markdown: renderManuscriptMarkdown(document) };
 }
+
+it("reports duplicate and deleted Word selections without moving the thread to another block", () => {
+  const priorText = "The newly added mapping assigns site B to group A.";
+  const quote = "assigns site B to group A", start = priorText.indexOf(quote);
+  const location = { sectionId: "section-results", blockId: "block-prose", nodeId: "n0", priorText, start, end: start + quote.length, quote };
+  const prefix = "For this analysis, ";
+  expect(locateWordThreadSelection(fixture(prefix + priorText).projection, location)).toMatchObject({
+    start: start + prefix.length, end: start + prefix.length + quote.length, quote,
+  });
+  expect(locateWordThreadSelection(fixture(`${priorText} The alternate mapping ${quote}.`).projection, location))
+    .toBe("target_quote_ambiguous");
+  const other = fixture("The original wording was removed.").document;
+  const section = other.sections[0]!;
+  const projection = createManuscriptExportProjection({ ...other, sections: [{ ...section,
+    blocks: [...section.blocks, block("other-block", "custom", priorText)] }] }, identity, new Map());
+  expect(locateWordThreadSelection(projection, location)).toBe("target_quote_missing");
+});
 
 it("keeps numerical coefficients and interval endpoints together inside editable Word table cells", async () => {
   const source = fixture().document, section = source.sections[0];
@@ -111,6 +130,150 @@ function docxWithDocumentXml(bytes: Uint8Array, update: (xml: string) => string)
   }
   return zipSync(files);
 }
+
+const wordRun = (text: string, deletion = false) => `<w:r><w:rPr><w:lang w:val="zh-CN"/></w:rPr><w:${deletion ? "delText" : "t"} xml:space="preserve">${text}</w:${deletion ? "delText" : "t"}></w:r>`;
+const wordRevision = (kind: "ins" | "del", id: number, text: string) =>
+  `<w:${kind} w:id="${id}" w:author="Synthetic Editor" w:date="2026-11-26T10:45:00Z">${wordRun(text, kind === "del")}</w:${kind}>`;
+function replaceWordRun(xml: string, before: string, after: string) {
+  const bounds = [...xml.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g)].filter(match => match[0].includes(`>${before}</w:t>`));
+  const [run] = bounds;
+  if (!run || bounds.length !== 1) throw new Error(`Expected one exported Word run for ${before}`);
+  return xml.replace(run[0], () => after);
+}
+
+it("reads one adjacent Word insertion/deletion as a replacement and keeps a later insertion independent", async () => {
+  const before = "两版甲组由不同观测构成。新版甲组包含第 4 条观测。";
+  const { projection } = fixture(before), original = await createManuscriptDocx(projection);
+  const bytes = docxWithDocumentXml(original, xml => replaceWordRun(xml, before,
+    wordRun("两版甲组由") + wordRevision("ins", 52, "不同记录") + wordRevision("del", 53, "不同观测") +
+    wordRun("构成。新版甲组") + wordRevision("ins", 54, "仅") + wordRun("包含第 4 条观测。")));
+  const result = parseManuscriptExternalFormatResult(parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }));
+  const anchor = createManuscriptDocxReflowManifest(projection).anchors.find(item => item.blockId === "block-prose")?.bookmark;
+  const prose = result.blocks.find(item => item.blockId === "block-prose");
+  expect(result.unsupported).toEqual([]);
+  expect(prose).toMatchObject({ baseText: before, externalText: before,
+    anchorStatus: "verified", wordRevisions: [
+      { bookmark: anchor, start: before.indexOf("不同观测"), end: before.indexOf("不同观测") + 4, deletedText: "不同观测", insertedText: "不同记录" },
+      { bookmark: anchor, start: before.indexOf("包含"), end: before.indexOf("包含"), deletedText: "", insertedText: "仅" },
+    ] });
+  for (const revision of prose?.wordRevisions ?? []) expect(revision.id).toMatch(/^wordrev_[a-f0-9]{24}$/);
+});
+
+async function trackedObjectReferenceDocument(figureTarget: "figure" | "table" = "figure") {
+  const before = "[[sestina:table:block-table]]列出第 3 次运行的分组均值。[[sestina:figure:block-figure]]比较第 2、3 次运行中选定分组的均值和有效样本数。";
+  const base = fixture().document, section = base.sections[0];
+  if (!section) throw new Error("synthetic_results_section_missing");
+  const figureRef = { artifactId: "rart_figure_export000000000000", revisionId: "rrev_figure_export000000000000" };
+  const figure = { ...block("block-figure", "custom", ""), kind: "figure", basis: "executed_fact", figureRef,
+    figureCaption: "运行对照", figureAltText: "分组均值", figureAuthorExplanation: "" };
+  const document = { ...base, language: "zh-CN", sections: [{ ...section, blocks: [
+    block("block-table", "table", "| 组别 | 均值 |\n| --- | --- |\n| 甲 | 40 |"),
+    block("block-prose", "custom", before), figure,
+  ] }] } as unknown as ManuscriptDocument;
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bZcAAAAASUVORK5CYII=", "base64");
+  const figures = new Map([["block-figure", { figureId: "figure", figureRef, caption: "运行对照", altText: "分组均值", authorExplanation: "",
+    png: { base64: png.toString("base64"), digest: sha(png), bytes: png.length, width: 1, height: 1 }, specDigest: "a".repeat(64), plotDataDigest: "b".repeat(64) }]]);
+  const projection = createManuscriptExportProjection(document, { ...identity, language: "zh-CN" }, figures);
+  const manifest = createManuscriptDocxReflowManifest(projection);
+  const prose = manifest.anchors.find(item => item.blockId === "block-prose" && item.nodeId === "n0")?.bookmark;
+  const table = manifest.anchors.find(item => item.blockId === "block-table" && item.nodeKind === "table_cell")?.bookmark;
+  const figureBookmark = manifest.anchors.find(item => item.blockId === "block-figure" && item.nodeKind === "figure_image")?.bookmark;
+  if (!prose || !table || !figureBookmark) throw new Error("synthetic_object_reference_anchors_missing");
+  const original = await createManuscriptDocx(projection);
+  const bytes = docxWithDocumentXml(original, xml => {
+    const paragraph = (xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g) ?? []).find(item => item.includes(`w:name="${prose}"`));
+    if (!paragraph) throw new Error("synthetic_object_reference_paragraph_missing");
+    const start = paragraph.match(new RegExp(`<w:bookmarkStart(?=[^>]*w:name="${prose}")[^>]*/>`))?.[0];
+    const id = start?.match(/w:id="([^"]+)"/)?.[1];
+    if (!start || !id) throw new Error("synthetic_object_reference_bookmark_missing");
+    const field = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">HYPERLINK \\l &quot;${table}&quot;</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${wordRun("表")}${wordRun(" 1")}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+    const link = `<w:hyperlink w:anchor="${figureTarget === "figure" ? figureBookmark : table}">${wordRun("图")}${wordRun(" 1")}</w:hyperlink>`;
+    const revised = `${start}<w:p>${field}${wordRun("列出第 3 次运行的")}${wordRevision("ins", 42, "各组均值")}${wordRevision("del", 43, "分组均值")}${wordRun("。")}\
+      ${link}${wordRun("比较第 2、3 次运行中")}${wordRevision("ins", 44, "所选分组")}${wordRevision("del", 45, "选定分组")}${wordRun("的均值和有效样本数。")}<w:bookmarkEnd w:id="${id}"/></w:p>`;
+    return xml.replace(paragraph, () => revised);
+  });
+  return { before, bytes, projection, prose };
+}
+
+it("maps separate Word revisions beside table and figure references to their original source ranges", async () => {
+  const { before, bytes, projection, prose } = await trackedObjectReferenceDocument();
+  const parsed = parseManuscriptExternalFormatResult(parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }));
+  const result = parsed.blocks.find(item => item.blockId === "block-prose");
+  expect(parsed.unsupported).toEqual([]);
+  expect(result?.wordRevisions).toMatchObject([
+    { bookmark: prose, start: before.indexOf("分组均值"), end: before.indexOf("分组均值") + 4, deletedText: "分组均值", insertedText: "各组均值" },
+    { bookmark: prose, start: before.indexOf("选定分组"), end: before.indexOf("选定分组") + 4, deletedText: "选定分组", insertedText: "所选分组" },
+  ]);
+  const selected = result?.wordRevisions?.[0];
+  if (!selected) throw new Error("synthetic_first_word_revision_missing");
+  expect(applyManuscriptExternalWordRevisions(before, [selected])).toBe(before.replace("分组均值", "各组均值"));
+});
+
+it("reports a figure link with the same label but a different target", async () => {
+  const { bytes, projection } = await trackedObjectReferenceDocument("table");
+  const parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection });
+  expect(parsed.unsupported.map(item => item.code)).toContain("word_object_reference_target_mismatch");
+  expect(parsed.blocks.find(item => item.blockId === "block-prose")?.wordRevisions).toBeUndefined();
+});
+
+it("keeps a pure deletion at its exact occurrence and flags tracked changes in tables and generated text", async () => {
+  const before = "A word and a word remain.";
+  const { projection } = fixture(before), original = await createManuscriptDocx(projection);
+  const bytes = docxWithDocumentXml(original, source => {
+    let xml = replaceWordRun(source, before, wordRun("A word and a ") + wordRevision("del", 51, "word ") + wordRun("remain."));
+    xml = replaceWordRun(xml, "2.0", wordRevision("del", 52, "2.0") + wordRevision("ins", 53, "3.0"));
+    const heading = "来源与版本索引 / Source and version index";
+    return replaceWordRun(xml, heading, wordRun(heading) + wordRevision("ins", 54, " edited"));
+  });
+  const result = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection });
+  expect(result.blocks.find(item => item.blockId === "block-prose")?.wordRevisions).toMatchObject([
+    { start: before.lastIndexOf("word"), end: before.lastIndexOf("word") + 5, deletedText: "word ", insertedText: "" },
+  ]);
+  expect(result.blocks.find(item => item.blockId === "block-table")).toMatchObject({ externalText: projection.sections[0]?.blocks[1]?.originalText });
+  expect(result.unsupported.map(issue => issue.code)).toEqual(expect.arrayContaining(["word_revision_table", "word_revision_generated"]));
+});
+
+it("maps a replacement inside existing emphasis and keeps inserted Markdown characters literal", async () => {
+  const { projection } = fixture(), original = await createManuscriptDocx(projection);
+  const bytes = docxWithDocumentXml(original, xml => replaceWordRun(xml, "stable", wordRevision("del", 52, "stable") + wordRevision("ins", 53, "steady [enough]")));
+  const result = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection });
+  const prose = result.blocks.find(item => item.blockId === "block-prose");
+  expect(result.unsupported).toEqual([]);
+  if (!prose?.wordRevisions) throw new Error("Expected frozen Word revisions for the author paragraph");
+  expect(prose.wordRevisions).toMatchObject([{ start: 16, end: 22, deletedText: "stable", insertedText: "steady [enough]" }]);
+  expect(applyManuscriptExternalWordRevisions(prose.baseText, prose.wordRevisions)).toBe("The result is **steady \\[enough\\]** across groups.");
+});
+
+it("leaves paragraph mark revisions, cross-paragraph moves and duplicate bookmark targets pending", async () => {
+  const before = "Original anchored prose.";
+  const { projection } = fixture(before), original = await createManuscriptDocx(projection);
+  const bookmark = createManuscriptDocxReflowManifest(projection).anchors.find(item => item.blockId === "block-prose")?.bookmark;
+  const editedParagraph = (xml: string) => {
+    const paragraph = xml.match(/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g)?.find(paragraph => paragraph.includes(`w:name="${bookmark}"`));
+    if (!paragraph) throw new Error("Expected an anchored Word paragraph");
+    return paragraph;
+  };
+  const withRevision = (xml: string) => replaceWordRun(xml, before, wordRun(before) + wordRevision("ins", 51, " New words."));
+  const paragraphMarkChanged = docxWithDocumentXml(original, xml => {
+    const revised = withRevision(xml), paragraph = editedParagraph(revised);
+    return revised.replace(paragraph, () => paragraph.replace("</w:pPr>", '<w:rPr><w:del w:id="52" w:author="Synthetic Editor"/></w:rPr></w:pPr>'));
+  });
+  const duplicated = docxWithDocumentXml(original, xml => {
+    const revised = withRevision(xml), paragraph = editedParagraph(revised);
+    return revised.replace(paragraph, () => paragraph + paragraph);
+  });
+  const moved = docxWithDocumentXml(original, xml => {
+    const source = replaceWordRun(xml, before, `<w:moveFrom w:id="52" w:author="Synthetic Editor">${wordRun(before, true)}</w:moveFrom>`);
+    const title = "Synthetic manuscript";
+    return replaceWordRun(source, title, wordRun(title) + `<w:moveTo w:id="53" w:author="Synthetic Editor">${wordRun(before)}</w:moveTo>`);
+  });
+  for (const [bytes, code] of [[paragraphMarkChanged, "word_revision_cross_paragraph"], [moved, "word_revision_cross_paragraph"],
+    [duplicated, "word_revision_ambiguous_anchor"]] as const) {
+    const parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection });
+    expect(parsed.unsupported.map(item => item.code)).toContain(code);
+    expect(parsed.blocks.find(item => item.blockId === "block-prose")?.wordRevisions).toBeUndefined();
+  }
+});
 
 function docxWithoutReflowLocators(bytes: Uint8Array) {
   const archive = unzipSync(bytes), files: Record<string, Uint8Array> = {};
@@ -214,7 +377,7 @@ it("keeps Markdown body and figure locators in their actual rendered order", () 
     ["figure", "verified"],
     ["after-figure", "verified"],
   ]);
-  expect(parsed.parserVersion).toBe("1.0.9");
+  expect(parsed.parserVersion).toBe(MANUSCRIPT_EXTERNAL_PARSER_VERSION);
   expect(parsed.unsupported).toEqual([]);
 });
 
@@ -292,7 +455,7 @@ it("keeps a 60-row DOCX table locator inside the research format contract", asyn
     projection = createManuscriptExportProjection(longDocument, identity, new Map()),
     bytes = await createManuscriptDocx(projection), parsed = parseExternalManuscriptSnapshot({ bytes, format: "docx", projection }),
     result = parseManuscriptExternalFormatResult(parsed), table = result.blocks[0];
-  expect(parsed.parserVersion).toBe("1.0.9");
+  expect(parsed.parserVersion).toBe(MANUSCRIPT_EXTERNAL_PARSER_VERSION);
   expect(createManuscriptDocxReflowManifest(projection).anchors.filter(anchor => anchor.nodeKind === "table_cell")).toHaveLength(244);
   expect(table).toEqual(expect.objectContaining({
     blockId: "block-60-row-table",

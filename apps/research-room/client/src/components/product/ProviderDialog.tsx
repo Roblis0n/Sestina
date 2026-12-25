@@ -33,6 +33,8 @@ interface ProviderDialogProps {
   readonly title?: string;
   readonly description?: string;
   readonly onTest?: () => Promise<void>;
+  readonly loadError?: string | undefined;
+  readonly onReload?: (() => void) | undefined;
 }
 
 export function ProviderDialog({
@@ -50,6 +52,8 @@ export function ProviderDialog({
   title,
   description,
   onTest,
+  loadError,
+  onReload,
 }: ProviderDialogProps) {
   const [providerId, setProviderId] = useState("openai-compatible");
   const [model, setModel] = useState("");
@@ -118,6 +122,12 @@ export function ProviderDialog({
       returnFocusRef={returnFocusRef}
       className="provider-modal"
     >
+      {onReload && !status ? (
+        <div>
+          <p role={loadError ? "alert" : "status"}>{loadError?.length ? loadError : language === "en" ? "Reading configuration…" : "正在读取配置…"}</p>
+          {loadError && <Button onClick={onReload}>{language === "en" ? "Read again" : "重新读取"}</Button>}
+        </div>
+      ) : <>
       <div
         className="provider-current"
         id="provider-status-box"
@@ -312,6 +322,7 @@ export function ProviderDialog({
           <p className="inline-warning">{t(language, "provider_reopen")}</p>
         ) : null}
       </form>
+      </>}
     </Modal>
   );
 }

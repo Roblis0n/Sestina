@@ -97,6 +97,9 @@ importers:
       '@sestina/mcp':
         specifier: workspace:*
         version: link:../../integrations/mcp
+      '@sestina/research':
+        specifier: workspace:*
+        version: link:../../packages/research
       pdfjs-dist:
         specifier: 5.4.296
         version: 5.4.296

@@ -110,7 +110,7 @@ export function confirmationCopy(input: TrustedConfirmation, language: string) {
   if (input.action === "commit" || input.action === "start_attempt") {
     detail.push(
       (en ? "Review: " : "审议：") + String(review.id),
-      (en ? "Saved draft version: " : "已保存草稿版本：") +
+      (en ? "Review version: " : "审议记录版本：") +
         String(review.version),
     );
   }

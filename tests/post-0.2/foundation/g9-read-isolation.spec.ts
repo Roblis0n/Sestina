@@ -29,7 +29,7 @@ test("G9: searching Brief boundaries opens readable Brief content and survives i
     await expect(page.locator(".task-list li")).toHaveCount(1);
     await page
       .locator(".task-list li")
-      .getByRole("button", { name: "View details", exact: true })
+      .locator(".workspace-entry-link")
       .click();
     await expect(page.locator(".project-brief-panel dl").first()).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
@@ -102,7 +102,7 @@ test("G9: delayed real query results cannot replace a newer search or a closed s
       "Dispute an alleged",
     );
     await page
-      .getByRole("button", { name: "Switch project", exact: true })
+      .getByRole("button", { name: /^Switch project/ })
       .click();
     await expect(
       page.getByRole("heading", { name: "Open your research", exact: true }),

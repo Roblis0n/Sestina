@@ -1,4 +1,4 @@
-> Current Windows implementation and local installation evidence are maintained in the [sole current status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md). Windows x64 analysis uses a probed LPAC process with read-only approved inputs and four bounded memory output slots. External Host support remains separately gated. Kernel base schema25 and maximum project format33 are unchanged. Dated Linux artifacts and the published Windows preview below retain their original evidence scope.
+> For the current project format and platform support, see the [product definition](../../docs/product/CURRENT-PRODUCT-DEFINITION.md) and [implementation status](../../docs/agent-cycle/IMPLEMENTATION-STATUS.md). Dated builds below describe those specific artifacts.
 
 # Sestina desktop distribution
 
@@ -68,7 +68,7 @@ application revokes project and Host sessions; no uncertain request is resent.
 
 | Location | Action and result |
 | --- | --- |
-| Start page → Backup & recovery | Close the project, create/check a schema-25 backup, open its directory, preview/confirm restore, recover an interrupted swap and reopen. |
+| Start page → Backup & recovery | Close the project, create/check a project backup, open its directory, preview/confirm restore, recover an interrupted swap and reopen. |
 | Start page → Earlier settings | Inspect the supported earlier application directory, migrate Provider configuration/credentials and language, or paste/export preferences. Source copies are retained; browser databases are never scanned. |
 | Settings → Recovery & data | Close the project with the unsaved-input guard and return to maintenance. |
 | Settings → Integrations → Read-only MCP and companion Skills | Copy installation-specific MCP JSON/TOML or open bundled companion Skills. The dedicated Node runtime needs no development checkout. Generating configuration does not establish a host connection. |
@@ -92,7 +92,7 @@ application preferences, encrypted credentials, update staging and preserved
 programs have separate locations. Windows uninstall preserves projects and app
 settings. Delete a saved key through Provider settings as a separate action.
 
-Schema-25 restore verifies project, Brief, revision/event/workflow and privacy
+Project restore verifies project, Brief, revision/event/workflow and privacy
 identity, creates a pre-restore backup and rechecks source/current files under
 maintenance and writer locks. Interrupted swap/cleanup blocks project opening
 until explicit recovery. Unknown/corrupt replacements and different Forget

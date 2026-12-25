@@ -36,7 +36,8 @@ it("reuses verified opinion snapshot ancestry and blobs only during one synchron
   let corrupted = false;
 
   f.k.database.get = ((sql: string, ...params: unknown[]) => {
-    if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === sourceCandidateId) sourceReads += 1;
+    if (sql.includes("FROM research_material_candidates WHERE project_id=? AND candidate_id=?") &&
+        params[0] === f.k.projectId && params[1] === sourceCandidateId) sourceReads += 1;
     return originalGet(sql, ...params);
   });
   Object.defineProperty(materials, "blob", {

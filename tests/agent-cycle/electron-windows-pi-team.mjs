@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from '@playwright/test';
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
@@ -150,7 +151,7 @@ const trusted = async (trigger, required, name, cancel = false, next = false) =>
 };
 const saveTask = async (goal, mode='independent') => {
   const input = page.getByLabel('待核查论断或任务目标', { exact: true });
-  if (!(await input.isVisible())) await page.getByText('建立新的研究任务或调整材料选择', { exact: true }).click();
+  if (!(await input.isVisible())) await ensureTaskWorkflow(page, "general");
   await input.fill(goal); await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('合成来源.md · 当前版本', { exact: true }).check();
   await page.getByLabel('请求授权方式', { exact: true }).selectOption('delegated_task'); await page.getByLabel('协作方式',{exact:true}).selectOption(mode); await page.getByRole('group',{name:'建立任务',exact:true}).getByLabel('模型请求总次数',{exact:true}).fill('80'); await page.getByRole('group',{name:'建立任务',exact:true}).getByLabel('工具调用总次数',{exact:true}).fill('120'); await page.getByLabel('同时在途模型请求上限',{exact:true}).fill('2'); await page.getByLabel('累计 token 保守预留上限',{exact:true}).fill('10000000'); await page.getByRole('group',{name:'建立任务',exact:true}).getByLabel('第二合成来源.md · 当前版本',{exact:true}).check();
   if (!report.runId) { await page.getByLabel('请求授权方式', { exact: true }).scrollIntoViewIfNeeded(); await shot('mode-selection'); }
@@ -161,12 +162,12 @@ const saveTask = async (goal, mode='independent') => {
 try {
   await launch(); await pick(); await page.getByText('在此文件夹创建项目', { exact: true }).click();
   await page.getByLabel('项目名称', { exact: true }).fill('Windows Pi 多步合成验收'); await page.getByRole('checkbox').check(); await page.getByRole('button', { name: '创建项目', exact: true }).click();
-  report.stage = 'material'; await page.getByRole('button', { name: '材料与来源', exact: true }).click();
-  await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('合成来源.md'); await page.getByLabel('内容', { exact: true }).fill('合成观察研究：120 名参与者，没有随机分配，只观察到相关关系，不能证明因果。');
+  report.stage = 'material'; await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('合成来源.md'); await page.getByLabel('内容', { exact: true }).fill('合成观察研究：120 名参与者，没有随机分配，只观察到相关关系，不能证明因果。');
   await page.getByRole('button', { name: '保存候选', exact: true }).click(); await page.getByRole('button', { name: '准备采纳审议', exact: true }).click();
   await trusted(() => page.getByRole('button', { name: '确认并保存', exact: true }).click(), ['合成来源.md'], 'material');
-  await page.getByRole('button',{name:'材料与来源',exact:true}).click(); await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('第二合成来源.md'); await page.getByLabel('内容',{exact:true}).fill('第二合成比较：参与选择偏差可能解释关联；与第一来源的解释有分歧，未排除反例。'); await page.getByRole('button',{name:'保存候选',exact:true}).click(); await page.getByRole('button',{name:'准备采纳审议',exact:true}).click(); await trusted(()=>page.getByRole('button',{name:'确认并保存',exact:true}).click(),['第二合成来源.md'],'material-b');
-  await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click(); await ensureMaterialMode(page, "text"); await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('第二合成来源.md'); await page.getByLabel('内容',{exact:true}).fill('第二合成比较：参与选择偏差可能解释关联；与第一来源的解释有分歧，未排除反例。'); await page.getByRole('button',{name:'保存候选',exact:true}).click(); await page.getByRole('button',{name:'准备采纳审议',exact:true}).click(); await trusted(()=>page.getByRole('button',{name:'确认并保存',exact:true}).click(),['第二合成来源.md'],'material-b');
+  await (await projectSection(page, "研究任务")).click(); await openHostPanel(page);
   await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
   await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
@@ -187,12 +188,12 @@ try {
   await trusted(approve, ['未来请求正文并未逐字预审', 'maxTokens', origin, 'read_source'], 'approved');
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(async () => (await read('agent_read', { runId: run.id })).run.status, { timeout: 300000 }).toBe('completed');
-  assert.equal(fixtureError, undefined); assert.ok(report.requests.length > 10); report.successRequestCount = report.requests.length; await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByRole('button', { name: run.goal + ' · 候选已备齐', exact: true }).click(); await page.getByRole('button', {name:'进入审议',exact:true}).first().scrollIntoViewIfNeeded(); await shot('completed');
+  assert.equal(fixtureError, undefined); assert.ok(report.requests.length > 10); report.successRequestCount = report.requests.length; await (await projectSection(page, "研究任务")).click(); await showTaskList(page); await page.getByRole('button', { name: run.goal + ' · 候选已备齐', exact: true }).click(); await page.getByRole('button', {name:'进入审议',exact:true}).first().scrollIntoViewIfNeeded(); await shot('completed');
   const detail = await read('agent_read', { runId: run.id }); assert.equal(detail.budget.requests,report.successRequestCount); assert.ok(detail.budget.tools > 10); const tasks=detail.tasks; assert.equal(tasks.length,3); assert.ok(tasks.every(t=>t.payload.state==='completed')); report.team={mode:'independent',tasks:tasks.map(t=>({id:t.id,agentId:t.agentId,state:t.payload.state})),messages:(detail.highlights??detail.records).filter(r=>r.kind==='message').map(m=>({from:m.payload.senderId,to:m.payload.recipientId,kind:m.payload.kind,disputeId:m.payload.disputeId})),candidates:(detail.highlights??detail.records).filter(c=>c.kind==='candidate').map(c=>({id:c.id,agentId:c.agentId,sources:c.payload.sources,verdict:c.payload.opinion?.verdict}))}; assert.equal(new Set(report.team.candidates.flatMap(c=>c.sources.map(s=>s.artifactId))).size,2); assert.deepEqual(new Set(report.team.candidates.filter(c=>c.agentId!=='coordinator').map(c=>c.verdict)),new Set(['partially_supported','insufficient']));
   await page.getByRole('button', { name: '进入审议', exact: true }).first().click(); await page.waitForURL(/\/project\/reviews\/[^/]+$/);
   const reviewId = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1)); report.reviewId = reviewId;
   assert.equal((await read('read', reviewId)).review.status, 'draft'); await expect(page.getByRole('textbox',{name:'建议内容',exact:true})).toHaveValue(/Unresolved disagreement: worker:a.*worker:b/s); await shot('review');
-  report.stage = 'cancel-after-tool'; await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click(); await page.getByRole('button', { name: '发现本机入口', exact: true }).click(); await page.getByRole('region', { name: 'Pi CLI', exact: true }).getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click(); hold = true;
+  report.stage = 'cancel-after-tool'; await (await projectSection(page, "研究任务")).click(); await openHostPanel(page); await page.getByRole('button', { name: '发现本机入口', exact: true }).click(); await page.getByRole('region', { name: 'Pi CLI', exact: true }).getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click(); hold = true;
   const interrupted = await saveTask('合成团队取消：读取之后停止','parallel'); report.interruptedId = interrupted.id;
   await trusted(approve, ['未来请求正文并未逐字预审'], 'cancel-scope'); await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(() => Boolean(held), {timeout:120000}).toBe(true); await page.getByRole('button', { name: '取消任务', exact: true }).click();
@@ -205,13 +206,13 @@ try {
   await expect.poll(async () => (await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus())).value?.projectId).toBeTruthy();
   report.cancelledRequestCount=(await read('agent_read',{runId:interrupted.id})).budget.requests; assert.ok(report.cancelledRequestCount>1); assert.equal(report.cancelledSocketClosed,true); const closedDetail=await read('agent_read',{runId:closing.id}); report.closedRequestCount=closedDetail.budget.requests; assert.equal(closedDetail.run.status,'uncertain'); assert.equal(closedDetail.budget.usageUnknown,true); assert.ok(closedDetail.tasks.every(t=>t.payload.state!=='running')); assert.equal(report.closedSocketClosed,true); report.reopenedWithoutReplay=report.requests.length===report.successRequestCount+report.cancelledRequestCount+report.closedRequestCount; assert.equal((await read('agent_read', { runId: interrupted.id })).budget.usageUnknown, true);
   assert.equal((await read('read', reviewId)).review.status, 'draft'); assert.equal(report.requests.length,report.successRequestCount+report.cancelledRequestCount+report.closedRequestCount);
-  report.stage = 'appearance'; await page.getByRole('button', { name: '研究任务', exact: true }).click();
-  await page.getByRole('button', { name: `${run.goal} · 候选已备齐`, exact: true }).click();
+  report.stage = 'appearance'; await (await projectSection(page, "研究任务")).click();
+  await showTaskList(page); await page.getByRole('button', { name: `${run.goal} · 候选已备齐`, exact: true }).click();
   for (const en of [false, true]) {
-    await page.getByRole('button', { name: en ? 'EN' : '中文', exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     for (const [theme, zh, english] of [['light', '浅色', 'Light'], ['dark', '深色', 'Dark'], ['high_contrast', '高对比', 'High contrast']]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 1000), theme === 'high_contrast' ? 1100 : 1440);
-      await page.getByRole('button', { name: en ? 'Appearance' : '外观', exact: true }).click(); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
+      await openPreferences(page); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
       await page.evaluate(() => document.documentElement.style.fontSize = '200%');
       const scopeText = page.getByRole('region', { name: en ? 'Host execution authorization' : 'Host 执行授权', exact: true });
       await expect(scopeText).toContainText(en ? 'Managed multi-step mode may continue' : '受管多步模式可根据');
@@ -226,7 +227,7 @@ try {
   }
 
   if (installedExecutable) {
-    await page.getByRole('button',{name:'中文',exact:true}).click(); await expect(page.getByRole('button',{name:'研究任务',exact:true})).toBeVisible();
+    await switchLanguage(page, "zh-CN"); await expect((await projectSection(page, "研究任务"))).toBeVisible();
     report.stage='schema34-upgrade-recovery'; await shutdown();
     const previous=resolve(process.env.SESTINA_TEST_PREVIOUS_SCHEMA34_PROJECT ?? '.tmp/agent-cycle/windows-pi-ui-tYmtud/合成研究');
     assert.ok(within(join(root,'.tmp'),previous));
@@ -239,7 +240,7 @@ try {
     project=join(area,'previous-schema34-copy'); await cp(previous,project,{recursive:true,errorOnExist:true,force:false});
     await launch(); await pick();
     const recovery=page.locator('.desktop-recovery'); await recovery.locator('summary').first().click(); await recovery.getByRole('button',{name:'创建备份',exact:true}).click(); await expect(recovery.getByRole('status')).toContainText('备份已创建并验证',{timeout:30000}); await shot('schema34-before-upgrade-backup');
-    await page.getByRole('button',{name:'打开项目',exact:true}).click(); await expect(page.getByRole('button',{name:'研究任务',exact:true})).toBeVisible();
+    await page.getByRole('button',{name:'打开项目',exact:true}).click(); await expect((await projectSection(page, "研究任务"))).toBeVisible();
     const version=()=>{const db=new DatabaseSync(join(project,'.sestina/state.sqlite'),{readOnly:true}); try {return db.prepare('SELECT max(version) v FROM migrations').get().v;} finally{db.close();}};
     assert.equal(version(),36); const upgraded=await read('agent_list'); for(const id of priorIds) assert.ok(upgraded.some(r=>r.id===id));
     assert.equal((await page.evaluate(()=>window.sestinaDesktop.methods.closeProject())).ok,true); await page.reload(); await pick();
@@ -248,7 +249,7 @@ try {
     const backupIndex=status.backups.findIndex(b=>b.databaseSchemaVersion===34&&b.valid); assert.ok(backupIndex>=0);
     await restore.locator('.backup-list > li').nth(backupIndex).getByRole('button',{name:'预览恢复',exact:true}).click(); const preview=restore.getByRole('region',{name:'恢复预览',exact:true}); await expect(preview).toBeVisible(); await preview.locator('summary').click(); await expect(preview).toContainText('Schema 34'); await shot('schema34-restore-preview');
     await app.evaluate(({dialog},projectPath)=>{const original=dialog.showMessageBox; dialog.showMessageBox=async(_parent,options)=>{dialog.showMessageBox=original; if(options.type!=='warning'||options.title!=='Sestina'||options.message!=='应用已核对的恢复或迁移？'||options.detail!==`项目文件夹：${projectPath}\n\n项目服务会在修改文件前再次核对来源。来源已变化时，操作会停止。`||JSON.stringify(options.buttons)!==JSON.stringify(['取消','应用已核对的修改']))throw Error('unexpected_native_recovery_confirmation'); return {response:1,checkboxChecked:false};};},project);
-    await restore.getByRole('button',{name:'恢复此备份',exact:true}).click(); await expect(restore.getByRole('status')).toContainText('备份已恢复并验证',{timeout:30000}); await shot('schema34-restored'); await restore.getByRole('button',{name:'打开恢复后的项目',exact:true}).click(); await expect(page.getByRole('button',{name:'研究任务',exact:true})).toBeVisible(); assert.equal(version(),36); for(const id of priorIds) assert.ok((await read('agent_list')).some(r=>r.id===id));
+    await restore.getByRole('button',{name:'恢复此备份',exact:true}).click(); await expect(restore.getByRole('status')).toContainText('备份已恢复并验证',{timeout:30000}); await shot('schema34-restored'); await restore.getByRole('button',{name:'打开恢复后的项目',exact:true}).click(); await expect((await projectSection(page, "研究任务"))).toBeVisible(); assert.equal(version(),36); for(const id of priorIds) assert.ok((await read('agent_list')).some(r=>r.id===id));
     report.schemaUpgrade={from:34,to:36,backupPresent:true,backupRestored:true,priorRunsPreserved:priorIds.length,sourceDatabaseSha256:sha256(original),sourceDatabaseUnchanged:sha256(await readFile(join(previous,'.sestina/state.sqlite')))===sha256(original),nativeRestoreResponse:'test_injected_os_dialog_response'}; assert.equal(report.schemaUpgrade.sourceDatabaseUnchanged,true); await shutdown();
     report.stage='schema34-old-writer'; const oldExecutable=resolve(process.env.SESTINA_TEST_SCHEMA34_EXECUTABLE ?? '.tmp/windows-pi-delivery-20261007/delivery-install/installed/Sestina.exe'); assert.ok(within(join(root,'.tmp'),oldExecutable));
     const before=sha256(await readFile(join(project,'.sestina/state.sqlite')));

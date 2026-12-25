@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -370,8 +371,8 @@ const selectProject = async () => {
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
 };
 const addMaterial = async (name, text) => {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
   await page.getByLabel("内容", { exact: true }).fill(text);
   await page.getByRole("button", { name: "保存候选", exact: true }).click();
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
@@ -381,15 +382,17 @@ const addMaterial = async (name, text) => {
   ).toBeVisible();
 };
 const openWorkflow = async (kind) => {
+  await ensureTaskWorkflow(page, "research");
   const heading = page.getByText("科研工作流：引用核查、资料筛选与数据分析", {
     exact: true,
   });
-  const form = page.locator(".kernel-workflow-panel");
+  const form = page.locator("#research-workflow-inputs");
   if ((await form.getAttribute("open")) === null) await heading.click();
   await form.getByLabel("工作流", { exact: true }).selectOption(kind);
   return form;
 };
 const chooseRun = async (goal) => {
+  await showTaskList(page);
   await page
     .getByRole("listitem")
     .filter({ hasText: goal })
@@ -461,9 +464,7 @@ const finishWorkflow = async (goal) => {
 const workflowRead = (run) =>
   command("workflow_read", { input: { runId: run.id, offset: 0, limit: 20 } });
 const appearance = async (theme, en) => {
-  await page
-    .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-    .click();
+  await openPreferences(page);
   await page.locator(`input[name="theme"][value="${theme}"]`).check();
   await page
     .getByRole("button", {
@@ -475,9 +476,7 @@ const appearance = async (theme, en) => {
 const inspectSelection = async (form, kind) => {
   if (!managedPi) return;
   for (const en of [false, true]) {
-    await page
-      .getByRole("button", { name: en ? "EN" : "中文", exact: true })
-      .click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     for (const theme of ["light", "dark", "high_contrast"]) {
       await appearance(theme, en);
       const width = theme === "high_contrast" ? 1100 : 1440;
@@ -516,7 +515,7 @@ const inspectSelection = async (form, kind) => {
       });
     }
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await appearance("light", false);
 };
 const dataset = [
@@ -582,7 +581,7 @@ try {
     materialList.artifacts.find((material) => material.title === title)
       ?.activeRevisionId;
   assert.ok(revision("分析数据.txt"));
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   let form, analysis;
   if (!managedPi) {
     form = await openWorkflow("analysis");
@@ -691,7 +690,7 @@ try {
     records.push("native_full_reproduction_package_export");
   }
   if (managedPi) {
-    await page.getByText("外部助手接入与能力", { exact: true }).click();
+    await openHostPanel(page);
     await page
       .getByRole("button", { name: "发现本机入口", exact: true })
       .click();
@@ -787,8 +786,8 @@ try {
     );
     assert.equal(configured.ok, true);
     // Re-enter the task surface so the new local Provider projection is fetched.
-    await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-    await page.getByRole("button", { name: "研究任务", exact: true }).click();
+    await (await projectSection(page, "材料与来源")).click();
+    await (await projectSection(page, "研究任务")).click();
   }
   form = await openWorkflow("claim_check");
   await form.getByLabel("研究目的（可选）", { exact: true }).fill(goals.claim);
@@ -925,11 +924,11 @@ try {
     page.getByRole("heading", { name: "保存结果", exact: true }),
   ).toBeVisible();
   records.push("partial_metadata_review_real_trusted_canonical_receipt");
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   if (managedPi) {
     // Returning from Review creates a fresh task editor. Re-select the existing
     // session Host explicitly rather than treating the editor default as Pi.
-    await page.getByText("外部助手接入与能力", { exact: true }).click();
+    await openHostPanel(page);
     await page
       .getByRole("button", { name: "发现本机入口", exact: true })
       .click();
@@ -1075,7 +1074,7 @@ try {
   }
   // Real built windows: both languages, all three themes, narrow/wide, long content and keyboard.
   for (const en of [false, true]) {
-    if (en) await page.getByRole("button", { name: "EN", exact: true }).click();
+    if (en) await switchLanguage(page, "en");
     for (const theme of ["light", "dark", "high_contrast"]) {
       await appearance(theme, en);
       const width = theme === "high_contrast" ? 1100 : 1440;
@@ -1158,7 +1157,7 @@ try {
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "";
   });
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   records.push(
     "actual_electron_zh_en_all_themes_1100_1440_keyboard_200percent",
   );
@@ -1167,7 +1166,7 @@ try {
   await page.reload();
   await selectProject();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseRun(goals.claim);
   const review = await command("read", {
     reviewId: partialReview.id,

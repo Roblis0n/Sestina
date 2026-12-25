@@ -1,0 +1,92 @@
+.agent-task-panel {
+  container: research-tasks / inline-size;
+}
+
+.project-follow-ups {
+  margin-block-end: var(--space-5);
+  overflow-wrap: anywhere;
+}
+.project-follow-ups h2 { margin-block: 0; }
+.project-follow-ups .kernel-actions, .focused-follow-up > .kernel-actions, .reply-evidence > .kernel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.project-follow-ups > .kernel-actions:first-child { justify-content: space-between; margin-block-end: var(--space-2); }
+.project-follow-ups, .project-follow-ups li button { scroll-margin-top: calc(var(--chrome-height) + 1rem); }
+.project-follow-ups ul { padding: 0; list-style: none; border-block-end: 1px solid var(--border-subtle); }
+.project-follow-ups li button {
+  display: grid;
+  width: 100%;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: transparent;
+  color: var(--text-primary);
+  border: 0;
+  border-block-start: 1px solid var(--border-subtle);
+  cursor: pointer;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.project-follow-ups li button:is(:hover, :focus-visible),
+.project-follow-ups button[aria-pressed="true"] { background: var(--accent-soft); }
+.project-follow-ups li strong { color: var(--accent-primary); }
+.project-follow-ups li span { color: var(--text-secondary); font-size: var(--text-sm); }
+.project-follow-ups .issue-origin { font-weight: 600; }
+.task-browser[data-view="follow-up"] { display: block; }
+.agent-task-panel .task-browser[data-view="follow-up"] .task-browser__list { display: none; }
+
+.task-browser__list,
+.task-browser__detail {
+  min-width: 0;
+}
+
+.task-browser__list ul {
+  padding: 0;
+  list-style: none;
+}
+
+.task-browser__list li button {
+  display: block;
+  width: 100%;
+  padding: 0.75rem;
+  border: 0;
+  border-inline-start: 3px solid transparent;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.task-browser__list li button[aria-pressed="true"] {
+  border-inline-start-color: var(--accent, currentColor);
+  background: var(--surface-raised, transparent);
+  font-weight: 650;
+}
+
+.task-browser[data-view="list"] .task-browser__detail,
+.task-browser:not([data-view="list"]) .task-browser__list {
+  display: none;
+}
+
+@media (min-width: 70rem) {
+  @container research-tasks (min-width: 45em) {
+    .task-browser {
+      display: grid;
+      grid-template-columns: minmax(14rem, 19rem) minmax(0, 1fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+
+    .task-browser[data-view] :is(.task-browser__list, .task-browser__detail) {
+      display: block;
+    }
+
+    .task-browser .task-back {
+      display: none;
+    }
+  }
+}

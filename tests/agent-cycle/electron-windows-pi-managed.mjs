@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from '@playwright/test';
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
@@ -74,7 +75,7 @@ const trusted = async (trigger, required, name, cancel = false, next = false) =>
 };
 const saveTask = async goal => {
   const input = page.getByLabel('待核查论断或任务目标', { exact: true });
-  if (!(await input.isVisible())) await page.getByText('建立新的研究任务或调整材料选择', { exact: true }).click();
+  if (!(await input.isVisible())) await ensureTaskWorkflow(page, "general");
   await input.fill(goal); await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('合成来源.md · 当前版本', { exact: true }).check();
   await page.getByLabel('请求授权方式', { exact: true }).selectOption('delegated_task');
   if (!report.runId) { await page.getByLabel('请求授权方式', { exact: true }).scrollIntoViewIfNeeded(); await shot('mode-selection'); }
@@ -85,11 +86,11 @@ const saveTask = async goal => {
 try {
   await launch(); await pick(); await page.getByText('在此文件夹创建项目', { exact: true }).click();
   await page.getByLabel('项目名称', { exact: true }).fill('Windows Pi 多步合成验收'); await page.getByRole('checkbox').check(); await page.getByRole('button', { name: '创建项目', exact: true }).click();
-  report.stage = 'material'; await page.getByRole('button', { name: '材料与来源', exact: true }).click();
-  await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('合成来源.md'); await page.getByLabel('内容', { exact: true }).fill('合成观察研究：120 名参与者，没有随机分配，只观察到相关关系，不能证明因果。');
+  report.stage = 'material'; await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel('名称（粘贴文本请带 .txt 或 .md）').fill('合成来源.md'); await page.getByLabel('内容', { exact: true }).fill('合成观察研究：120 名参与者，没有随机分配，只观察到相关关系，不能证明因果。');
   await page.getByRole('button', { name: '保存候选', exact: true }).click(); await page.getByRole('button', { name: '准备采纳审议', exact: true }).click();
   await trusted(() => page.getByRole('button', { name: '确认并保存', exact: true }).click(), ['合成来源.md'], 'material');
-  await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click();
+  await (await projectSection(page, "研究任务")).click(); await openHostPanel(page);
   await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
   await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
@@ -110,12 +111,12 @@ try {
   await trusted(approve, ['未来请求正文并未逐字预审', 'maxTokens', origin, 'read_source'], 'approved');
   await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(async () => (await read('agent_read', { runId: run.id })).run.status, { timeout: 60000 }).toBe('completed');
-  assert.equal(fixtureError, undefined); assert.equal(report.requests.length, 5); await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByRole('button', { name: run.goal + ' · 候选已备齐', exact: true }).click(); await page.getByRole('button', {name:'进入审议',exact:true}).first().scrollIntoViewIfNeeded(); await shot('completed');
+  assert.equal(fixtureError, undefined); assert.equal(report.requests.length, 5); await (await projectSection(page, "研究任务")).click(); await showTaskList(page); await page.getByRole('button', { name: run.goal + ' · 候选已备齐', exact: true }).click(); await page.getByRole('button', {name:'进入审议',exact:true}).first().scrollIntoViewIfNeeded(); await shot('completed');
   const detail = await read('agent_read', { runId: run.id }); assert.equal(detail.budget.requests, 5); assert.equal(detail.budget.tools, 4);
   await page.getByRole('button', { name: '进入审议', exact: true }).first().click(); await page.waitForURL(/\/project\/reviews\/[^/]+$/);
   const reviewId = decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1)); report.reviewId = reviewId;
   assert.equal((await read('read', reviewId)).review.status, 'draft'); await shot('review');
-  report.stage = 'cancel-after-tool'; await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click(); await page.getByRole('button', { name: '发现本机入口', exact: true }).click(); await page.getByRole('region', { name: 'Pi CLI', exact: true }).getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click(); hold = true;
+  report.stage = 'cancel-after-tool'; await (await projectSection(page, "研究任务")).click(); await openHostPanel(page); await page.getByRole('button', { name: '发现本机入口', exact: true }).click(); await page.getByRole('region', { name: 'Pi CLI', exact: true }).getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click(); hold = true;
   const interrupted = await saveTask('合成多步取消：读取之后停止'); report.interruptedId = interrupted.id;
   await trusted(approve, ['未来请求正文并未逐字预审'], 'cancel-scope'); await page.getByRole('button', { name: '开始任务', exact: true }).click();
   await expect.poll(() => report.requests.length, { timeout: 60000 }).toBe(7); await page.getByRole('button', { name: '取消任务', exact: true }).click();
@@ -124,13 +125,13 @@ try {
   await expect.poll(async () => (await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus())).value?.projectId).toBeTruthy();
   assert.equal((await read('agent_read', { runId: interrupted.id })).budget.requests, 2); assert.equal((await read('agent_read', { runId: interrupted.id })).budget.usageUnknown, true);
   assert.equal((await read('read', reviewId)).review.status, 'draft'); assert.equal(report.requests.length, 7);
-  report.stage = 'appearance'; await page.getByRole('button', { name: '研究任务', exact: true }).click();
-  await page.getByRole('button', { name: `${run.goal} · 候选已备齐`, exact: true }).click();
+  report.stage = 'appearance'; await (await projectSection(page, "研究任务")).click();
+  await showTaskList(page); await page.getByRole('button', { name: `${run.goal} · 候选已备齐`, exact: true }).click();
   for (const en of [false, true]) {
-    await page.getByRole('button', { name: en ? 'EN' : '中文', exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     for (const [theme, zh, english] of [['light', '浅色', 'Light'], ['dark', '深色', 'Dark'], ['high_contrast', '高对比', 'High contrast']]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 1000), theme === 'high_contrast' ? 1100 : 1440);
-      await page.getByRole('button', { name: en ? 'Appearance' : '外观', exact: true }).click(); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
+      await openPreferences(page); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
       await page.evaluate(() => document.documentElement.style.fontSize = '200%');
       const scopeText = page.getByRole('region', { name: en ? 'Host execution authorization' : 'Host 执行授权', exact: true });
       await expect(scopeText).toContainText(en ? 'Managed multi-step mode may continue' : '受管多步模式可根据');

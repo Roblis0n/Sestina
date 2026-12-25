@@ -30,6 +30,7 @@ export const FIGURE_FORMAT = "sestina-figure-draft" as const;
 export const FIGURE_KIND = "descriptive-summary-point" as const;
 export const FIGURE_WELCH_KIND = "welch-mean-difference-ci" as const;
 export const FIGURE_OLS_KIND = "ols-coefficient-ci" as const;
+export const FIGURE_COMPARISON_KIND = "group-mean-comparison" as const;
 export const FIGURE_WELCH_PUBLICATION_LAYOUT = "welch-publication/1" as const;
 export const FIGURE_OLS_PUBLICATION_LAYOUT = "ols-publication/1" as const;
 export const FIGURE_RENDER_VERSION_V1 = "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100" as const;
@@ -98,6 +99,43 @@ export interface FigureSpec extends FigureSettings {
     readonly verification: "not_assessed";
   };
 }
+export interface ComparisonFigureSettings {
+  readonly kind: typeof FIGURE_COMPARISON_KIND;
+  readonly language: "zh-CN" | "en";
+  readonly oldSourceId: string;
+  readonly newSourceId: string;
+  readonly oldLabel: string;
+  readonly newLabel: string;
+  readonly groups: readonly FigureGroupSelection[];
+  readonly precision: number;
+  readonly title: string;
+  readonly caption: string;
+  readonly altText: string;
+  readonly authorExplanation: string;
+}
+export interface FigureSource {
+  readonly sourceId: string;
+  readonly ref: ResultsSourceRef;
+  readonly projection: ResultsSourceProjection;
+  readonly projectionDigest: string;
+}
+export interface ComparisonFigureValue {
+  readonly effectiveRows: number;
+  readonly mean: number | null;
+  readonly reason: "group_absent" | "no_valid_values" | null;
+}
+export interface ComparisonFigureRow {
+  readonly identity: FigureGroupIdentity;
+  readonly old: ComparisonFigureValue;
+  readonly new: ComparisonFigureValue;
+}
+export interface ComparisonFigureSpec extends ComparisonFigureSettings {
+  readonly schemaVersion: typeof FIGURE_SCHEMA;
+  readonly sources: { readonly old: FigureSource; readonly new: FigureSource };
+  readonly comparisonRows: readonly ComparisonFigureRow[];
+  readonly copyAuthorship: FigureSpec["copyAuthorship"];
+}
+export type AnyFigureSpec = FigureSpec | ComparisonFigureSpec;
 export interface FigureAxis {
   readonly scale: "linear";
   readonly minimum: number | null;
@@ -183,6 +221,36 @@ export interface FigurePlotData {
   readonly layout: FigureLayout;
   readonly plotDataDigest: string;
 }
+export interface ComparisonFigureSide {
+  readonly role: "old" | "new";
+  readonly rawValue: number | null;
+  readonly valueDisplay: string | null;
+  readonly effectiveN: number;
+  readonly reason: "group_absent" | "no_valid_values" | null;
+  readonly binding: ResultsNumericBinding | null;
+  readonly countBinding: ResultsNumericBinding | null;
+  readonly x: number | null;
+  readonly y: number;
+}
+export interface ComparisonFigurePlotData {
+  readonly schemaVersion: typeof FIGURE_SCHEMA;
+  readonly kind: typeof FIGURE_COMPARISON_KIND;
+  readonly language: "zh-CN" | "en";
+  readonly sources: { readonly old: Omit<FigureSource, "projection"> & { readonly role: "old" }; readonly new: Omit<FigureSource, "projection"> & { readonly role: "new" } };
+  readonly metric: "mean";
+  readonly status: "ready" | "no_valid_values";
+  readonly title: string;
+  readonly caption: string;
+  readonly altText: string;
+  readonly precision: number;
+  readonly oldLabel: string;
+  readonly newLabel: string;
+  readonly axis: FigureAxis;
+  readonly rows: readonly { readonly id: string; readonly identity: FigureGroupIdentity; readonly label: string; readonly old: ComparisonFigureSide; readonly new: ComparisonFigureSide }[];
+  readonly layout: FigureLayout;
+  readonly plotDataDigest: string;
+}
+export type AnyFigurePlotData = FigurePlotData | ComparisonFigurePlotData;
 export interface FigureSvgAsset {
   readonly mediaType: "image/svg+xml";
   readonly encoding: "utf-8";
@@ -213,8 +281,8 @@ export interface FigureDocument {
   readonly draftId: string;
   readonly parentDraftId: string | null;
   readonly version: number;
-  readonly spec: FigureSpec;
-  readonly plotData: FigurePlotData;
+  readonly spec: AnyFigureSpec;
+  readonly plotData: AnyFigurePlotData;
   readonly assets: FigureAssets;
   readonly previewHash: string;
 }
@@ -226,8 +294,8 @@ export interface FigureIssue {
 export interface FigurePreviewResult {
   readonly status: "ready" | "unsupported" | "render_failed";
   readonly previewHash: string;
-  readonly spec: FigureSpec | null;
-  readonly plotData: FigurePlotData | null;
+  readonly spec: AnyFigureSpec | null;
+  readonly plotData: AnyFigurePlotData | null;
   readonly assets: FigureAssets | null;
   readonly issues: readonly FigureIssue[];
 }
@@ -249,7 +317,7 @@ function parseGroupIdentity(input: unknown): FigureGroupIdentity {
   return agentFail("invalid_record");
 }
 
-function parseGroups(input: unknown): FigureGroupSelection[] {
+function parseGroups(input: unknown, allowOverallWithGroups = false): FigureGroupSelection[] {
   if (!Array.isArray(input) || !input.length || input.length > FIGURE_LIMITS.groups) agentFail("invalid_record");
   const groups = input.map((raw) => {
     const v = kernelRecord(raw, ["identity", "label"]), identity = parseGroupIdentity(v.identity);
@@ -257,7 +325,7 @@ function parseGroups(input: unknown): FigureGroupSelection[] {
     return { identity, label: v.label };
   });
   const keys = groups.map(({ identity }) => JSON.stringify(identity));
-  if (new Set(keys).size !== keys.length || (groups.some(({ identity }) => identity.kind === "overall") && groups.length !== 1)) agentFail("invalid_record");
+  if (new Set(keys).size !== keys.length || (!allowOverallWithGroups && groups.some(({ identity }) => identity.kind === "overall") && groups.length !== 1)) agentFail("invalid_record");
   return groups;
 }
 
@@ -294,6 +362,80 @@ export function parseFigureSettings(input: unknown): FigureSettings {
   });
 }
 
+export function parseComparisonFigureSettings(input: unknown): ComparisonFigureSettings {
+  const v = kernelRecord(input, ["kind", "language", "oldSourceId", "newSourceId", "oldLabel", "newLabel", "groups", "precision", "title", "caption", "altText", "authorExplanation"]);
+  if (v.kind !== FIGURE_COMPARISON_KIND) agentFail("unsupported_schema");
+  if (v.language !== undefined && v.language !== "zh-CN" && v.language !== "en") agentFail("invalid_record");
+  kernelSha(v.oldSourceId); kernelSha(v.newSourceId);
+  if (v.oldSourceId === v.newSourceId) agentFail("relation_mismatch");
+  kernelText(v.oldLabel, FIGURE_LIMITS.labelBytes); kernelText(v.newLabel, FIGURE_LIMITS.labelBytes);
+  kernelInteger(v.precision, 0);
+  if (v.precision > FIGURE_LIMITS.precision) agentFail("invalid_record");
+  kernelText(v.title, FIGURE_LIMITS.titleBytes); kernelText(v.caption, FIGURE_LIMITS.captionBytes, true);
+  kernelText(v.altText, FIGURE_LIMITS.altTextBytes); kernelText(v.authorExplanation, FIGURE_LIMITS.authorExplanationBytes, true);
+  return freezeKernel({ kind: FIGURE_COMPARISON_KIND, language: v.language ?? "zh-CN", oldSourceId: v.oldSourceId, newSourceId: v.newSourceId,
+    oldLabel: v.oldLabel, newLabel: v.newLabel, groups: parseGroups(v.groups, true), precision: v.precision,
+    title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation });
+}
+
+function parseFigureSource(input: unknown): FigureSource {
+  const source = kernelRecord(input, ["sourceId", "ref", "projection", "projectionDigest"]),
+    projection = parseResultsSourceProjection(source.projection), ref = parseResultsSourceRef(source.ref);
+  kernelSha(source.projectionDigest);
+  if (source.sourceId !== resultsSourceId(ref) || projection.sourceId !== source.sourceId || kernelHash(projection) !== source.projectionDigest || kernelHash(projection.ref) !== kernelHash(ref)) agentFail("source_changed");
+  return { sourceId: projection.sourceId, ref, projection, projectionDigest: source.projectionDigest };
+}
+
+function comparisonValue(source: ResultsSourceProjection, identity: FigureGroupIdentity): ComparisonFigureValue {
+  if (source.method.id !== "descriptive-statistics" || source.method.version !== "2.0.0") agentFail("unsupported_schema");
+  const statistics = source.statistics as AnalysisStatistics;
+  if (identity.kind !== "overall" && !statistics.groups.some(row => row.group === (identity.kind === "value" ? identity.value : null)))
+    return { effectiveRows: 0, mean: null, reason: "group_absent" };
+  if (identity.kind !== "overall" && source.method.variables.group === null) agentFail("relation_mismatch");
+  const mean = bindingFor(source, "mean", identity), count = bindingFor(source, "nonmissingRows", identity);
+  if (count.rawValue === null || !Number.isSafeInteger(count.rawValue) || count.rawValue < 0 || (mean.rawValue === null && mean.undefinedReason !== "no_valid_values")) agentFail("result_unproven");
+  return { effectiveRows: count.rawValue, mean: mean.rawValue, reason: mean.rawValue === null ? "no_valid_values" : null };
+}
+
+function parseComparisonFigureSpec(input: unknown): ComparisonFigureSpec {
+  const v = kernelRecord(input, ["schemaVersion", "kind", "language", "oldSourceId", "newSourceId", "oldLabel", "newLabel", "groups", "precision", "title", "caption", "altText", "authorExplanation", "sources", "comparisonRows", "copyAuthorship"]);
+  if (v.schemaVersion !== FIGURE_SCHEMA || v.kind !== FIGURE_COMPARISON_KIND) agentFail("unsupported_schema");
+  const settings = parseComparisonFigureSettings({ kind: v.kind, language: v.language, oldSourceId: v.oldSourceId, newSourceId: v.newSourceId, oldLabel: v.oldLabel, newLabel: v.newLabel,
+    groups: v.groups, precision: v.precision, title: v.title, caption: v.caption, altText: v.altText, authorExplanation: v.authorExplanation });
+  const rawSources = kernelRecord(v.sources, ["old", "new"]), old = parseFigureSource(rawSources.old), next = parseFigureSource(rawSources.new);
+  if (old.sourceId !== settings.oldSourceId || next.sourceId !== settings.newSourceId || old.ref.projectId !== next.ref.projectId) agentFail("source_changed");
+  const authorship = kernelRecord(v.copyAuthorship, ["caption", "authorExplanation", "verification"]);
+  if (authorship.caption !== "user" || authorship.authorExplanation !== "user" || authorship.verification !== "not_assessed") agentFail("invalid_record");
+  if (!Array.isArray(v.comparisonRows) || v.comparisonRows.length !== settings.groups.length) agentFail("invalid_record");
+  const rawRows = v.comparisonRows;
+  const comparisonRows = settings.groups.map(({ identity }, index) => {
+    const row = kernelRecord(rawRows[index], ["identity", "old", "new"]), parsedIdentity = parseGroupIdentity(row.identity);
+    const expected = { identity, old: comparisonValue(old.projection, identity), new: comparisonValue(next.projection, identity) };
+    if (kernelHash(parsedIdentity) !== kernelHash(identity) || kernelHash(row.old) !== kernelHash(expected.old) || kernelHash(row.new) !== kernelHash(expected.new)) agentFail("figure_binding_changed");
+    return expected;
+  });
+  return freezeKernel({ schemaVersion: FIGURE_SCHEMA, ...settings, sources: { old, new: next }, comparisonRows,
+    copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" } });
+}
+
+export function createComparisonFigureSpec(sourcesInput: unknown, settingsInput: unknown, rowsInput: unknown): ComparisonFigureSpec {
+  const settings = parseComparisonFigureSettings(settingsInput), rawSources = kernelRecord(sourcesInput, ["old", "new"]),
+    old = parseResultsSourceProjection(rawSources.old), next = parseResultsSourceProjection(rawSources.new);
+  if (!Array.isArray(rowsInput)) agentFail("invalid_record");
+  const comparisonRows = settings.groups.map(({ identity }) => {
+    const matches = rowsInput.filter(raw => {
+      const row = kernelRecord(raw, ["kind", "group", "presence", "before", "after", "delta"]);
+      return identity.kind === "overall" ? row.kind === "overall" : identity.kind === "missing" ? row.kind === "missing" : row.kind === "group" && row.group === identity.value;
+    });
+    if (matches.length !== 1) agentFail("relation_mismatch");
+    const row = kernelRecord(matches[0], ["kind", "group", "presence", "before", "after", "delta"]);
+    return { identity, old: row.before, new: row.after };
+  });
+  const source = (projection: ResultsSourceProjection): FigureSource => ({ sourceId: projection.sourceId, ref: projection.ref, projection, projectionDigest: kernelHash(projection) });
+  return parseComparisonFigureSpec({ schemaVersion: FIGURE_SCHEMA, ...settings, sources: { old: source(old), new: source(next) }, comparisonRows,
+    copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" } });
+}
+
 function validateSelection(source: ResultsSourceProjection, settings: FigureSettings) {
   if (source.sourceId !== settings.sourceId || resultsSourceId(source.ref) !== source.sourceId) agentFail("source_changed");
   if (!resultMetricSupported(source.method, settings.metric)) agentFail("unsupported_schema");
@@ -313,7 +455,8 @@ function validateSelection(source: ResultsSourceProjection, settings: FigureSett
   }
 }
 
-export function parseFigureSpec(input: unknown): FigureSpec {
+export function parseFigureSpec(input: unknown): AnyFigureSpec {
+  if (typeof input === "object" && input !== null && "kind" in input && input.kind === FIGURE_COMPARISON_KIND) return parseComparisonFigureSpec(input);
   const v = kernelRecord(input, [
     "schemaVersion", "kind", "sourceId", "source", "metric", "groups", "showSampleStandardDeviation",
     "precision", "title", "caption", "altText", "authorExplanation", "copyAuthorship", "layoutVersion", "termId",
@@ -351,7 +494,7 @@ export function createFigureSpec(sourceInput: unknown, settingsInput: unknown): 
     ...settings,
     source: { sourceId: source.sourceId, ref: source.ref, projection: source, projectionDigest: kernelHash(source) },
     copyAuthorship: { caption: "user", authorExplanation: "user", verification: "not_assessed" },
-  });
+  }) as FigureSpec;
 }
 
 function numberDisplay(value: number, precision: number) {
@@ -669,8 +812,60 @@ export function buildFigurePlotData(sourceInput: unknown, settingsInput: unknown
   return freezeKernel({ ...normalized, plotDataDigest: kernelHash(normalized) });
 }
 
+export function buildComparisonFigurePlotData(input: unknown): ComparisonFigurePlotData {
+  const spec = parseComparisonFigureSpec(input);
+  const values = spec.comparisonRows.flatMap(row => [row.old.mean, row.new.mean].filter((value): value is number => value !== null));
+  const axis = stableAxis(values), width = 960, plotLeft = 228, plotWidth = 300, valueX = 558, countX = 700, statusX = 758;
+  const titleLines = wrapPixels(spec.title, width - 64, 28), captionLines = wrapPublicationWords(spec.caption, width - plotLeft - 32, 18);
+  const noteLines = (spec.language === "zh-CN" ? ["圆点和方块分别表示两个所选结果来源的均值。", "n 为保留记录中有观测值的数量。“未出现”与“无有效值”分别标示。"]
+    : ["Points show group means from the two selected Results sources.", "n counts retained records with observed values. Absent groups and groups with no valid values are distinct."])
+    .flatMap(line => wrapPublicationWords(line, width - plotLeft - 32, 17));
+  const legendLines = Math.max(wrapPixels(spec.oldLabel, 190, 18).length, wrapPixels(spec.newLabel, 190, 18).length);
+  const plotTop = 134 + titleLines.length * 34 + (legendLines - 1) * 22;
+  let y = plotTop;
+  const layoutRows = spec.groups.map(({ identity, label }) => {
+    const labelLines = wrapPixels(label, plotLeft - 40, 20), height = Math.max(70, labelLines.length * 24 + 16),
+      pointId = `comparison_${kernelHash(identity).slice(0, 24)}`;
+    const row = { pointId, centerY: y + height / 2, labelLines, statusLines: [] as string[], top: y, height };
+    y += height;
+    return row;
+  });
+  const plotHeight = y - plotTop, noteTop = y + 58, height = noteTop + noteLines.length * 23 + captionLines.length * 24 + 52;
+  if (height > FIGURE_LIMITS.height) agentFail("invalid_record");
+  let ticks = axis.ticks.map(value => ({ value, x: mapX(value, axis, plotLeft, plotWidth) ?? agentFail("invalid_record"),
+    label: numberDisplay(value, Math.min(FIGURE_LIMITS.precision, Math.max(spec.precision, 2))) }));
+  if (ticks.length > 2) {
+    const longest = Math.max(...ticks.map(tick => tick.label.length * 10));
+    const count = Math.min(ticks.length, Math.max(2, Math.floor((plotWidth + 12) / (longest + 12)))), all = ticks;
+    ticks = Array.from({ length: count }, (_, index) => all[Math.round(index * (all.length - 1) / (count - 1))] ?? agentFail("invalid_record"));
+  }
+  const layout: FigureLayout = { width, height, labelX: 24, valueX, countX, statusX, plotLeft, plotTop, plotWidth, plotHeight,
+    titleLines, captionLines, rows: layoutRows, ticks, noteLines, noteTop,
+    emptyMessage: values.length ? null : spec.language === "zh-CN" ? "所选分组均无有效值。" : "No valid values in the selected groups." };
+  const rows = spec.groups.map(({ identity, label }, index) => {
+    const row = spec.comparisonRows[index] ?? agentFail("corrupt_state"), layoutRow = layoutRows[index] ?? agentFail("corrupt_state");
+    const side = (role: "old" | "new", value: ComparisonFigureValue): ComparisonFigureSide => {
+      const source = spec.sources[role].projection, binding = value.reason === "group_absent" ? null : bindingFor(source, "mean", identity),
+        countBinding = value.reason === "group_absent" ? null : bindingFor(source, "nonmissingRows", identity);
+      let valueDisplay = value.mean === null ? null : contrastNumberDisplay(value.mean, spec.precision);
+      if (valueDisplay && valueDisplay.length > 12 && value.mean !== null) valueDisplay = value.mean.toExponential(Math.min(spec.precision, 6));
+      return { role, rawValue: value.mean, valueDisplay,
+        effectiveN: value.effectiveRows, reason: value.reason, binding, countBinding,
+        x: value.mean === null ? null : mapX(value.mean, axis, plotLeft, plotWidth), y: layoutRow.centerY + (role === "old" ? -13 : 13) };
+    };
+    return { id: layoutRow.pointId, identity, label, old: side("old", row.old), new: side("new", row.new) };
+  });
+  const source = <T extends "old" | "new">(role: T) => ({ role, sourceId: spec.sources[role].sourceId, ref: spec.sources[role].ref, projectionDigest: spec.sources[role].projectionDigest });
+  const result = { schemaVersion: FIGURE_SCHEMA, kind: FIGURE_COMPARISON_KIND, language: spec.language, sources: { old: source("old"), new: source("new") }, metric: "mean" as const,
+    status: values.length ? "ready" as const : "no_valid_values" as const, title: spec.title, caption: spec.caption, altText: spec.altText,
+    precision: spec.precision, oldLabel: spec.oldLabel, newLabel: spec.newLabel, axis, rows, layout };
+  return freezeKernel({ ...result, plotDataDigest: kernelHash(result) });
+}
+
 export function figurePreviewDigest(specInput: unknown, plotInput: unknown, renderVersion: string, assetDigests: { svg: string; png: string }) {
-  const spec = parseFigureSpec(specInput), plot = kernelRecord(plotInput, [
+  const spec = parseFigureSpec(specInput), plot = kernelRecord(plotInput, spec.kind === FIGURE_COMPARISON_KIND ? [
+    "schemaVersion", "kind", "language", "sources", "metric", "status", "title", "caption", "altText", "precision", "oldLabel", "newLabel", "axis", "rows", "layout", "plotDataDigest",
+  ] : [
     "schemaVersion", "kind", "sourceId", "sourceRef", "projectionDigest", "methodVersion", "preparationCommitment", "coverage", "metric", "status", "title", "caption", "altText", "showSampleStandardDeviation", "precision", "axis", "points", "layout", "plotDataDigest",
   ]);
   kernelSha(plot.plotDataDigest);
@@ -679,8 +874,14 @@ export function figurePreviewDigest(specInput: unknown, plotInput: unknown, rend
 }
 
 /** Re-derive plot bindings only from the frozen, verified Results projection. */
-export function parseFigurePlotData(input: unknown, specInput: unknown): FigurePlotData {
-  const spec = parseFigureSpec(specInput), value = kernelRecord(input, [
+export function parseFigurePlotData(input: unknown, specInput: unknown): AnyFigurePlotData {
+  const spec = parseFigureSpec(specInput);
+  if (spec.kind === FIGURE_COMPARISON_KIND) {
+    const expected = buildComparisonFigurePlotData(spec);
+    if (kernelHash(input) !== kernelHash(expected)) agentFail("figure_binding_changed");
+    return expected;
+  }
+  const value = kernelRecord(input, [
     "schemaVersion", "kind", "sourceId", "sourceRef", "projectionDigest", "methodVersion", "preparationCommitment", "coverage", "metric", "status", "title", "caption", "altText", "showSampleStandardDeviation", "precision", "axis", "points", "layout", "plotDataDigest",
   ]);
   const expected = buildFigurePlotData(spec.source.projection, {
@@ -745,10 +946,11 @@ function textLines(lines: readonly string[], x: number, y: number, size: number,
 }
 
 export function renderFigureSvg(
-  p: FigurePlotData,
+  p: AnyFigurePlotData,
   renderVersion: FigureRenderVersion = FIGURE_RENDER_VERSION,
   fontFamily: FigureFontFamily = FIGURE_DEFAULT_FONT_FAMILY,
 ): string {
+  if (p.kind === FIGURE_COMPARISON_KIND) return renderComparisonFigureSvg(p, renderVersion, fontFamily);
   const publication = (p.kind === FIGURE_WELCH_KIND || p.kind === FIGURE_OLS_KIND) && p.layout.width === 960;
   if ((!publication && p.layout.width !== FIGURE_LIMITS.width) || p.layout.height > FIGURE_LIMITS.height || !FIGURE_KNOWN_RENDER_VERSIONS.includes(renderVersion)) agentFail("invalid_record");
   if (renderVersion === FIGURE_RENDER_VERSION && !FIGURE_FONT_FAMILIES.includes(fontFamily)) agentFail("invalid_record");
@@ -781,11 +983,50 @@ export function renderFigureSvg(
   return svg;
 }
 
-export function figureSourceRefs(specInput: unknown): readonly ResultsSourceRef[] {
-  const spec = parseFigureSpec(specInput);
-  return [spec.source.ref];
+function renderComparisonFigureSvg(p: ComparisonFigurePlotData, renderVersion: FigureRenderVersion, fontFamily: FigureFontFamily) {
+  const layout = p.layout;
+  if (layout.width !== 960 || layout.height > FIGURE_LIMITS.height || !FIGURE_KNOWN_RENDER_VERSIONS.includes(renderVersion) ||
+      (renderVersion === FIGURE_RENDER_VERSION && !FIGURE_FONT_FAMILIES.includes(fontFamily))) agentFail("invalid_record");
+  const oldLines = wrapPixels(p.oldLabel, 190, 18), newLines = wrapPixels(p.newLabel, 190, 18), legendLines = Math.max(oldLines.length, newLines.length);
+  const title = textLines(layout.titleLines, layout.width / 2, 45, 28, 34, "middle", "700"), legendY = layout.plotTop - 87 - (legendLines - 1) * 22;
+  const legend = `<circle cx="${layout.plotLeft + 6}" cy="${legendY}" r="7" fill="#174b76"/>${textLines(oldLines, layout.plotLeft + 22, legendY + 6, 18, 22, "start", "normal", "#174b76")}<rect x="${layout.plotLeft + 240}" y="${legendY - 7}" width="14" height="14" fill="#a34520"/>${textLines(newLines, layout.plotLeft + 262, legendY + 6, 18, 22, "start", "normal", "#a34520")}`;
+  const headerY = layout.plotTop - 45;
+  const headers = `<text x="${layout.plotLeft}" y="${headerY}" font-size="17" font-weight="700">${p.language === "zh-CN" ? "均值" : "Mean"}</text><text x="${layout.valueX}" y="${headerY}" font-size="17" font-weight="700">${p.language === "zh-CN" ? "数值" : "Value"}</text><text x="${layout.countX}" y="${headerY}" font-size="17" font-weight="700">n</text><text x="${layout.statusX}" y="${headerY}" font-size="17" font-weight="700">${p.language === "zh-CN" ? "状态" : "Status"}</text>`;
+  const grid = layout.ticks.map(tick => `<line x1="${tick.x}" y1="${layout.plotTop - 12}" x2="${tick.x}" y2="${layout.plotTop + layout.plotHeight}" stroke="#d8dee5"/><text x="${tick.x}" y="${layout.plotTop - 22}" text-anchor="middle" font-size="17">${escapeXml(tick.label)}</text>`).join("");
+  const rows = p.rows.map((row, index) => {
+    const position = layout.rows[index] ?? agentFail("corrupt_state"), label = textLines(position.labelLines, layout.plotLeft - 24,
+      position.centerY - (position.labelLines.length - 1) * 12 + 5, 20, 24, "end");
+    const side = (value: ComparisonFigureSide) => {
+      const color = value.role === "old" ? "#174b76" : "#a34520", marker = value.x === null ? "" : value.role === "old"
+        ? `<circle cx="${value.x}" cy="${value.y}" r="7" fill="${color}"/>`
+        : `<rect x="${value.x - 7}" y="${value.y - 7}" width="14" height="14" fill="${color}"/>`;
+      const status = value.reason === "group_absent" ? p.language === "zh-CN" ? "未出现" : "Group absent"
+        : value.reason === "no_valid_values" ? p.language === "zh-CN" ? "无有效值" : "No valid values" : "";
+      return `${marker}<text x="${layout.valueX}" y="${value.y + 6}" font-size="18" fill="${color}">${escapeXml(value.valueDisplay ?? "—")}</text><text x="${layout.countX}" y="${value.y + 6}" font-size="18" fill="${color}">${value.reason === "group_absent" ? "—" : value.effectiveN}</text><text x="${layout.statusX}" y="${value.y + 6}" font-size="16" fill="${color}">${status}</text>`;
+    };
+    return `${label}${side(row.old)}${side(row.new)}`;
+  }).join("");
+  const notes = textLines(layout.noteLines, layout.plotLeft, layout.noteTop, 17, 23, "start", "normal", "#283746"),
+    caption = textLines(layout.captionLines, layout.plotLeft, layout.height - layout.captionLines.length * 24 - 18, 18, 24, "start", "normal", "#283746"),
+    font = renderVersion === FIGURE_RENDER_VERSION ? ` font-family="${escapeXml(fontFamily)}"` : "",
+    legacyStyle = renderVersion === FIGURE_RENDER_VERSION_V1 ? "<style>text{font-family:'Segoe UI','Microsoft YaHei','Noto Sans CJK SC','Noto Sans CJK TC',Arial,sans-serif}</style>" : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="img" aria-labelledby="figure-title figure-desc"${font}><title id="figure-title">${escapeXml(p.title)}</title><desc id="figure-desc">${escapeXml(p.altText)}</desc><rect width="100%" height="100%" fill="#ffffff"/>${title}${legend}${headers}${grid}${rows}${notes}${caption}${legacyStyle}</svg>`;
+  if (Buffer.byteLength(svg, "utf8") > FIGURE_LIMITS.svgBytes) agentFail("invalid_record");
+  return svg;
 }
 
-export function figureBindings(plot: FigurePlotData): readonly ResultsNumericBinding[] {
+export function figureResultsSources(specInput: unknown): readonly (FigureSource & { readonly role: "source" | "old" | "new" })[] {
+  const spec = parseFigureSpec(specInput);
+  return spec.kind === FIGURE_COMPARISON_KIND
+    ? [{ role: "old", ...spec.sources.old }, { role: "new", ...spec.sources.new }]
+    : [{ role: "source", ...spec.source }];
+}
+
+export function figureSourceRefs(specInput: unknown): readonly ResultsSourceRef[] {
+  return figureResultsSources(specInput).map(source => source.ref);
+}
+
+export function figureBindings(plot: AnyFigurePlotData): readonly ResultsNumericBinding[] {
+  if (plot.kind === FIGURE_COMPARISON_KIND) return plot.rows.flatMap(row => [row.old, row.new].flatMap(side => [...(side.binding ? [side.binding] : []), ...(side.countBinding ? [side.countBinding] : [])]));
   return plot.points.flatMap((point) => [point.binding, ...(point.standardDeviationBinding ? [point.standardDeviationBinding] : []), ...(point.contrastInterval ? [point.contrastInterval.lowerBinding, point.contrastInterval.upperBinding] : [])]);
 }

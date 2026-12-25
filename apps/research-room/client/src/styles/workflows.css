@@ -31,6 +31,96 @@
   max-width: 100%;
   overflow-x: auto;
 }
+.analysis-table-join-panel {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-block: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.analysis-table-join-panel :is(.kernel-form-grid > div, label, select, input) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.analysis-table-join-panel :is(select, input) {
+  display: block;
+  box-sizing: border-box;
+  inline-size: 100%;
+}
+.analysis-table-join-panel .kernel-form-grid + .kernel-form-grid {
+  margin-block-start: 0.75rem;
+}
+.analysis-table-join-versions dd,
+.analysis-table-join-record dd {
+  margin-inline-start: 0;
+  margin-block-end: 0.65rem;
+}
+.analysis-table-join-versions small {
+  display: block;
+}
+.analysis-table-join-table table {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+.analysis-table-join-table :is(th, td) {
+  max-inline-size: 18rem;
+  padding: 0.45rem 0.6rem;
+  border-block-end: 1px solid var(--border-subtle, currentColor);
+  vertical-align: top;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.analysis-table-join-record {
+  margin-block: 0.75rem;
+  padding: 0.7rem;
+  border: 1px solid var(--border-subtle, currentColor);
+}
+.table-join-cell-value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.table-join-impact {
+  min-inline-size: 0;
+}
+.table-join-impact .kernel-actions label {
+  flex: 1 1 16rem;
+}
+.table-join-impact .kernel-actions {
+  align-items: end;
+}
+.table-join-impact-row {
+  border-block-start: 1px solid var(--border-subtle, currentColor);
+  padding-block: 0.5rem;
+}
+.table-join-impact-row > summary {
+  cursor: pointer;
+}
+.table-join-impact-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.4rem 1rem;
+}
+.table-join-impact-column {
+  border-inline-start: 2px solid var(--border-subtle, currentColor);
+  padding-inline-start: 0.6rem;
+  margin-block: 0.6rem;
+}
+.table-join-comparison-sources dd {
+  margin-inline-start: 0;
+  overflow-wrap: anywhere;
+}
+.table-join-result-comparison {
+  margin-block: 0.75rem;
+}
+.table-join-result-comparison table {
+  min-inline-size: 32rem;
+}
+.table-join-result-comparison small {
+  display: block;
+}
+.table-join-result-comparison [data-comparison-metric] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
 .welch-group-table table,
 .ols-coefficient-table table,
 .welch-contrast-values table {
@@ -184,6 +274,9 @@
   overflow-wrap: anywhere;
 }
 .opinion-item,
+.opinion-follow-up,
+.opinion-follow-up-detail,
+.opinion-follow-up-confirm,
 .opinion-revision,
 .opinion-context-preview,
 .opinion-location-history,
@@ -199,6 +292,84 @@
   border: 1px solid var(--border-subtle, currentColor);
   border-radius: 0.35rem;
   overflow-wrap: anywhere;
+}
+.opinion-follow-up-list {
+  display: grid;
+  gap: 0.4rem;
+  padding-inline-start: 1.5rem;
+}
+.opinion-follow-up-list .button {
+  max-inline-size: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.focused-follow-up :is(.opinion-follow-up, .opinion-follow-up-detail) {
+  padding: 0;
+  border: 0;
+}
+.focused-follow-up h4, .reply-evidence h4 { margin-block: 0.75rem; }
+.focused-follow-up .opinion-follow-up-detail > blockquote { font-size: 1.1em; font-weight: 650; }
+.issue-heading, .issue-replies > .kernel-actions, .follow-up-editor .kernel-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.issue-quote { white-space: pre-wrap; line-height: 1.7; }
+.issue-replies > .kernel-actions { margin-block: var(--space-3); }
+.issue-replies > .kernel-actions > span, .reply-status {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.reply-notice {
+  padding: var(--space-3);
+  border-inline-start: 3px solid var(--accent-primary);
+  background: var(--accent-soft);
+}
+.follow-up-editor { scroll-margin-block-start: calc(var(--chrome-height) + 1rem); }
+.follow-up-editor > label > textarea { margin-block-start: var(--space-2); line-height: 1.7; }
+.follow-up-editor .button {
+  white-space: normal;
+  text-align: start;
+  overflow-wrap: anywhere;
+  max-inline-size: 100%;
+}
+.reply-sentences { padding-inline-start: 1.5rem; max-height: 16rem; overflow-y: auto; }
+.reply-sentences .button { white-space: pre-wrap; line-height: 1.6; }
+.follow-up-editor .opinion-author-claims { margin-block: var(--space-3); }
+.follow-up-editor .opinion-author-claims fieldset { margin-block: var(--space-3); }
+.follow-up-editor .opinion-author-claims h5 { margin-block: var(--space-2); }
+.follow-up-editor .opinion-author-claims p { margin-block: var(--space-2); }
+.follow-up-editor .claim-preview {
+  margin-block: var(--space-3);
+  padding: var(--space-3);
+  border-inline-start: 3px solid var(--accent-primary);
+  background: var(--surface-primary);
+}
+.follow-up-editor .claim-preview h6 { font-size: 1em; margin-block: 0 0.6rem; }
+.opinion-follow-up-detail .button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
+.opinion-follow-up-detail li { margin-block-end: 0.75rem; }
+.adopted-reply { margin-block: 0.75rem; }
+.adopted-reply .reply-hint { color: var(--text-secondary); font-size: var(--text-sm); }
+.adopted-reply .reply-claim {
+  display: inline;
+  border: 0;
+  padding: 0;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: transparent;
+  color: var(--accent-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  line-height: 1.9;
+  cursor: pointer;
+}
+.adopted-reply .reply-claim:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--accent-soft); }
+.reply-evidence { padding-block: 0.6rem; border-block: 1px solid var(--border-subtle); }
+.reply-evidence h4, .focused-follow-up, .opinion-follow-up-detail section[tabindex="-1"] {
+  scroll-margin-top: calc(var(--chrome-height) + 1rem);
 }
 .opinion-response-basis-item { min-inline-size: 0; margin-block: 0.75rem; padding-inline-start: 0.65rem; border-inline-start: 2px solid var(--border-subtle, currentColor); overflow-wrap: anywhere; }
 .opinion-response-basis-review pre { max-inline-size: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }

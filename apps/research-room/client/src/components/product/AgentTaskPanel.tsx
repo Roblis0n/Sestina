@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { OpinionDeliveryNavigation } from "./opinion-delivery-navigation.js";
 import { desktop } from "../../api/desktop.js";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import {
@@ -9,6 +10,7 @@ import {
   requireLocalValue,
   decodeLocalJson,
   decodeReview,
+  decodeReviewView,
   type KernelReviewDto,
   type LocalJson,
 } from "../../api/kernel-dto.js";
@@ -43,6 +45,8 @@ import { AuthorEvidenceMatrixPanel } from "./AuthorEvidenceMatrixPanel.js";
 import { ResultsWorkflowPanel } from "./ResultsWorkflowPanel.js";
 import { WorkflowResults } from "./WorkflowResults.js";
 import { OpinionWorkflowPanel } from "./OpinionWorkflowPanel.js";
+import { ProjectOpinionFollowUps, type FollowUpTarget } from "./ProjectOpinionFollowUps.js";
+import { opinionReviewCandidate, type OpinionReviewOrigin, type OpinionReviewRoute } from "./opinion-review-origin.js";
 import { AgentAnalysisPanel } from "./AgentAnalysisPanel.js";
 import {
   AgentContextSelection,
@@ -51,7 +55,18 @@ import {
 import { AgentMemoryProposal, AgentRunContext } from "./AgentRunContext.js";
 import { ResearchBranchCompare } from "./ResearchBranchCompare.js";
 import { ImpactReviewPanel } from "./ImpactReviewPanel.js";
+import type { OpinionCreatedTask, OpinionTaskPrefill } from "./opinion-task-handoff.js";
 import "../../styles/continuity.css";
+import "../../styles/agent-task.css";
+
+type TaskView = "list" | "create" | "detail";
+type TaskWorkflow = "general" | "research" | "literature" | "matrix" | "results" | "opinion";
+
+function TaskDetailsDisclosure({ collapsed, en, children }: { collapsed: boolean; en: boolean; children: ReactNode }) {
+  return collapsed
+    ? <details><summary>{en ? "Run details" : "运行详情"}</summary>{children}</details>
+    : <>{children}</>;
+}
 
 export function AgentHostScopeDisclosure({ host, en, managed = false }: {
   host: NonNullable<AgentScopeDto["host"]>;
@@ -104,6 +119,8 @@ export function AgentTaskPanel({
   en,
   readOnly,
   onReview,
+  onOpinionReview,
+  returnToOpinion,
   initialRunId,
   designDraftInput,
   designBase,
@@ -116,11 +133,18 @@ export function AgentTaskPanel({
   onDesignStepRun,
   onManuscriptCandidateSaved,
   onManuscriptRunCreated,
+  onDesignRunCreated,
+  onDiscardPrefill,
+  onReturnDesign,
+  onSelectRun,
+  guardNavigation,
 }: {
   projectId: string;
   en: boolean;
   readOnly: boolean;
   onReview: (r: KernelReviewDto) => void;
+  onOpinionReview: (route: OpinionReviewRoute) => void;
+  returnToOpinion?: OpinionReviewRoute;
   initialRunId?: string;
   designDraftInput?: ResearchDesignDraftInputDto;
   designBase?: { candidateId: string; draftId: string };
@@ -133,13 +157,81 @@ export function AgentTaskPanel({
   onDesignStepRun?: (run: AgentRunDto) => void;
   onManuscriptCandidateSaved?: (manuscriptId: string) => void;
   onManuscriptRunCreated?: () => void;
+  onDesignRunCreated?: (runId: string) => void;
+  onDiscardPrefill?: () => void;
+  onReturnDesign?: () => void;
+  onSelectRun?: (runId: string | undefined) => void;
+  guardNavigation?: (proceed: () => void) => void;
 }) {
+  const startingWorkflow: TaskWorkflow | undefined = opinionManuscript || initialOpinionCandidateId
+    ? "opinion"
+    : designStepPrefill
+      ? ["evidence_matrix", "literature_draft"].includes(designStepPrefill.prefill.workflow.kind)
+        ? "literature"
+        : ["claim_check", "screening", "analysis"].includes(designStepPrefill.prefill.workflow.kind)
+          ? "research"
+          : designStepPrefill.prefill.workflow.kind === "results_draft"
+            ? "results"
+            : designStepPrefill.prefill.workflow.kind === "opinion_decompose" ? "opinion" : undefined
+      : designDraftInput || manuscriptDraftInput ? "general" : undefined;
+  const [taskView, setTaskView] = useState<TaskView>(() => startingWorkflow || designStepPrefill ? "create" : initialRunId ? "detail" : "list");
+  const [workflow, setWorkflow] = useState<TaskWorkflow | undefined>(startingWorkflow);
+  const deliveryTarget = useContext(OpinionDeliveryNavigation)?.target;
+  const [followUp, setFollowUp] = useState<FollowUpTarget | undefined>(() => returnToOpinion?.target ?? (deliveryTarget && {
+    roundCandidateId: deliveryTarget.roundCandidateId, itemId: deliveryTarget.itemId,
+    label: en ? "Revision delivery · opinion" : "返修交付 · 意见事项",
+  }));
+  const [scopeRound, setScopeRound] = useState<string>();
+  const currentFollowUp = useRef(followUp);
+  currentFollowUp.current = followUp;
+  const openReplyReview = (origin: OpinionReviewOrigin) => {
+    if (!alive.current || currentFollowUp.current !== followUp ||
+        (followUp && (followUp.roundCandidateId !== origin.roundCandidateId || followUp.itemId !== origin.itemId))) return;
+    const target = followUp ?? { roundCandidateId: origin.roundCandidateId, itemId: origin.itemId, label: say("意见与回复", "Opinions and replies") };
+    const open = () => { onOpinionReview({ projectId, target, origin }); };
+    if (guardNavigation) guardNavigation(open); else open();
+  };
+  const resumeReplyReview = async (origin: OpinionReviewOrigin) => {
+    const { review: saved } = await researchRoomApi.kernel(projectId, "read", { reviewId: origin.reviewId }, decodeReviewView);
+    if (saved.id !== origin.reviewId || saved.terminalOutcome || saved.status === "cancelled")
+      throw Error("opinion_review_conflict");
+    // Only a local interruption before effect preparation needs the write path.
+    const review = saved.effectDraft || readOnly ? saved : await researchRoomApi.kernel(projectId, "workflow_opinions_prepare_replies", { input: {
+      resumeReviewId: origin.reviewId, candidateId: origin.roundCandidateId, draftId: origin.draftId,
+      preparedMaterialId: origin.candidateId, matrixRevisionId: origin.matrixRevisionId,
+      responseId: origin.responseId, itemId: origin.itemId,
+    } }, decodeReview);
+    if (review.id !== origin.reviewId || opinionReviewCandidate(review) !== origin.candidateId)
+      throw Error("opinion_binding_changed");
+    openReplyReview(origin);
+  };
+  const [visitedWorkflows, setVisitedWorkflows] = useState<Set<TaskWorkflow>>(
+    () => new Set(startingWorkflow ? [startingWorkflow] : []),
+  );
+  const [editingScope, setEditingScope] = useState(false);
+  const [opinionPrefill, setOpinionPrefill] = useState<OpinionTaskPrefill>();
+  const [createdOpinionTask, setCreatedOpinionTask] = useState<OpinionCreatedTask>();
+  const appliedOpinionPrefill = useRef<OpinionTaskPrefill | undefined>(undefined);
+  const previousRunId = useRef(initialRunId);
+  const lastSelectedRun = useRef<string | undefined>(initialRunId);
+  const runButtons = useRef<Record<string, HTMLButtonElement | null>>({});
+  const newTaskButton = useRef<HTMLButtonElement>(null);
+  const taskListHeading = useRef<HTMLHeadingElement>(null);
+  const pendingWorkflowEvent = useRef<{ type: string; detail: unknown } | undefined>(undefined);
+  const forwardingWorkflowEvent = useRef(false);
+  const scopePanel = useRef<HTMLDivElement>(null);
+  const taskRoot = useRef<HTMLElement>(null);
   const [runs, setRuns] = useState<AgentRunDto[]>([]),
     [detail, setDetail] = useState<AgentDetailDto>(),
     [materials, setMaterials] = useState<MaterialListDto>({
       artifacts: [],
       candidates: [],
     });
+  const [runsLoaded, setRunsLoaded] = useState(false);
+  const [materialError, setMaterialError] = useState("");
+  const [providerError, setProviderError] = useState("");
+  const materialsLoaded = useRef(false);
+  const providerLoaded = useRef(false);
   const [goal, setGoal] = useState(""),
     [direction, setDirection] = useState(""),
     [selected, setSelected] = useState<string[]>([]),
@@ -177,14 +269,13 @@ export function AgentTaskPanel({
   const [adjustMaterials, setAdjustMaterials] = useState(false),
     [renewLimits, setRenewLimits] = useState(false),
     [handoff, setHandoff] = useState<LocalJson | null>(null),
+    [handoffRunId, setHandoffRunId] = useState<string>(),
     [hostSession, setHostSession] = useState("");
   const [contextExport, setContextExport] = useState(""),
     [proposalImport, setProposalImport] = useState("");
   const [taskContext, setTaskContext] = useState<AgentContextDraft>(),
     [adjustContext, setAdjustContext] = useState(false);
-  const [backupId, setBackupId] = useState<string>();
   const alive = useRef(true),
-    backupInFlight = useRef(false),
     current = useRef<string | undefined>(undefined),
     dirty = useRef(false),
     before = useRef<number | undefined>(undefined),
@@ -192,6 +283,8 @@ export function AgentTaskPanel({
   dirty.current = Boolean(
     goal.trim() ||
     direction.trim() ||
+    hostSession.trim() ||
+    proposalImport.trim() ||
     selected.length ||
     teamAnalysisEnabled ||
     taskContext !== undefined ||
@@ -200,6 +293,60 @@ export function AgentTaskPanel({
     renewLimits,
   );
   const say = (zh: string, english: string) => (en ? english : zh);
+  const workflowNames: Record<TaskWorkflow, string> = {
+    general: say("通用研究任务", "General research task"),
+    research: say("核查、筛选与分析", "Claim checks, screening and analysis"),
+    literature: say("文献研究", "Literature research"),
+    matrix: say("作者证据矩阵", "Author evidence matrix"),
+    results: say("研究结果", "Research results"),
+    opinion: say("意见与回复", "Opinions and replies"),
+  };
+  const activateWorkflow = (next: TaskWorkflow) => {
+    setVisitedWorkflows((visited) => new Set([...visited, next]));
+    setWorkflow(next);
+    setTaskView("create");
+    setEditingScope(false);
+  };
+  useEffect(() => {
+    const targets: Record<string, TaskWorkflow> = {
+      "sestina-author-matrix-open": "matrix",
+      "sestina-literature-select": "literature",
+      "sestina-register-literature-prefill": "literature",
+      "sestina-results-select": "results",
+      "sestina-workflow-prefill": "research",
+    };
+    const forward = (event: Event) => {
+      if (forwardingWorkflowEvent.current) return;
+      const target = targets[event.type];
+      if (!target) return;
+      setOpinionPrefill(undefined);
+      appliedOpinionPrefill.current = undefined;
+      if (taskView === "create" && workflow === target) return;
+      event.stopImmediatePropagation();
+      pendingWorkflowEvent.current = { type: event.type, detail: (event as CustomEvent).detail };
+      activateWorkflow(target);
+    };
+    for (const type of Object.keys(targets)) window.addEventListener(type, forward, true);
+    return () => {
+      for (const type of Object.keys(targets)) window.removeEventListener(type, forward, true);
+    };
+  }, [taskView, workflow]);
+  useEffect(() => {
+    if (taskView !== "create" || !workflow) return;
+    const form = taskRoot.current?.querySelector<HTMLDetailsElement>(`[data-task-workflow="${workflow}"] > details`);
+    if (form) form.open = true;
+  }, [taskView, workflow]);
+  useEffect(() => {
+    const pending = pendingWorkflowEvent.current;
+    if (!pending || taskView !== "create" || !workflow) return;
+    pendingWorkflowEvent.current = undefined;
+    forwardingWorkflowEvent.current = true;
+    try {
+      window.dispatchEvent(new CustomEvent(pending.type, { detail: pending.detail }));
+    } finally {
+      forwardingWorkflowEvent.current = false;
+    }
+  }, [taskView, workflow]);
   const labels: Record<string, string> = en
     ? {
         draft: "Awaiting approval",
@@ -321,6 +468,7 @@ export function AgentTaskPanel({
     );
     if (!isCurrent()) return;
     setRuns(rows);
+    setRunsLoaded(true);
     if (selectedRunId) {
       const d = await researchRoomApi.kernel(
         projectId,
@@ -355,6 +503,46 @@ export function AgentTaskPanel({
     refreshCoordinator.current?.invalidate();
     setDetail(undefined);
   };
+  const showRun = (runId: string) => {
+    lastSelectedRun.current = runId;
+    selectReadTarget(runId);
+    setTaskView("detail");
+    setCandidate("");
+    setCandidatePage(undefined);
+    onSelectRun?.(runId);
+  };
+  const showTaskList = () => {
+    const pendingPrefill = taskView === "create" && Boolean(
+      designDraftInput ?? designStepPrefill ?? manuscriptDraftInput ?? opinionManuscript ?? initialOpinionCandidateId,
+    );
+    const proceed = () => {
+      if (pendingPrefill && onDiscardPrefill) {
+        onDiscardPrefill();
+        setGoal("");
+        setSelected([]);
+        setTaskContext(undefined);
+        setVisitedWorkflows(new Set());
+        setWorkflow(undefined);
+      }
+      setDirection("");
+      setAdjustMaterials(false);
+      setRenewLimits(false);
+      setAdjustContext(false);
+      setHostSession("");
+      setProposalImport("");
+      selectReadTarget(undefined);
+      setTaskView("list");
+      setEditingScope(false);
+      onSelectRun?.(undefined);
+      requestAnimationFrame(() => {
+        const selectedButton = lastSelectedRun.current ? runButtons.current[lastSelectedRun.current] : undefined;
+        (selectedButton ?? newTaskButton.current ?? taskListHeading.current)?.focus();
+      });
+    };
+    if ((pendingPrefill || direction.trim() || adjustMaterials || renewLimits || adjustContext || hostSession.trim() || proposalImport.trim()) && guardNavigation)
+      guardNavigation(proceed);
+    else proceed();
+  };
   const perform = async (work?: () => Promise<unknown>) => {
     setBusy(true);
     setError("");
@@ -376,41 +564,22 @@ export function AgentTaskPanel({
   };
   useEffect(() => {
     alive.current = true;
+    if (previousRunId.current !== initialRunId) {
+      setFollowUp(undefined);
+      previousRunId.current = initialRunId;
+      setTaskView(initialRunId ? "detail" : "list");
+      if (initialRunId) lastSelectedRun.current = initialRunId;
+      setDetail(undefined);
+    }
     current.current = initialRunId;
     before.current = undefined;
     const coordinator = createRefreshCoordinator(load);
     refreshCoordinator.current = coordinator;
-    void Promise.all([
-      coordinator.request(),
-      researchRoomApi
-        .kernel(projectId, "materials", {}, decodeMaterials)
-        .then((v) => {
-          if (alive.current) setMaterials(v);
-        }),
-      researchRoomApi
-        .kernel(projectId, "agent_options", {}, decodeLocalJson)
-        .then((raw) => {
-          const o = raw as unknown as {
-            provider: AgentScopeDto["provider"] | null;
-          };
-          const activeProvider = o.provider;
-          if (alive.current) {
-            setProvider(o.provider);
-            if (activeProvider)
-              setBudget((b) => ({
-                ...b,
-                outputTokens: Math.min(
-                  b.outputTokens,
-                  activeProvider.maxOutputTokens,
-                ),
-              }));
-          }
-        }),
-    ]).catch((e: unknown) => {
+    void coordinator.request().catch((e: unknown) => {
       if (alive.current) setError(explain(e));
     });
     const interval = setInterval(() => {
-      if (current.current && !backupInFlight.current)
+      if (current.current)
         void coordinator.request().catch((e: unknown) => {
           if (
             e instanceof ResearchRoomApiError &&
@@ -454,6 +623,38 @@ export function AgentTaskPanel({
       window.removeEventListener("sestina-before-navigate", leave);
     };
   }, [projectId, initialRunId]);
+  useEffect(() => {
+    if (readOnly) return;
+    let active = true;
+    const needsMaterials = (taskView === "create" && Boolean(workflow)) || taskView === "detail" || editingScope;
+    const needsProvider = editingScope || (taskView === "create" && (workflow === "general" || workflow === "research"));
+    if (needsMaterials && !materialsLoaded.current) {
+      void researchRoomApi.kernel(projectId, "materials", {}, decodeMaterials).then((value) => {
+        if (!active) return;
+        setMaterials(value);
+        materialsLoaded.current = true;
+        setMaterialError("");
+      }).catch((failure: unknown) => {
+        if (active) setMaterialError(explain(failure));
+      });
+    }
+    if (needsProvider && !providerLoaded.current) {
+      void researchRoomApi.kernel(projectId, "agent_options", {}, decodeLocalJson).then((raw) => {
+        if (!active) return;
+        const value = raw as unknown as { provider: AgentScopeDto["provider"] | null };
+        setProvider(value.provider);
+        providerLoaded.current = true;
+        setProviderError("");
+        if (value.provider) setBudget((currentBudget) => ({
+          ...currentBudget,
+          outputTokens: Math.min(currentBudget.outputTokens, value.provider?.maxOutputTokens ?? currentBudget.outputTokens),
+        }));
+      }).catch((failure: unknown) => {
+        if (active) setProviderError(explain(failure));
+      });
+    }
+    return () => { active = false; };
+  }, [projectId, readOnly, taskView, workflow, editingScope]);
   useEffect(() => {
     if (!designDraftInput) return;
     setGoal(designDraftInput.goal);
@@ -537,10 +738,11 @@ export function AgentTaskPanel({
         },
         decodeAgentRun,
       );
-      selectReadTarget(run.id);
+      showRun(run.id);
       setGoal("");
       setSelected([]);
       setTaskContext(undefined);
+      if (designDraftInput) onDesignRunCreated?.(run.id);
       if (manuscriptDraftInput) onManuscriptRunCreated?.();
       if (designStepPrefill) {
         await researchRoomApi.kernel(
@@ -554,17 +756,59 @@ export function AgentTaskPanel({
     });
   const workflowCreated = async (run: AgentRunDto) => {
     if (designStepPrefill) {
-      await researchRoomApi.kernel(
-        projectId,
-        "workflow_research_design_link_run",
-        { input: { candidateId: designStepPrefill.origin.candidateId, draftId: designStepPrefill.origin.draftId, stepId: designStepPrefill.origin.stepId, requestId: designStepPrefill.requestId, runId: run.id } },
-        decodeLocalJson,
-      );
-      onDesignStepRun?.(run);
+      try {
+        await researchRoomApi.kernel(
+          projectId,
+          "workflow_research_design_link_run",
+          { input: { candidateId: designStepPrefill.origin.candidateId, draftId: designStepPrefill.origin.draftId, stepId: designStepPrefill.origin.stepId, requestId: designStepPrefill.requestId, runId: run.id } },
+          decodeLocalJson,
+        );
+      } catch {
+        showRun(run.id);
+        await perform();
+        if (alive.current) setError(say(
+          "任务已保存，但未能确认与设计步骤的关联。请先打开设计核对，再决定是否重试。",
+          "The task was saved, but its design-step link could not be confirmed. Check the design before retrying.",
+        ));
+        return;
+      }
+      if (onDesignStepRun) {
+        onDesignStepRun(run);
+        lastSelectedRun.current = run.id;
+        selectReadTarget(run.id);
+        setTaskView("detail");
+        setCandidate("");
+        setCandidatePage(undefined);
+        await perform();
+        return;
+      }
     }
-    selectReadTarget(run.id);
-    setCandidate("");
+    showRun(run.id);
     await perform();
+  };
+  const completeOpinionPrefill = (run: AgentRunDto, target: "research" | "literature" | "results") => {
+    const prefill = opinionPrefill;
+    if (!prefill) return false;
+    const expectedTarget = prefill.kind === "literature" ? "literature" : prefill.kind === "results" ? "results" : "research";
+    if (target !== expectedTarget) return false;
+    const kind = run.scope.workflow?.kind;
+    const matches = prefill.kind === "literature" ? kind === "evidence_matrix"
+      : prefill.kind === "results" ? kind === "results_draft"
+        : kind === prefill.kind;
+    const linked = appliedOpinionPrefill.current === prefill && matches;
+    if (linked) setCreatedOpinionTask({ itemId: prefill.itemId, roundCandidateId: prefill.roundCandidateId, run });
+    appliedOpinionPrefill.current = undefined;
+    setOpinionPrefill(undefined);
+    return !linked;
+  };
+  const finishWorkflow = (run: AgentRunDto, target: "research" | "literature" | "results") => {
+    const unlinked = completeOpinionPrefill(run, target);
+    void workflowCreated(run).then(() => {
+      if (unlinked && alive.current) setError(say(
+        "任务已创建，但原意见预填未应用或任务类型已改变，未自动关联。请返回原意见核对。",
+        "The task was created, but the opinion prefill was not applied or its task type changed, so it was not linked. Return to the original opinion and check it.",
+      ));
+    });
   };
   const action = (
     name:
@@ -576,10 +820,14 @@ export function AgentTaskPanel({
   ) =>
     perform(() => {
       if (!detail) throw Error("task_missing");
+      const workflow = detail.run.scope.workflow;
+      const approvesLocalAnalysis = name === "agent_approve" && !desktop() &&
+        workflow?.kind === "analysis" && workflow.config.backend === "trusted_statistics";
       return researchRoomApi.kernel(
         projectId,
         name,
         {
+          ...(approvesLocalAnalysis ? { confirmed: true } : {}),
           input: {
             runId: detail.run.id,
             ...(name === "agent_approve"
@@ -622,6 +870,206 @@ export function AgentTaskPanel({
           Number(b.agentId === "coordinator") -
             Number(a.agentId === "coordinator"),
       ) ?? [];
+  const completedWithCandidates = taskView === "detail" && detail?.run.status === "completed" && candidates.length > 0;
+  const workflowResults = detail?.run.scope.workflow && !["opinion_decompose", "opinion_reply"].includes(detail.run.scope.workflow.kind) ? (
+            <WorkflowResults
+              materials={materials}
+              key={detail.run.id}
+              projectId={projectId}
+              run={detail.run}
+              en={en}
+              readOnly={readOnly}
+              onReview={onReview}
+              onManuscriptCandidateSaved={onManuscriptCandidateSaved}
+            />
+          ) : null;
+  const candidateResults = detail ? (
+    <>
+          <h3>{say("候选成果", "Candidates")}</h3>
+          {candidates.map((c) => {
+            const analysisRefs = Array.isArray(c.payload.analysisRefs)
+              ? c.payload.analysisRefs.filter((ref): ref is Record<string, unknown> => {
+                  if (!ref || typeof ref !== "object") return false;
+                  const value = ref as Record<string, unknown>;
+                  return typeof value.candidateId === "string" &&
+                    typeof value.planId === "string" &&
+                    ["analysis.py", "analysis.ipynb", "execution-manifest.json", "reproduction.json", "statistics.json", "result.json", "result.csv", "result.txt"].includes(String(value.artifactName)) &&
+                    typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) &&
+                    Number.isSafeInteger(value.bytes) && Number(value.bytes) >= 0 && Number(value.bytes) <= 2_097_152;
+                })
+              : [];
+            const sourceRefs = Array.isArray(c.payload.sources)
+              ? c.payload.sources.filter((source): source is Record<string, unknown> => {
+                  if (!source || typeof source !== "object" || Array.isArray(source)) return false;
+                  const value = source as Record<string, unknown>;
+                  return typeof value.artifactId === "string" && value.artifactId.length > 0 && value.artifactId.length <= 128 &&
+                    typeof value.revisionId === "string" && value.revisionId.length > 0 && value.revisionId.length <= 128 &&
+                    (value.fragmentId === undefined || typeof value.fragmentId === "string" && value.fragmentId.length > 0 && value.fragmentId.length <= 128);
+                })
+              : [];
+            return <div key={c.id} id={`agent-candidate-${encodeURIComponent(c.id)}`} role="group" aria-label={String(c.payload.name)}>
+              <p>
+                {String(c.payload.name).endsWith(".py")
+                  ? c.id.startsWith("analysis-file:") ? say(
+                      "分析脚本（状态与身份见执行清单） · ",
+                      "Analysis script (status and identity in execution manifest) · ",
+                    ) : say(
+                      "候选脚本（未运行） · ",
+                      "Candidate script (not run) · ",
+                    )
+                  : ""}
+                {String(c.payload.name)} ·{" "}
+                {c.agentId ? `${c.agentId} · ${c.taskId} · ` : ""}
+                {c.goalRevision !== detail.run.goalRevision
+                  ? say("来自此前目标", "From an earlier goal")
+                  : c.payload.reviewId
+                    ? say(
+                        "已进入审议，可查看处理结果",
+                        "In Review; inspect the saved outcome",
+                      )
+                    : say("尚未正式采纳", "Not adopted")}
+              </p>
+              <details>
+                <summary>
+                  {say(
+                    "来源版本与核查状态",
+                    "Source versions and check status",
+                  )}
+                </summary>
+                <pre className="kernel-json">
+                  {JSON.stringify(
+                    { sources: c.payload.sources, opinion: c.payload.opinion },
+                    null,
+                    2,
+                  )}
+                </pre>
+                {sourceRefs.length > 0 && <ul aria-label={say("返回原材料版本", "Return to source material versions")}>
+                  {sourceRefs.map((source) => {
+                    const fragmentId = typeof source.fragmentId === "string" ? source.fragmentId : "";
+                    return <li key={`${String(source.artifactId)}:${String(source.revisionId)}:${fragmentId}`}>
+                    <a href={`/project/materials?artifact=${encodeURIComponent(String(source.artifactId))}&revision=${encodeURIComponent(String(source.revisionId))}${typeof source.fragmentId === "string" ? `&fragment=${encodeURIComponent(source.fragmentId)}` : ""}`}>
+                      {say("查看来源材料与版本", "View source material and revision")}
+                    </a>
+                    <span> · {String(source.artifactId)} / {String(source.revisionId)}{fragmentId ? ` / ${fragmentId}` : ""}</span>
+                  </li>;})}
+                </ul>}
+              </details>
+              {analysisRefs.length > 0 && <details>
+                <summary>{say("关联的分析计划与产物", "Linked analysis plans and artifacts")}</summary>
+                <ul>{analysisRefs.map((ref) => <li key={String(ref.candidateId)}>
+                  <a href={`#analysis-artifact-${encodeURIComponent(String(ref.candidateId))}`}>{String(ref.artifactName)}</a>
+                  {typeof ref.bytes === "number" ? ` · ${ref.bytes} bytes` : ""}
+                  {typeof ref.digest === "string" ? ` · SHA-256 ${ref.digest}` : ""}
+                  {typeof ref.planId === "string" ? ` · ${say("方案", "plan")} ${ref.planId}` : ""}
+                </li>)}</ul>
+              </details>}
+              <Button variant="quiet" onClick={() => void showCandidate(c.id)}>
+                {say("查看候选", "View candidate")}
+              </Button>
+              {!readOnly && detail.run.scope.workflow?.kind === "design_draft" ? <Button disabled={busy} onClick={() => void perform(async () => {
+                await researchRoomApi.kernel(projectId, "workflow_research_design_save_candidate", { input: { runId: detail.run.id, agentCandidateId: c.id, requestId: `design-candidate:${detail.run.id}:${c.id}`, ...(designBase ?? {}) } }, decodeResearchDesignView);
+                onDesignCandidateSaved?.();
+              })}>{say("保存为设计候选", "Save as research design candidate")}</Button> : null}
+              {desktop() && <Button
+                disabled={busy}
+                variant="quiet"
+                onClick={() =>
+                  void perform(async () => {
+                    const session = await researchRoomApi.kernelSession();
+                    const reply = await requireLocalValue(
+                      desktop(),
+                    ).methods.exportAgentCandidate({
+                      projectId,
+                      sessionGeneration: session.sessionGeneration,
+                      runId: detail.run.id,
+                      candidateId: c.id,
+                    });
+                    if (!reply.ok)
+                      throw new ResearchRoomApiError(
+                        reply.error?.code ?? "operation_failed",
+                        "",
+                        true,
+                        reply.error?.reasons ?? [],
+                      );
+                  })
+                }
+              >
+                {say("导出候选", "Export candidate")}
+              </Button>}
+              {!readOnly && <Button
+                disabled={busy || c.goalRevision !== detail.run.goalRevision}
+                onClick={() =>
+                  void perform(async () => {
+                    const review = await researchRoomApi.kernel(
+                      projectId,
+                      "agent_review",
+                      { input: { runId: detail.run.id, candidateId: c.id } },
+                      decodeReview,
+                    );
+                    onReview(review);
+                  })
+                }
+              >
+                {say("进入审议", "Open Review")}
+              </Button>}
+              {(
+                detail.run.scope as AgentScopeDto & {
+                  context?: AgentContextDraft;
+                }
+              ).context?.retention === "memory_proposals" && (
+                <AgentMemoryProposal
+                  projectId={projectId}
+                  runId={detail.run.id}
+                  candidateId={c.id}
+                  en={en}
+                  readOnly={readOnly}
+                  disabled={
+                    busy ||
+                    readOnly ||
+                    c.goalRevision !== detail.run.goalRevision
+                  }
+                />
+              )}
+            </div>;
+          })}
+          {candidate && candidatePage && (
+            <>
+              <p>
+                {say("完整候选字符数", "Total candidate characters")}:{" "}
+                {candidatePage.totalCharacters} ·{" "}
+                {say("本页字符数", "Characters shown")}: {candidate.length} ·{" "}
+                {say("当前范围", "Current range")}: {candidatePage.offset}–
+                {candidatePage.offset + candidate.length}
+              </p>
+              <pre className="kernel-json">{candidate}</pre>
+              {(candidatePage.offset > 0 || candidatePage.nextOffset !== null) && <div className="kernel-actions">
+                {candidatePage.offset > 0 && <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void showCandidate(
+                      candidatePage.candidateId,
+                      Math.max(0, candidatePage.offset - 6000),
+                    )
+                  }
+                >
+                  {say("上一页候选", "Previous candidate page")}
+                </Button>}
+                {candidatePage.nextOffset !== null && <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void showCandidate(
+                      candidatePage.candidateId,
+                      candidatePage.nextOffset ?? 0,
+                    )
+                  }
+                >
+                  {say("下一页候选", "Next candidate page")}
+                </Button>}
+              </div>}
+            </>
+          )}
+    </>
+  ) : null;
   const researchDesignStepPrefill = designStepPrefill &&
     ["claim_check", "screening", "analysis"].includes(designStepPrefill.prefill.workflow.kind)
     ? designStepPrefill
@@ -632,23 +1080,91 @@ export function AgentTaskPanel({
     : undefined;
   return (
     <section
-      className="kernel-panel"
+      className="kernel-panel agent-task-panel"
+      ref={taskRoot}
       aria-label={say("研究任务", "Research tasks")}
     >
       <h1>{say("研究任务", "Research tasks")}</h1>
-      <p>
-        {say(
-          "选择目标、材料和协作方式，批准总执行范围。参与者读取来源、定向讨论并保存候选，研究决定由您在审议中作出。",
-          "Choose a goal, materials and collaboration mode, then approve the total scope. Participants read sources, discuss and save candidates. You make research decisions in Review.",
-        )}
-      </p>
-      {designDraftInput ? <section aria-label={say("设计候选生成任务", "Research design proposal task")}>
+      {error ? <p role="alert" className="error-message">{error}</p> : null}
+      {materialError && (taskView === "create" || editingScope) ? <p role="alert" className="error-message">{materialError}</p> : null}
+      {providerError && (editingScope || (taskView === "create" && (workflow === "general" || workflow === "research"))) ? <p role="alert" className="error-message">{providerError}</p> : null}
+      <ProjectOpinionFollowUps projectId={projectId} en={en} visible={taskView === "list" && !followUp}
+        initialTarget={returnToOpinion?.target}
+        onOpen={target => {
+          const open = () => { setFollowUp(target); };
+          if (guardNavigation) guardNavigation(open); else open();
+        }} />
+      <div className="task-browser" data-view={followUp ? "follow-up" : taskView}>
+      <aside className="task-browser__list" aria-labelledby="task-list-heading">
+        {taskView !== "list" && <Button variant="quiet" onClick={showTaskList}>{say("待跟进事项", "Opinion follow-up")}</Button>}
+        {!readOnly ? <Button ref={newTaskButton} variant="primary" onClick={() => {
+          const pendingPrefill = Boolean(designDraftInput ?? designStepPrefill ?? manuscriptDraftInput ?? opinionManuscript ?? initialOpinionCandidateId);
+          const proceed = () => {
+            setOpinionPrefill(undefined);
+            appliedOpinionPrefill.current = undefined;
+            if (pendingPrefill && onDiscardPrefill) {
+              onDiscardPrefill();
+              setGoal("");
+              setSelected([]);
+              setTaskContext(undefined);
+              setVisitedWorkflows(new Set());
+            }
+            setTaskView("create");
+            setWorkflow(undefined);
+            setEditingScope(false);
+          };
+          if (pendingPrefill && guardNavigation) guardNavigation(proceed);
+          else proceed();
+        }}>{say("新建任务", "New task")}</Button> : null}
+        <h2 id="task-list-heading" ref={taskListHeading} tabIndex={-1}>{say("已保存任务", "Saved tasks")}</h2>
+        {runsLoaded && !runs.length ? <p>{say("暂无任务", "No saved tasks")}</p> : null}
+        <ul>
+          {runs.map((run) => <li key={run.id}>
+            <button type="button" aria-pressed={taskView === "detail" && detail?.run.id === run.id} ref={(element) => { runButtons.current[run.id] = element; }} onClick={() => {
+              if (taskView === "detail" && detail?.run.id === run.id) return;
+              const proceed = () => {
+                setDirection("");
+                setAdjustMaterials(false);
+                setRenewLimits(false);
+                setAdjustContext(false);
+                setHostSession("");
+                setProposalImport("");
+                showRun(run.id);
+                void perform();
+              };
+              if ((direction.trim() || adjustMaterials || renewLimits || adjustContext || hostSession.trim() || proposalImport.trim()) && guardNavigation)
+                guardNavigation(proceed);
+              else proceed();
+            }}>
+              {run.goal} · {labels[run.status] ?? run.status}
+            </button>
+          </li>)}
+        </ul>
+      </aside>
+      <div className="task-browser__detail">
+      {followUp ? null : taskView === "list" ? <p>{say("选择任务查看详情", "Select a task to view details")}</p> :
+        <Button className="task-back" variant="quiet" onClick={showTaskList}>{say("返回任务列表", "Back to tasks")}</Button>}
+      {taskView === "create" ? <label>
+        {say("工作类型", "Work type")}
+        <select aria-label={say("工作类型", "Work type")} value={workflow ?? ""} disabled={Boolean(designDraftInput ?? designStepPrefill ?? manuscriptDraftInput ?? opinionManuscript ?? initialOpinionCandidateId)} onChange={(event) => {
+          if (event.target.value) activateWorkflow(event.target.value as TaskWorkflow);
+        }}>
+          <option value="">{say("选择工作类型", "Choose work type")}</option>
+          {Object.entries(workflowNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label> : null}
+      {taskView === "detail" && visitedWorkflows.size > 0 ? <div className="kernel-actions">
+        {[...visitedWorkflows].map((entry) => <Button key={entry} variant="quiet" onClick={() => { activateWorkflow(entry); }}>
+          {entry === "opinion" ? say("返回意见处理", "Return to opinions") : en ? `Return to ${workflowNames[entry]}` : `返回${workflowNames[entry]}`}
+        </Button>)}
+      </div> : null}
+      {taskView === "create" && workflow === "general" && designDraftInput ? <section aria-label={say("设计候选生成任务", "Research design proposal task")}>
         <h2>{say("设计候选生成任务", "Research design proposal task")}</h2>
         <p>{say("问题、目标、用户补充设定和确切材料版本已从设计草稿冻结。创建后仍需检查任务范围并单独批准运行。", "The question, goal, user context and exact material revisions are frozen from the design draft. Inspect task scope and approve execution separately after creation.")}</p>
         <p>{say("预期产物", "Expected output")}: {designDraftInput.goal}</p>
         <p>{say("材料版本", "Material revisions")}: {designDraftInput.sources.map((source) => `${source.artifactId}/${source.revisionId}/${source.fragmentId}`).join("; ") || say("无材料；候选不能伪称引用", "No materials; the candidate cannot claim citations")}</p>
       </section> : null}
-      {manuscriptDraftInput ? <section aria-label={say("研究稿件局部写作任务", "Manuscript scoped writing task")}>
+      {taskView === "create" && workflow === "general" && manuscriptDraftInput ? <section aria-label={say("研究稿件局部写作任务", "Manuscript scoped writing task")}>
         <h2>{say("研究稿件局部写作任务", "Manuscript scoped writing task")}</h2>
         <p>{say("本次冻结了明确的稿件版本、可改写块、只读上下文、所选来源及 Results。只有勾选的写作块可成为候选；仍需检查任务 Grant、预算、外发范围和受限工具权限。", "This run freezes the exact manuscript version, editable blocks, read-only context, selected sources and Results. Only checked writing blocks may become proposals. Review the task Grant, budget, outbound scope and restricted tools before approval.")}</p>
         <p>{say("可编辑块", "Editable blocks")}: {manuscriptDraftInput.blocks.map((block) => `${block.heading} · ${block.id}`).join("；")}</p>
@@ -657,12 +1173,17 @@ export function AgentTaskPanel({
         <p>{say("已选 Results 执行投影", "Selected Results execution projections")}: {manuscriptDraftInput.selectedResults.map((source) => `${source.ref.runId}/${source.ref.jobAttemptId}/${source.projectionDigest}`).join("；") || say("无数值 Results", "No numeric Results")}</p>
         <p>{say("研究稿件写作任务固定使用受限 Windows Pi；普通模型连接、团队协作与自由上下文不会加入此范围。", "Manuscript writing is restricted to Windows Pi; other model connections, team collaboration and free-form context are excluded from this scope.")}</p>
       </section> : null}
-      {designStepPrefill ? <section aria-label={say("已采纳设计步骤预填", "Adopted design step prefill")}>
+      {taskView === "create" && designStepPrefill ? <section aria-label={say("已采纳设计步骤预填", "Adopted design step prefill")}>
         <h2>{say("已采纳设计步骤预填", "Adopted design step prefill")}</h2>
         <p>{say("内容来自已采纳设计的冻结快照。打开工作流不会创建任务；工作流仍需范围核对、外发确认、预算和执行授权。", "This content comes from a frozen snapshot of the adopted design. Opening the workflow does not create a task; scope, outbound use, budget and execution still require their existing confirmations.")}</p>
         <p>{designStepPrefill.prefill.goal}</p>
         <p>{say("确切材料版本", "Exact material revisions")}: {designStepPrefill.prefill.sources.map((source) => `${source.artifactId}/${source.revisionId}/${source.fragmentId}`).join("; ")}</p>
+        {!startingWorkflow ? <p role="alert">{say(
+          "此设计步骤的工作类型尚无绑定的任务表单。请返回设计查看步骤。",
+          "This design step does not yet have a task form that preserves its binding. Return to the design to inspect the step.",
+        )}</p> : null}
       </section> : null}
+      {!readOnly && !completedWithCandidates && (taskView === "detail" || (taskView === "create" && workflow && workflow !== "matrix")) && <>
       <AgentHostPanel projectId={projectId} en={en} onSelect={setHostProduct} onExecutionSelect={manuscriptDraftInput ? undefined : setExecutionHost} />
       <p>{say("新任务执行身份：", "New task execution identity: ")}{executionHost || "Pi embedded 0.87.0"}</p>
       {executionHost && <><p>{say("Windows 独立 Pi 的受管多步模式支持团队协作。其他外部 Host 保持单参与者；账号、隔离或能力缺失会明确停止。", "Managed multi-step Windows standalone Pi supports team collaboration. Other external Hosts require one participant; missing authentication, isolation or capabilities stops execution.")}</p>{!manuscriptDraftInput && <Button onClick={()=>{setExecutionHost("");}}>{say("改用内嵌 Pi", "Use embedded Pi")}</Button>}</>}
@@ -684,60 +1205,29 @@ export function AgentTaskPanel({
           <p>{say("每次请求按正文 UTF-8 字节数、输出上限和协议余量保守预留；不是远端账单。请求、工具、候选和期限上限同属整个任务，恢复不重置。", "Each request conservatively reserves UTF-8 body bytes, output limit and protocol allowance; this is not a remote bill. Request, tool, candidate and time limits belong to the whole task and survive resume.")}</p>
         </>}
       </fieldset>}
-      <details>
-        <summary>{say("活动任务备份", "Backup with active tasks")}</summary>
-        <p>
-          {say(
-            "备份先停止新派发，使当前执行到达可核对边界；无法确认的在途请求保持未知。备份后请先查看任务状态，不会自动继续联网。",
-            "Backup first stops new dispatch and brings execution to a verifiable boundary; unresolved in-flight requests remain unknown. Inspect task status afterwards; network activity will not resume automatically.",
-          )}
-        </p>
-        <Button
-          disabled={busy || readOnly}
-          onClick={() => {
-            void perform(async () => {
-              backupInFlight.current = true;
-              try {
-                const result = (await researchRoomApi.kernel(
-                  projectId,
-                  "backup_project",
-                  {},
-                  decodeLocalJson,
-                )) as { backupId: string };
-                if (typeof result.backupId !== "string")
-                  throw Error("invalid_backup");
-                setBackupId(result.backupId);
-              } finally {
-                try {
-                  await researchRoomApi.kernelSession();
-                } finally {
-                  backupInFlight.current = false;
-                }
-              }
-            });
-          }}
-        >
-          {say("创建当前项目一致备份", "Create a consistent project backup")}
-        </Button>
-        {backupId && (
-          <p role="status">
-            {say(
-              "一致备份已创建并核验",
-              "Consistent backup created and verified",
-            )}
-            : {backupId}
-          </p>
-        )}
-      </details>
-      {!manuscriptDraftInput && <AuthorEvidenceMatrixPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} onReview={onReview} />}
-      {!manuscriptDraftInput && <LiteratureWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} executionHost={executionHost}
+      </>}
+      {visitedWorkflows.has("matrix") && <div data-task-workflow="matrix" hidden={taskView !== "create" || workflow !== "matrix"}><AuthorEvidenceMatrixPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} onReview={onReview} /></div>}
+      {visitedWorkflows.has("literature") && <div data-task-workflow="literature" hidden={taskView !== "create" || workflow !== "literature"}><LiteratureWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} materials={materials} executionHost={executionHost}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
-        runs={runs} designStepPrefill={literatureDesignStepPrefill} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));void workflowCreated(run);}} />}
-      {!manuscriptDraftInput && <ResultsWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} executionHost={executionHost} materials={materials}
+        runs={runs} designStepPrefill={literatureDesignStepPrefill} opinionPrefill={taskView === "create" && workflow === "literature" && opinionPrefill?.kind === "literature" ? opinionPrefill : undefined} opinionPrefillReady={materialsLoaded.current} onOpinionPrefillApplied={(prefill) => { if (prefill === opinionPrefill) appliedOpinionPrefill.current = prefill; }} onCreated={run=>{finishWorkflow(run, "literature");}} /></div>}
+      {visitedWorkflows.has("results") && <div data-task-workflow="results" hidden={taskView !== "create" || workflow !== "results"}><ResultsWorkflowPanel projectId={projectId} en={en} readOnly={readOnly || busy} executionHost={executionHost} materials={materials}
         managedPi={executionHost === "pi-cli" && piMode === "delegated_task" ? {schemaVersion:"1.0.0",maxTokens:piTokens,maxDurationMs:piSeconds*1000} : undefined}
-        runs={runs} onCreated={run=>{window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));selectReadTarget(run.id);setCandidate("");void perform();}} onReview={onReview} />}
-      {!manuscriptDraftInput && <OpinionWorkflowPanel
-        key={`opinions:${projectId}`}
+        runs={runs} visible={taskView === "create" && workflow === "results"} designStepPrefill={designStepPrefill?.prefill.workflow.kind === "results_draft" ? designStepPrefill : undefined} opinionPrefill={taskView === "create" && workflow === "results" && opinionPrefill?.kind === "results" ? opinionPrefill : undefined} onOpinionPrefillApplied={(prefill) => { if (prefill === opinionPrefill) appliedOpinionPrefill.current = prefill; }} onUseIndependentResults={onDiscardPrefill} onReturnDesign={onReturnDesign} onCreated={run=>{finishWorkflow(run, "results");}} onAnalysisCreated={run=>{void workflowCreated(run);}} onReview={onReview} /></div>}
+      {(followUp !== undefined || visitedWorkflows.has("opinion")) && <div data-task-workflow="opinion" hidden={!followUp && (taskView !== "create" || workflow !== "opinion")}><OpinionWorkflowPanel
+        key={followUp ? JSON.stringify([projectId, followUp.roundCandidateId, followUp.itemId]) : `opinions:${projectId}`}
+        followUpTarget={followUp}
+        returnToReply={followUp && followUp === returnToOpinion?.target ? returnToOpinion.origin : undefined}
+        onResumeReplyReview={resumeReplyReview}
+        onOpenOpinionScope={roundCandidateId => {
+          if (roundCandidateId !== followUp?.roundCandidateId) return;
+          const open = () => { setFollowUp(undefined); setScopeRound(roundCandidateId); activateWorkflow("opinion"); };
+          if (guardNavigation) guardNavigation(open); else open();
+        }}
+        guardNavigation={guardNavigation}
+        onBackToFollowUps={() => {
+          const back = () => { setFollowUp(undefined); };
+          if (guardNavigation) guardNavigation(back); else back();
+        }}
         projectId={projectId}
         en={en}
         readOnly={readOnly || busy}
@@ -748,13 +1238,23 @@ export function AgentTaskPanel({
           : undefined}
         runs={runs}
         activeTask={detail}
-        onCreated={(run) => { selectReadTarget(run.id); setCandidate(""); void perform(); }}
-        onReview={onReview}
+        onCreated={(run) => { void workflowCreated(run); }}
+        onReview={(review, origin) => {
+          if (!origin) onReview(review);
+          else if (review.id === origin.reviewId) openReplyReview(origin);
+        }}
         initialManuscript={opinionManuscript}
-        initialCandidateId={initialOpinionCandidateId}
-        onRoundOpened={onOpinionRoundOpened}
-      />}
-      {!manuscriptDraftInput && <ResearchWorkflowPanel
+        initialCandidateId={scopeRound ?? initialOpinionCandidateId}
+        designStepPrefill={designStepPrefill?.prefill.workflow.kind === "opinion_decompose" ? designStepPrefill : undefined}
+        createdTask={createdOpinionTask}
+        onTaskPrefill={(prefill) => {
+          appliedOpinionPrefill.current = undefined;
+          setOpinionPrefill(prefill);
+          activateWorkflow(prefill.kind === "literature" ? "literature" : prefill.kind === "results" ? "results" : "research");
+        }}
+        onRoundOpened={() => { setScopeRound(undefined); onOpinionRoundOpened?.(); }}
+      /></div>}
+      {visitedWorkflows.has("research") && <div data-task-workflow="research" hidden={taskView !== "create" || workflow !== "research"}><ResearchWorkflowPanel
         key={projectId}
         projectId={projectId}
         en={en}
@@ -767,19 +1267,22 @@ export function AgentTaskPanel({
           : undefined}
         runs={runs}
         designStepPrefill={researchDesignStepPrefill}
+        opinionPrefill={taskView === "create" && workflow === "research" && (opinionPrefill?.kind === "claim_check" || opinionPrefill?.kind === "analysis") ? opinionPrefill : undefined}
+        opinionPrefillReady={materialsLoaded.current}
+        onOpinionPrefillApplied={(prefill) => { if (prefill === opinionPrefill) appliedOpinionPrefill.current = prefill; }}
+        onReview={onReview}
         onCreated={(run) => {
-          window.dispatchEvent(new CustomEvent("sestina-opinion-task-created", { detail: run }));
-          void workflowCreated(run);
+          finishWorkflow(run, "research");
         }}
-      />}
-      {!designStepPrefill ? <details open={!detail || Boolean(manuscriptDraftInput)}>
+      /></div>}
+      {(visitedWorkflows.has("general") || editingScope) && !designStepPrefill ? <div ref={scopePanel} data-task-workflow="general" hidden={!((taskView === "create" && workflow === "general") || (taskView === "detail" && editingScope))}><details open>
         <summary>
-          {say(
+          {editingScope ? say("材料、上下文与预算", "Materials, context and limits") : say(
             "建立新的研究任务或调整材料选择",
             "Create a research task or adjust material selection",
           )}
         </summary>
-        <label>
+        {!editingScope ? <label>
           {say("协作方式", "Collaboration mode")}
           <select
             aria-label={say("协作方式", "Collaboration mode")}
@@ -810,8 +1313,8 @@ export function AgentTaskPanel({
               {say("有界开放会话", "Bounded open discussion")}
             </option>
           </select>
-        </label>
-        {mode !== "single" && (
+        </label> : null}
+        {!editingScope && mode !== "single" && (
           <div className="kernel-form-grid">
             <label>
               {say(
@@ -845,14 +1348,9 @@ export function AgentTaskPanel({
             </label>
           </div>
         )}
-        {error && (
-          <p role="alert" className="error-message">
-            {error}
-          </p>
-        )}
         <fieldset disabled={busy || readOnly}>
-          <legend>{say("建立任务", "Create a task")}</legend>
-          <label>
+          <legend>{editingScope ? say("调整任务范围", "Adjust task scope") : say("建立任务", "Create a task")}</legend>
+          {!editingScope ? <label>
             {say("待核查论断或任务目标", "Claim or task goal")}
             <textarea
               disabled={Boolean(designDraftInput ?? manuscriptDraftInput)}
@@ -862,7 +1360,7 @@ export function AgentTaskPanel({
               }}
               rows={3}
             />
-          </label>
+          </label> : null}
           <fieldset>
             <legend>{say("获准材料版本", "Approved material versions")}</legend>
             {materials.artifacts
@@ -874,7 +1372,7 @@ export function AgentTaskPanel({
                     <label key={r.id}>
                       <input
                         type="checkbox"
-                        disabled={Boolean(designDraftInput ?? manuscriptDraftInput)}
+                        disabled={!editingScope && Boolean(designDraftInput ?? manuscriptDraftInput)}
                         checked={selected.includes(r.id)}
                         onChange={(e) => {
                           setSelected((s) =>
@@ -921,7 +1419,7 @@ export function AgentTaskPanel({
           <AgentContextSelection
             projectId={projectId}
             en={en}
-            disabled={busy || readOnly || Boolean(designDraftInput ?? manuscriptDraftInput)}
+            disabled={busy || readOnly || (!editingScope && Boolean(designDraftInput ?? manuscriptDraftInput))}
             value={taskContext}
             onChange={setTaskContext}
           />
@@ -975,35 +1473,17 @@ export function AgentTaskPanel({
               "All participants share these total limits; adding participants does not increase the budget. Cost is unknown. Candidate scripts do not run automatically. Team analysis runs only when enabled and follows an approved plan owned by one participant.",
             )}
           </p>
-          <Button
+          {!editingScope ? <Button
             disabled={(!provider && !executionHost) || !(manuscriptDraftInput?.goal ?? designDraftInput?.goal ?? goal).trim() || (!manuscriptDraftInput && !designDraftInput && !selected.length) || Boolean(executionHost && mode !== "single" && !(executionHost === "pi-cli" && piMode === "delegated_task"))}
             onClick={() => void create()}
           >
             {say("保存任务草稿", "Save task draft")}
-          </Button>
+          </Button> : null}
         </fieldset>
-      </details>
+      </details></div>
       : null}
-      <h2>{say("已保存任务", "Saved tasks")}</h2>
-      <ul>
-        {runs.map((run) => (
-          <li key={run.id}>
-            <button
-              type="button"
-              aria-pressed={detail?.run.id === run.id}
-              onClick={() => {
-                selectReadTarget(run.id);
-                setCandidate("");
-                setDirection("");
-                void perform();
-              }}
-            >
-              {run.goal} · {labels[run.status] ?? run.status}
-            </button>
-          </li>
-        ))}
-      </ul>
-      {detail && (
+      {taskView === "detail" && !detail && !error ? <p role="status">{say("正在读取任务…", "Loading task…")}</p> : null}
+      {taskView === "detail" && detail && (
         <article>
           <h2>{detail.run.goal}</h2>
           {(detail.olderBefore !== null || before.current !== undefined) && (
@@ -1033,8 +1513,10 @@ export function AgentTaskPanel({
             </p>
           )}
           <p role="status">{labels[detail.run.status] ?? detail.run.status}</p>
+          {completedWithCandidates && <>{workflowResults}{candidateResults}</>}
+          <TaskDetailsDisclosure collapsed={completedWithCandidates} en={en}>
           <AgentRunContext detail={detail} en={en} />
-          {detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} detail={detail} en={en} busy={busy || readOnly} onChange={() => { void perform(); }} />}
+          {!readOnly && detail.run.scope.tools.includes("propose_analysis") && <AgentAnalysisPanel projectId={projectId} run={detail.run} detail={detail} en={en} busy={busy} onChange={() => { void perform(); }} />}
           <ResearchBranchCompare
             projectId={projectId}
             run={detail.run}
@@ -1054,18 +1536,7 @@ export function AgentTaskPanel({
               void perform();
             }}
           />
-          {detail.run.scope.workflow && !["opinion_decompose", "opinion_reply"].includes(detail.run.scope.workflow.kind) && (
-            <WorkflowResults
-              materials={materials}
-              key={detail.run.id}
-              projectId={projectId}
-              run={detail.run}
-              en={en}
-              readOnly={readOnly}
-              onReview={onReview}
-              onManuscriptCandidateSaved={onManuscriptCandidateSaved}
-            />
-          )}
+          {!completedWithCandidates && workflowResults}
           <AgentTaskRoom
             detail={detail}
             en={en}
@@ -1127,7 +1598,7 @@ export function AgentTaskPanel({
             </pre>
           )}
           {detail.run.scope.managedPi && <p>{say("暂停会结束当前 Pi 进程；核验并继续会从已记录结果创建新执行实例。未知请求不能重发。", "Pause ends the current Pi processes. Verify and resume creates new instances from recorded results. Unknown requests cannot be resent.")}</p>}
-          <div className="kernel-actions">
+          {!readOnly && <div className="kernel-actions">
             {["draft", "awaiting_user"].includes(detail.run.status) && (
               <Button
                 disabled={busy || readOnly}
@@ -1168,11 +1639,15 @@ export function AgentTaskPanel({
                 {say("取消任务", "Cancel task")}
               </Button>
             )}
-          </div>
-          {detail.run.grantRevision > 0 &&
+          </div>}
+          {!readOnly && detail.run.grantRevision > 0 &&
             !["completed", "cancelled"].includes(detail.run.status) && (
               <fieldset disabled={busy || readOnly}>
                 <legend>{say("调整任务方向", "Adjust task direction")}</legend>
+                <Button type="button" onClick={() => {
+                  setEditingScope((open) => !open);
+                  if (!editingScope) requestAnimationFrame(() => scopePanel.current?.scrollIntoView({ block: "start" }));
+                }}>{editingScope ? say("收起范围设置", "Close scope settings") : say("调整材料、上下文与预算", "Adjust materials, context and limits")}</Button>
                 <label>
                   {say("新的任务目标", "New task goal")}
                   <textarea
@@ -1279,6 +1754,7 @@ export function AgentTaskPanel({
                       setTaskContext(undefined);
                       setSelected([]);
                       setHandoff(null);
+                      setHandoffRunId(undefined);
                     })
                   }
                 >
@@ -1316,8 +1792,7 @@ export function AgentTaskPanel({
                 disabled={!hostSession.trim()}
                 onClick={() =>
                   void perform(async () => {
-                    setHandoff(
-                      await researchRoomApi.kernel(
+                    const result = await researchRoomApi.kernel(
                         projectId,
                         "agent_handoff",
                         {
@@ -1328,8 +1803,9 @@ export function AgentTaskPanel({
                           },
                         },
                         decodeLocalJson,
-                      ),
-                    );
+                      );
+                    setHandoff(result);
+                    setHandoffRunId(detail.run.id);
                   })
                 }
               >
@@ -1337,7 +1813,7 @@ export function AgentTaskPanel({
               </Button>
             </fieldset>
           )}
-          {handoff && (
+          {handoff && handoffRunId === detail.run.id && (
             <div>
               <Button
                 onClick={() =>
@@ -1411,6 +1887,8 @@ export function AgentTaskPanel({
                       decodeLocalJson,
                     );
                     setHandoff(null);
+                    setHandoffRunId(undefined);
+                    setContextExport("");
                   })
                 }
               >
@@ -1418,190 +1896,8 @@ export function AgentTaskPanel({
               </Button>
             </div>
           )}
-          <h3>{say("候选成果", "Candidates")}</h3>
-          {candidates.map((c) => {
-            const analysisRefs = Array.isArray(c.payload.analysisRefs)
-              ? c.payload.analysisRefs.filter((ref): ref is Record<string, unknown> => {
-                  if (!ref || typeof ref !== "object") return false;
-                  const value = ref as Record<string, unknown>;
-                  return typeof value.candidateId === "string" &&
-                    typeof value.planId === "string" &&
-                    ["analysis.py", "analysis.ipynb", "execution-manifest.json", "reproduction.json", "statistics.json", "result.json", "result.csv", "result.txt"].includes(String(value.artifactName)) &&
-                    typeof value.digest === "string" && /^[a-f0-9]{64}$/.test(value.digest) &&
-                    Number.isSafeInteger(value.bytes) && Number(value.bytes) >= 0 && Number(value.bytes) <= 2_097_152;
-                })
-              : [];
-            const sourceRefs = Array.isArray(c.payload.sources)
-              ? c.payload.sources.filter((source): source is Record<string, unknown> => {
-                  if (!source || typeof source !== "object" || Array.isArray(source)) return false;
-                  const value = source as Record<string, unknown>;
-                  return typeof value.artifactId === "string" && value.artifactId.length > 0 && value.artifactId.length <= 128 &&
-                    typeof value.revisionId === "string" && value.revisionId.length > 0 && value.revisionId.length <= 128 &&
-                    (value.fragmentId === undefined || typeof value.fragmentId === "string" && value.fragmentId.length > 0 && value.fragmentId.length <= 128);
-                })
-              : [];
-            return <div key={c.id} id={`agent-candidate-${encodeURIComponent(c.id)}`} role="group" aria-label={String(c.payload.name)}>
-              <p>
-                {String(c.payload.name).endsWith(".py")
-                  ? c.id.startsWith("analysis-file:") ? say(
-                      "分析脚本（状态与身份见执行清单） · ",
-                      "Analysis script (status and identity in execution manifest) · ",
-                    ) : say(
-                      "候选脚本（未运行） · ",
-                      "Candidate script (not run) · ",
-                    )
-                  : ""}
-                {String(c.payload.name)} ·{" "}
-                {c.agentId ? `${c.agentId} · ${c.taskId} · ` : ""}
-                {c.goalRevision !== detail.run.goalRevision
-                  ? say("来自此前目标", "From an earlier goal")
-                  : c.payload.reviewId
-                    ? say(
-                        "已进入审议，可查看处理结果",
-                        "In Review; inspect the saved outcome",
-                      )
-                    : say("尚未正式采纳", "Not adopted")}
-              </p>
-              <details>
-                <summary>
-                  {say(
-                    "来源版本与核查状态",
-                    "Source versions and check status",
-                  )}
-                </summary>
-                <pre className="kernel-json">
-                  {JSON.stringify(
-                    { sources: c.payload.sources, opinion: c.payload.opinion },
-                    null,
-                    2,
-                  )}
-                </pre>
-                {sourceRefs.length > 0 && <ul aria-label={say("返回原材料版本", "Return to source material versions")}>
-                  {sourceRefs.map((source) => {
-                    const fragmentId = typeof source.fragmentId === "string" ? source.fragmentId : "";
-                    return <li key={`${String(source.artifactId)}:${String(source.revisionId)}:${fragmentId}`}>
-                    <a href={`/project/materials?artifact=${encodeURIComponent(String(source.artifactId))}&revision=${encodeURIComponent(String(source.revisionId))}${typeof source.fragmentId === "string" ? `&fragment=${encodeURIComponent(source.fragmentId)}` : ""}`}>
-                      {say("查看来源材料与版本", "View source material and revision")}
-                    </a>
-                    <span> · {String(source.artifactId)} / {String(source.revisionId)}{fragmentId ? ` / ${fragmentId}` : ""}</span>
-                  </li>;})}
-                </ul>}
-              </details>
-              {analysisRefs.length > 0 && <details>
-                <summary>{say("关联的分析计划与产物", "Linked analysis plans and artifacts")}</summary>
-                <ul>{analysisRefs.map((ref) => <li key={String(ref.candidateId)}>
-                  <a href={`#analysis-artifact-${encodeURIComponent(String(ref.candidateId))}`}>{String(ref.artifactName)}</a>
-                  {typeof ref.bytes === "number" ? ` · ${ref.bytes} bytes` : ""}
-                  {typeof ref.digest === "string" ? ` · SHA-256 ${ref.digest}` : ""}
-                  {typeof ref.planId === "string" ? ` · ${say("方案", "plan")} ${ref.planId}` : ""}
-                </li>)}</ul>
-              </details>}
-              <Button variant="quiet" onClick={() => void showCandidate(c.id)}>
-                {say("查看候选", "View candidate")}
-              </Button>
-              {detail.run.scope.workflow?.kind === "design_draft" ? <Button disabled={busy || readOnly} onClick={() => void perform(async () => {
-                await researchRoomApi.kernel(projectId, "workflow_research_design_save_candidate", { input: { runId: detail.run.id, agentCandidateId: c.id, requestId: `design-candidate:${detail.run.id}:${c.id}`, ...(designBase ?? {}) } }, decodeResearchDesignView);
-                onDesignCandidateSaved?.();
-              })}>{say("保存为设计候选", "Save as research design candidate")}</Button> : null}
-              <Button
-                disabled={busy || !desktop()}
-                variant="quiet"
-                onClick={() =>
-                  void perform(async () => {
-                    const session = await researchRoomApi.kernelSession();
-                    const reply = await requireLocalValue(
-                      desktop(),
-                    ).methods.exportAgentCandidate({
-                      projectId,
-                      sessionGeneration: session.sessionGeneration,
-                      runId: detail.run.id,
-                      candidateId: c.id,
-                    });
-                    if (!reply.ok)
-                      throw new ResearchRoomApiError(
-                        reply.error?.code ?? "operation_failed",
-                        "",
-                        true,
-                        reply.error?.reasons ?? [],
-                      );
-                  })
-                }
-              >
-                {say("导出候选", "Export candidate")}
-              </Button>
-              <Button
-                disabled={
-                  busy || readOnly || c.goalRevision !== detail.run.goalRevision
-                }
-                onClick={() =>
-                  void perform(async () => {
-                    const review = await researchRoomApi.kernel(
-                      projectId,
-                      "agent_review",
-                      { input: { runId: detail.run.id, candidateId: c.id } },
-                      decodeReview,
-                    );
-                    onReview(review);
-                  })
-                }
-              >
-                {say("进入审议", "Open Review")}
-              </Button>
-              {(
-                detail.run.scope as AgentScopeDto & {
-                  context?: AgentContextDraft;
-                }
-              ).context?.retention === "memory_proposals" && (
-                <AgentMemoryProposal
-                  projectId={projectId}
-                  runId={detail.run.id}
-                  candidateId={c.id}
-                  en={en}
-                  disabled={
-                    busy ||
-                    readOnly ||
-                    c.goalRevision !== detail.run.goalRevision
-                  }
-                />
-              )}
-            </div>;
-          })}
-          {candidate && candidatePage && (
-            <>
-              <p>
-                {say("完整候选字符数", "Total candidate characters")}:{" "}
-                {candidatePage.totalCharacters} ·{" "}
-                {say("本页字符数", "Characters shown")}: {candidate.length} ·{" "}
-                {say("当前范围", "Current range")}: {candidatePage.offset}–
-                {candidatePage.offset + candidate.length}
-              </p>
-              <pre className="kernel-json">{candidate}</pre>
-              <div className="kernel-actions">
-                <Button
-                  disabled={busy || candidatePage.offset === 0}
-                  onClick={() =>
-                    void showCandidate(
-                      candidatePage.candidateId,
-                      Math.max(0, candidatePage.offset - 6000),
-                    )
-                  }
-                >
-                  {say("上一页候选", "Previous candidate page")}
-                </Button>
-                <Button
-                  disabled={busy || candidatePage.nextOffset === null}
-                  onClick={() =>
-                    void showCandidate(
-                      candidatePage.candidateId,
-                      candidatePage.nextOffset ?? 0,
-                    )
-                  }
-                >
-                  {say("下一页候选", "Next candidate page")}
-                </Button>
-              </div>
-            </>
-          )}
+          </TaskDetailsDisclosure>
+          {!completedWithCandidates && candidateResults}
           <details>
             <summary>
               {say("执行记录与恢复依据", "Execution and recovery records")}
@@ -1627,6 +1923,8 @@ export function AgentTaskPanel({
           </details>
         </article>
       )}
+      </div>
+      </div>
     </section>
   );
 }

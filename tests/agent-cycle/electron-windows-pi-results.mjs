@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -456,8 +457,7 @@ const launch = async () => {
     };
     throw error;
   }
-  if (await page.getByRole("button", { name: "中文", exact: true }).count())
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
 };
 const command = async (action, input) =>
   page.evaluate(async ({ action, input }) => {
@@ -506,7 +506,7 @@ const selectProject = async (create) => {
     await page.getByRole("button", { name: "创建项目", exact: true }).click();
   } else await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await expect(page.getByRole("heading", { name: "今日 / 审议", exact: true })).toBeVisible({ timeout: 60000 });
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 60000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 60000 });
   const expectedProjectId = previous?.resumeDiagnostics?.session?.projectId;
   await expect.poll(async () => {
     try {
@@ -528,18 +528,18 @@ const selectProject = async (create) => {
   await checkpoint("project-ready");
 };
 const addAnalysisInput = async () => {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, inputPath);
-  await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
   await trusted(() => page.getByRole("button", { name: "确认并保存", exact: true }).click(), ["描述统计合成数据.json"], "analysis-input-adoption");
   await expect(page.getByRole("heading", { name: "保存结果", exact: true })).toBeVisible();
 };
 const openPiSettings = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const connectionDetails = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first();
+  await (await projectSection(page, "研究任务")).click();
+  await ensureHostPanel(page); const connectionDetails = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first();
   const piCard = page.getByRole("region", { name: "Pi CLI", exact: true });
   await expect(connectionDetails).toHaveCount(1);
   if (!(await connectionDetails.evaluate((element) => element.open)))
@@ -570,7 +570,7 @@ const configurePi = async (alreadyOpen = false) => {
 };
 const saveAnalysisTask = async (goal) => {
   const input = page.getByLabel("待核查论断或任务目标", { exact: true });
-  if (!(await input.isVisible())) await page.getByText("建立新的研究任务或调整材料选择", { exact: true }).click();
+  if (!(await input.isVisible())) await ensureTaskWorkflow(page, "general");
   await expect(page.getByText(/新任务执行身份：pi-cli/)).toBeVisible();
   await input.fill(goal);
   await page.getByRole("group", { name: "建立任务", exact: true }).getByLabel("描述统计合成数据.json · 当前版本", { exact: true }).check();
@@ -581,8 +581,9 @@ const saveAnalysisTask = async (goal) => {
   return (await command("agent_list")).find((run) => run.goal === goal);
 };
 const selectRun = async (run) => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const buttons = page.getByRole("region", { name: "研究任务", exact: true }).locator(":scope > ul > li > button");
+  await (await projectSection(page, "研究任务")).click();
+  await showTaskList(page);
+  const buttons = page.getByRole("region", { name: "研究任务", exact: true }).locator(".task-browser__list > ul > li > button");
   const rows = await command("agent_list"), index = rows.findIndex((item) => item.id === run.id);
   assert.ok(index >= 0, "run_not_in_task_list");
   await buttons.nth(index).click();
@@ -747,10 +748,10 @@ const pickAnalysisSource = async (run, planId, sourceId) => {
 const appearanceSweep = async (phase) => {
   const rootPanel = resultsPanel();
   for (const english of [false, true]) {
-    await page.getByRole("button", { name: english ? "EN" : "中文", exact: true }).click();
+    await switchLanguage(page, english ? "en" : "zh-CN");
     for (const [theme, zh, enLabel] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 1000));
-      await page.getByRole("button", { name: english ? "Appearance" : "外观", exact: true }).click();
+      await openPreferences(page);
       await page.getByRole("radio", { name: english ? enLabel : zh, exact: true }).check();
       await page.getByRole("button", { name: english ? "Apply appearance" : "应用外观", exact: true }).click();
       await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -779,8 +780,8 @@ const appearanceSweep = async (phase) => {
       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     }
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: "浅色", exact: true }).check();
   await page.getByRole("button", { name: "应用外观", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000));

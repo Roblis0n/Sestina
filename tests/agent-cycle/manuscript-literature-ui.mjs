@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureHostPanel, showTaskList, ensureMaterialMode } from "./project-navigation.mjs";
 import { expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 
@@ -22,8 +23,8 @@ async function importAndAdoptOriginal({ page, trustedAction, title, text }) {
   const catalog = await command(page, "materials");
   let artifact = catalog.artifacts.find((item) => item.title === title);
   if (!artifact) {
-    await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-    await page
+    await (await projectSection(page, "材料与来源")).click();
+    await ensureMaterialMode(page, "text"); await page
       .getByLabel("名称（粘贴文本请带 .txt 或 .md）", { exact: true })
       .fill(title);
     await page.getByLabel("内容", { exact: true }).fill(text);
@@ -71,11 +72,8 @@ async function importAndAdoptOriginal({ page, trustedAction, title, text }) {
 }
 
 async function ensureSelectedPiHost({ page }) {
-  const taskButton = page.getByRole("button", {
-    name: "研究任务",
-    exact: true,
-  });
-  await taskButton.click();
+  await (await projectSection(page, "研究任务")).click();
+  await ensureHostPanel(page);
   const detail = page
     .locator("details")
     .filter({ hasText: "外部助手接入与能力" })
@@ -102,6 +100,7 @@ async function ensureSelectedPiHost({ page }) {
 }
 
 async function createLiteratureTask(page) {
+  await ensureTaskWorkflow(page, "literature");
   const panel = page.locator(".literature-workflow");
   await panel
     .getByLabel(
@@ -156,11 +155,12 @@ async function openEditor({ page, runId }) {
   const runs = await command(page, "agent_list");
   const index = runs.findIndex((run) => run.id === runId);
   assert.ok(index >= 0, `Run is not present in Research Tasks: ${runId}`);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
+  await (await projectSection(page, "研究任务")).click();
+  await showTaskList(page);
   await page
     .getByRole("region", { name: "研究任务", exact: true })
-    .locator(":scope > ul > li > button")
+    .locator(".task-browser__list > ul > li > button")
     .nth(index)
     .click();
   const result = page.locator(".literature-result");
@@ -259,8 +259,9 @@ export async function addAdoptedLiteratureToManuscriptProject({
   await ensureSelectedPiHost({ page });
   let matrixRun = (await command(page, "agent_list")).find(run => run.scope.workflow?.kind === "evidence_matrix" && ["completed", "awaiting_user"].includes(run.status) && run.scope.materials.some(material => material.artifactId === original.artifactId && material.revisionId === original.revisionId));
   if (!matrixRun) {
+    await ensureTaskWorkflow(page, "literature");
     const input = page.locator(".literature-workflow");
-    await input.locator("summary").first().click();
+    if (!(await input.evaluate(element => element.open))) await input.locator("summary").first().click();
     await input.getByLabel("本次研究问题", { exact: true }).fill("改善在什么条件下成立？");
     await input
     .getByLabel("提取目标", { exact: true })

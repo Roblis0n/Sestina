@@ -6,6 +6,7 @@ import {
   parseAgentRecord,
   parseAgentRun,
   parseAgentScope,
+  opinionTaskAuthorContext,
   parseResultsDraftConfig,
   parseResultsSourceRef,
   parseTaskGrant,
@@ -114,6 +115,8 @@ export function redactAgentRunCopies(
   const matches = (scope: AgentScope) =>
     scope.materials.some((m) => artifacts.has(m.artifactId)) ||
     scope.context?.memories.some((m) => memories.has(m.id)) === true ||
+    (scope.workflow?.kind === "opinion_reply" &&
+      opinionTaskAuthorContext(scope.workflow.config)?.dependencyArtifactIds.some(id => artifacts.has(id)) === true) ||
     (scope.workflow?.kind === "results_draft" &&
       parseResultsDraftConfig(scope.workflow.config).selectedSources.some((source) =>
         artifacts.has(source.ref.input.artifactId),

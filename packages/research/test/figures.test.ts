@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   buildFigurePlotData,
+  buildComparisonFigurePlotData,
+  createComparisonFigureSpec,
   createFigureSpec,
+  figureResultsSources,
+  figureBindings,
   kernelHash,
   parseFigurePlotData,
   parseResultsSourceProjection,
@@ -98,6 +102,38 @@ const settings = (overrides: Partial<FigureSettings> = {}): FigureSettings => ({
   altText: "Three group means.",
   authorExplanation: "The observed sample is small.",
   ...overrides,
+});
+
+describe("two-source grouped mean figures", () => {
+  it("keeps the two exact source roles, disjoint groups, missing values, and equal points distinct", () => {
+    const nextRef = { ...ref, runId: "run_00000000000000000000000000000002", jobAttemptId: "attempt_00000000000000000000000000000002", output: { ...ref.output, candidateId: "mat_00000000000000000000000000000002" } };
+    const next = parseResultsSourceProjection({ ...projection, sourceId: resultsSourceId(nextRef), ref: nextRef,
+      statistics: { ...projection.statistics, groups: projection.statistics.groups.map(group => group.group === "B" ? { ...group, group: "C" } : group) } });
+    const options = { kind: "group-mean-comparison", oldSourceId: projection.sourceId, newSourceId: next.sourceId, oldLabel: "Before", newLabel: "After",
+      groups: [{ identity: { kind: "overall" }, label: "Overall" }, { identity: { kind: "value", value: "A" }, label: "A" }, { identity: { kind: "value", value: "B" }, label: "B" }, { identity: { kind: "value", value: "C" }, label: "C" }, { identity: { kind: "missing" }, label: "Missing group" }],
+      precision: 2, title: "Group means", caption: "", altText: "Group means before and after", authorExplanation: "" };
+    const rows = [
+      { kind: "overall", group: null, before: { effectiveRows: 3, mean: 0, reason: null }, after: { effectiveRows: 3, mean: 0, reason: null } },
+      { kind: "group", group: "A", before: { effectiveRows: 2, mean: 0, reason: null }, after: { effectiveRows: 2, mean: 0, reason: null } },
+      { kind: "group", group: "B", before: { effectiveRows: 1, mean: 0, reason: null }, after: { effectiveRows: 0, mean: null, reason: "group_absent" } },
+      { kind: "group", group: "C", before: { effectiveRows: 0, mean: null, reason: "group_absent" }, after: { effectiveRows: 1, mean: 0, reason: null } },
+      { kind: "missing", group: null, before: { effectiveRows: 0, mean: null, reason: "no_valid_values" }, after: { effectiveRows: 0, mean: null, reason: "no_valid_values" } },
+    ];
+    const spec = createComparisonFigureSpec({ old: projection, new: next }, options, rows);
+    const plot = buildComparisonFigurePlotData(spec);
+    expect(figureResultsSources(spec).map(source => [source.role, source.ref.runId])).toEqual([["old", ref.runId], ["new", nextRef.runId]]);
+    expect(plot.rows[1]?.old.rawValue).toBe(0);
+    expect(plot.rows[1]?.new.rawValue).toBe(0);
+    expect(plot.rows[1]?.old.y).not.toBe(plot.rows[1]?.new.y);
+    expect(plot.rows[2]?.new.reason).toBe("group_absent");
+    expect(plot.rows[4]?.old.reason).toBe("no_valid_values");
+    expect(figureBindings(plot).map(binding => binding.sourceId)).toContain(next.sourceId);
+    expect(parseFigurePlotData(plot, spec)).toEqual(plot);
+    expect(renderFigureSvg(plot)).toContain("Before");
+    expect(renderFigureSvg(plot)).toContain("未出现");
+    expect(renderFigureSvg(plot)).toContain("无有效值");
+    expect(() => createComparisonFigureSpec({ old: projection, new: next }, options, rows.map((row, i) => i ? row : { ...row, before: { ...row.before, mean: 9 } }))).toThrow();
+  });
 });
 
 describe("descriptive summary point figures", () => {

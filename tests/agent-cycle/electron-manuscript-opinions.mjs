@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -164,9 +165,7 @@ const launch = async () => {
     window.webContents.focus();
   });
   await page.waitForFunction(() => window.innerWidth === 1440 && window.innerHeight >= 950);
-  if (await page.getByRole("button", { name: "中文", exact: true }).count()) {
-    await page.getByRole("button", { name: "中文", exact: true }).click();
-  }
+  await switchLanguage(page, "zh-CN");
 };
 const shutdown = async () => {
   if (!app && !appProcess) return;
@@ -203,7 +202,7 @@ const openProject = async () => {
   }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 120_000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 120_000 });
   await expect.poll(async () => { try { await command("manuscripts"); return true; } catch { return false; } }, { timeout: 120_000 }).toBe(true);
 };
 const readManuscript = (draftId) => command("manuscript_read", {
@@ -295,7 +294,7 @@ const applyExactEdits = (value, edits) => [...edits].sort((left, right) => right
 const openManuscript = async () => {
   if (!page.url().includes("/project/manuscript")) {
     await checkpoint("navigating-to-manuscript-panel");
-    await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+    await (await projectSection(page, "研究稿件")).click();
     await page.waitForURL(/\/project\/manuscript(?:\?|$)/u, { timeout: 120_000 });
   }
   await expect(panel()).toBeVisible({ timeout: 120_000 });
@@ -321,9 +320,10 @@ const clickExact = async (scope, name) => {
   await button.click({ timeout: 120_000 });
 };
 const openRound = async (candidateId) => {
-  const taskNav = page.getByRole("button", { name: "研究任务", exact: true });
+  const taskNav = (await projectSection(page, "研究任务"));
   await expect(taskNav).toBeVisible();
-  if (await taskNav.getAttribute("aria-pressed") !== "true") await taskNav.click({ timeout: 120_000, noWaitAfter: true });
+  if (await taskNav.getAttribute("aria-current") !== "page") await taskNav.click({ timeout: 120_000, noWaitAfter: true });
+  await ensureTaskWorkflow(page, "opinion");
   const current = opinionPanel();
   await expect(current).toBeVisible();
   const details = current.locator("details").first();
@@ -556,7 +556,7 @@ const verifyUiStateAppearance = async (stateName, state, focus) => {
   const rangeInputs = state.locator(".opinion-range-controls input[type=number]");
   const rangeValues = await rangeInputs.count() ? await rangeInputs.evaluateAll((elements) => elements.map((element) => element.value)) : null;
   for (const english of [false, true]) {
-    await page.getByRole("button", { name: english ? "EN" : "中文", exact: true }).click();
+    await switchLanguage(page, english ? "en" : "zh-CN");
     if (rangeValues) {
       await expect(state).toBeVisible({ timeout: 30_000 });
       assert.deepEqual(await rangeInputs.evaluateAll((elements) => elements.map((element) => element.value)), rangeValues,
@@ -569,7 +569,7 @@ const verifyUiStateAppearance = async (stateName, state, focus) => {
     ]) {
       for (const width of [1100, 1440]) {
         await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(size, 1000), width);
-        await page.getByRole("button", { name: english ? "Appearance" : "外观", exact: true }).click();
+        await openPreferences(page);
         await page.getByRole("radio", { name: english ? en : zh, exact: true }).check();
         await page.getByRole("button", { name: english ? "Apply appearance" : "应用外观", exact: true }).click();
         await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -591,8 +591,8 @@ const verifyUiStateAppearance = async (stateName, state, focus) => {
       }
     }
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: "浅色", exact: true }).check();
   await page.getByRole("button", { name: "应用外观", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000));
@@ -609,10 +609,9 @@ const verifyReplyBasisReviewAppearance = async (state, focus) => {
     { english: true, theme: "high_contrast", labelZh: "高对比", labelEn: "High contrast", width: 1100, suffix: "en-high-contrast-1100" },
   ];
   for (const combo of combinations) {
-    const languageButton = page.getByRole("button", { name: combo.english ? "EN" : "中文", exact: true });
-    if (await languageButton.getAttribute("aria-pressed") !== "true") await languageButton.click();
+    await switchLanguage(page, combo.english ? "en" : "zh-CN");
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 1000), combo.width);
-    await page.getByRole("button", { name: combo.english ? "Appearance" : "外观", exact: true }).click();
+    await openPreferences(page);
     await page.getByRole("radio", { name: combo.english ? combo.labelEn : combo.labelZh, exact: true }).check();
     await page.getByRole("button", { name: combo.english ? "Apply appearance" : "应用外观", exact: true }).click();
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -626,8 +625,8 @@ const verifyReplyBasisReviewAppearance = async (state, focus) => {
     await screenshot("reply-basis-review-" + combo.suffix);
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: "浅色", exact: true }).check();
   await page.getByRole("button", { name: "应用外观", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 1000));
@@ -1160,7 +1159,7 @@ const main = async () => {
       const scratchEditor = scratchArticle.getByLabel("作者可编辑文字", { exact: true });
       const unsavedText = safeBlock.text + "\n\n[UNSAVED_PAGE_EDIT_MUST_SURVIVE_STAY_20261025]";
       await scratchEditor.fill(unsavedText);
-      await page.getByRole("button", { name: "研究任务", exact: true }).click();
+      await (await projectSection(page, "研究任务")).click();
       const leaveDialog = page.getByRole("dialog", { name: "离开前保存修改？", exact: true });
       await expect(leaveDialog).toBeVisible();
       await clickExact(leaveDialog, "留在此处");

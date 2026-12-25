@@ -14,7 +14,7 @@ import { AGENT_SCHEMA_VERSION, migration046 } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 
 it("upgrades format45 through the manuscript format46 gate and current format without changing the ledger or SQLite shape", async () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(58);
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
   const f = await agentFixture();
   try {
     const path = join(f.root, ".sestina/state.sqlite"),
@@ -56,6 +56,7 @@ it("upgrades format45 through the manuscript format46 gate and current format wi
       { version: 56, name: "056-author-evidence-matrix", status: "completed" },
       { version: 57, name: "057-manuscript-author-evidence", status: "completed" },
       { version: 58, name: "058-opinion-author-basis", status: "completed" },
+      { version: 59, name: "059-csv-table-join", status: "completed" },
     ]);
     expect(k.database.all(
       "SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('research_literature_register_events','research_author_matrix_events') ORDER BY type,name",

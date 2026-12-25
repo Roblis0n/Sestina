@@ -7,12 +7,12 @@ import { migrateAgentProject } from "@sestina/core";
 import { agentFixture } from "../agent-fixture.js";
 
 it("reserves a new project format for persisted managed workflow scopes", () => {
-  expect(AGENT_SCHEMA_VERSION).toBe(58);
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
   expect(migration039).toMatchObject({ version: 39, name: "039-managed-pi-research-workflows" });
 });
 
 it.each([34, 35, 36, 37, 38])("migrates schema %s to current format without changing frozen migrations or prior records", async sourceSchema => {
-  expect(AGENT_SCHEMA_VERSION).toBe(58);
+  expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
   expect(migration035).toMatchObject({ version: 35, name: "035-managed-pi-task" });
   expect(migration034).toMatchObject({ version: 34, name: "034-windows-pi-host" });
   const exec = vi.fn(), run = vi.fn();

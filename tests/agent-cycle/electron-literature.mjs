@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureHostPanel, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -134,9 +135,9 @@ async function launch() {
   page = await app.firstWindow();
   page.setDefaultTimeout(25000);
   await page.waitForFunction(() => !!window.sestinaDesktop);
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await expect(
-    page.getByRole("button", { name: "外观", exact: true }),
+    page.getByRole("button", { name: "偏好设置", exact: true }),
   ).toBeVisible();
   page.on("pageerror", (e) => errors.push(`renderer:${e.message}`));
 }
@@ -233,8 +234,8 @@ async function selectProject(create = false) {
     .toBe(true);
 }
 async function addMaterial(name, text, target) {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
   await page.getByLabel("内容", { exact: true }).fill(text);
   await page.getByRole("button", { name: "保存候选", exact: true }).click();
   if (target)
@@ -274,7 +275,7 @@ async function material(name) {
 }
 
 async function configureHost() {
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await openHostPanel(page);
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const card = page.getByRole("region", { name: "Pi CLI", exact: true });
   await card
@@ -342,6 +343,7 @@ async function configureHost() {
 }
 
 async function chooseHost() {
+  await ensureHostPanel(page);
   const detail = page
     .locator("details")
     .filter({ has: page.getByText("外部助手接入与能力", { exact: true }) })
@@ -369,14 +371,15 @@ async function chooseHost() {
     .fill("300000");
 }
 async function selectRun(id) {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
+  await (await projectSection(page, "研究任务")).click();
   const runs = await command("agent_list"),
     index = runs.findIndex((r) => r.id === id);
   assert.ok(index >= 0);
+  await showTaskList(page);
   await page
     .getByRole("region", { name: "研究任务", exact: true })
-    .locator(":scope > ul > li > button")
+    .locator(".task-browser__list > ul > li > button")
     .nth(index)
     .click();
 }
@@ -461,6 +464,7 @@ async function exportButton(panel, label, name) {
   return readFile(path, "utf8");
 }
 async function createLiterature() {
+  await ensureTaskWorkflow(page, "literature");
   const panel = page.locator(".literature-workflow");
   await panel
     .getByLabel(
@@ -498,12 +502,13 @@ try {
           "此材料未在本轮读取，不能冒充已读证据。\n",
         );
       }
-      await page.getByRole("button", { name: "研究任务", exact: true }).click();
+      await (await projectSection(page, "研究任务")).click();
       stage = "native-pi-configuration";
       await configureHost();
       await chooseHost();
       stage = "matrix-input";
-      await input.locator("summary").first().click();
+      await ensureTaskWorkflow(page, "literature");
+      if (!(await input.evaluate(element => element.open))) await input.locator("summary").first().click();
       await input
         .getByLabel("本次研究问题", { exact: true })
         .fill("改善在什么条件下成立？");
@@ -561,7 +566,7 @@ try {
       );
       await report(false);
     } else {
-      await page.getByRole("button", { name: "研究任务", exact: true }).click();
+      await (await projectSection(page, "研究任务")).click();
       await configureHost();
     }
     if (!ids.literature_draft) {
@@ -688,7 +693,7 @@ try {
   );
   if(!process.env.SESTINA_LITERATURE_UI_REOPEN_ONLY){
   for (const kind of ["evidence_matrix", "literature_draft"]) {
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     panel = await editor(ids[kind]);
     const editedLabel =
         kind === "evidence_matrix" ? "研究者笔记 1" : "综述文本块 2",
@@ -704,15 +709,8 @@ try {
       );
     for (const en of [false, true])
       for (const theme of ["light", "dark", "high_contrast"]) {
-        await page
-          .getByRole("button", { name: en ? "EN" : "中文", exact: true })
-          .click();
-        await page
-          .getByRole("button", {
-            name: en ? "Appearance" : "外观",
-            exact: true,
-          })
-          .click();
+        await switchLanguage(page, en ? "en" : "zh-CN");
+        await openPreferences(page);
         await page.locator(`input[name="theme"][value="${theme}"]`).check();
         await page
           .getByRole("button", {
@@ -765,7 +763,7 @@ try {
           document.documentElement.style.fontSize = "";
         });
       }
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     await panel.getByLabel(editedLabel, { exact: true }).fill(oldText);
     await expect(
       panel.getByLabel("完整研究产物", { exact: true }),

@@ -1,15 +1,30 @@
 # @sestina/cli
 
-Command-line access to the Sestina research revision lifecycle. The CLI opens
-one project-local `.sestina/state.sqlite` database and calls `@sestina/core` for
-every business operation. Ordinary commands remain local and offline. Only the
-explicit `connection-status --verify-host --yes` path starts a bounded Codex
-model call.
+The CLI provides read-only research context and diagnostics, historical reads,
+local backup and recovery, and project-scoped Codex configuration. Create
+projects and confirm research changes in Research Room. Ordinary commands remain
+local and offline. Explicit `connection-status --verify-host --yes` starts one
+bounded Codex model call.
 
-## Private-preview installation
+## Use an existing project
 
-Install the supplied npm-compatible tarball with Node.js 24. The package is not
-published to the public npm registry.
+Run these commands from the project directory.
+
+```sh
+sestina context --json
+sestina doctor
+sestina decision list
+sestina data status --json
+```
+
+Use `sestina data backup` to create a local backup. To restore a chosen backup,
+run `sestina data restore <backup-id> --yes`. For project-scoped connections,
+start with `sestina connection-status --json`.
+
+## Historical private-preview installation
+
+The following tarball command describes the older private preview. The current
+workspace package is private and is not separately published to npm.
 
 ```sh
 npm install --global ./sestina-cli-0.1.0.tgz --ignore-scripts --offline
@@ -72,16 +87,10 @@ project's `.sestina` directory, database, Research Brief, or research objects.
 The MCP configured by this workflow remains read-only and enables only
 `health` and `get_research_context`.
 
-The executable supports project initialization and diagnosis; Brief,
-Artifact, Revision, and Episode preparation; Decision and Issue authority
-transitions; deterministic Review runs; explicit Episode dispositions and
-scoped waivers; immutable Snapshot creation and hash verification; standalone
-Markdown/JSON reports; and minimized Capsule export/import.
-
-Run `sestina help` for the command groups. Use `--json` for stable machine
-output. Any action that changes user authority requires `--yes`; imported
-Capsule responses remain `model_proposed` candidates and cannot mutate
-authoritative research state.
+Run `sestina help` for the current commands. Use `--json` for machine output.
+The historical research writers, including `init` and Capsule commands, return
+`legacy_write_disabled`. Historical reading and explicit backup or restore remain
+available. Restore requires `--yes`.
 
 The 0.2.0 public-preview Research Room archive includes bilingual platform,
 security, support, and recovery guides. CLI remains a subordinate diagnostic

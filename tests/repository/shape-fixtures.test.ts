@@ -7,6 +7,7 @@
  * script via spawnSync, and asserts exit code 1 + specific error text.
  */
 import { describe, it, expect } from "vitest";
+import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync, rmSync, mkdtempSync } from "node:fs";
 import { resolve, join } from "node:path";
 import { tmpdir } from "node:os";
@@ -137,6 +138,63 @@ function createValidPackage(
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("check-repository-shape positive fixtures", () => {
+  it("permits the CLI research-integrity subpath only when its package publicly exports the target", () => {
+    const check = (specifier: string, expose: boolean) => runShapeCheck("skills-subpath", root => {
+      createValidPackage(root, "packages/foo", "@sestina/foo", "export const value = 1;\n");
+      createValidPackage(root, "apps/cli", "@sestina/cli", `export { value } from "${specifier}";\n`);
+      createValidPackage(root, "integrations/skills", "@sestina/skills", "export const value = 1;\n");
+      const exports = { ".": "./src/index.ts", ...(expose ? { "./research-integrity": "./src/research-integrity.ts" } : {}) };
+      writeFileSync(join(root, "integrations/skills/package.json"), JSON.stringify({ name: "@sestina/skills", type: "module", exports }));
+      writeFileSync(join(root, "integrations/skills/src/research-integrity.ts"), "export const value = 1;\n");
+    });
+    const allowed = check("@sestina/skills/research-integrity", true);
+    expect(allowed.stderr).not.toContain("[FAIL]");
+    expect(allowed.exitCode).toBe(0);
+    expect(check("@sestina/skills/research-integrity", false).stderr).toContain("cross-package imports must use the package name or an explicitly permitted public subpath");
+    expect(check("@sestina/skills/private", true).stderr).toContain("cross-package imports must use the package name or an explicitly permitted public subpath");
+  });
+
+  it("distinguishes verified local binary evidence from damaged or tracked data and untracked source", () => {
+    // A one-entry ZIP containing the text "example" in a file named "demo".
+    const zip = Buffer.from("UEsDBBQAAAAAACyejl2fm+xuBwAAAAcAAAAEAAAAZGVtb2V4YW1wbGVQSwECFAAUAAAAAAAsno5dn5vsbgcAAAAHAAAABAAAAAAAAAAAAAAAgAEAAAAAZGVtb1BLBQYAAAAAAQABADIAAAApAAAAAAA=", "base64");
+    const digest = createHash("sha256").update(zip).digest("hex");
+    const asset = "temp/run/.sestina/materials/blobs/" + digest;
+    const check = (mode: string) => runShapeCheck("local-binaries", root => {
+      createValidPackage(root, "packages/foo", "@sestina/foo", "export const value = 1;\n");
+      const git = (...args: string[]) => {
+        expect(spawnSync("git", ["-C", root, ...args], { windowsHide: true }).status).toBe(0);
+      };
+      if (mode !== "no-git") git("init", "-q");
+      writeFileSync(join(root, ".gitignore"), "/pilot-private/\n/pilot-dist/\n" + (mode === "not-ignored" ? "" : "temp/\n"));
+      mkdirSync(join(root, "temp/run/.sestina/materials/blobs"), { recursive: true });
+      const bytes = Buffer.from(zip);
+      if (mode === "damaged") bytes[34] = 0;
+      writeFileSync(join(root, asset), bytes);
+      if (mode === "tracked") git("add", "-f", "--", asset);
+      if (mode === "source") {
+        mkdirSync(join(root, "packages/foo/src/temp"), { recursive: true });
+        writeFileSync(join(root, "packages/foo/src/temp/bad.ts"), "bad\0");
+        writeFileSync(join(root, "temp/bad.ts"), "bad\0");
+        writeFileSync(join(root, "temp/unknown"), zip);
+        writeFileSync(join(root, "temp/not-a-font.pfb"), "bad\0");
+        writeFileSync(join(root, "temp/run/.sestina/state.sqlite-shm"), "bad\0");
+        writeFileSync(join(root, "temp/other.log"), "bad\0");
+        writeFileSync(join(root, "temp/other.tmp"), zip);
+      }
+    });
+    const local = check("ignored");
+    expect(local.stderr).toContain("Identified untracked local binary files: local ZIP container (1)");
+    expect(local.exitCode, local.stderr).toBe(0);
+    for (const mode of ["no-git", "not-ignored", "tracked", "damaged"]) {
+      expect(check(mode).stderr).toContain(asset + " contains a NUL byte");
+    }
+    const source = check("source");
+    for (const name of ["packages/foo/src/temp/bad.ts", "./temp/bad.ts", "temp/unknown", "temp/not-a-font.pfb",
+      "temp/run/.sestina/state.sqlite-shm", "temp/other.log", "temp/other.tmp"]) {
+      expect(source.stderr).toContain(name + " contains a NUL byte");
+    }
+  });
+
   it("keeps local reference snapshots outside the product scan, but checks tracked references and untracked product source", () => {
     const check = (trackedReference: boolean, badProduct: boolean) => runShapeCheck("local-reference", root => {
       createValidPackage(root,"packages/foo","@sestina/foo","export const value=1;\n");

@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -228,8 +229,8 @@ const selectProject = async () => {
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
 };
 const addMaterial = async (name, text, artifactId) => {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name);
   await page.getByLabel("内容", { exact: true }).fill(text);
   await page.getByRole("button", { name: "保存候选", exact: true }).click();
   if (artifactId)
@@ -253,13 +254,14 @@ const selectRun = async (run) => {
   const matching = await command("agent_list");
   const index = matching.findIndex((item) => item.id === run.id);
   assert.ok(index >= 0);
+  await showTaskList(page);
   const rows = page
     .getByRole("heading", { name: "已保存任务", exact: true })
     .locator("xpath=following-sibling::ul[1]")
     .locator(":scope > li > button");
   await expect(rows).toHaveCount(matching.length);
   await rows.nth(index).click();
-  await expect(rows.nth(index)).toHaveAttribute("aria-pressed", "true");
+  expect(new URL(page.url()).searchParams.get("run")).toBe(run.id);
   await expect(
     page.getByRole("heading", { name: matching[index].goal, exact: true }),
   ).toBeVisible();
@@ -274,7 +276,7 @@ const selectBranch = async (branchId) => {
 };
 const waitForProject = async (expectedProjectId) => {
   await expect(
-    page.getByRole("button", { name: "研究任务", exact: true }),
+    (await projectSection(page, "研究任务")),
   ).toBeVisible({ timeout: 30000 });
   await expect
     .poll(
@@ -290,8 +292,8 @@ const waitForProject = async (expectedProjectId) => {
 };
 const createTask = async (goal, material, context) => {
   const previousIds = (await command("agent_list")).map((run) => run.id);
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await openDetails("建立新的研究任务或调整材料选择");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "general");
   await page.getByLabel("待核查论断或任务目标", { exact: true }).fill(goal);
   const versions = page.getByRole("group", {
     name: "获准材料版本",
@@ -616,7 +618,7 @@ try {
   const formalV2 =
     "A 正式第二版：加入新的限制，仍不宣布因果。\n\nA 正式第二版保留段落：新样本边界已说明。";
   await addMaterial("Source-A.txt", formalV2, a.id);
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await selectRun(first);
   const branches = await openDetails("研究分支与三方比较");
   await selectBranch(firstBranch.id);
@@ -694,7 +696,7 @@ try {
     input: { branchId: firstBranch.id, candidateId: firstCandidate.id },
   });
   assert.equal(afterRetry.adoptions.length, compared.adoptions.length);
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await selectRun(first);
   const mixed = await openDetails("研究分支与三方比较");
   await selectBranch(firstBranch.id);
@@ -791,7 +793,7 @@ try {
   records.push(
     "A_change_marks_X_stale_B_only_Y_reusable_direct_user_memory_unknown_user_selected_incremental_approval_no_background_execution",
   );
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await selectRun(first);
   await openDetails("研究分支与三方比较");
   await selectBranch(firstBranch.id);
@@ -800,11 +802,9 @@ try {
     .getByRole("combobox", { name: /^要比较的候选/ })
     .selectOption(firstCandidate.id);
   for (const en of [false, true]) {
-    if (en) await page.getByRole("button", { name: "EN", exact: true }).click();
+    if (en) await switchLanguage(page, "en");
     for (const theme of ["light", "dark", "high_contrast"]) {
-      await page
-        .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-        .click();
+      await openPreferences(page);
       await page.locator(`input[name="theme"][value="${theme}"]`).check();
       await page
         .getByRole("button", {
@@ -871,7 +871,7 @@ try {
   await page.evaluate(() => {
     document.documentElement.style.fontSize = "";
   });
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   records.push(
     "real_built_electron_zh_en_all_themes_desktop_widths_keyboard_long_content_200percent",
   );
@@ -881,11 +881,11 @@ try {
   await selectProject();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   await waitForProject(first.projectId);
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await selectRun(first);
   assert.equal(requests, beforeReopen);
   records.push("close_reopen_does_not_resume_network");
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   const sourceArticle = page.locator("article").filter({
     has: page.getByRole("heading", { name: "Source-A.txt", exact: true }),
   });
@@ -921,7 +921,7 @@ try {
   assert.ok(
     !JSON.stringify(forgottenBranch).includes("A 候选一：关联不能证明因果"),
   );
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await selectRun(first);
   const protectedBranches = await openDetails("研究分支与三方比较");
   await selectBranch(firstBranch.id);

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { researchRoomApi } from "../../api/client.js";
 import { decodeReview, type KernelReviewDto } from "../../api/kernel-dto.js";
 import { Button } from "../primitives/Button.js";
-import { KernelConnectionsPanel } from "./KernelConnectionsPanel.js";
 
 export function KernelNewReview({
   projectId,
@@ -87,11 +86,6 @@ export function KernelNewReview({
   return (
     <section>
       <h1 tabIndex={-1}>{en ? "New review" : "新的审议"}</h1>
-      <p>
-        {en
-          ? "Save a suggestion, then inspect context and choose the change to make."
-          : "先保存建议，再核对上下文和希望作出的修改。"}
-      </p>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -131,11 +125,7 @@ export function KernelNewReview({
         </Button>
       </form>
       {error ? <p role="status">{error}</p> : null}
-      <KernelConnectionsPanel
-        projectId={projectId}
-        en={en}
-        onReview={onReview}
-      />
+      <a href="/project/settings/integrations">{en ? "Import a structured draft" : "导入结构化草稿"}</a>
     </section>
   );
 }

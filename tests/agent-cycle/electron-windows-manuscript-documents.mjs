@@ -1,3 +1,4 @@
+import { projectSection, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as playwrightExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -219,9 +220,7 @@ const launch = async () => {
     window.focus();
   });
   await page.waitForFunction(() => innerWidth === 1440 && window.innerHeight >= 950);
-  if (await page.getByRole("button", { name: "EN", exact: true }).count()) {
-    await page.getByRole("button", { name: "中文", exact: true }).click();
-  }
+  await switchLanguage(page, "zh-CN");
 };
 
 const shutdown = async () => {
@@ -264,11 +263,11 @@ const openProject = async () => {
   }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "研究任务"))).toBeVisible();
 };
 
 const openManuscript = async () => {
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   const manuscriptPanel = panel();
   const catalog = await command("manuscripts");
   const item = catalog.manuscripts.find((entry) => entry.manuscriptId === report.manuscriptId);
@@ -603,12 +602,12 @@ const inspectResponsiveUi = async () => {
   ];
   report.viewports = [];
   for (const en of [false, true]) {
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     await expect(exportSection.getByRole("heading", { level: 2 })).toHaveText(en ? "Local handoff from an adopted manuscript" : "已采纳稿件的本地交接");
     await expect(target).toHaveAttribute("aria-label", en ? "Paginated PDF preview" : "PDF 分页预览");
     await expect(canvas).toBeVisible();
     for (const [theme, zh, english] of themeChoices) {
-      await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+      await openPreferences(page);
       await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
       await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
       for (const width of [1100, 1440]) {
@@ -694,8 +693,8 @@ const inspectResponsiveUi = async () => {
       }
     }
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
+  await openPreferences(page);
   await page.getByRole("radio", { name: "浅色", exact: true }).check();
   await page.getByRole("button", { name: "应用外观", exact: true }).click();
   await expect(exportSection).toBeVisible();
@@ -743,7 +742,7 @@ const inspectLocalizedPreparedNotice = async () => {
   report.localePreparedPreviewHash = previewHash;
   report.localePreparedFiles = filesBeforeLocaleChange;
 
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await switchLanguage(page, "en");
   await expect(panel().locator(".manuscript-handoff-section").getByRole("heading", { level: 2 }))
     .toHaveText("Local handoff from an adopted manuscript");
   const enNotice = "DOCX/PDF bytes are frozen. Preview and save use this same generated result.";

@@ -11,7 +11,7 @@ function required<T>(value: T | null | undefined): T {
   return value;
 }
 
-it("migrates 57 author records to 58 without rewriting them and preserves recovery and forget boundaries", async () => {
+it("migrates 57 author records through format 58 without rewriting them and preserves recovery and forget boundaries", async () => {
   const f = await manuscriptAuthorEvidenceFixture();
   let reopened: Awaited<ReturnType<typeof openResearchDeliberationKernel>> | undefined;
   try {
@@ -30,13 +30,13 @@ it("migrates 57 author records to 58 without rewriting them and preserves recove
       path = join(f.root, ".sestina/state.sqlite");
     f.kernel.close();
     const old = new DatabaseSync(path);
-    old.exec("DELETE FROM migrations WHERE version=58");
+    old.exec("DELETE FROM migrations WHERE version>=58");
     old.close();
     const before = await readFile(path);
-    expect(AGENT_SCHEMA_VERSION).toBe(58);
+    expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
     expect(await migrateAgentProject({ projectRoot: f.root, faultInjection: async point => {
       if (point === "validated") expect(await readFile(path)).toEqual(before);
-    } })).toMatchObject({ state: "upgraded", sourceSchema: 57, targetSchema: 58 });
+    } })).toMatchObject({ state: "upgraded", sourceSchema: 57, targetSchema: AGENT_SCHEMA_VERSION });
     reopened = await openResearchDeliberationKernel(f.root, f.options);
     expect(reopened.database.all("SELECT project_id,matrix_id,sequence,request_id,input_hash,data FROM research_author_matrix_events ORDER BY matrix_id,sequence")).toEqual(history);
     expect(reopened.database.get("SELECT name,status FROM migrations WHERE version=58")).toEqual({ name: "058-opinion-author-basis", status: "completed" });
@@ -52,7 +52,7 @@ it("migrates 57 author records to 58 without rewriting them and preserves recove
     expect(await readFile(path)).toEqual(migrated);
     const backup = await createProjectStateBackup({ projectRoot: f.root, kernelRecovery: true });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(58);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const request = { projectRoot: f.root, backupId: backup.value.backupId, kernelRecovery: true }, restorePreview = await previewProjectStateRestore(request);
     if (!restorePreview.ok) throw Error(JSON.stringify(restorePreview.error));
     expect(await restoreProjectState({ ...request, confirmed: true, expectedStateHash: restorePreview.value.currentStateHash, expectedManifestHash: restorePreview.value.manifestHash })).toMatchObject({ ok: true });

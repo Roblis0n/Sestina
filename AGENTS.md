@@ -16,7 +16,7 @@ publication, or multi-platform acceptance.
 
 **2026-11-12 frozen baseline.** Formats 52–58 are integrated in `49127ba4`,
 with the recovery and process tests and verification record in its direct
-successor. The format ceiling is 58. The protected progressive Brief test
+successor. The format ceiling at that baseline was 58. The protected progressive Brief test
 retains its baseline SHA-256, and third-party material remains local via
 `.git/info/exclude`. The full public-gate attempt on `19edad17` stopped at
 one outdated Windows Pi manuscript fixture. The successor records the fixture
@@ -26,15 +26,17 @@ repair and its targeted pass. Continue from the top of
 The authorized 2026-09-27 S08/S09 agent-cycle implementation builds on the existing S01–S07 implementation and follows
 `docs/agent-cycle/IMPLEMENTATION-STATUS.md` and the accepted 2026-09-22 plan
 package, in W17 → W21 → W22 → W23 order without a stop between the two implementation phases. It supersedes old execution-order and
-per-stage-stop restrictions only within that scope. Stop at the S10 entrance.
+per-stage-stop restrictions only within that scope. For the 2026-09-27
+assignment, the S10 entrance was the stopping point. Later explicit
+authorizations supersede that limit only within their stated scope.
 Frozen G0–G13 evidence remains historical; missing release/platform acceptance
 does not block this local development cycle.
 
-For all post-`v0.2.0` product or implementation work, read
-`docs/product/restructure/README.md` and the complete accepted plan set it
-indexes. That authority supersedes older target direction where the two
-conflict, while current release documents continue to describe what `v0.2.0`
-actually ships. The accepted target is not implementation evidence.
+For post-`v0.2.0` changes, use `docs/product/restructure/README.md` to find the
+accepted plans governing the affected contracts, dependencies and product gates.
+Read the complete set for cross-cutting changes where scope is unclear.
+The accepted target supersedes conflicting older plans. Release documents
+describe shipped behavior. Check implementation against current evidence.
 
 G0 is frozen in `docs/product/restructure/IMPLEMENTATION-DECISIONS.md`,
 `IMPLEMENTATION-STATUS.md`, and `contracts/`. Read the status record for the

@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -49,9 +50,9 @@ const launch = async (create) => {
   page.on("pageerror", (error) => report.errors.push(`renderer:${error.message}`));
   page.on("request", (request) => { const url = request.url(); if (/^https?:/u.test(url) && !/^https?:\/\/(?:127\.0\.0\.1|localhost)(?::|\/)/u.test(url)) report.externalRequests.push(url); });
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-  await expect(page.getByRole("button", { name: "中文", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "中文", exact: true }).click();
-  await expect(page.getByRole("button", { name: "外观", exact: true })).toBeVisible();
+  await expect(page.locator(".language-screen").or(page.getByRole("button", { name: /^(偏好设置|Preferences)$/u })).first()).toBeVisible();
+  await switchLanguage(page, "zh-CN");
+  await expect(page.getByRole("button", { name: "偏好设置", exact: true })).toBeVisible();
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   if (create) {
@@ -60,7 +61,7 @@ const launch = async (create) => {
     await page.getByRole("checkbox").check();
     await page.getByRole("button", { name: "创建项目", exact: true }).click();
   } else await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 60_000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 60_000 });
 };
 const shutdown = async () => {
   if (!app) return;
@@ -96,9 +97,9 @@ const approveReview = async (label) => {
 const importData = async (ordinal, target) => {
   const folder = join(area, `输入-${ordinal}`), path = join(folder, filename), text = csv(ordinal === 2);
   await mkdir(folder, { recursive: true }); await writeFile(path, text, "utf8");
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, filePath) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] }); }, path);
-  await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
   const row = page.locator(".kernel-review-list > li").filter({ has: page.locator("strong", { hasText: filename }) }).last();
   if (target) await page.getByLabel("采纳方式").selectOption(target.id);
   await row.getByRole("button", { name: "准备采纳审议", exact: true }).click();
@@ -111,11 +112,11 @@ const importData = async (ordinal, target) => {
   return { artifact, source, path };
 };
 const selectRun = async (runId) => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const discard = page.getByRole("dialog").getByRole("button", { name: "放弃修改并离开", exact: true });
   if (await discard.count()) await discard.click();
   const runs = await read("agent_list"), index = runs.findIndex((run) => run.id === runId);
-  assert.ok(index >= 0); await page.getByRole("region", { name: "研究任务", exact: true }).locator(":scope > ul > li > button").nth(index).click();
+  assert.ok(index >= 0); await showTaskList(page); await page.getByRole("region", { name: "研究任务", exact: true }).locator(".task-browser__list > ul > li > button").nth(index).click();
   await expect(page.getByRole("heading", { name: runs[index].goal, exact: true })).toBeVisible();
 };
 const inspectRun = async (runId) => {
@@ -159,8 +160,8 @@ const analysis = async (ordinal, data) => {
   const goal = `Welch 合成验收 ${ordinal}：明确独立样本与有序比较`;
   let run = (await read("agent_list")).find((item) => item.goal === goal);
   if (!run) {
-    await page.getByRole("button", { name: "研究任务", exact: true }).click();
-    const form = page.locator("#research-workflow-inputs");
+    await (await projectSection(page, "研究任务")).click();
+    await ensureTaskWorkflow(page, "research"); const form = page.locator("#research-workflow-inputs");
     if (!(await form.evaluate((element) => element.open))) await form.locator("summary").first().click();
     await form.getByLabel("工作流", { exact: true }).selectOption("analysis");
     await form.getByLabel("研究目的（可选）", { exact: true }).fill(goal);
@@ -220,10 +221,10 @@ const analysis = async (ordinal, data) => {
   await shot(`analysis-${ordinal}-completed`); return { runId: run.id, source, proof };
 };
 const resultsPanel = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const discard = page.getByRole("dialog").getByRole("button", { name: "放弃修改并离开", exact: true });
   if (await discard.count()) await discard.click();
-  const panel = page.locator("details.results-workflow");
+  await ensureTaskWorkflow(page, "results"); const panel = page.locator("details.results-workflow");
   if (!(await panel.evaluate((element) => element.open))) await panel.locator("summary").first().click();
   await panel.getByRole("button", { name: "刷新实际结果", exact: true }).click();
   return panel;
@@ -355,7 +356,7 @@ const exportFigure = async (figure, slot) => {
 };
 const manuscriptPanel = () => page.getByRole("region", { name: /^(研究稿件|Research manuscript)$/, exact: true });
 const openManuscript = async (id) => {
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   const panel = manuscriptPanel(); await expect(panel).toBeVisible();
   if (id) {
     const entry = (await read("manuscripts")).manuscripts.find((item) => item.manuscriptId === id); assert.ok(entry);
@@ -489,8 +490,8 @@ const appearanceSweep = async (name, target) => {
   report.appearance ??= [];
   for (const en of [false, true]) for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) {
     if (report.appearance.some((item) => item.name === name && item.en === en && item.theme === theme && item.width === width)) continue;
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
-    await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
+    await openPreferences(page);
     await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
     await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
     await app.evaluate(({ BrowserWindow }, value) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(value, 980); }, width);
@@ -514,11 +515,11 @@ const appearanceSweep = async (name, target) => {
     report.appearance.push({ name, en, theme, width, ...dimensions });
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
 };
 const inspectAppearance = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const form = page.locator("#research-workflow-inputs");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "research"); const form = page.locator("#research-workflow-inputs");
   if (!(await form.evaluate((element) => element.open))) await form.locator("summary").first().click();
   await form.getByLabel("工作流", { exact: true }).selectOption("analysis");
   await form.getByLabel("输入数据版本", { exact: true }).selectOption(report.data2.artifact.activeRevisionId);
@@ -550,7 +551,7 @@ const inspectAppearance = async () => {
   await panel.getByRole("button", { name: "读取图形草稿与已采纳版本", exact: true }).click();
   await panel.getByLabel("从确切已采纳图形开始修改／比较", { exact: true }).selectOption(`${report.figure2.adoption.artifactId}\u001f${report.figure2.adoption.revisionId}`);
   await appearanceSweep("figure", panel.locator(".results-figure-preview"));
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   const discard = page.getByRole("dialog").getByRole("button", { name: "放弃修改并离开", exact: true }); if (await discard.count()) await discard.click();
   const manuscript = await openManuscript((report.manuscript3 ?? report.manuscript2).manuscriptId);
   await appearanceSweep("manuscript-preview", manuscript.locator(".manuscript-preview-panel"));

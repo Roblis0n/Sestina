@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { transform } from "esbuild";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
@@ -210,16 +211,16 @@ const runDetail = async (id) => {
   for(let i=0;before!==null&&i<32;i++) {const page=await command("agent_read",{input:{runId:id,before}});result.records.unshift(...page.records);before=page.olderBefore;}
   assert.equal(before,null,"all bounded history pages inspected");return result;
 };
-const chooseTask = async (goal) =>
-  page
+const chooseTask = async (goal) => {
+  await showTaskList(page);
+  return page
     .getByRole("listitem")
     .filter({ hasText: goal })
     .getByRole("button")
     .click();
+};
 const appearance = async (theme, en = false) => {
-  await page
-    .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-    .click();
+  await openPreferences(page);
   await page.locator(`input[name="theme"][value="${theme}"]`).check();
   await page
     .getByRole("button", {
@@ -282,8 +283,8 @@ try {
   );
   assert.equal(configured.ok, true);
   for (const sample of ["A", "B"]) {
-    await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-    await page
+    await (await projectSection(page, "材料与来源")).click();
+    await ensureMaterialMode(page, "text"); await page
       .getByLabel("名称（粘贴文本请带 .txt 或 .md）")
       .fill("Source-" + sample + ".txt");
     await page
@@ -306,8 +307,8 @@ try {
       page.getByRole("heading", { name: "保存结果", exact: true }),
     ).toBeVisible();
   }
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
+  await openHostPanel(page);
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Antigravity", exact: true }),
@@ -375,7 +376,7 @@ try {
   }
   assert.equal(requests, 0);
   records.push("available_host_probes_no_model_calls_unmet_host_evidence_preserved");
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await openHostPanel(page);
   await page.getByLabel("协作方式", { exact: true }).selectOption("open");
   await page.getByLabel("同时在途模型请求上限", { exact: true }).fill("2");
   await page.getByRole("group", { name: "建立任务", exact: true }).getByLabel("模型请求总次数", { exact: true }).fill("90");
@@ -434,7 +435,7 @@ try {
   await page
     .getByLabel("改用上方选定的材料与外发范围", { exact: true })
     .check();
-  await page.getByText("建立新的研究任务或调整材料选择",{exact:true}).click();
+  await ensureTaskWorkflow(page, "general");
   await page
     .getByRole("group", { name: "获准材料版本", exact: true })
     .getByLabel(/Source-A/)
@@ -453,7 +454,7 @@ try {
   await page.reload();
   await select();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseTask("只讨论样本 A；样本 B 只留在历史，保留未解决的因果争议");
   assert.equal(requests, beforeRestart);
   await page.getByRole("button", { name: "核验并继续", exact: true }).click();
@@ -515,11 +516,11 @@ try {
   await expect(
     page.getByRole("heading", { name: "保存结果", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseTask("只讨论样本 A；样本 B 只留在历史，保留未解决的因果争议");
   await appearance("light");
   await shot("team-zh-light");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await switchLanguage(page, "en");
   await appearance("dark", true);
   await shot("team-en-dark");
   await appearance("high_contrast", true);
@@ -546,7 +547,7 @@ try {
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(1440, 1000),
   );
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await appearance("dark");
   await shot("team-zh-dark");
   const beforeClose = requests;
@@ -554,7 +555,7 @@ try {
   await page.reload();
   await select();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseTask("只讨论样本 A；样本 B 只留在历史，保留未解决的因果争议");
   const reopened = await runDetail(run.id),
     candidate = reopened.records.find((r) => r.id === summary.id),

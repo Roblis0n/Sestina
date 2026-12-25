@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { OpinionWorkflowPanel } from "../client/src/components/product/OpinionWorkflowPanel.js";
+import { draftAdoption, followUpReplyContext, replyTextSelection, resolveDraftResponse } from "../client/src/components/product/opinion-follow-up-editor.js";
+import { replySegments } from "../client/src/api/opinions-dto.js";
+import { submittedReply } from "../client/src/components/product/opinion-review-origin.js";
+import { decodeReview } from "../client/src/api/kernel-dto.js";
 import { opinionTargetSelectionFromOffsets } from "../client/src/components/product/opinion-target-selection.js";
 import { opinionDocxCellLocation, opinionDocxMappingStatusLabel, opinionStructuredFieldForBlock } from "../client/src/components/product/opinion-docx-labels.js";
 import { externalDetailLabel } from "../client/src/components/product/manuscript-external-labels.js";
 import { prepareOpinionMatrixExport } from "../client/src/components/product/opinion-matrix-export.js";
 import { renewedAgentScope } from "../client/src/api/agent-scope-renewal.js";
 import type { AgentBudgetDto, AgentScopeDto } from "../client/src/api/agent-dto.js";
-import { buildOpinionDocxImportInput, buildOpinionResponseBasisReviewInput, buildOpinionRevisionRecoveryInput, buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionDocxImportPreview, decodeOpinionRevisionPreview, decodeOpinionRoundList, decodeOpinionSourceRefreshPreview, decodeOpinionWorkspace, sameOpinionManuscriptBinding, type OpinionWorkspaceDto, type OpinionPreviewDto } from "../client/src/api/opinions-dto.js";
+import { buildOpinionDocxImportInput, buildOpinionResponseBasisReviewInput, buildOpinionRevisionRecoveryInput, buildOpinionRevisionSaveInput, buildOpinionTargetReanchorInput, decodeOpinionDocxImportPreview, decodeOpinionRevisionPreview, decodeOpinionRoundList, decodeOpinionSourceRefreshPreview, decodeOpinionWordFollowUpIndex, decodeOpinionWordFollowUpPreview, decodeOpinionWordFollowUpRead, decodeOpinionFollowUpReplies, decodeOpinionWorkspace, opinionFollowUpEnded, sameOpinionManuscriptBinding, type OpinionWorkspaceDto, type OpinionPreviewDto } from "../client/src/api/opinions-dto.js";
 import type { MaterialListDto, MaterialSourceRefDto } from "../client/src/api/material-dto.js";
 import { activeStructuredManuscriptHeads, matchesFormalManuscriptRead } from "../client/src/components/product/opinion-manuscript-head.js";
 
@@ -20,6 +24,44 @@ const { createElement } = appRequire("react") as {
 const { renderToStaticMarkup } = appRequire("react-dom/server") as {
   renderToStaticMarkup: (element: unknown) => string;
 };
+
+describe("continuing a response from its issue", () => {
+  it("finds the exact draft among multiple adopted revisions of a reply", () => {
+    const adopted = { draftCandidateId: "draft-1", responseId: "reply" };
+    const next = { draftCandidateId: "draft-2", responseId: "elsewhere" };
+    expect(draftAdoption([adopted, next], "draft-2", "reply")).toBe("not_found");
+    expect(draftAdoption([adopted, next], "draft-1", "reply")).toBe("adopted");
+    expect(draftAdoption([{ responseId: "reply" }, next], "draft-2", "reply")).toBe("unknown");
+  });
+  it("matches only the selected issue and requires an explicit choice if the old response is gone", () => {
+    const value = workspace();
+    const original = { ...value.round.responses[0]!, text: "完全相同。" };
+    const alternate = { ...original, id: "alternate" };
+    const unrelated = { ...original, itemIds: ["other"] };
+    expect(resolveDraftResponse([unrelated, alternate], "item-1", original.id)).toBeUndefined();
+    expect(resolveDraftResponse([original, alternate], "item-1")).toBeUndefined();
+    expect(resolveDraftResponse([alternate, original], "item-1", original.id)).toBe(original);
+    expect(resolveDraftResponse([unrelated, alternate], "item-1", alternate.id)).toBe(alternate);
+  });
+  it("does not carry a selection across drafts, rounds, projects or moved responses", () => {
+    const value = workspace();
+    const target = { projectId: value.round.projectId, roundCandidateId: value.roundCandidateId,
+      draftId: "draft-1", itemId: "item-1", responseId: "response-1" };
+    expect(followUpReplyContext(value, target)?.response.id).toBe(target.responseId);
+    for (const field of ["projectId", "roundCandidateId", "draftId", "itemId", "responseId"]) {
+      expect(followUpReplyContext(value, { ...target, [field]: "different" })).toBeUndefined();
+    }
+    value.round.responses[0]!.itemIds = ["another-item"];
+    expect(followUpReplyContext(value, target)).toBeUndefined();
+  });
+  it("records the exact copy of repeated text and rejects stale or collapsed selections", () => {
+    const text = "甲。甲。🧪";
+    expect(replyTextSelection(text, { value: text, selectionStart: 2, selectionEnd: 4 })).toEqual({ start: 2, end: 4, text: "甲。" });
+    expect(replyTextSelection(text, { value: text + "改", selectionStart: 2, selectionEnd: 4 })).toBeUndefined();
+    expect(replyTextSelection(text, { value: text, selectionStart: 2, selectionEnd: 2 })).toBeUndefined();
+    expect(replyTextSelection(text, { value: text, selectionStart: 4, selectionEnd: 5 })).toBeUndefined();
+  });
+});
 
 const sourceRef: MaterialSourceRefDto = {
   schemaVersion: "1.0.0",
@@ -99,6 +141,121 @@ const workspace = (): OpinionWorkspaceDto => ({
 });
 
 describe("W06 opinion client projection", () => {
+  it("keeps the exact prepared reply and rejects mismatched round, matrix and response projections", () => {
+    const value = workspace(), response = { ...value.round.responses[0]!, text: "Frozen draft." };
+    const matrix = { artifactId: "artifact", revisionId: "revision", receiptId: "receipt",
+      roundCandidateId: value.roundCandidateId, draftCandidateId: "matrix-draft", roundId: value.round.roundId,
+      itemIds: response.itemIds, active: true, invalidationReasons: [] };
+    const submission = { responseId: response.id, itemIds: response.itemIds, selectedResponseIds: [response.id],
+      conflictingResponseIds: [], staleReasons: [], applicableMatrices: [matrix] };
+    const pending = { reviewId: "review", candidateId: "prepared", draftId: "older", draftVersion: 1,
+      roundId: value.round.roundId, itemIds: response.itemIds, responseIds: [response.id], frozenResponses: [response],
+      matrix, frozenAuthorAssociations: [], matchesCurrentDraft: false, canContinue: true, conflictReasons: [] };
+    const input = { ...value, availableMatrices: [matrix], replySubmissions: [submission], pendingReplyReviews: [pending] };
+    const decoded = decodeOpinionWorkspace(input);
+    expect(decoded.pendingReplyReviews).toEqual([pending]);
+    expect(decoded.replySubmissions).toEqual([submission]);
+    const conflict = { reviewId: "earlier", itemIds: ["item-1"], reason: "matrix_not_adopted" };
+    expect(decodeOpinionWorkspace({ ...input, pendingReplyReviewConflicts: [conflict] }).pendingReplyReviewConflicts).toEqual([conflict]);
+    expect(() => decodeOpinionWorkspace({ ...input, pendingReplyReviewConflicts: [{ ...conflict, itemIds: [] }] })).toThrow();
+    const review = decodeReview({ id: "review", version: 3, status: "manifest_confirmed", suggestion: "",
+      attemptIds: [], effectDraft: { payload: { kind: "register_material", candidateId: pending.candidateId } } });
+    const origin = { reviewId: review.id, candidateId: pending.candidateId, responseId: response.id,
+      draftId: pending.draftId, matrixRevisionId: matrix.revisionId, itemId: "item-1", roundCandidateId: value.roundCandidateId };
+    const route = { projectId: value.round.projectId, target: { ...origin, label: "Issue" }, origin };
+    expect(submittedReply(route, decoded, review)?.frozenResponses[0]?.text).toBe(response.text);
+    expect(submittedReply({ ...route, projectId: "other" }, decoded, review)).toBeUndefined();
+    for (const field of Object.keys(origin)) {
+      expect(submittedReply({ ...route, origin: { ...origin, [field]: "other" } }, decoded, review)).toBeUndefined();
+    }
+    for (const mismatched of [{ roundId: "other" }, { matrix: { ...matrix, roundCandidateId: "other" } },
+      { responseIds: ["other"] }, { frozenResponses: [{ ...response, selected: false }] }, { matchesCurrentDraft: true }])
+      expect(() => decodeOpinionWorkspace({ ...input, pendingReplyReviews: [{ ...pending, ...mismatched }] })).toThrow();
+    const adopted = { artifactId: "a", revisionId: "r", receiptId: "saved", responseId: response.id,
+      draftCandidateId: "older", text: response.text, adoptedAt: "2026-12-12T00:00:00Z" };
+    expect(decodeOpinionFollowUpReplies({ replies: [adopted] })).toEqual([adopted]);
+    expect(() => decodeOpinionFollowUpReplies({ replies: [{ ...adopted, adoptedAt: "unknown" }] })).toThrow();
+  });
+  it("retains separate follow-up decisions and derives the latest state for each stable item", () => {
+    const value = workspace();
+    expect(opinionFollowUpEnded(value.round, "item-1")).toBe(false);
+    const history = [
+      { itemId: "item-1", action: "end", decidedAt: "2026-12-09T01:00:00.000Z", actorId: "author-1", reason: "Answered" },
+      { itemId: "retired-item", action: "end", decidedAt: "2026-12-09T01:01:00.000Z", actorId: "author-1" },
+      { itemId: "item-1", action: "resume", decidedAt: "2026-12-09T02:00:00.000Z", actorId: "author-1", reason: "Recheck" },
+    ];
+    const round = { ...value.round, followUpHistory: history };
+    const decoded = decodeOpinionWorkspace({ ...value, round });
+    expect(decoded.round.followUpHistory).toEqual(history);
+    expect(opinionFollowUpEnded(decoded.round, "item-1")).toBe(false);
+    expect(opinionFollowUpEnded(decoded.round, "retired-item")).toBe(true);
+    expect(opinionFollowUpEnded(decoded.round, "another-item")).toBe(false);
+    expect(() => decodeOpinionWorkspace({ ...value, round: { ...round, followUpHistory: [{ ...history[0], action: "unknown" }] } })).toThrow();
+  });
+
+  it("checks the formal reply projection before showing item evidence", () => {
+    const reply = { artifactId: "artifact-1", revisionId: "revision-1", receiptId: "receipt-1", responseId: "response-1", text: "The denominator is unchanged." };
+    expect(decodeOpinionFollowUpReplies({ replies: [reply] })).toEqual([reply]);
+    expect(() => decodeOpinionFollowUpReplies({ replies: [{ ...reply, revisionId: null }] })).toThrow();
+    const mismatched = { id: "claim", referenceId: "link", kind: "author_basis", text: "Other", start: 0, end: 5,
+      author: { itemIds: ["item"], reason: "reason", historical: false, basisDigest: "a".repeat(64) } };
+    expect(() => decodeOpinionFollowUpReplies({ replies: [{ ...reply, authorClaimBindings: [mismatched], authorAssociations: [] }] })).toThrow();
+  });
+
+  it("keeps identical item IDs in distinct rounds and rejects inconsistent decisions", () => {
+    const item = { itemId: "same", text: "Why?", ended: false };
+    const round = (id: string) => ({ candidateId: id, roundCandidateId: id, title: id, version: 3,
+      manuscript: { artifactId: "artifact", revisionId: "rev" }, draftId: "draft", followUpItems: [item] });
+    expect(decodeOpinionRoundList([round("first"), round("second")]).map(row => row.followUpItems?.[0]?.itemId))
+      .toEqual(["same", "same"]);
+    expect(() => decodeOpinionRoundList([{ ...round("first"), followUpItems: [item, item] }])).toThrow();
+    expect(() => decodeOpinionRoundList([{ ...round("first"), followUpItems: [{ ...item, ended: true }] }])).toThrow();
+    expect(() => decodeOpinionRoundList([{ ...round("first"), roundCreatedAt: "invalid" }])).toThrow();
+  });
+
+  it("marks only the saved passages, keeping UTF-16 offsets and overlapping references intact", () => {
+    const text = "前😀。第二句。结尾";
+    const bindings = [[1, 4], [3, 7]].map(([a, b], index) => ({
+      id: String(index), kind: "author_basis" as const, referenceId: "ref" + String(index),
+      start: a ?? 0, end: b ?? 0, text: text.slice(a, b),
+    }));
+    const segments = replySegments({ artifactId: "a", revisionId: "r", receiptId: "p", responseId: "s", text, authorClaimBindings: bindings });
+    expect(segments.map(segment => segment.text).join("")).toBe(text);
+    expect(segments.map(segment => segment.bindings.length)).toEqual([0, 1, 2, 1, 0]);
+  });
+  it("keeps the sent manuscript distinct from the historical opinion while decoding the full thread", () => {
+    const history = { manuscriptId: "manuscript-1", draftId: "draft-7", artifactId: "artifact-1", revisionId: "revision-7", receiptId: "receipt-7" };
+    const manuscript = { ...history, draftId: "draft-10", revisionId: "revision-10", receiptId: "receipt-10" };
+    const index = { format: "sestina-revision-delivery", schemaVersion: "1.0.0", manuscript, wordThreadTransfer: { targetRevisionId: manuscript.revisionId } };
+    expect(decodeOpinionWordFollowUpIndex(index, history).manuscript).toEqual(manuscript);
+    expect(decodeOpinionWordFollowUpIndex({ format: index.format, schemaVersion: index.schemaVersion, manuscript: history, wordReplies: {} }, history).manuscript).toEqual(history);
+    expect(() => decodeOpinionWordFollowUpIndex({ ...index, manuscript: { ...manuscript, artifactId: "another-artifact" } }, history)).toThrow();
+    expect(() => decodeOpinionWordFollowUpIndex({ ...index, wordThreadTransfer: { targetRevisionId: "revision-9" } }, history)).toThrow();
+
+    const priorRound = { followUp: { text: "Earlier question", author: "Collaborator" }, secondReply: { text: "Second reply", revisionId: "reply-revision-2", responseId: "response-2" } };
+    const conversation = { original: { commentId: "comment-1", text: "Original question", quote: "Original selection" },
+      firstReply: { responseId: "response-1", revisionId: "reply-revision-1", text: "First reply", claimBindings: [], authorAssociations: [] },
+      manuscript, historyManuscript: history, priorRound };
+    const preview = decodeOpinionWordFollowUpPreview({ ...conversation, candidateId: "candidate-1", draftId: "opinion-draft-1", itemId: "item-1",
+      sentCandidateId: "sent-1", returnCandidateId: "return-1", sentDigest: "a".repeat(64), returnedDigest: "b".repeat(64), previewHash: "c".repeat(64),
+      externalState: { sent: "open", returned: "open" }, differences: [], followUps: [{ id: "new-comment", text: "New question", author: "Collaborator", date: "2026-12-02", alreadyImported: false, supported: true }] });
+    expect(preview.manuscript.revisionId).toBe("revision-10");
+    expect(preview.historyManuscript?.revisionId).toBe("revision-7");
+    expect(preview.priorRound).toEqual(priorRound);
+    expect(preview.followUps.map(row => row.text)).toEqual(["New question"]);
+
+    const read = decodeOpinionWordFollowUpRead({ ...conversation, root: { root: { externalState: "open" } },
+      sent: { candidateId: "sent-1", name: "sent.docx", digest: "a".repeat(64) },
+      returned: { candidateId: "return-1", name: "returned.docx", digest: "b".repeat(64) } });
+    expect(read.priorRound).toEqual(priorRound);
+    expect(read.sent.name).toBe("sent.docx");
+    expect(read.returned.name).toBe("returned.docx");
+    const legacyRead = decodeOpinionWordFollowUpRead({ original: conversation.original, firstReply: conversation.firstReply,
+      root: { root: { externalState: "open" } }, sent: read.sent, returned: read.returned });
+    expect(legacyRead.firstReply.text).toBe("First reply");
+    expect(legacyRead.priorRound).toBeUndefined();
+  });
+
   it("rechecks each exact reproduction source at export and retains its version status", async () => {
     const base = workspace();
     const item = base.round.items[0];

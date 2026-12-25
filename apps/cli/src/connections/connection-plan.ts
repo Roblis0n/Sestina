@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { openSestina } from "@sestina/core";
+import { openSestina, readKernelReadonlyContext, type SestinaCore } from "@sestina/core";
 import type { CliIo } from "../output.js";
 import { renderManagedCodexConfig, removeManagedCodexConfig } from "./codex-config.js";
 import { codexSkillFiles, inspectCodexSkill } from "./codex-skill.js";
@@ -117,23 +117,34 @@ export async function verifyProjectHost(
   if (status.state !== "configured") return { ok: false, error: { code: "state_conflict" } };
   const runtime = await validateCodexRuntime(dependencies.runtimeLocator ?? defaultCodexRuntimeLocator);
   if (!runtime.ok) return { ok: false, error: { code: "runtime_unavailable" } };
-  const opened = await openSestina({ databasePath: join(paths.projectRoot, ".sestina", "state.sqlite"), readOnly: true, immutable: true });
-  if (!opened.ok) return { ok: false, error: { code: "infrastructure_failure" } };
+  let context: Awaited<ReturnType<typeof readKernelReadonlyContext>>;
   try {
-    const projects = opened.value.listProjects();
-    if (!projects.ok || projects.value.length !== 1 || projects.value[0] === undefined) {
-      return { ok: false, error: { code: "state_conflict" } };
+    context = await readKernelReadonlyContext(paths.projectRoot);
+  } catch {
+    return { ok: false, error: { code: "infrastructure_failure" } };
+  }
+  let legacy: SestinaCore | undefined;
+  try {
+    let binding: { projectId: string; briefId: string; briefVersionId: string };
+    if (context) {
+      if (!context.brief) return { ok: false, error: { code: "state_conflict" } };
+      binding = { projectId: context.projectId, briefId: context.brief.brief.id, briefVersionId: context.brief.version.id };
+    } else {
+      const opened = await openSestina({ databasePath: join(paths.projectRoot, ".sestina", "state.sqlite"), readOnly: true, immutable: true });
+      if (!opened.ok) return { ok: false, error: { code: "infrastructure_failure" } };
+      legacy = opened.value;
+      const projects = legacy.listProjects();
+      if (!projects.ok || projects.value.length !== 1 || projects.value[0] === undefined) {
+        return { ok: false, error: { code: "state_conflict" } };
+      }
+      const projectState = projects.value[0];
+      const brief = legacy.getBriefState(projectState.id);
+      if (!brief.ok || brief.value === undefined) return { ok: false, error: { code: "state_conflict" } };
+      binding = { projectId: projectState.id, briefId: brief.value.brief.id, briefVersionId: brief.value.version.id };
     }
-    const projectState = projects.value[0];
-    const brief = opened.value.getBriefState(projectState.id);
-    if (!brief.ok || brief.value === undefined) return { ok: false, error: { code: "state_conflict" } };
     const verification = await verifyCodexHost({
       projectRoot: paths.projectRoot,
-      binding: {
-        projectId: projectState.id,
-        briefId: brief.value.brief.id,
-        briefVersionId: brief.value.version.id,
-      },
+      binding,
       ...(codexExecutable === undefined ? {} : { codexExecutable }),
       mcpLaunch: {
         command: runtime.value.nodeExecutable,
@@ -145,7 +156,7 @@ export async function verifyProjectHost(
     });
     return verification.ok ? { ok: true, value: { status, verification: verification.value } } : verification;
   } finally {
-    opened.value.close();
+    legacy?.close();
   }
 }
 

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { createManuscriptDocx, createManuscriptDocxReflowManifest, KernelManuscripts, MANUSCRIPT_EXTERNAL_PARSER_VERSION, parseExternalManuscriptSnapshot } from "@sestina/core";
-import { kernelHash, manuscriptReferenceId, parseMaterialSourceRef } from "@sestina/research";
+import { kernelHash, manuscriptReferenceId, parseMaterialSourceRef, type ManuscriptExternalSnapshot } from "@sestina/research";
 import { withTransaction } from "@sestina/storage";
 import { KernelManuscriptHandoff } from "../../packages/core/src/kernel-manuscript-handoff.js";
 import { KernelMaterials, withMaterialVerificationScope } from "../../packages/core/src/kernel-materials.js";
@@ -33,6 +33,241 @@ async function adopt(f: Awaited<ReturnType<typeof agentFixture>>, manuscripts: K
     receipt = f.k.commitEffect(prepared.review.id, prepared.review.version, effect.previewHash, required(effect.authorityCommandId, "manuscript-command"), f.cap);
   return manuscripts.recordAdoption({ manuscriptId: read.manuscript.manuscriptId, draftId: read.manuscript.draftId, receiptId: receipt.id });
 }
+
+it.each([
+  { description: "wording", old: "分组均值", next: "各组均值", calibration: false },
+  { description: "a number also present in another context", old: "40", next: "50", calibration: true },
+  { description: "a standard compound unit", old: "mg/L", next: "g/L", calibration: true, unit: "mg/L" },
+  { description: "the measurement unit", old: "mg/dL", next: "mmol/L", calibration: true },
+  { description: "a Chinese unit changed to a percentage", old: "40 分", next: "40%", calibration: true, unit: "分" },
+  { description: "Chinese words beginning with a unit character", old: "分组记录", next: "分数记录", calibration: false,
+    source: "第 3 分组记录保留。第 3 次甲组均值为 40。" },
+  { description: "a legacy preview receipt", old: "分组均值", next: "各组均值", calibration: false, legacy: true },
+])("previews and saves a Word change to $description consistently", async ({ old, next, calibration, unit, source, legacy }) => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId);
+    const created = await manuscripts.create({ requestId: "word-impact-seed", title: "Word impact", language: "zh-CN" });
+    const block = required(created.manuscript.sections.find(section => section.kind === "introduction")?.blocks[0], "word-impact-block");
+    const text = source ?? `第 3 次运行的分组均值见表。第 3 次甲组均值为 40 ${unit ?? "mg/dL"}。旧运行及原始观测中有 50。`;
+    const edited = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+      requestId: "word-impact-baseline", edits: [{ blockId: block.id, text }] });
+    const baseline = await adopt(f, manuscripts, edited, "word-impact-adopt");
+    const adoption = required(baseline.adoption, "word-impact-adoption");
+    const projection = manuscripts.exportProjection({ manuscriptId: baseline.manuscript.manuscriptId, draftId: baseline.manuscript.draftId,
+      artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+    const files = unzipSync(await createManuscriptDocx(projection));
+    const xml = Buffer.from(required(files["word/document.xml"], "word-impact-document")).toString("utf8");
+    const index = text.indexOf(old);
+    const tracked = `<w:r><w:t xml:space="preserve">${text.slice(0, index)}</w:t></w:r>` +
+      `<w:del w:id="1" w:author="Editor" w:date="2026-11-26T00:00:00Z"><w:r><w:delText>${old}</w:delText></w:r></w:del>` +
+      `<w:ins w:id="2" w:author="Editor" w:date="2026-11-26T00:00:00Z"><w:r><w:t>${next}</w:t></w:r></w:ins>` +
+      `<w:r><w:t xml:space="preserve">${text.slice(index + old.length)}</w:t></w:r>`;
+    const textTag = `<w:t xml:space="preserve">${text}</w:t>`;
+    const textStart = xml.indexOf(textTag);
+    const runStart = xml.lastIndexOf("<w:r>", textStart);
+    const runEnd = xml.indexOf("</w:r>", textStart) + "</w:r>".length;
+    if (textStart < 0 || runStart < 0 || runEnd <= runStart) throw Error("word_impact_text_missing");
+    files["word/document.xml"] = Buffer.from(xml.slice(0, runStart) + tracked + xml.slice(runEnd));
+    const imported = await manuscripts.externalImport({ manuscriptId: baseline.manuscript.manuscriptId, baselineDraftId: baseline.manuscript.draftId,
+      baselineReceiptId: adoption.receiptId, format: "docx", name: "word-impact.docx", requestId: "word-impact-import" }, zipSync(files));
+    const candidateId = imported.snapshot.candidateId;
+    const comparison = manuscripts.externalCompare({ candidateId });
+    const initialBlock = required(comparison.blocks.find(item => item.blockId === block.id), "word-impact-comparison");
+    const revision = required(initialBlock.wordRevisions?.[0], "word-impact-revision");
+    const oldCompare = (input: unknown) => withMaterialVerificationScope(f.k.database, f.k.projectId, () =>
+      (manuscripts as unknown as { externalCompareInVerificationScope(input: unknown, legacyWordComparison: boolean, legacyImpacts: boolean): ReturnType<KernelManuscripts["externalCompare"]> })
+        .externalCompareInVerificationScope(input, false, true));
+    const selected = legacy ? oldCompare({ candidateId, wordRevisionIds: [revision.id] }) : manuscripts.externalCompare({ candidateId, wordRevisionIds: [revision.id] });
+    const preview = required(selected.blocks.find(item => item.blockId === block.id), "word-impact-preview");
+    expect(preview.impacts).toContain("external_text_changed");
+    if (legacy) expect(preview.impacts).toContain("numeric_or_unit_values_changed");
+    else {
+      expect(preview.impacts).toContain("wording_requires_author_review");
+      expect(preview.impacts.includes("numeric_or_unit_values_changed")).toBe(calibration);
+      expect(preview.impacts.includes("result_text_needs_calibration")).toBe(calibration);
+    }
+    const compare = manuscripts.externalCompare;
+    if (legacy) manuscripts.externalCompare = oldCompare;
+    let saved: Awaited<ReturnType<KernelManuscripts["externalSave"]>>;
+    try {
+      saved = await manuscripts.externalSave({ candidateId, expectedHeadDraftId: selected.head.draftId, previewHash: selected.previewHash,
+        requestId: "word-impact-save", wordRevisionIds: [revision.id],
+        resolutions: [{ sectionId: sectionIdForBlock(baseline.manuscript, block.id), blockId: block.id, choice: "external" }] });
+    } finally { manuscripts.externalCompare = compare; }
+    const savedBlock = required(saved.read?.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === block.id), "word-impact-saved");
+    expect(savedBlock.text).toBe(text.replace(old, next));
+    expect(savedBlock.updateStatus).toBe(calibration ? "needs_calibration" : "review_required");
+    if (legacy) {
+      const read = required(saved.read, "word-impact-saved-read");
+      const prepared = await f.k.manuscriptPrepareAdoption({ manuscriptId: read.manuscript.manuscriptId, draftId: read.manuscript.draftId,
+        previewHash: read.previewHash, requestId: "word-impact-legacy-prepare", reason: "Review the legacy preview receipt", target: null }, f.cap);
+      expect(prepared.manuscript.draftId).toBe(read.manuscript.draftId);
+    }
+  } finally { await f.close(); }
+});
+
+it("persists independent Word revisions and saves only the selected revision through Review", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId), created = await manuscripts.create({ requestId: "word-revisions-seed", title: "Word revisions", language: "zh-CN" }),
+      introduction = required(created.manuscript.sections.find(section => section.kind === "introduction")?.blocks[0], "word-revisions-block"),
+      baselineText = "两版甲组由不同观测构成。旧版甲组包含第 1、2 条观测，新版甲组包含第 4 条观测。",
+      edited = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId,
+        requestId: "word-revisions-baseline", edits: [{ blockId: introduction.id, text: baselineText }] }),
+      baseline = await adopt(f, manuscripts, edited, "word-revisions-adopt"), adoption = required(baseline.adoption, "word-revisions-adoption"),
+      projection = manuscripts.exportProjection({ manuscriptId: baseline.manuscript.manuscriptId, draftId: baseline.manuscript.draftId,
+        artifactId: adoption.artifactId, revisionId: adoption.revisionId }),
+      sectionId = sectionIdForBlock(baseline.manuscript, introduction.id),
+      anchor = required(createManuscriptDocxReflowManifest(projection).anchors.find(item => item.sectionId === sectionId && item.blockId === introduction.id && item.nodeId === "n0"), "word-revisions-anchor"),
+      files = unzipSync(await createManuscriptDocx(projection)), xml = Buffer.from(required(files["word/document.xml"], "word-revisions-document")).toString("utf8"),
+      anchorStartTag = required(new RegExp(`<w:bookmarkStart(?=[^>]*w:name="${anchor.bookmark}")[^>]*/>`).exec(xml)?.[0], "word-revisions-bookmark"),
+      anchorStart = xml.indexOf(anchorStartTag), bookmarkId = required(/w:id="([^"]+)"/.exec(anchorStartTag)?.[1], "word-revisions-bookmark-id"),
+      anchorEnd = xml.indexOf(`<w:bookmarkEnd w:id="${bookmarkId}"/>`, anchorStart),
+      textTag = required(new RegExp(`<w:t(?: [^>]*)?>${baselineText}</w:t>`).exec(xml.slice(anchorStart, anchorEnd))?.[0], "word-revisions-text"),
+      textStart = anchorStart + xml.slice(anchorStart, anchorEnd).indexOf(textTag), runStart = xml.lastIndexOf("<w:r>", textStart), runEnd = xml.indexOf("</w:r>", textStart) + "</w:r>".length;
+    if (runStart < anchorStart || runEnd <= runStart) throw Error("word_revisions_run_missing");
+    const tracked = '<w:r><w:t>两版甲组由</w:t></w:r><w:ins w:id="1" w:author="Editor" w:date="2026-11-26T00:00:00Z"><w:r><w:t>不同记录</w:t></w:r></w:ins><w:del w:id="2" w:author="Editor" w:date="2026-11-26T00:00:00Z"><w:r><w:delText>不同观测</w:delText></w:r></w:del><w:r><w:t>构成。旧版甲组包含第 1、2 条观测，新版甲组</w:t></w:r><w:ins w:id="3" w:author="Editor" w:date="2026-11-26T00:00:00Z"><w:r><w:t>仅</w:t></w:r></w:ins><w:r><w:t>包含第 4 条观测。</w:t></w:r>';
+    files["word/document.xml"] = Buffer.from(xml.slice(0, runStart) + tracked + xml.slice(runEnd));
+    const trackedBytes = zipSync(files), imported = await manuscripts.externalImport({ manuscriptId: baseline.manuscript.manuscriptId, baselineDraftId: baseline.manuscript.draftId,
+      baselineReceiptId: adoption.receiptId, format: "docx", name: "tracked.docx", requestId: "word-revisions-import" }, trackedBytes),
+      candidateId = imported.snapshot.candidateId,
+      initial = manuscripts.externalCompare({ candidateId }), block = required(initial.blocks.find(item => item.blockId === introduction.id), "word-revisions-comparison"),
+      revisions = required(block.wordRevisions, "word-revisions-list");
+    expect(revisions).toHaveLength(2);
+    expect(revisions.map(item => ({ deleted: item.deletedText, inserted: item.insertedText }))).toEqual([
+      { deleted: "不同观测", inserted: "不同记录" }, { deleted: "", inserted: "仅" },
+    ]);
+    expect(revisions.every(item => item.bookmark === anchor.bookmark && baselineText.slice(item.start, item.end) === item.deletedText)).toBe(true);
+    const longerCurrent = baselineText.replace("不同观测", "不同的记录"),
+      occupiedInsertion = longerCurrent.replace("新版甲组包含", "新版甲组已包含");
+    expect(block.externalText).toBe(baselineText);
+    expect(manuscripts.externalCompare({ candidateId }).blocks.find(item => item.blockId === introduction.id)?.wordRevisions).toEqual(revisions);
+    const snapshotCandidate = manuscripts.materials.candidate(candidateId),
+      snapshot = JSON.parse(manuscripts.materials.blob(snapshotCandidate.material.parsed.digest, snapshotCandidate.material.parsed.bytes).toString("utf8")) as ManuscriptExternalSnapshot,
+      originalRaw = manuscripts.materials.candidate(snapshot.rawCandidateId),
+      oldSnapshotId = kernelHash({ projectId: snapshot.projectId, manuscriptId: snapshot.manuscriptId, format: snapshot.fileFormat, name: snapshot.name,
+        rawDigest: snapshot.rawDigest, parserVersion: "1.0.9", baseline: snapshot.baseline }),
+      oldRaw = await manuscripts.materials.intake({ requestId: `manuscript:external:raw:${oldSnapshotId}`, name: snapshot.name, mode: "copy",
+        derivedFromCandidateIds: originalRaw.material.derivedFromCandidateIds }, trackedBytes),
+      oldSnapshot = { ...snapshot, snapshotId: oldSnapshotId, rawCandidateId: oldRaw.id, parserVersion: "1.0.9",
+        blocks: snapshot.blocks.filter(item => !item.wordRevisions?.length),
+        unsupported: [...snapshot.unsupported, { code: "tracked_changes", message: "Unaccepted revisions need separate handling." }] },
+      oldCandidate = await manuscripts.materials.intake({ requestId: `manuscript:external:snapshot:${oldSnapshotId}`,
+        name: "外部稿件候选快照.json", mode: "text", text: JSON.stringify(oldSnapshot), derivedFromCandidateIds: [oldRaw.id, snapshot.baseline.candidateId] }),
+      oldRead = manuscripts.externalRead({ candidateId: oldCandidate.id }), oldComparison = manuscripts.externalCompare({ candidateId: oldCandidate.id });
+    expect(oldRead.parserVersion).toBe("1.0.9");
+    expect(oldRead.unsupported).toContainEqual({ code: "tracked_changes", message: "Unaccepted revisions need separate handling." });
+    expect(oldComparison.blocks.every(item => !item.wordRevisions?.length)).toBe(true);
+    const first = required(revisions[0], "word-first-revision"), second = required(revisions[1], "word-second-revision"),
+      selected = manuscripts.externalCompare({ candidateId, wordRevisionIds: [first.id] }),
+      selectedBlock = required(selected.blocks.find(item => item.blockId === introduction.id), "word-revisions-selected-block");
+    expect(selectedBlock.externalText).toBe("两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组包含第 4 条观测。");
+    expect(selectedBlock.status).toBe("external_only");
+    expect(() => manuscripts.externalCompare({ candidateId, wordRevisionIds: ["wordrev_000000000000000000000000"] })).toThrow();
+    await expect(manuscripts.externalSave({ candidateId, expectedHeadDraftId: selected.head.draftId, previewHash: selected.previewHash,
+      requestId: "word-revisions-invalid-local", wordRevisionIds: [first.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "local" }] })).rejects.toThrow();
+    const request = { candidateId, expectedHeadDraftId: selected.head.draftId, previewHash: selected.previewHash,
+      requestId: "word-revisions-save", wordRevisionIds: [first.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "external" }] },
+      originalIntake = manuscripts.materials.intake.bind(manuscripts.materials);
+    let interruptAfterDraft = true;
+    manuscripts.materials.intake = async (input: unknown, ...args: Parameters<typeof originalIntake> extends [unknown, ...infer R] ? R : never) => {
+      const requestId = input && typeof input === "object" ? (input as Record<string, unknown>).requestId : undefined;
+      if (interruptAfterDraft && typeof requestId === "string" && requestId.includes(":external:save:")) {
+        interruptAfterDraft = false;
+        throw Error("synthetic interruption after Word revision draft");
+      }
+      return originalIntake(input, ...args);
+    };
+    await expect(manuscripts.externalSave(request)).rejects.toThrow("synthetic interruption after Word revision draft");
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistoryIncomplete).toBe(true);
+    const saved = await manuscripts.externalSave(request), savedRead = required(saved.read, "word-revisions-saved");
+    expect(savedRead.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text).toBe(selectedBlock.externalText);
+    expect(manuscripts.externalCompare({ candidateId }).head.draftId).toBe(baseline.manuscript.draftId);
+    expect(manuscripts.externalRead({ candidateId }).savedWordSelections).toContainEqual({ draftId: savedRead.manuscript.draftId, wordRevisionIds: [first.id] });
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistory).toContainEqual({ kind: "draft", draftId: savedRead.manuscript.draftId, wordRevisionIds: [first.id] });
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistoryIncomplete).toBeUndefined();
+    const adopted = await adopt(f, manuscripts, savedRead, "word-revisions-adopt-saved");
+    expect(adopted.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text).toBe(selectedBlock.externalText);
+    expect((await manuscripts.externalSave(request)).read?.manuscript.draftId).toBe(savedRead.manuscript.draftId);
+    expect(manuscripts.externalRead({ candidateId }).savedWordSelections).toContainEqual({ draftId: savedRead.manuscript.draftId, wordRevisionIds: [first.id] });
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistory).toContainEqual({ kind: "adopted", draftId: savedRead.manuscript.draftId,
+      wordRevisionIds: [first.id], adoption: required(adopted.adoption, "word-revisions-first-adoption") });
+    expect(manuscripts.externalRead({ candidateId }).savedWordSelections?.flatMap(item => item.wordRevisionIds)).not.toContain(second.id);
+    const continued = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id] }),
+      continuedBlock = required(continued.blocks.find(item => item.blockId === introduction.id), "word-revisions-continued"),
+      mergedText = "两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。";
+    expect(continuedBlock).toMatchObject({ status: "word_merged", baseText: baselineText,
+      currentText: "两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组包含第 4 条观测。",
+      externalText: "两版甲组由不同观测构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。",
+      wordMerge: { kind: "merged", text: mergedText, edits: [{ revisionId: second.id, start: 32, end: 33 }] } });
+    const continueRequest = { candidateId, expectedHeadDraftId: continued.head.draftId, previewHash: continued.previewHash,
+      requestId: "word-revisions-continue", wordRevisionIds: [second.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "external" }] },
+      merged = await manuscripts.externalSave(continueRequest);
+    expect(merged.read?.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text).toBe(mergedText);
+    const continuedRead = required(merged.read, "word-revisions-continued-draft");
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistory).toContainEqual({ kind: "draft", draftId: continuedRead.manuscript.draftId, wordRevisionIds: [second.id] });
+    const continuedAdopted = await adopt(f, manuscripts, continuedRead, "word-revisions-adopt-continued");
+    expect(continuedAdopted.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text).toBe(mergedText);
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistory).toEqual(expect.arrayContaining([
+      { kind: "adopted", draftId: savedRead.manuscript.draftId, wordRevisionIds: [first.id], adoption: required(adopted.adoption, "word-revisions-first-history") },
+      { kind: "adopted", draftId: continuedRead.manuscript.draftId, wordRevisionIds: [second.id], adoption: required(continuedAdopted.adoption, "word-revisions-second-history") },
+    ]));
+    expect((await manuscripts.externalSave(continueRequest)).read?.manuscript.draftId).toBe(continuedRead.manuscript.draftId);
+    await expect(manuscripts.externalSave({ ...continueRequest, requestId: "word-revisions-stale-preview" })).rejects.toThrow();
+
+    const longerDraft = await manuscripts.save({ manuscriptId: continuedAdopted.manuscript.manuscriptId, draftId: continuedAdopted.manuscript.draftId,
+      requestId: "word-revisions-longer-current", edits: [{ blockId: introduction.id, text: longerCurrent }] }),
+      longerAdopted = await adopt(f, manuscripts, longerDraft, "word-revisions-adopt-longer-current"),
+      longerComparison = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id] }),
+      longerBlock = required(longerComparison.blocks.find(item => item.blockId === introduction.id), "word-revisions-longer-comparison");
+    expect(longerBlock).toMatchObject({ status: "word_merged", currentText: longerCurrent,
+      wordMerge: { kind: "merged", text: "两版甲组由不同的记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。",
+        edits: [{ revisionId: second.id, start: 33, end: 34 }] } });
+    const longerSaved = await manuscripts.externalSave({ candidateId, expectedHeadDraftId: longerComparison.head.draftId, previewHash: longerComparison.previewHash,
+      requestId: "word-revisions-longer-merge", wordRevisionIds: [second.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "external" }] });
+    expect(longerSaved.read?.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text)
+      .toBe("两版甲组由不同的记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。");
+
+    const duplicateCurrent = `${longerCurrent} ${longerCurrent}`,
+      duplicateDraft = await manuscripts.save({ manuscriptId: longerAdopted.manuscript.manuscriptId, draftId: longerAdopted.manuscript.draftId,
+        requestId: "word-revisions-duplicate-current", edits: [{ blockId: introduction.id, text: duplicateCurrent }] }),
+      duplicateAdopted = await adopt(f, manuscripts, duplicateDraft, "word-revisions-adopt-duplicate-current"),
+      duplicateComparison = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id] }),
+      duplicateBlock = required(duplicateComparison.blocks.find(item => item.blockId === introduction.id), "word-revisions-duplicate-comparison");
+    expect(duplicateBlock).toMatchObject({ status: "conflict", wordMerge: { kind: "conflict", revisionIds: [second.id] } });
+
+    const occupiedDraft = await manuscripts.save({ manuscriptId: duplicateAdopted.manuscript.manuscriptId, draftId: duplicateAdopted.manuscript.draftId,
+      requestId: "word-revisions-occupied-current", edits: [{ blockId: introduction.id, text: occupiedInsertion }] });
+    await adopt(f, manuscripts, occupiedDraft, "word-revisions-adopt-occupied-current");
+    const conflict = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id] }),
+      conflictBlock = required(conflict.blocks.find(item => item.blockId === introduction.id), "word-revisions-conflict");
+    expect(conflictBlock).toMatchObject({ status: "conflict", currentText: occupiedInsertion,
+      wordMerge: { kind: "conflict", revisionIds: [second.id] } });
+    await expect(manuscripts.externalSave({ candidateId, expectedHeadDraftId: conflict.head.draftId, previewHash: conflict.previewHash,
+      requestId: "word-revisions-conflict-external", wordRevisionIds: [second.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "external" }] })).rejects.toThrow();
+    const manualText = "两版甲组由不同的记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。",
+      manuallyMerged = await manuscripts.externalSave({ candidateId, expectedHeadDraftId: conflict.head.draftId, previewHash: conflict.previewHash,
+        requestId: "word-revisions-manual-merge", wordRevisionIds: [second.id], resolutions: [{ sectionId, blockId: introduction.id, choice: "merge", mergedText: manualText }] });
+    expect(manuallyMerged.read?.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id)?.text).toBe(manualText);
+    const manualRead = required(manuallyMerged.read, "word-revisions-manual-draft"),
+      manualAdopted = await adopt(f, manuscripts, manualRead, "word-revisions-adopt-manual-draft");
+    expect(manuscripts.externalRead({ candidateId }).wordRevisionHistory).toContainEqual({ kind: "unconfirmed", draftId: manualRead.manuscript.draftId, wordRevisionIds: [second.id] });
+    const allInFirstOrder = manuscripts.externalCompare({ candidateId, wordRevisionIds: [first.id, second.id] }),
+      allInSecondOrder = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id, first.id] });
+    expect(allInFirstOrder.previewHash).toBe(allInSecondOrder.previewHash);
+    const destination = required(manualAdopted.manuscript.sections.find(section => section.kind === "abstract"), "word-revisions-moved-destination"),
+      movedBlock = required(manualAdopted.manuscript.sections.flatMap(section => section.blocks).find(item => item.id === introduction.id), "word-revisions-moved-block"),
+      movedDocument = { ...manualAdopted.manuscript, sections: manualAdopted.manuscript.sections.map(section => ({ ...section,
+        blocks: section.id === destination.id ? [...section.blocks, movedBlock] : section.blocks.filter(item => item.id !== introduction.id) })) },
+      movedDraft = await manuscripts.save({ manuscriptId: manualAdopted.manuscript.manuscriptId, draftId: manualAdopted.manuscript.draftId,
+        requestId: "word-revisions-move-block", document: movedDocument });
+    await adopt(f, manuscripts, movedDraft, "word-revisions-adopt-moved-block");
+    const movedComparison = manuscripts.externalCompare({ candidateId, wordRevisionIds: [second.id] }),
+      movedComparisonBlock = required(movedComparison.blocks.find(item => item.blockId === introduction.id), "word-revisions-moved-comparison");
+    expect(movedComparisonBlock).toMatchObject({ status: "conflict", wordMerge: { kind: "conflict", reason: "source_changed", revisionIds: [second.id] } });
+  } finally { await f.close(); }
+});
 
 it("compares one frozen external snapshot against its adopted baseline and the current adopted version, then selectively appends through Review", async () => {
   const f = await agentFixture();
@@ -182,7 +417,7 @@ it("validates shared candidate ancestry once per batch and rechecks forgotten so
       originalGet = f.k.database.get.bind(f.k.database);
     let sharedSourceReads = 0;
     f.k.database.get = ((sql: string, ...params: unknown[]) => {
-      if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
+      if (sql.startsWith("SELECT data,status,request_id FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
       return originalGet(sql, ...params);
     });
     try {
@@ -194,7 +429,7 @@ it("validates shared candidate ancestry once per batch and rechecks forgotten so
       f.k.database.run("UPDATE research_material_candidates SET status='forgotten' WHERE project_id=? AND candidate_id=?", f.k.projectId, sourceId)));
     sharedSourceReads = 0;
     f.k.database.get = ((sql: string, ...params: unknown[]) => {
-      if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
+      if (sql.startsWith("SELECT data,status,request_id FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
       return originalGet(sql, ...params);
     });
     try { expect(() => materials.candidates([merge.id, left.id, right.id])).toThrow(); }
@@ -214,7 +449,7 @@ it("reuses exact material verification only inside one synchronous operation sco
     let sharedSourceReads = 0;
     const originalGet = f.k.database.get.bind(f.k.database);
     f.k.database.get = ((sql: string, ...params: unknown[]) => {
-      if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
+      if (sql.startsWith("SELECT data,status,request_id FROM research_material_candidates") && params[1] === sourceId) sharedSourceReads += 1;
       return originalGet(sql, ...params);
     });
     try {
@@ -268,7 +503,7 @@ it("reads an exact manuscript draft without loading its other versions", async (
     let exactCandidateRowReads = 0;
     const originalGet = f.k.database.get.bind(f.k.database);
     f.k.database.get = ((sql: string, ...params: unknown[]) => {
-      if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === targetRow?.candidate_id) exactCandidateRowReads += 1;
+      if (sql.startsWith("SELECT data,status,request_id FROM research_material_candidates") && params[1] === targetRow?.candidate_id) exactCandidateRowReads += 1;
       return originalGet(sql, ...params);
     });
     try {
@@ -279,7 +514,7 @@ it("reads an exact manuscript draft without loading its other versions", async (
     expect(exactCandidateRowReads).toBe(1);
     exactCandidateRowReads = 0;
     f.k.database.get = ((sql: string, ...params: unknown[]) => {
-      if (sql.startsWith("SELECT data,status FROM research_material_candidates") && params[1] === targetRow?.candidate_id) exactCandidateRowReads += 1;
+      if (sql.startsWith("SELECT data,status,request_id FROM research_material_candidates") && params[1] === targetRow?.candidate_id) exactCandidateRowReads += 1;
       return originalGet(sql, ...params);
     });
     try {

@@ -12,21 +12,44 @@ export function augmentManuscriptHandoff(
   base: readonly ManuscriptHandoffFile[],
   generated: readonly { format: ManuscriptFileFormat; bytes: Uint8Array }[],
   metadata: { projectionHash: string; artifactId: string; revisionId: string; layoutVersion: string; generatorVersion: string },
+  responses: readonly { format: ManuscriptFileFormat; bytes: Uint8Array }[] = [],
 ): ManuscriptHandoffFile[] {
   const additions: ManuscriptHandoffFile[] = generated.map(({ format, bytes }) => ({
     name: manuscriptFileNames[format], encoding: "base64", mimeType: manuscriptMimeTypes[format],
     base64: Buffer.from(bytes).toString("base64"), bytes: bytes.byteLength, digest: documentByteHash(bytes),
   }));
-  const index = base.find(file => file.name === "来源与运行索引.json");
+  const responseFiles: ManuscriptHandoffFile[] = responses.map(({ format, bytes }) => ({
+    name: "逐条回复." + format, encoding: "base64", mimeType: manuscriptMimeTypes[format],
+    base64: Buffer.from(bytes).toString("base64"), bytes: bytes.byteLength, digest: documentByteHash(bytes),
+  }));
+  const revision = base.find(file => file.name === "返修来源与版本索引.json");
+  const indexed = (file: ManuscriptHandoffFile) => ({ path: file.name, mimeType: file.mimeType, encoding: file.encoding, bytes: file.bytes, digest: file.digest });
+  let prepared = base;
+  if (revision && revision.encoding !== "base64") {
+    const content = JSON.parse(revision.text) as Record<string, unknown>;
+    if ((content.schemaVersion === "2.0.0" || content.schemaVersion === "2.1.0") && content.format === "sestina-revision-delivery") {
+      if (!Array.isArray(content.files)) throw Error("handoff_files_invalid");
+      const files: unknown[] = content.files;
+      const text = JSON.stringify({ ...content, files: [...files, ...additions.map(indexed), ...responseFiles.map(indexed)],
+        responseDocuments: responseFiles.map(indexed) }, null, 2);
+      prepared = base.map(file => file !== revision ? file : { ...revision, text, bytes: Buffer.byteLength(text), digest: documentByteHash(text) });
+    }
+  }
+  if (responses.length && prepared === base) throw Error("handoff_required_file_missing");
+  const index = prepared.find(file => file.name === "来源与运行索引.json");
   if (!index || index.encoding === "base64") throw Error("handoff_required_file_missing");
   const parsed = JSON.parse(index.text) as Record<string, unknown>;
-  const records = additions.map(file => ({ path: file.name, mimeType: file.mimeType, encoding: file.encoding, bytes: file.bytes, digest: file.digest }));
-  const existingFiles: unknown[] = Array.isArray(parsed.files) ? parsed.files as unknown[] : [];
+  const records = [...additions, ...responseFiles].map(indexed);
+  const updated = revision && prepared !== base ? prepared.find(entry => entry.name === revision.name) : undefined;
+  const existingFiles = Array.isArray(parsed.files) ? parsed.files.map((file: unknown) => {
+    if (!updated || typeof file !== "object" || file === null || !("path" in file) || file.path !== updated.name) return file;
+    return indexed(updated);
+  }) : [];
   const text = JSON.stringify({ ...parsed, documentExports: { ...metadata, files: records },
     files: [...existingFiles, ...records] }, null, 2);
-  const result: ManuscriptHandoffFile[] = [...base.map(file => file.name === index.name ? {
+  const result: ManuscriptHandoffFile[] = [...prepared.map(file => file.name === index.name ? {
     name: index.name, mimeType: "application/json", encoding: "utf8" as const, text, bytes: Buffer.byteLength(text), digest: documentByteHash(text),
-  } : file), ...additions];
+  } : file), ...additions, ...responseFiles];
   createManuscriptArchive(result);
   return result;
 }

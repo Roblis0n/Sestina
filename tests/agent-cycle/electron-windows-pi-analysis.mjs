@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from '@playwright/test';
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
@@ -91,7 +92,7 @@ const trusted = async (trigger, required, name, cancel = false, next = false) =>
 };
 const saveTask = async goal => {
   const input = page.getByLabel('待核查论断或任务目标', { exact: true });
-  if (!(await input.isVisible())) await page.getByText('建立新的研究任务或调整材料选择', { exact: true }).click();
+  if (!(await input.isVisible())) await ensureTaskWorkflow(page, "general");
   await input.fill(goal); await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('合成分析.json · 当前版本', { exact: true }).check();
   await page.getByLabel('请求授权方式', { exact: true }).selectOption('delegated_task'); await page.getByLabel('允许 Pi 提出任务内分析方案（具体方案另行确认）', {exact:true}).check();
   if (!report.runId) { await page.getByLabel('请求授权方式', { exact: true }).scrollIntoViewIfNeeded(); await shot('mode-selection'); }
@@ -102,12 +103,12 @@ const saveTask = async goal => {
 try {
   await launch(); await pick(); await page.getByText('在此文件夹创建项目', { exact: true }).click();
   await page.getByLabel('项目名称', { exact: true }).fill('Windows Pi 多步合成验收'); await page.getByRole('checkbox').check(); await page.getByRole('button', { name: '创建项目', exact: true }).click();
-  report.stage = 'material'; await page.getByRole('button', { name: '材料与来源', exact: true }).click();
+  report.stage = 'material'; await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({dialog},path)=>{dialog.showOpenDialog=async()=>({canceled:false,filePaths:[path]});},inputPath);
-  await page.getByRole('button',{name:'选择本地文件',exact:true}).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole('button', { name: '选择本地文件',exact:true}).click();
   await page.getByRole('button',{name:'准备采纳审议',exact:true}).click();
   await trusted(()=>page.getByRole('button',{name:'确认并保存',exact:true}).click(),['合成分析.json'],'material');
-  await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click();
+  await (await projectSection(page, "研究任务")).click(); await openHostPanel(page);
   await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
   await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
@@ -130,10 +131,10 @@ try {
   const plans=await read('agent_analysis_plans',{runId:run.id});assert.equal(plans.length,1);assert.equal(plans[0].approved,false);report.planId=plans[0].plan.planId;
   const plan=page.getByRole('region',{name:'任务内分析',exact:true});await expect(plan).toContainText('subject_group_value_keep_first');await expect(plan.getByLabel('待批准分析代码')).toContainText('seen=set()');await shot('awaiting-approval');
   for (const en of [false, true]) {
-    await page.getByRole('button', { name: en ? 'EN' : '中文', exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     for (const [theme, zh, english] of [['light', '浅色', 'Light'], ['dark', '深色', 'Dark'], ['high_contrast', '高对比', 'High contrast']]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 1000), theme === 'high_contrast' ? 1100 : 1440);
-      await page.getByRole('button', { name: en ? 'Appearance' : '外观', exact: true }).click(); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
+      await openPreferences(page); await page.getByRole('radio', { name: en ? english : zh, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
       await page.evaluate(() => document.documentElement.style.fontSize = '200%');
       const scopeText = page.getByRole('region', { name: en ? 'Task analysis' : '任务内分析', exact: true });
       await expect(scopeText).toContainText(en ? 'Processing rules and variables' : '处理规则与变量');
@@ -146,7 +147,7 @@ try {
       await page.evaluate(() => document.documentElement.style.fontSize = '');
     }
   }
-  await page.getByRole('button',{name:'中文',exact:true}).click();
+  await switchLanguage(page, "zh-CN");
   const approve=()=>page.getByRole('button',{name:'确认分析方案并继续',exact:true}).click();
   await trusted(approve,['input','codeDigest','maxProcesses','statistics.json','seen=set()','本次仅批准本地执行'],'analysis-declined',true);assert.equal(report.requests.length,1);
   await trusted(approve,['input','codeDigest','statistics.json','seen=set()'],'analysis-approved');
@@ -154,7 +155,7 @@ try {
   assert.equal(fixtureError,undefined);assert.equal(report.requests.length,6);report.stage='review';
   const detail=await read('agent_read',{runId:run.id});assert.equal(detail.budget.analysis.jobs,1);assert.equal(detail.budget.analysis.unknownJobs,0);report.analysisBudget=detail.budget.analysis;
   const candidate=detail.records.find(r=>r.kind==='candidate'&&r.payload.name==='合成分析解释.md');assert.ok(candidate);const candidateText=(await read('agent_candidate',{runId:run.id,candidateId:candidate.id,offset:0,limit:6000})).text;assert.ok(candidateText.includes('codeDigest'));assert.ok(candidateText.includes('executionIdentity'));
-  await page.getByRole('button',{name:'研究任务',exact:true}).click();await page.getByRole('button',{name:run.goal+' · 候选已备齐',exact:true}).click();await shot('completed');
+  await (await projectSection(page, "研究任务")).click();await showTaskList(page); await page.getByRole('button',{name:run.goal+' · 候选已备齐',exact:true}).click();await shot('completed');
   const target=page.getByRole('group',{name:'合成分析解释.md',exact:true});await target.scrollIntoViewIfNeeded();await shot('explanation-candidate');await target.getByRole('button',{name:'进入审议',exact:true}).click();await page.waitForURL(/\/project\/reviews\/[^/]+$/);
   const reviewId=decodeURIComponent(new URL(page.url()).pathname.split('/').at(-1));report.reviewId=reviewId;assert.equal((await read('read',reviewId)).review.status,'draft');await shot('pending-review');
   await shutdown();await launch();await pick();await page.getByRole('button',{name:'打开项目',exact:true}).click();await expect.poll(async()=>(await page.evaluate(()=>window.sestinaDesktop.methods.kernelStatus())).value?.projectId).toBeTruthy();

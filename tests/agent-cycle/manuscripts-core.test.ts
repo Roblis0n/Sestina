@@ -4,7 +4,10 @@ import { WORKFLOW_TOOL_LIMITS, type AgentScope, type WorkflowInput } from "@sest
 import { ToolBroker } from "@sestina/application";
 import {
   buildFigurePlotData,
+  buildComparisonFigurePlotData,
+  createComparisonFigureSpec,
   createFigureSpec,
+  figureBindings,
   kernelBytesHash,
   kernelHash,
   parseMaterialSourceRef,
@@ -24,6 +27,7 @@ import {
   type ResultsSourceRef,
 } from "@sestina/research";
 import { agentFixture } from "./agent-fixture.js";
+import { decodeManuscriptUpdatePreview } from "../../apps/research-room/client/src/api/manuscript-dto.js";
 
 const theorySelection = {
   briefVersionId: null,
@@ -56,7 +60,7 @@ function figureProjection(value: number, suffix: string): ResultsSourceProjectio
     coverage: { inputRows: 2, processedRows: 2, unprocessedRows: 0 }, notes: [],
   });
 }
-function adoptedFigureDocument(figureRef: { artifactId: string; revisionId: string }, projection: ResultsSourceProjection): FigureDocument {
+function adoptedFigureDocument(figureRef: { artifactId: string; revisionId: string }, projection: ResultsSourceProjection) {
   const settings = { sourceId: projection.sourceId, metric: "mean" as const, groups: [{ identity: { kind: "overall" as const }, label: "Overall" }],
     showSampleStandardDeviation: false, precision: 1, title: "Observed mean", caption: "Descriptive values.", altText: "One overall mean.", authorExplanation: "Author interpretation." },
     spec = createFigureSpec(projection, settings), plotData = buildFigurePlotData(projection, settings), svgText = `<svg>${figureRef.revisionId}</svg>`;
@@ -66,7 +70,7 @@ function adoptedFigureDocument(figureRef: { artifactId: string; revisionId: stri
     spec, plotData, previewHash: kernelHash({ spec, plotDataDigest: plotData.plotDataDigest }),
     assets: { renderVersion: "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100", svg: { mediaType: "image/svg+xml", encoding: "utf-8", text: svgText, bytes: Buffer.byteLength(svgText), digest: kernelBytesHash(svgText) },
       png: { mediaType: "image/png", encoding: "base64", data: "", bytes: 0, width: 1, height: 1, digest: fixtureHash(figureRef.revisionId.endsWith("1") ? "2" : "3") } },
-  } as unknown as FigureDocument;
+  } satisfies FigureDocument;
 }
 
 it("uses stable package-relative paths for an exact figure revision and rejects figure blocks without verified result bindings", () => {
@@ -145,6 +149,83 @@ it("selectively refreshes only chosen figure blocks and preserves each figure's 
       ["Second caption", "Second caption alt text", "Second author interpretation."],
     ]);
     expect(updated.sourceStates.find((state) => state.kind === "figure" && state.selectedRevisionId === oldRef.revisionId)?.blockIds).toEqual(["figure-second"]);
+  } finally { await f.close(); }
+});
+
+it("compares selected comparison-figure rows by identity and requires each updated caption decision", async () => {
+  const f = await agentFixture();
+  try {
+    const manuscripts = new KernelManuscripts(f.k.database, f.k.projectId),
+      created = await manuscripts.create({ requestId: "comparison-figure-refresh", title: "Comparison refresh", language: "en", selected: theorySelection }),
+      artifactId = "rart_00000000000000000000000000", oldRef = { artifactId, revisionId: "rrev_00000000000000000000000000" },
+      captionRef = { artifactId, revisionId: "rrev_11111111111111111111111111" }, newRef = { artifactId, revisionId: "rrev_22222222222222222222222222" };
+    const groupedSource = (value: number, suffix: string) => {
+      const original = figureProjection(value, suffix), method = { ...fixtureFigureMethod, variables: { ...fixtureFigureMethod.variables, group: "group" } },
+        ref = { ...original.ref, methodDigest: kernelHash(method) };
+      return parseResultsSourceProjection({ ...original, ref, sourceId: resultsSourceId(ref), method, statistics: { ...original.statistics,
+        groups: ["A", "B"].map(group => ({ group, uniqueRows: 1, nonmissingRows: 1, missingValueRows: 0, sum: value, mean: value,
+          minimum: value, maximum: value, median: value, sampleStandardDeviation: null, undefinedMetrics: { sampleStandardDeviation: "requires_at_least_two_values" } })) } });
+    };
+    const old = groupedSource(2, "1"), next = groupedSource(3, "2"),
+      groups = [{ identity: { kind: "overall" as const }, label: "Overall" }, { identity: { kind: "value" as const, value: "A" }, label: "A" }, { identity: { kind: "value" as const, value: "B" }, label: "B" }],
+      rows = [{ kind: "overall", group: null, before: { effectiveRows: 2, mean: 2, reason: null }, after: { effectiveRows: 2, mean: 3, reason: null } },
+        ...["A", "B"].map(group => ({ kind: "group", group, before: { effectiveRows: 1, mean: 2, reason: null }, after: { effectiveRows: 1, mean: 3, reason: null } }))];
+    const figure = (ref: typeof oldRef, visible: typeof groups, caption: string, altText: string): FigureDocument => {
+      const spec = createComparisonFigureSpec({ old, new: next }, { kind: "group-mean-comparison", language: "en", oldSourceId: old.sourceId,
+        newSourceId: next.sourceId, oldLabel: "Previous", newLabel: "Current", groups: visible, precision: 1, title: "Mean comparison", caption, altText,
+        authorExplanation: "Figure interpretation" }, rows), plotData = buildComparisonFigurePlotData(spec), svg = `<svg>${ref.revisionId}</svg>`;
+      return { format: "sestina-figure-draft", schemaVersion: "1.0.0", projectId: f.k.projectId, figureId: "rfig_00000000000000000000000000000000",
+        draftId: `figure-${ref.revisionId.slice(-4)}`, parentDraftId: null, version: 1, spec, plotData, previewHash: kernelHash({ spec, plotData }),
+        assets: { renderVersion: "sestina-svg-layout/1.0.0+napi-rs-canvas/0.1.100", svg: { mediaType: "image/svg+xml", encoding: "utf-8", text: svg, bytes: Buffer.byteLength(svg), digest: kernelBytesHash(svg) },
+          png: { mediaType: "image/png", encoding: "base64", data: "", bytes: 1, width: 1, height: 1, digest: fixtureHash(ref === oldRef ? "2" : "3") } } } as unknown as FigureDocument;
+    };
+    const oldFigure = figure(oldRef, groups, "All groups", "All three groups"),
+      captionFigure = figure(captionRef, groups, "Selected groups", "All three groups"),
+      newFigure = figure(newRef, groups.slice(0, 2), "Selected groups", "Overall and A"),
+      figures = new Map([[oldRef.revisionId, oldFigure], [captionRef.revisionId, captionFigure], [newRef.revisionId, newFigure]]);
+    const internals = manuscripts as unknown as { adoptedFigure(ref: typeof oldRef): unknown; validateDocumentEvidence(document: ManuscriptDocument): void };
+    internals.adoptedFigure = (ref) => {
+      const exact = figures.get(ref.revisionId);
+      if (exact?.spec.kind !== "group-mean-comparison" || exact.plotData.kind !== "group-mean-comparison") throw Error("figure_unavailable");
+      return { figure: exact, read: { document: exact, adoption: { artifactKind: "figure", figureId: exact.figureId, draftId: exact.draftId,
+        artifactId, revisionId: ref.revisionId, receiptId: "receipt", reviewId: "review", revisionDigest: kernelHash(exact) }, sourceState: { status: "current" } },
+        resultRefs: [old.ref, next.ref], resultSources: [old, next], bindings: [...figureBindings(exact.plotData)] };
+    };
+    internals.validateDocumentEvidence = () => undefined;
+    let currentRef = captionRef;
+    (manuscripts.figures as unknown as { listAdopted(): unknown }).listAdopted = () => ({ versions: [...figures].map(([revisionId, exact]) => ({
+      figureId: exact.figureId, draftId: exact.draftId, artifactId, revisionId, currentRevisionId: currentRef.revisionId, isCurrent: revisionId === currentRef.revisionId,
+      title: exact.spec.title, caption: exact.spec.caption, altText: exact.spec.altText, svgDigest: exact.assets.svg.digest, svgBytes: exact.assets.svg.bytes,
+      pngDigest: exact.assets.png.digest, pngBytes: exact.assets.png.bytes, pngWidth: 1, pngHeight: 1, available: true, status: "current", reason: null })) });
+    const results = requiredSection(created.manuscript, "results"), placeholder = requiredBlock(results), block = (id: string) => ({ ...placeholder, id,
+      kind: "figure" as const, text: "", basis: "executed_fact" as const, sourceRefs: [], citations: [], resultRefs: [], resultSources: [], bindings: [],
+      bindingStatus: "verified" as const, updateStatus: "current" as const, figureRef: oldRef, figureCaption: `${id} caption`, figureAltText: "Original alt", figureAuthorExplanation: id === "confirmed" ? "" : `${id} explanation` });
+    const saved = await manuscripts.save({ manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, requestId: "insert-comparisons",
+      document: { ...created.manuscript, sections: created.manuscript.sections.map(section => section.id === results.id ? { ...section, blocks: [block("keep"), block("replace"), block("untouched"), block("confirmed")] } : section) } });
+    const preview = () => manuscripts.checkUpdates({ manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId });
+    const captionChange = preview().sourceChanges.find(change => change.kind === "figure")?.blocks[0];
+    expect(captionChange?.figureChangedFields).toContain("caption");
+    expect(captionChange?.figureChangedFields).not.toContain("values");
+    currentRef = newRef;
+    const filteredPreview = preview(), change = filteredPreview.sourceChanges.find(item => item.kind === "figure")?.blocks[0];
+    expect(() => decodeManuscriptUpdatePreview(filteredPreview)).not.toThrow();
+    expect(change?.figureChangedFields).toContain("groups");
+    expect(change?.figureChangedFields).not.toContain("values");
+    expect(change?.newFigure).toMatchObject({ caption: "Selected groups", altText: "Overall and A", groups: groups.slice(0, 2) });
+    const command = { manuscriptId: saved.manuscript.manuscriptId, draftId: saved.manuscript.draftId, requestId: "refresh-comparisons", previewHash: filteredPreview.previewHash,
+      blockIds: ["keep", "replace", "confirmed"], sourceChoices: [{ kind: "figure", artifactId, revisionId: newRef.revisionId }] };
+    await expect(manuscripts.update(command)).rejects.toThrow();
+    const textConfirmation = { blockId: "confirmed", resolution: "replace", altText: "Overall and A for the selected revision" };
+    await expect(manuscripts.update({ ...command, figureCaptionChoices: [{ blockId: "keep", resolution: "keep", altText: "" }, { blockId: "replace", resolution: "replace" }, textConfirmation] })).rejects.toThrow();
+    const choices = [{ blockId: "keep", resolution: "keep", altText: "Author revised the alternative text" }, { blockId: "replace", resolution: "replace" }, textConfirmation],
+      updated = await manuscripts.update({ ...command, figureCaptionChoices: choices }), blocks = requiredSection(updated.manuscript, "results").blocks;
+    expect(blocks.map(item => [item.figureRef, item.figureCaption, item.figureAltText, item.figureAuthorExplanation, item.updateStatus])).toEqual([
+      [newRef, "keep caption", "Author revised the alternative text", "keep explanation", "review_required"], [newRef, "Selected groups", "Overall and A", "replace explanation", "review_required"],
+      [oldRef, "untouched caption", "Original alt", "untouched explanation", "current"], [newRef, "Selected groups", textConfirmation.altText, "", "current"],
+    ]);
+    expect((await manuscripts.update({ ...command, figureCaptionChoices: choices })).manuscript.draftId).toBe(updated.manuscript.draftId);
+    await expect(manuscripts.update({ ...command, figureCaptionChoices: [{ ...choices[0], altText: "Different alternative text" }, choices[1], textConfirmation] })).rejects.toThrow();
+    await expect(manuscripts.update({ ...command, figureCaptionChoices: [{ blockId: "keep", resolution: "replace" }, choices[1], textConfirmation] })).rejects.toThrow();
   } finally { await f.close(); }
 });
 
@@ -531,6 +612,7 @@ it("adopts canonical refreshed Results bindings while requiring calibration for 
       source = (sourceId: string): ResultsSourceProjection => ({
         sourceId,
         ref: { sourceKind: "analysis-job", projectId: f.k.projectId, runId: `run-${sourceId}` } as unknown as ResultsSourceRef,
+        method: { id: "descriptive-statistics" },
       } as ResultsSourceProjection),
       oldSource = source("source-old"), newSource = source("source-new"),
       oldBinding = binding("binding-old", oldSource.sourceId, 2), newBinding = binding("binding-new", newSource.sourceId, 3),
@@ -542,7 +624,7 @@ it("adopts canonical refreshed Results bindings while requiring calibration for 
       }),
       internals = manuscripts as unknown as {
         readResultsMaterial(ref: { artifactId: string; revisionId: string }): { results: ReturnType<typeof stubResults> };
-        resultReplacement(doc: ManuscriptDocument, previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }, resolution?: "keep" | "replace"): ManuscriptBlock;
+        resultReplacement(previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }, resolution?: "replace"): { block: ManuscriptBlock };
       };
     internals.readResultsMaterial = (ref) => ({ results: ref.revisionId === oldRevisionId ? stubResults(oldSourceBlock, oldSource, oldBinding) : stubResults(newSourceBlock, newSource, newBinding) });
     const abstract = created.manuscript.sections.find((section) => section.kind === "abstract");
@@ -560,11 +642,12 @@ it("adopts canonical refreshed Results bindings while requiring calibration for 
       sourceBlockId: oldSourceBlock.id,
       resultMaterialRef: { artifactId: "rart_results", revisionId: oldRevisionId },
     };
-    const canonical = internals.resultReplacement(created.manuscript, previous, { artifactId: "rart_results", revisionId: newRevisionId });
+    const target = { artifactId: "rart_results", revisionId: newRevisionId };
+    const canonical = internals.resultReplacement(previous, target).block;
     expect(canonical).toMatchObject({ text: "Mean: 3", bindingStatus: "verified", updateStatus: "current" });
-    const authored = internals.resultReplacement(created.manuscript, { ...previous, text: "Mean: 99" }, { artifactId: "rart_results", revisionId: newRevisionId });
+    const authored = internals.resultReplacement({ ...previous, text: "Mean: 99" }, target).block;
     expect(authored).toMatchObject({ text: "Mean: 99", bindingStatus: "needs_calibration", updateStatus: "needs_calibration" });
-    const replaced = internals.resultReplacement(created.manuscript, { ...previous, text: "Mean: 99" }, { artifactId: "rart_results", revisionId: newRevisionId }, "replace");
+    const replaced = internals.resultReplacement({ ...previous, text: "Mean: 99" }, target, "replace").block;
     expect(replaced).toMatchObject({ text: "Mean: 3", bindingStatus: "verified", updateStatus: "current" });
   } finally {
     await f.close();

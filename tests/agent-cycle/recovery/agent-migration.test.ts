@@ -9,7 +9,7 @@ import {
   createProjectStateBackup,
   recoverInterruptedProjectStateRestore,
 } from "@sestina/core";
-import { openDatabase, withTransaction } from "@sestina/storage";
+import { AGENT_SCHEMA_VERSION, openDatabase, withTransaction } from "@sestina/storage";
 import { agentFixture } from "../agent-fixture.js";
 import {
   buildProcessDriver,
@@ -39,7 +39,7 @@ it("W23 opening an S07 project upgrades a verified copy before exposing writable
     try {
       expect(
         db.get<{ v: number }>("SELECT max(version) v FROM migrations")?.v,
-      ).toBe(58);
+      ).toBe(AGENT_SCHEMA_VERSION);
     } finally {
       db.close();
     }

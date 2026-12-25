@@ -40,6 +40,63 @@
   min-width: 0;
   max-width: 70rem;
 }
+.app-chrome.app-chrome--workspace {
+  display: flex;
+  justify-content: space-between;
+}
+.app-chrome--workspace .app-chrome__actions {
+  width: auto;
+}
+.app-chrome.app-chrome--workspace .brand small {
+  display: block;
+}
+.kernel-navigation .project-switch {
+  justify-content: space-between;
+  gap: .5rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-weight: 650;
+}
+.project-access {
+  padding-inline: 1rem;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+.project-switch > span {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  min-width: 0;
+}
+.project-switch-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.project-sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem 1rem;
+  margin-block-end: 1.5rem;
+  border-block-end: 1px solid var(--border-subtle);
+}
+.project-sections a {
+  padding-block: .6rem;
+  color: var(--text-secondary);
+  text-decoration: none;
+  border-block-end: 2px solid transparent;
+}
+.project-sections a[aria-current="page"] {
+  color: var(--text-primary);
+  border-color: currentColor;
+  font-weight: 650;
+}
+.project-sections a:hover, .workspace-entry-link:hover {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
 .material-panel form, .material-panel fieldset { display: grid; gap: 1rem; min-width: 0; margin-block: 1rem; }
 .material-panel label { display: grid; gap: .35rem; min-width: 0; }
 .material-panel input, .material-panel select, .material-panel textarea { max-width: 100%; min-width: 0; width: 100%; box-sizing: border-box; }
@@ -80,6 +137,17 @@
   overflow: hidden;
   white-space: pre-wrap;
 }
+.attention-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .5rem 1rem;
+}
+.attention-heading a {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
 .task-list li {
   display: flex;
   align-items: center;
@@ -91,11 +159,12 @@
   min-width: 0;
   flex: 1;
 }
-.task-list li > div > .button {
+.workspace-entry-link {
   display: block;
-  text-align: start;
-  white-space: normal;
-  padding-inline: 0;
+  width: fit-content;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  text-decoration: none;
   font-weight: 600;
 }
 .task-kind,
@@ -234,6 +303,24 @@
 }
 .brief-diff > div {
   min-width: 0;
+}
+.opinion-review-heading {
+  overflow-wrap: anywhere;
+}
+.opinion-review-heading h1 {
+  display: inline-block;
+  margin-inline-end: 1rem;
+}
+.opinion-review-heading blockquote {
+  margin: 1rem 0;
+  padding: .8rem 1rem;
+  line-height: 1.75;
+  border-inline-start: .2rem solid var(--accent-primary);
+  background: var(--accent-soft);
+  white-space: pre-wrap;
+}
+.opinion-review-heading + details {
+  margin-bottom: 1.25rem;
 }
 .brief-preview {
   margin-block: 1.5rem;
@@ -390,20 +477,11 @@
   }
 }
 
-.review-access {
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
 .project-brief-panel > header > p {
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-.today-task > .button + .button {
-  margin-inline-start: 0.65rem;
 }
 .task-list li > div > .button {
   line-height: 1.5;
@@ -478,6 +556,11 @@
 .manuscript-section > header > label { flex: 1 1 14rem; display: grid; gap: .35rem; }
 .manuscript-section .action-row { display: flex; flex-wrap: wrap; gap: .35rem; }
 .manuscript-block { margin-block: .8rem; padding-block: .75rem; border-block-start: 1px solid var(--border-subtle); }
+.manuscript-author-statement { overflow-wrap: anywhere; }
+.modal.manuscript-statement-review { width: min(65rem, calc(100vw - 2rem)); }
+.manuscript-statement-review blockquote { margin-inline: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.manuscript-statement-review .modal__body > label { display: block; margin-block: .75rem; }
+.manuscript-statement-review .modal__body > label :is(select, textarea) { display: block; }
 .manuscript-block > label { display: grid; gap: .35rem; }
 .manuscript-block textarea, .manuscript-panel textarea, .manuscript-panel input:not([type="checkbox"]):not([type="radio"]), .manuscript-panel select { width: 100%; min-width: 0; }
 .manuscript-block textarea { resize: vertical; }
@@ -536,6 +619,7 @@
 .results-figure-values tbody td:nth-child(n+3):nth-child(-n+6) { white-space: nowrap; }
 .manuscript-update-preview, .manuscript-source-diff, .manuscript-revision-compare { min-width: 0; margin-block: .75rem; padding: .75rem; border: 1px solid var(--border-subtle); border-radius: .5rem; }
 .manuscript-diff-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.manuscript-three-way-diff { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .manuscript-diff-columns > section { min-width: 0; }
 .manuscript-diff-columns pre { max-height: 25rem; }
 .manuscript-update-preview fieldset label, .manuscript-writing-section fieldset label, .manuscript-handoff-section fieldset label { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; align-items: start; margin-block: .5rem; }
@@ -554,6 +638,14 @@
 .manuscript-export-citation { white-space: nowrap; }
 .manuscript-export-source-preview, .manuscript-export-preparation-panel { min-width: 0; margin-block: .75rem; }
 .manuscript-export-format-options { margin-block: .75rem; }
+.word-reply-preview { overflow-wrap: anywhere; }
+.word-reply-texts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 1rem;
+}
+.word-reply-texts dt { font-weight: 600; }
+.word-reply-texts dd { margin-inline-start: 0; white-space: pre-wrap; }
 .manuscript-export-file-list { max-height: 22rem; overflow: auto; padding-inline-start: 1.3rem; }
 .manuscript-export-save-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .manuscript-pdf-preview { min-width: 0; margin-block: .75rem; }
@@ -564,4 +656,5 @@
 @container manuscript (max-width: 45em) {
   .manuscript-layout { grid-template-columns: minmax(0, 1fr); }
   .manuscript-diff-columns { grid-template-columns: minmax(0, 1fr); }
+  .manuscript-three-way-diff { grid-template-columns: minmax(0, 1fr); }
 }

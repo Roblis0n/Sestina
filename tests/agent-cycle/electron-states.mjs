@@ -1,3 +1,4 @@
+import { ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -41,9 +42,7 @@ const shot = async (name, target = page) => {
   await writeFile(join(out, name + ".png"), Buffer.from(png, "base64"));
 };
 const appearance = async (theme, en = false) => {
-  await page
-    .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-    .click();
+  await openPreferences(page);
   await page.locator(`input[name="theme"][value="${theme}"]`).check();
   await page.locator('input[name="motion"][value="on"]').check();
   await page
@@ -106,7 +105,7 @@ try {
     records.push("temporary_source_issue_navigation_warns_without_false_saved_draft_option");
     await appearance("light");
     await shot("materials-zh-light");
-    await page.getByRole("button", { name: "EN", exact: true }).click();
+    await switchLanguage(page, "en");
     await appearance("dark", true);
     await page
       .getByRole("button", { name: "Compare with current", exact: true })
@@ -137,7 +136,7 @@ try {
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].setSize(1440, 1000),
     );
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     await appearance("dark");
     records.push(
       "zh_en_light_dark_high_contrast_1100_1440_200percent_reduced_motion",
@@ -151,7 +150,7 @@ try {
         filePaths: [path],
       });
     }, invalid);
-    await page
+    await ensureMaterialMode(page, "file"); await page
       .getByRole("button", { name: "选择本地文件", exact: true })
       .click();
     await expect(page.getByRole("alert")).toContainText("UTF-8");
@@ -164,7 +163,7 @@ try {
         filePaths: [path],
       });
     }, selected);
-    await page
+    await ensureMaterialMode(page, "file"); await page
       .getByRole("button", { name: "选择本地文件", exact: true })
       .click();
     await page
@@ -207,7 +206,7 @@ try {
         filePaths: [path],
       });
     }, pdfPath);
-    await page
+    await ensureMaterialMode(page, "file"); await page
       .getByRole("button", { name: "选择本地文件", exact: true })
       .click();
     await page
@@ -224,7 +223,7 @@ try {
     );
     await page.getByLabel("候选类型").selectOption("url");
     await page
-      .getByLabel("名称（粘贴文本请带 .txt 或 .md）")
+      .getByLabel("来源名称")
       .fill("仅登记的外部来源");
     await page
       .getByLabel("来源网址——尚未取得全文")
@@ -234,7 +233,7 @@ try {
       page.getByRole("listitem").filter({ hasText: "仅登记的外部来源" }).last(),
     ).toContainText("尚未取得全文");
     await page.getByLabel("候选类型").selectOption("text");
-    await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("长正文.md");
+    await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("长正文.md");
     const long =
       "可信长内容：" +
       "合成文本只用于布局检查。\n".repeat(1400) +

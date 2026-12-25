@@ -43,6 +43,22 @@ it("validates complete DOCX comment provenance on the frozen external snapshot",
   expect(decoded.comments[0]?.externalState.resolved).toBeNull();
   expect(() => decodeExternalSnapshot({ ...snapshot(), comments: [{ ...comment, sourceRange: { ...comment.sourceRange, end: 1 } }] })).toThrow();
 });
+it("reads individual Word revisions and saved selections against the frozen paragraph", () => {
+  const firstId = `wordrev_${"a".repeat(24)}`;
+  const secondId = `wordrev_${"b".repeat(24)}`;
+  const revisions = [
+    { id: firstId, bookmark: "sestina_n_first", start: 5, end: 9, deletedText: "不同观测", insertedText: "不同记录" },
+    { id: secondId, bookmark: "sestina_n_first", start: 16, end: 16, deletedText: "", insertedText: "仅" },
+  ];
+  const baseText = "两版甲组由不同观测构成。新版甲组包含第 4 条观测。";
+  const block = { sectionId: "s", blockId: "b", kind: "prose", baseText, currentText: baseText, externalText: baseText, status: "unchanged", impacts: [], wordRevisions: revisions };
+  const view = { snapshot: { ...snapshot(), format: "docx", savedDraftIds: ["draft-1"], savedWordSelections: [{ draftId: "draft-1", wordRevisionIds: [firstId] }] }, head: { draftId: "head", adoption: { artifactId: "artifact", revisionId: "head-revision", receiptId: "head-receipt", reviewId: "review", revisionDigest: "c".repeat(64) } }, previewHash: "d".repeat(64), blocks: [block], unmapped: [], unsupported: [], warnings: [] };
+  expect(decodeExternalComparison(view).blocks[0]?.wordRevisions).toEqual(revisions);
+  expect(decodeExternalComparison(view).snapshot.savedWordSelections).toEqual([{ draftId: "draft-1", wordRevisionIds: [firstId] }]);
+  expect(() => decodeExternalComparison({ ...view, blocks: [{ ...block, wordRevisions: [{ ...revisions[0], end: 7 }] }] })).toThrow();
+  expect(() => decodeExternalComparison({ ...view, blocks: [{ ...block, wordRevisions: [revisions[0], revisions[0]] }] })).toThrow();
+  expect(() => decodeExternalSnapshot({ ...view.snapshot, savedWordSelections: [{ draftId: "draft-1", wordRevisionIds: ["invalid"] }] })).toThrow();
+});
 it("retains a long explicitly merged block with a bounded manuscript-specific string allowance", () => {
   const text = "A".repeat(1_100_000);
   expect(() => decodeLocalJson({ mergedText: text })).toThrow();

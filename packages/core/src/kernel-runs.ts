@@ -1,4 +1,5 @@
 import { verifyReproductionOrigin } from "./kernel-reproduction.js";
+import { verifyObservationRun } from "./kernel-observation-reanalysis.js";
 import { verifyAnalysisPreparation } from "./kernel-analysis-preparation.js";
 import { randomUUID } from "node:crypto";
 import { RunRepository } from "@sestina/research-store";
@@ -34,6 +35,8 @@ import {
   parsePiAnalysisPlan,
   parseDesignDraftPayload,
   parseManuscriptDraftConfig,
+  parseMaterialSourceRef,
+  opinionTaskAuthorContext,
   type PiAnalysisPlan,
   type AnalysisArtifactRef,
   type TeamAnalysisArtifactName,
@@ -44,6 +47,7 @@ import { KernelClaimImpact } from "./kernel-claim-impact.js";
 import { KernelLiterature } from "./kernel-literature.js";
 import { KernelLiteratureRegister } from "./kernel-literature-register.js";
 import { KernelManuscripts } from "./kernel-manuscripts.js";
+import { KernelOpinions } from "./kernel-opinions.js";
 import { readResultSource as readVerifiedResultSource, verifyResultsScope, verifySelectedResultSources } from "./kernel-results.js";
 import { researchContext, memoryProposal } from "./kernel-context.js";
 import { verifyDesignOrigin } from "./kernel-designs.js";
@@ -54,6 +58,8 @@ import {
   workflowSelection,
   parseWorkflowDecision,
   screeningReuse,
+  opinionCandidateSaveAttemptIndex,
+  opinionSourceReadCoverage,
 } from "./kernel-workflows.js";
 
 const id = (prefix: string) => `${prefix}_${randomUUID()}`;
@@ -344,10 +350,18 @@ export class KernelRuns {
       } else literature.validateMaterial(source.material);
     }
     literature.verifyScope(scope);
+    this.verifyOpinionAuthorScope(scope);
     if (["results_draft", "opinion_reply", "manuscript_draft"].includes(scope.workflow?.kind ?? ""))
       verifyResultsScope(this, scope.workflow);
     if (scope.workflow?.kind === "manuscript_draft")
       new KernelManuscripts(this.db, this.projectId).verifyDraftWritingScope(scope.workflow.config);
+  }
+  verifyOpinionAuthorScope(scope: AgentScope) {
+    const workflow = scope.workflow;
+    if (workflow?.kind !== "opinion_reply" || !opinionTaskAuthorContext(workflow.config)) return;
+    if (scope.context?.memories.length || scope.context?.constraints.length || scope.designOrigin || scope.reproductionOrigin)
+      agentFail("opinion_author_basis_local_only");
+    return new KernelOpinions(this.db, this.projectId).verifyAuthorReplyScope(workflow, scope.materials);
   }
   create(input: unknown) {
     const v = kernelRecord(input, [
@@ -442,6 +456,7 @@ export class KernelRuns {
       )
         agentFail("illegal_transition");
       verifyReproductionOrigin(this.db, this.projectId, run.requestId, run.goal, run.scope, run.runEpoch > 0);
+      verifyObservationRun(this.db, this.projectId, run);
       this.verifyScope(run.scope);
       if (run.scope.host?.execution?.boundary === "windows_lpac_brokered_v1" && !run.scope.managedPi && !outboundRequestHash)
         agentFail("host_outbound_preview_required");
@@ -606,6 +621,7 @@ export class KernelRuns {
       let run = this.read(runId);
       if (this.runtimeCleanupFailureCode(runId)) agentFail("operation_unknown");
       verifyReproductionOrigin(this.db, this.projectId, run.requestId, run.goal, run.scope, run.runEpoch > 0);
+      verifyObservationRun(this.db, this.projectId, run);
       this.valid(run);
       if (run.status === "running" && run.leaseUntil > this.now())
         agentFail("project_busy");
@@ -2145,13 +2161,14 @@ export class KernelRuns {
   }
   assertOutboundProvenance(f: AgentFence, refs: readonly unknown[]) {
     const scope = this.scopeFor(f);
+    const authorReply = this.verifyOpinionAuthorScope(scope);
     // Workflow claims or screening rules enter the first request before a read
     // tool can attach source provenance, so the confirmed material range itself
     // must already grant outbound use. An empty scope cannot authorize sending
     // screening rules or claims. Read source refs are still checked below.
     if (
       ["claim_check", "screening", "evidence_matrix", "literature_draft", "opinion_decompose", "opinion_reply"].includes(scope.workflow?.kind ?? "") &&
-      (!scope.materials.length || scope.materials.some((material) => !material.outbound))
+      ((!scope.materials.length && !authorReply) || scope.materials.some((material) => !material.outbound))
     )
       agentFail("outbound_permission_denied");
     for (const ref of refs) {
@@ -2316,8 +2333,10 @@ export class KernelRuns {
       v.text = JSON.stringify(payload);
     } else if (run.scope.workflow && v.name.endsWith(".json")) {
       const raw = JSON.parse(v.text) as Record<string, unknown>|null;
-      if (["opinion_decompose", "opinion_reply"].includes(run.scope.workflow.kind))
-        v.text = normalizeWorkflowResult(this, f, v.text, sources);
+      if (["opinion_decompose", "opinion_reply"].includes(run.scope.workflow.kind)) {
+        this.verifyOpinionAuthorScope(run.scope);
+        v.text = normalizeWorkflowResult(this, f, v.text, sources, requestId);
+      }
       else if (raw?.kind === run.scope.workflow.kind)
         v.text = normalizeWorkflowResult(this, f, v.text, sources);
       else if (raw?.format === "sestina-workflow-result")
@@ -2425,6 +2444,22 @@ export class KernelRuns {
     return new KernelMaterials(this.db, this.projectId)
       .blob(String(c.payload.digest), Number(c.payload.bytes))
       .toString("utf8");
+  }
+  opinionAuthorCandidateCoverage(run: AgentRun, candidate: AgentRecord) {
+    const workflow = run.scope.workflow;
+    if (workflow?.kind !== "opinion_reply" || !opinionTaskAuthorContext(workflow.config) || !Array.isArray(workflow.config.materialRefs) ||
+      candidate.projectId !== this.projectId || candidate.runId !== run.id || candidate.actorKind !== "runtime" ||
+      candidate.goalRevision !== run.goalRevision || candidate.grantRevision !== run.grantRevision || candidate.payload.name !== "opinion-reply.json")
+      agentFail("result_unproven");
+    const attempts = this.repository.records(run.id, "attempt"), cutoff = opinionCandidateSaveAttemptIndex(attempts, candidate.id);
+    const save = attempts[cutoff] ?? agentFail("result_unproven");
+    const result = save.payload.result as { text?: string } | null;
+    const saved = typeof result?.text === "string" ? JSON.parse(result.text) as { candidateId?: string; digest?: string } : null;
+    if (save.runEpoch !== candidate.runEpoch || save.goalRevision !== candidate.goalRevision || save.grantRevision !== candidate.grantRevision ||
+      save.taskId !== candidate.taskId || save.agentId !== candidate.agentId || !["settled", "response_received"].includes(String(save.payload.state)) ||
+      saved?.candidateId !== candidate.id || saved.digest !== candidate.payload.digest) agentFail("result_unproven");
+    return opinionSourceReadCoverage(this.projectId, candidate, workflow.config.materialRefs.map(parseMaterialSourceRef), attempts.slice(0, cutoff),
+      (ref, offset, limit) => this.sourceInScope(run.scope, ref.artifactId, ref.revisionId, ref.fragmentId, offset, limit));
   }
   candidatePage(runId: string, candidateId: string, offset = 0, limit = 6000) {
     agentInt(offset);

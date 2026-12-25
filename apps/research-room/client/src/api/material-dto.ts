@@ -10,6 +10,7 @@ export interface MaterialDto {
   results?: {draftCandidateId:string;runId:string;candidateId:string};
   opinions?: {kind:"matrix"|"replies"|"revision";draftCandidateId:string;roundCandidateId:string;roundId:string;itemIds:string[]};
   manuscript?: {kind:"manuscript_draft";manuscriptId:string;draftId:string};
+  tableJoin?: {schemaVersion:"1.0.0";kind:"exact_text_many_to_one_left"};
   original: { digest: string; bytes: number };
   parsed: { digest: string; bytes: number };
   index: { digest: string; bytes: number };
@@ -88,6 +89,11 @@ function material(input: unknown) {
   if (m.manuscript !== undefined) {
     const manuscript = record(m.manuscript);
     if (manuscript.kind !== "manuscript_draft" || typeof manuscript.manuscriptId !== "string" || typeof manuscript.draftId !== "string") throw Error("invalid_material_projection");
+  }
+  if (m.tableJoin !== undefined) {
+    const tableJoin = record(m.tableJoin);
+    if (tableJoin.schemaVersion !== "1.0.0" || tableJoin.kind !== "exact_text_many_to_one_left")
+      throw Error("invalid_material_projection");
   }
   for (const key of ["original", "parsed", "index"]) {
     const blob = record(m[key]);

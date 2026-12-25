@@ -75,7 +75,12 @@ describe("author reply claim preview", () => {
     expect(deliveryHtml).toContain("重复句。");
     expect(deliveryHtml).toContain("外部来源摘录位置不适用于正文修改");
     expect(deliveryHtml).toContain("科学解释及未绑定文字仍未证实");
-    const damagedDelivery = decodeRevisionDeliveryPreview({ ...delivery, authorAssociationStatuses: [{ ...delivery.authorAssociationStatuses[0], status: "unavailable", reasons: ["author_source_corrupt"] }], authorClaimBindings: [{ ...delivery.authorClaimBindings[0], status: "unavailable", reasons: ["author_source_corrupt"] }] });
+    const damaged = { ...delivery,
+      authorAssociationStatuses: [{ ...delivery.authorAssociationStatuses[0], status: "unavailable", reasons: ["author_source_corrupt"] }],
+      authorClaimBindings: [{ ...delivery.authorClaimBindings[0], status: "unavailable", reasons: ["author_source_corrupt"], changeFactVerified: false }] };
+    expect(() => decodeRevisionDeliveryPreview({ ...damaged,
+      authorClaimBindings: [{ ...damaged.authorClaimBindings[0], changeFactVerified: true }] })).toThrow();
+    const damagedDelivery = decodeRevisionDeliveryPreview(damaged);
     for (const en of [false, true]) {
       const damagedHtml = renderToStaticMarkup(createDeliveryElement(RevisionDeliveryPreview, { delivery: damagedDelivery, manuscript: { manuscriptId: "manuscript-1", draftId: "draft-2", artifactId: "artifact-1", revisionId: "revision-2" }, en }));
       expect(damagedHtml).toContain(en ? "Source record is damaged and cannot be verified" : "来源记录损坏，无法核验");

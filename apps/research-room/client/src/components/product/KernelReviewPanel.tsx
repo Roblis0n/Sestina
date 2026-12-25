@@ -3,7 +3,7 @@ import { commitWithReceipt } from "../../api/commit-recovery.js";
 import { desktop } from "../../api/desktop.js";
 import { KernelCorrectionHistory } from "./KernelCorrectionHistory.js";
 import { KernelMemoryDrawer } from "./KernelMemoryDrawer.js";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { DraftBuffer } from "../../api/draft-buffer.js";
 import { researchRoomApi, ResearchRoomApiError } from "../../api/client.js";
 import {
@@ -25,6 +25,8 @@ import { KernelCorrectionPanel } from "./KernelCorrectionPanel.js";
 import { BriefRelationshipPicker } from "./BriefRelationshipPicker.js";
 import type { MemoryItemDto } from "./KernelMemoryPanel.js";
 import { Button } from "../primitives/Button.js";
+import { decodeOpinionWorkspace, type OpinionPendingReplyReviewDto } from "../../api/opinions-dto.js";
+import { opinionReviewCandidate, submittedReply, type OpinionReviewRoute } from "./opinion-review-origin.js";
 
 const statusLabels: Record<string, [string, string]> = {
   draft: ["草稿已保存", "Draft saved"],
@@ -50,7 +52,10 @@ export function KernelReviewPanel({
   onChanged,
   onReview,
   onEditBrief,
+  readOnly = false,
   onCommittedReceipt,
+  opinionSource,
+  onReturnToOpinion,
 }: {
   projectId: string;
   reviewId: string;
@@ -58,10 +63,18 @@ export function KernelReviewPanel({
   onChanged: () => void;
   onReview: (review: KernelReviewDto) => void;
   onEditBrief: (review: KernelReviewDto) => void;
+  readOnly?: boolean;
   onCommittedReceipt?: (value: { reviewId: string; receiptId: string }) => void;
+  opinionSource?: OpinionReviewRoute;
+  onReturnToOpinion?: (revisionId?: string) => void;
 }) {
   const en = language === "en";
   const [view, setView] = useState<KernelReviewViewDto>();
+  const [submission, setSubmission] = useState<{
+    pending: OpinionPendingReplyReviewDto;
+    question: string;
+    currentVersion: number;
+  }>();
   const [body, setBody] = useState<LocalJson>();
   const [suggestion, setSuggestion] = useState("");
   const buffer = useRef(new DraftBuffer());
@@ -78,6 +91,7 @@ export function KernelReviewPanel({
   const [confirmed, setConfirmed] = useState(false);
   const [receipt, setReceipt] = useState<LocalJson>();
   const [commitUnknown, setCommitUnknown] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [draftInputsChanged, setDraftInputsChanged] = useState(false);
   const [attemptPending, setAttemptPending] = useState(false);
   const [memoryCandidates, setMemoryCandidates] = useState<
@@ -103,9 +117,18 @@ export function KernelReviewPanel({
     );
     if (epoch !== generation.current || sequence !== requestSequence.current)
       return v;
+    if (opinionSource && !v.review.terminalOutcome && v.review.status !== "cancelled") {
+      const workspace = await researchRoomApi.kernel(projectId, "workflow_opinions_read",
+        { input: { candidateId: opinionSource.origin.roundCandidateId } }, decodeOpinionWorkspace);
+      if (epoch !== generation.current || sequence !== requestSequence.current) return v;
+      const pending = submittedReply(opinionSource, workspace, v.review);
+      const item = workspace.round.items.find(row => row.id === opinionSource.origin.itemId);
+      setSubmission(pending && item ? { pending, question: item.sourceSpan.text, currentVersion: workspace.round.version } : undefined);
+    }
     setView(v);
+    setRefreshFailed(false);
     const committedReceipt = v.review.terminalOutcome?.receiptId;
-    if (committedReceipt && lastNotifiedReceipt.current !== committedReceipt) {
+    if (!readOnly && committedReceipt && lastNotifiedReceipt.current !== committedReceipt) {
       lastNotifiedReceipt.current = committedReceipt;
       onCommittedReceipt?.({ reviewId: v.review.id, receiptId: committedReceipt });
     }
@@ -171,6 +194,7 @@ export function KernelReviewPanel({
             ? "Reload the review to inspect current content."
             : "请重新读取审议，查看当前内容。",
         );
+        setRefreshFailed(true);
       });
     };
     const channel = new BroadcastChannel("sestina-kernel-context");
@@ -242,11 +266,22 @@ export function KernelReviewPanel({
       await action();
       completed = true;
       if (epoch !== generation.current) return;
-      await load();
+      const updated = await load();
+      if (epoch !== generation.current) return;
       onChanged();
+      if (updated.review.id === opinionSource?.origin.reviewId) {
+        const result = updated.review.terminalOutcome;
+        if (updated.review.status === "cancelled") onReturnToOpinion?.();
+        if (updated.review.status === "committed" && result?.receiptId &&
+            opinionReviewCandidate(updated.review) === opinionSource.origin.candidateId) {
+          const revision = result.resultingObjects.find(object => object.kind === "revision");
+          if (revision) onReturnToOpinion?.(revision.id);
+        }
+      }
     } catch (failure) {
       if (epoch !== generation.current) return;
       if (completed) {
+        setRefreshFailed(true);
         setError(
           en
             ? "The operation was saved. The view could not refresh. Reload or look up the saved receipt; do not submit again."
@@ -318,13 +353,40 @@ export function KernelReviewPanel({
       }
     }
   };
-  if (!view)
-    return (
-      <p role="status">{error || (en ? "Loading review…" : "正在读取审议…")}</p>
-    );
+  const reload = () => {
+    setError("");
+    void load().catch(() => {
+      setRefreshFailed(true);
+      setError(en ? "Could not load this review." : "未能读取这条审议。");
+    });
+  };
+  const backToOpinion = opinionSource && <Button variant="quiet" disabled={busy} onClick={() => onReturnToOpinion?.()}>
+    {en ? "Return to the original issue" : "返回原意见"}
+  </Button>;
+  if (!view) return error ? <div role="alert">{error} <Button onClick={reload}>
+    {en ? "Reload state" : "重新读取状态"}
+  </Button>{backToOpinion}</div> : <p role="status">{en ? "Loading review…" : "正在读取审议…"}</p>;
+  if (opinionSource && !view.review.terminalOutcome && view.review.status !== "cancelled" && !submission?.pending.canContinue)
+    return <section>
+      <h1 tabIndex={-1}>{en ? "Check the submitted reply" : "核对已送审的答复"}</h1>
+      <p role="alert">{en ? "The frozen reply could not be matched to this Review. Return to the issue to check the draft and matrix."
+        : "无法确认这份冻结答复仍适用于本次审议。请返回原意见核对草稿和正式矩阵。"}</p>
+      {backToOpinion}
+      <Button onClick={reload}>{en ? "Reload state" : "重新读取状态"}</Button>
+    </section>;
   const r = view.review,
-    next = view.allowedNext,
+    next = readOnly || refreshFailed ? [] : view.allowedNext,
     stale = view.staleReasons.length > 0 || r.status === "stale";
+  const canPrepare = next.includes("prepare_manifest") || next.includes("rebuild_manifest");
+  const canSkip = next.includes("skip_assessment");
+  const focusedReply = opinionSource && submission && !r.terminalOutcome && r.status !== "cancelled"
+    ? submission : undefined;
+  const disclosure = focusedReply && !stale && !draftInputsChanged && !buffer.current.dirty &&
+    !r.effectDraft?.invalidated && !view.attempts.length && !body && (readOnly || next.includes("commit"));
+  const ReplyDetails = focusedReply ? "details" : Fragment;
+  const effect = r.effectDraft?.payload;
+  const replyReason = effect && typeof effect === "object" && !Array.isArray(effect) && typeof effect.reason === "string"
+    ? effect.reason : undefined;
   const command = async (
     action: string,
     extra: Record<string, unknown> = {},
@@ -445,16 +507,39 @@ export function KernelReviewPanel({
     | undefined;
   return (
     <section className="kernel-review-panel" aria-busy={busy}>
-      <header>
-        <h1>{en ? "Review suggestion" : "审议建议"}</h1>
-        <p role="status">{statusLabels[r.status]?.[en ? 1 : 0] ?? r.status}</p>
-        <small>
+      <header className={focusedReply ? "opinion-review-heading" : undefined}>
+        <h1 tabIndex={-1}>{opinionSource ? en ? "Review the submitted reply" : "审议正式答复" : en ? "Review suggestion" : "审议建议"}</h1>
+        {backToOpinion}
+        {focusedReply ? <>
+          <h2>{focusedReply.question}</h2>
+          <p role="status">{en ? "Awaiting confirmation" : "等待确认"} · {en ? "Submitted draft" : "送审草稿"} v{focusedReply.pending.draftVersion}
+            {" · "}{en ? `${focusedReply.pending.itemIds.length} issues · ${focusedReply.pending.responseIds.length} replies`
+              : `${focusedReply.pending.itemIds.length} 条意见 · ${focusedReply.pending.responseIds.length} 份答复`}
+            {focusedReply.pending.matrix.draftVersion !== undefined && <> · {en ? "Adopted matrix" : "正式处置矩阵"} v{focusedReply.pending.matrix.draftVersion}</>}</p>
+          {!focusedReply.pending.matchesCurrentDraft && <p className="persistent-message">{en
+            ? `The current draft is v${focusedReply.currentVersion}. You are reviewing the frozen text from v${focusedReply.pending.draftVersion}.`
+            : `当前草稿已是 v${focusedReply.currentVersion}。本次确认的是送审时冻结的 v${focusedReply.pending.draftVersion}。`}</p>}
+          {focusedReply.pending.frozenResponses.map(reply => <blockquote key={reply.id}>{reply.text}</blockquote>)}
+          {replyReason && <p><strong>{en ? "Reason for Review" : "送审理由"}</strong> · {replyReason}</p>}
+        </> : <p role="status">{statusLabels[r.status]?.[en ? 1 : 0] ?? r.status}</p>}
+        <details><summary>{en ? "Version details" : "版本详情"}</summary><small>
+          {opinionSource && <>{en ? "Review" : "审议"} {reviewId} · {en ? "Matrix" : "矩阵"} {opinionSource.origin.matrixRevisionId} · </>}
           {en ? "Version" : "版本"} {r.version} ·{" "}
           {en ? "Project revision" : "项目修订"} {view.projectStateRevision}
         </small>
+          {!error && !stale && r.status !== "provider_attempt_uncertain" && <Button disabled={busy} onClick={reload}>
+            {en ? "Reload state" : "重新读取状态"}
+          </Button>}
+        </details>
       </header>
-      <KernelMemoryDrawer projectId={projectId} en={en} />
-      {!r.terminalOutcome ? (
+      {error && <p role="alert" className="persistent-message">{error}</p>}
+      {stale && <p className="persistent-message">{en
+        ? "The project changed. Recheck the context and prepare a new preview."
+        : "项目已变化，请重新核对上下文并生成预览。"}</p>}
+      <ReplyDetails {...(focusedReply ? { open: disclosure ? undefined : true } : {})}>
+      {focusedReply && <summary>{en ? "Assessment and other Review options" : "评估与其他审议选项"}</summary>}
+      {(canPrepare || readOnly) && <KernelMemoryDrawer projectId={projectId} en={en} readOnly={readOnly} />}
+      {canPrepare ? (
         <label>
           {en ? "Focus of a new assessment" : "新评估关注的操作"}
           <select
@@ -490,19 +575,9 @@ export function KernelReviewPanel({
           </select>
         </label>
       ) : null}
-      {error ? (
-        <p role="alert" className="persistent-message">
-          {error}
-        </p>
-      ) : null}
-      {stale ? (
-        <p className="persistent-message">
-          {en
-            ? "The project changed. Recheck the context and prepare a new preview."
-            : "项目已变化，请重新核对上下文并生成预览。"}
-        </p>
-      ) : null}
-      <label>
+      {opinionSource && !next.includes("edit") ? <details>
+        <summary>{en ? "Submission record" : "送审记录"}</summary><pre>{suggestion}</pre>
+      </details> : <label>
         {en ? "Suggestion" : "建议内容"}
         <textarea
           value={suggestion}
@@ -514,7 +589,7 @@ export function KernelReviewPanel({
             setConfirmed(false);
           }}
         />
-      </label>
+      </label>}
       {buffer.current.dirty ? (
         <p role="status">
           {en
@@ -572,14 +647,9 @@ export function KernelReviewPanel({
           {en ? "Save draft" : "保存草稿"}
         </Button>
       ) : null}
-      {next.some((a) =>
-        ["prepare_manifest", "rebuild_manifest", "skip_assessment"].includes(a),
-      ) ? (
+      {canPrepare || canSkip ? (
         <div className="brief-actions">
-          <Button disabled={busy} onClick={() => void run(prepare)}>
-            {en ? "View send content" : "查看发送内容"}
-          </Button>
-          <Button
+          {canSkip && <Button variant="primary"
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -603,14 +673,13 @@ export function KernelReviewPanel({
             }
           >
             {en ? "Continue without assessment" : "跳过评估，继续处理"}
-          </Button>
+          </Button>}
+          {canPrepare && <Button disabled={busy} onClick={() => void run(prepare)}>
+            {en ? "View send content" : "查看发送内容"}
+          </Button>}
         </div>
       ) : null}
-      {next.some((action) =>
-        ["prepare_manifest", "rebuild_manifest", "skip_assessment"].includes(
-          action,
-        ),
-      ) ? (
+      {canPrepare ? (
         <details>
           <summary>
             {en ? "Choose context for a new assessment" : "选择新评估的上下文"}
@@ -929,12 +998,12 @@ export function KernelReviewPanel({
         en={en}
         onReview={onReview}
       />
-      <KernelCorrectionPanel
+      {!readOnly && !refreshFailed && <KernelCorrectionPanel
         projectId={projectId}
         view={view}
         en={en}
         onReview={onReview}
-      />
+      />}
       {next.includes("prepare_effect") ? (
         <details
           open={!r.effectDraft || undefined}
@@ -1018,7 +1087,7 @@ export function KernelReviewPanel({
           )}
         </details>
       ) : null}
-      {r.effectDraft &&
+      {!readOnly && !refreshFailed && r.effectDraft &&
       ["patch_brief", "formal_direction_change"].includes(
         String((r.effectDraft.payload as { kind?: string }).kind),
       ) &&
@@ -1032,10 +1101,11 @@ export function KernelReviewPanel({
           {en ? "Edit this Brief draft" : "继续编辑这份简报草稿"}
         </Button>
       ) : null}
+      </ReplyDetails>
       {r.effectDraft && !r.effectDraft.invalidated && !draftInputsChanged ? (
         <section className="brief-preview">
           <h2>
-            {r.terminalOutcome
+            {focusedReply ? en ? "Adopt this reply" : "正式采纳答复" : r.terminalOutcome
               ? en
                 ? "Saved changes"
                 : "已保存的修改"
@@ -1043,6 +1113,11 @@ export function KernelReviewPanel({
                 ? "Changes to confirm"
                 : "待确认的修改"}
           </h2>
+          {focusedReply && <p>{en
+            ? "This saves the submitted text as a new formal reply. Earlier replies and the follow-up status stay unchanged."
+            : "将送审文字保存为一份新的正式答复。此前的答复和事项跟进状态保持不变。"}</p>}
+          <ReplyDetails>
+          {focusedReply && <summary>{en ? "Material changes and version details" : "查看材料变更与版本详情"}</summary>}
           {preview?.objects?.map((o, i) => (
             <article key={i}>
               <h3>
@@ -1091,23 +1166,14 @@ export function KernelReviewPanel({
             </summary>
             <pre>{JSON.stringify(r.effectDraft.preview, null, 2)}</pre>
           </details>
-          <p>
-            {en
-              ? `${preview?.unchangedObjects?.length ?? 0} other objects stay unchanged.`
-              : `其他 ${preview?.unchangedObjects?.length ?? 0} 个对象保持不变。`}
-          </p>
-          {preview?.affectedReviews?.length ? (
+          </ReplyDetails>
+          {(preview?.affectedReviews?.length || preview?.affectedManifests?.length) ? (
             <p>
               {en
-                ? `${preview.affectedReviews.length} pending reviews and ${preview.affectedManifests?.length ?? 0} context confirmations will need rechecking.`
-                : `${preview.affectedReviews.length} 条待处理审议与 ${preview.affectedManifests?.length ?? 0} 份上下文确认需要重新核对。`}
+                ? `${preview.affectedReviews?.length ?? 0} pending reviews and ${preview.affectedManifests?.length ?? 0} context confirmations will need rechecking.`
+                : `${preview.affectedReviews?.length ?? 0} 条待处理审议与 ${preview.affectedManifests?.length ?? 0} 份上下文确认需要重新核对。`}
             </p>
           ) : null}
-          <p>
-            {en
-              ? "Later corrections use a new review and a new revision."
-              : "后续纠正通过新的审议和修订完成。"}
-          </p>
           {next.includes("commit") && !stale && !receipt && !commitUnknown ? (
             <>
               {!desktop() ? (
@@ -1165,7 +1231,7 @@ export function KernelReviewPanel({
               </Button>
             </>
           ) : null}
-          <Button
+          {!receipt && (commitUnknown || refreshFailed || r.terminalOutcome?.receiptId) && <Button
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -1190,7 +1256,7 @@ export function KernelReviewPanel({
             }
           >
             {en ? "Find saved result" : "查询保存结果"}
-          </Button>
+          </Button>}
         </section>
       ) : null}
       {receipt || r.terminalOutcome?.receiptId ? (
@@ -1259,16 +1325,9 @@ export function KernelReviewPanel({
           {en ? "Continue in a new review" : "在新审议中继续"}
         </Button>
       ) : null}
-      <Button
-        disabled={busy}
-        onClick={() =>
-          void run(async () => {
-            await load();
-          })
-        }
-      >
+      {(error || stale || r.status === "provider_attempt_uncertain") && <Button disabled={busy} onClick={reload}>
         {en ? "Reload state" : "重新读取状态"}
-      </Button>
+      </Button>}
     </section>
   );
 }

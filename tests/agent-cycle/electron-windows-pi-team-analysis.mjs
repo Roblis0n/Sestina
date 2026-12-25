@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from '@playwright/test';
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
@@ -322,12 +323,13 @@ const clickWithSyntheticDraftNavigation = async (target) => {
   }
 };
 const selectRun = async (goal) => {
-  await clickWithSyntheticDraftNavigation(page.getByRole('button', { name: '研究任务', exact: true }));
+  await clickWithSyntheticDraftNavigation((await projectSection(page, "研究任务", clickWithSyntheticDraftNavigation)));
+  await showTaskList(page, clickWithSyntheticDraftNavigation);
   const button = page.getByRole('button').filter({ hasText: goal }).first(); await clickWithSyntheticDraftNavigation(button);
 };
 const ensurePiExecutionHost = async () => {
   const discover = page.getByRole('button', { name: '发现本机入口', exact: true });
-  if (!(await discover.isVisible())) await page.getByText('外部助手接入与能力', { exact: true }).click();
+  if (!(await discover.isVisible())) await openHostPanel(page);
   await discover.click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
   await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
@@ -350,10 +352,10 @@ const ensurePiExecutionHost = async () => {
   await card.getByRole('button', { name: '选为任务执行 Host（需单独授权与能力核验）', exact: true }).click();
 };
 const saveTask = async (goal, mode = 'independent') => {
-  await clickWithSyntheticDraftNavigation(page.getByRole('button', { name: '研究任务', exact: true }));
+  await clickWithSyntheticDraftNavigation((await projectSection(page, "研究任务", clickWithSyntheticDraftNavigation)));
   await ensurePiExecutionHost();
   const input = page.getByLabel('待核查论断或任务目标', { exact: true });
-  if (!(await input.isVisible())) await page.getByText('建立新的研究任务或调整材料选择', { exact: true }).click();
+  if (!(await input.isVisible())) await ensureTaskWorkflow(page, "general");
   await input.fill(goal); await page.getByRole('group', { name: '建立任务', exact: true }).getByLabel('合成团队数据.json · 当前版本', { exact: true }).check();
   await page.getByLabel('请求授权方式', { exact: true }).selectOption('delegated_task'); await page.getByLabel('协作方式', { exact: true }).selectOption(mode);
   const analysis = page.getByLabel('允许团队分配一名分析负责人（方案仍须逐项确认）', { exact: true });
@@ -388,7 +390,7 @@ const setAppearance = async (en, theme) => {
     window.setContentSize(nextWidth, 900);
     return window.getContentSize()[0];
   }, width);
-  await page.getByRole('button', { name: en ? 'Appearance' : '外观', exact: true }).click();
+  await openPreferences(page);
   const radio = theme === 'high-contrast' ? en ? 'High contrast' : '高对比' : theme === 'dark' ? en ? 'Dark' : '深色' : en ? 'Light' : '浅色';
   await page.getByRole('radio', { name: radio, exact: true }).check(); await page.getByRole('button', { name: en ? 'Apply appearance' : '应用外观', exact: true }).click();
   assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), theme.replaceAll('-', '_'));
@@ -416,11 +418,11 @@ try {
   assert.equal(briefReview.review.status, 'committed'); assert.ok(briefReview.review.terminalOutcome?.receiptId);
   assert.ok(briefReview.review.terminalOutcome.resultingObjects.some((object) => object.kind === 'brief'));
   report.syntheticBrief = { reviewId: briefReviewId, receiptId: briefReview.review.terminalOutcome.receiptId };
-  report.stage = 'material'; await page.getByRole('button', { name: '材料与来源', exact: true }).click();
+  report.stage = 'material'; await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, inputPath);
-  await page.getByRole('button', { name: '选择本地文件', exact: true }).click(); await page.getByRole('button', { name: '准备采纳审议', exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole('button', { name: '选择本地文件', exact: true }).click(); await page.getByRole('button', { name: '准备采纳审议', exact: true }).click();
   await trusted(() => page.getByRole('button', { name: '确认并保存', exact: true }).click(), ['合成团队数据.json'], 'material');
-  await page.getByRole('button', { name: '研究任务', exact: true }).click(); await page.getByText('外部助手接入与能力', { exact: true }).click(); await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
+  await (await projectSection(page, "研究任务")).click(); await openHostPanel(page); await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true }); await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
   await page.getByLabel('可选：指定已安装可执行文件（用于连接探测）', { exact: true }).fill(piEntry);
   await trusted(() => card.getByRole('button', { name: '探测可用协议（不调用模型）', exact: true }).click(), ['pi-cli'], 'probe'); await expect(card).toContainText('运行时可用，认证未配置', { timeout: 45000 });
@@ -513,7 +515,7 @@ try {
   const sourceTarget = new URL(sourceHref, page.url());
   assert.equal(sourceTarget.searchParams.get('artifact'), correctPlan.plan.request.artifactId); assert.equal(sourceTarget.searchParams.get('revision'), correctPlan.plan.request.revisionId);
   await clickWithSyntheticDraftNavigation(sourceLink);
-  await expect(page.getByRole('button', { name: '材料与来源', exact: true })).toBeVisible(); await expect(page.getByText('合成团队数据.json', { exact: false }).first()).toBeVisible();
+  await expect((await projectSection(page, "材料与来源"))).toBeVisible(); await expect(page.getByText('合成团队数据.json', { exact: false }).first()).toBeVisible();
   assert.equal(new URL(page.url()).searchParams.get('artifact'), correctPlan.plan.request.artifactId); assert.equal(new URL(page.url()).searchParams.get('revision'), correctPlan.plan.request.revisionId);
   const materialCard = page.locator('article').filter({ has: page.getByRole('heading', { name: /合成团队数据\.json/u }) }).first();
   await expect(materialCard.getByRole('button').filter({ hasText: /^v1/u }).first()).toHaveAttribute('aria-pressed', 'true');
@@ -587,7 +589,7 @@ try {
 
   report.stage = 'appearance'; await selectRun(correct.goal);
   for (const en of [false, true]) {
-    await page.getByRole('button', { name: en ? 'EN' : '中文', exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     const uiAnalysis = page.getByRole('region', { name: en ? 'Task analysis' : '任务内分析', exact: true });
     for (const theme of ['light', 'dark', 'high-contrast']) {
       const desktopWidth = await setAppearance(en, theme);
@@ -615,7 +617,7 @@ try {
       await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
     }
   }
-  await page.getByRole('button', { name: '中文', exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await expect(page.locator('html')).toHaveAttribute('lang', 'zh-CN');
 
   report.stage = 'reopen-no-replay'; const requestsBeforeReopen = report.requestCount; const jobsBeforeReopen = (await read('agent_read', { runId: correct.id })).budget.analysis.jobs;
@@ -723,7 +725,7 @@ try {
     await launch(); await pick(); const recovery = page.locator('.desktop-recovery');
     await recovery.locator('summary').first().click(); await recovery.getByRole('button', { name: '创建备份', exact: true }).click();
     await expect(recovery.getByRole('status')).toContainText('备份已创建并验证', { timeout: 30000 }); await shot('schema36-before-upgrade-backup');
-    await page.getByRole('button', { name: '打开项目', exact: true }).click(); await expect(page.getByRole('button', { name: '研究任务', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '打开项目', exact: true }).click(); await expect((await projectSection(page, "研究任务"))).toBeVisible();
     const version = () => { const db = new DatabaseSync(join(project, '.sestina/state.sqlite'), { readOnly: true }); try { return db.prepare('SELECT max(version) v FROM migrations').get().v; } finally { db.close(); } };
     assert.equal(version(), report.packageIdentity.maximumProjectSchema); const upgradedRuns = await read('agent_list'); for (const id of priorRunIds) assert.ok(upgradedRuns.some((run) => run.id === id));
     await page.evaluate(() => window.sestinaDesktop.methods.closeProject()); await page.reload(); await pick();
@@ -739,7 +741,7 @@ try {
       sourceDatabaseSha256: sha256(originalSource), sourceDatabaseUnchanged: sha256(await readFile(sourcePath)) === sha256(originalSource), restoredSchemaBeforeReopen: restoredVersion };
     assert.equal(report.schemaUpgrade.sourceDatabaseUnchanged, true);
     await page.evaluate(() => window.sestinaDesktop.methods.closeProject()); await page.reload(); await pick(); await page.getByRole('button', { name: '打开项目', exact: true }).click();
-    await expect(page.getByRole('button', { name: '研究任务', exact: true })).toBeVisible();
+    await expect((await projectSection(page, "研究任务"))).toBeVisible();
     assert.equal(version(), report.packageIdentity.maximumProjectSchema);
     const restoredRunsAfterUpgrade = await read('agent_list'); for (const id of priorRunIds) assert.ok(restoredRunsAfterUpgrade.some((run) => run.id === id));
     report.schemaUpgrade.upgradedAgainAfterRestore = true; report.schemaUpgrade.restoredSchemaAfterReopen = version();

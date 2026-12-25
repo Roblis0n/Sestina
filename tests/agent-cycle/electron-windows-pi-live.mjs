@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openHostPanel, ensureMaterialMode } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -313,12 +314,12 @@ async function makeSyntheticProject() {
   await page.getByLabel("项目名称", { exact: true }).fill("Pi 真实模型合成数值验收");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "材料与来源", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "材料与来源"))).toBeVisible();
 }
 
 async function addSyntheticMaterial() {
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(MATERIAL_NAME);
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(MATERIAL_NAME);
   await page.getByLabel("内容", { exact: true }).fill(MATERIAL_TEXT);
   await page.getByRole("button", { name: "保存候选", exact: true }).click();
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
@@ -329,8 +330,8 @@ async function addSyntheticMaterial() {
 }
 
 async function discoverAndConfigureHost() {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await page.getByText("外部助手接入与能力", { exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
+  await openHostPanel(page);
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const hosts = await read("agent_hosts");
   const pi = hosts.find((host) => host.product === "pi-cli");
@@ -386,10 +387,10 @@ async function discoverAndConfigureHost() {
 }
 
 async function createPreview() {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const goalInput = page.getByLabel("待核查论断或任务目标", { exact: true });
   if (!(await goalInput.isVisible()))
-    await page.getByText("建立新的研究任务或调整材料选择", { exact: true }).click();
+    await ensureTaskWorkflow(page, "general");
   await goalInput.fill(GOAL);
   const form = page.getByRole("group", { name: "建立任务", exact: true });
   await form.getByLabel(`${MATERIAL_NAME} · 当前版本`, { exact: true }).check();
@@ -599,7 +600,7 @@ async function captureReviewAndRestart(detail) {
   await launch();
   await pickSyntheticProject();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "研究任务"))).toBeVisible();
   const after = await read("agent_read", { runId });
   const reopenedReview = (await read("read", reviewId)).review;
   const afterProjection = projectedRun(after);
@@ -608,7 +609,7 @@ async function captureReviewAndRestart(detail) {
   assert.equal(afterProjection.candidates.length, 1);
   assert.equal(afterProjection.candidates[0].id, candidate.id);
   assert.equal(reopenedReview.status, "draft");
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await page.getByRole("button", { name: `${GOAL} · 候选已备齐`, exact: true }).click();
   await page.getByRole("button", { name: "进入审议", exact: true }).click();
   await page.waitForURL((url) => url.pathname.endsWith(reviewId));
@@ -658,7 +659,7 @@ try {
   await page.getByLabel("项目名称", { exact: true }).fill("Pi 真实模型合成数值验收");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "材料与来源", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "材料与来源"))).toBeVisible();
   await addSyntheticMaterial();
   await discoverAndConfigureHost();
   await createPreview();

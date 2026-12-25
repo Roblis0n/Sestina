@@ -73,15 +73,11 @@ pre { max-height: 22rem; overflow: auto; padding: var(--space-3); border: 1px so
 .boot-screen, .fatal-screen { display: grid; min-height: 100vh; place-content: center; gap: var(--space-3); padding: var(--space-6); text-align: center; }
 .sestina-logo--boot { width: 5rem; height: 5rem; margin: auto; }
 
-.language-screen { display: grid; min-height: 100vh; grid-template-columns: minmax(0, 1.25fr) minmax(22rem, 0.75fr); }
-.language-screen__context { display: flex; flex-direction: column; justify-content: center; padding: clamp(2rem, 8vw, 8rem); background: var(--accent-primary); color: var(--surface-primary); }
-.language-screen__context p { max-width: 44rem; }
-.language-screen__context .eyebrow { color: inherit; opacity: 0.75; }
-.language-screen__choices { display: flex; flex-direction: column; justify-content: center; gap: var(--space-3); padding: clamp(2rem, 6vw, 6rem); background: var(--surface-primary); }
-.language-screen__choices .button { justify-content: flex-start; min-height: 4.5rem; padding: var(--space-4); font-size: var(--text-lg); }
-.language-code { width: 2.25rem; color: inherit; font-size: var(--text-xs); letter-spacing: 0.1em; }
+.language-screen { display: grid; min-height: 100vh; align-content: center; justify-content: center; gap: var(--space-4); padding: clamp(1rem, 5vw, 4rem); }
+.language-screen h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 2.25rem); }
+.language-screen__choices { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.language-screen__choices .button { min-width: 7rem; }
 .boundary-note { display: flex; flex-direction: column; gap: var(--space-1); border-left: 0.2rem solid currentColor; padding: var(--space-3); background: var(--accent-soft); color: var(--text-primary); }
-.language-screen__context .boundary-note { margin-top: var(--space-6); color: inherit; background: transparent; }
 
 .start-center, .brief-setup { display: grid; width: min(74rem, calc(100% - 3rem)); min-height: calc(100vh - var(--chrome-height)); grid-template-columns: minmax(0, 0.9fr) minmax(28rem, 1.1fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; margin: auto; padding: var(--space-7) 0; }
 .start-center__intro { border-left: 0.25rem solid var(--accent-primary); padding-left: var(--space-5); }
@@ -306,8 +302,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; }
 }
 
 @media (max-width: 48rem) {
-  .language-screen, .start-center, .brief-setup { grid-template-columns: 1fr; }
-  .language-screen__context, .language-screen__choices { padding: var(--space-6); }
+  .start-center, .brief-setup { grid-template-columns: 1fr; }
   .start-center, .brief-setup { width: min(100% - 2rem, 42rem); gap: var(--space-5); }
   .start-center__intro { padding-left: var(--space-4); }
   .app-chrome { position: relative; grid-template-columns: 1fr; padding-block: var(--space-2); }

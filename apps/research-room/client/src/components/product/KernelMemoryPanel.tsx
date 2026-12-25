@@ -40,10 +40,12 @@ export function KernelMemoryPanel({
   projectId,
   en,
   embedded = false,
+  readOnly = false,
 }: {
   projectId: string;
   en: boolean;
   embedded?: boolean;
+  readOnly?: boolean;
 }) {
   const [rows, setRows] = useState<MemoryRow[]>([]),
     [revision, setRevision] = useState(0);
@@ -227,7 +229,7 @@ export function KernelMemoryPanel({
           {en ? "Find saved result" : "查询保存结果"}
         </Button>
       ) : null}
-      <details ref={editor} open={editing ? true : undefined}>
+      {!readOnly ? <details ref={editor} open={editing ? true : undefined}>
         <summary>
           {editing
             ? en
@@ -468,7 +470,7 @@ export function KernelMemoryPanel({
             {en ? "Cancel editing" : "取消编辑"}
           </Button>
         ) : null}
-      </details>
+      </details> : null}
       <label>
         {en ? "Search context" : "搜索上下文"}
         <input
@@ -511,7 +513,7 @@ export function KernelMemoryPanel({
                 {row.item.origin ? <><p>{en ? "Agent proposal origin and applicability" : "Agent 候选产生者与适用范围"}</p><pre className="kernel-json">{readableKernelValue(row.item.origin, en)}</pre></> : null}
                 <pre>{readableKernelValue(row.item.retention ?? null, en)}</pre>
               </details>
-              <div className="brief-actions">
+              {!readOnly ? <div className="brief-actions">
                 {row.item.state === "candidate" ? (
                   <Button
                     disabled={busy || !!pendingCommand}
@@ -567,7 +569,7 @@ export function KernelMemoryPanel({
                 >
                   {en ? "Forget" : "忘记"}
                 </Button>
-              </div>
+              </div> : null}
             </>
           )}
         </article>
@@ -593,7 +595,7 @@ export function KernelMemoryPanel({
           {en ? "Reload" : "重新读取"}
         </Button>
       </div>
-      {forget ? (
+      {!readOnly && forget ? (
         <section className="persistent-message">
           <h2 ref={forgetHeading} tabIndex={-1}>{en ? "Forget this context?" : "忘记这项上下文？"}</h2>
           <p>
@@ -667,7 +669,7 @@ export function KernelMemoryPanel({
           >
             {en ? "Inspect copies" : "查看副本清单"}
           </Button>
-          {privacy.status === "cleanup_required" && privacy.details?.plan ? (
+          {!readOnly && privacy.status === "cleanup_required" && privacy.details?.plan ? (
             <Button
               disabled={busy}
               onClick={() =>
@@ -705,6 +707,7 @@ export function KernelMemoryPanel({
                   {plan.blocked.join(", ")}
                 </p>
               ) : null}
+              {!readOnly ? <>
               <label>
                 {en ? "Managed backup action" : "受管备份处理方式"}
                 <select value={copyAction} onChange={event=>{setCopyAction(event.target.value === "retire" ? "retire" : "delete");setCleanupConfirmed(false);}}>
@@ -745,6 +748,7 @@ export function KernelMemoryPanel({
               >
                 {copyAction === "retire" ? en ? "Retain backups and disable restore" : "保留备份并禁用恢复" : en ? "Delete listed copies" : "删除清单中的副本"}
               </Button>
+              </> : null}
             </>
           ) : null}
         </section>

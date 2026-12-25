@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -235,7 +236,7 @@ const trusted = async (
     .toBe(true);
 };
 const createTask = async (goal) => {
-  if(!(await page.getByLabel("待核查论断或任务目标",{exact:true}).isVisible()))await page.getByText("建立新的研究任务或调整材料选择",{exact:true}).click();
+  if(!(await page.getByLabel("待核查论断或任务目标",{exact:true}).isVisible()))await ensureTaskWorkflow(page, "general");
   await page.getByLabel("待核查论断或任务目标", { exact: true }).fill(goal);
   await page
     .getByRole("group", { name: "获准材料版本", exact: true })
@@ -249,16 +250,16 @@ const createTask = async (goal) => {
   return (await command("agent_list"))[0];
 };
 const runDetail = async (id) => command("agent_read", { input: { runId: id } });
-const chooseTask = async (goal) =>
-  page
+const chooseTask = async (goal) => {
+  await showTaskList(page);
+  return page
     .getByRole("listitem")
     .filter({ hasText: goal })
     .getByRole("button")
     .click();
+};
 const appearance = async (theme, en = false) => {
-  await page
-    .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-    .click();
+  await openPreferences(page);
   await page.locator(`input[name="theme"][value="${theme}"]`).check();
   await page
     .getByRole("button", {
@@ -320,8 +321,8 @@ try {
     `http://127.0.0.1:${address.port}/v1`,
   );
   assert.equal(configured.ok, true);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page
     .getByLabel("名称（粘贴文本请带 .txt 或 .md）")
     .fill("Source-A_v1.txt");
   const source = await readFile(
@@ -340,7 +341,7 @@ try {
   await expect(
     page.getByRole("heading", { name: "保存结果", exact: true }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const first = await createTask(
     "Source-A 是否证明工具使用因果性地提高研究信心？",
   );
@@ -434,7 +435,7 @@ try {
     page.getByRole("heading", { name: "保存结果", exact: true }),
   ).toBeVisible();
   records.push("user_review_canonical_effect_receipt");
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   mode = "direction";
   const second = await createTask("先明确核查边界");
   await trusted("批准任务范围", "先明确核查边界");
@@ -457,7 +458,7 @@ try {
   await page.reload();
   await select();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseTask("只核查 Source-A 因果论断的证据边界");
   assert.equal(requests, beforeClose);
   assert.equal((await runDetail(second.id)).run.grantRevision, 2);
@@ -554,7 +555,7 @@ try {
   );
   await appearance("light");
   await shot("agent-zh-light");
-  await page.getByRole("button", { name: "EN", exact: true }).click();
+  await switchLanguage(page, "en");
   await appearance("dark", true);
   await chooseTask(fourth.goal);
   await shot("agent-en-dark");
@@ -581,7 +582,7 @@ try {
   await app.evaluate(({ BrowserWindow }) =>
     BrowserWindow.getAllWindows()[0].setSize(1440, 1000),
   );
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await appearance("dark");
   await shot("agent-zh-dark");
   records.push("zh_en_light_dark_high_contrast_1100_1440_keyboard_200percent");
@@ -589,7 +590,7 @@ try {
   await page.reload();
   await select();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   await chooseTask(first.goal);
   await expect(
     page.getByText("已进入审议，可查看处理结果", { exact: false }),

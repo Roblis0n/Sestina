@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { decodeAnalysisTableJoinAuthorReviewPreview } from "../../apps/research-room/client/src/api/analysis-table-join-dto.js";
 import {
   copyExactV2AnalysisWorkflow,
   exactV2WorkflowForSave,
@@ -17,6 +18,29 @@ import {
 import { resultsMetrics } from "../../apps/research-room/client/src/api/results-dto.js";
 
 describe("Results renderer boundary", () => {
+  it("accepts an author-review preview that preserves both original sources", () => {
+    const source = (runId: string) => ({
+      schemaVersion: "1.0.0", sourceKind: "analysis-job", projectId: "project", runId,
+      jobAttemptId: `attempt-${runId}`, ownerTaskId: "task", ownerAgentId: "agent", goalRevision: 1, grantRevision: 1,
+      executionIdentity: "a".repeat(64), manifestDigest: "b".repeat(64), inputSnapshotDigest: "c".repeat(64), methodDigest: "d".repeat(64),
+      input: { artifactId: "input", revisionId: "revision", parser: "csv", digest: "e".repeat(64), originalDigest: "f".repeat(64) },
+      output: { candidateId: `candidate-${runId}`, name: "statistics.json", digest: "1".repeat(64), bytes: 10 },
+    });
+    const original = [source("run-1"), source("run-2")];
+    const preview = {
+      previewHash: "2".repeat(64), originalText: "original", text: "original", reason: "keep the original scope",
+      decision: { kind: "old_only" }, beforeSourceRefs: original, afterSourceRefs: original,
+    };
+    expect(decodeAnalysisTableJoinAuthorReviewPreview(preview)).toEqual(preview);
+    const revised = {
+      ...preview, text: "revised", decision: { kind: "comparison", group: { kind: "group", group: "甲" } },
+      afterSourceRefs: [original[1], source("run-3")],
+    };
+    expect(decodeAnalysisTableJoinAuthorReviewPreview(revised)).toEqual(revised);
+    expect(() => decodeAnalysisTableJoinAuthorReviewPreview({ ...preview, beforeSourceRefs: [] })).toThrow();
+    expect(() => decodeAnalysisTableJoinAuthorReviewPreview({ ...preview, afterSourceRefs: [] })).toThrow();
+    expect(() => decodeAnalysisTableJoinAuthorReviewPreview({ ...preview, afterSourceRefs: [original[1]] })).toThrow();
+  });
   it("accepts the distinct results workflow without disguising it as literature", () => {
     expect(
       decodeWorkflowInput({

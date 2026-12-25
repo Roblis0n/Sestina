@@ -12,6 +12,7 @@ import {
   type ManuscriptDocument,
 } from "@sestina/core";
 import { type ManuscriptBlock, type ManuscriptSection } from "@sestina/research";
+import { parseExternalManuscriptSnapshot, renderManuscriptHandoffMarkdown } from "../../packages/core/src/manuscript-external-format.js";
 import { agentFixture } from "./agent-fixture.js";
 
 const theorySelection = { briefVersionId: null, design: null, literature: null, results: null, reproductionReportId: null };
@@ -82,6 +83,128 @@ it("preserves ordinary backslashes and identifier underscores while bounding unm
   const unmatchedBracket = `[`.repeat(12_000), unmatchedBackticks = `\`\`${"`a".repeat(6_000)}`;
   expect(parseManuscriptMarkdown(unmatchedBracket).nodes).toEqual([{ type: "unsupported", raw: unmatchedBracket }]);
   expect(parseManuscriptMarkdown(unmatchedBackticks).nodes).toEqual([{ type: "unsupported", raw: unmatchedBackticks }]);
+});
+
+it("exports a reviewed author statement and its exact runs beside the matching manuscript block", async () => {
+  const ref = (runId: string, digest: string) => ({
+    schemaVersion: "1.0.0" as const, sourceKind: "analysis-job" as const, projectId: "project-statement", runId,
+    jobAttemptId: `${runId}-attempt`, ownerTaskId: "task-statement", ownerAgentId: "agent-statement",
+    goalRevision: 1, grantRevision: 1, executionIdentity: "a".repeat(64), manifestDigest: "b".repeat(64),
+    inputSnapshotDigest: "c".repeat(64), methodDigest: "d".repeat(64),
+    input: { artifactId: "rart_input", revisionId: "rrev_input", digest: "e".repeat(64), originalDigest: "f".repeat(64), parser: "csv" },
+    output: { candidateId: `${runId}-output`, name: "statistics.json" as const, digest, bytes: 100 },
+  });
+  const oldRef = ref("run-old", "1".repeat(64)), newRef = ref("run-new", "2".repeat(64));
+  const block: ManuscriptBlock = {
+    id: "statement", kind: "prose", text: "两版甲组由不同观测构成。", basis: "author_claim",
+    sourceRefs: [], citations: [], resultRefs: [oldRef, newRef], resultSources: [], bindings: [],
+    bindingStatus: "unverified", updateStatus: "current",
+  };
+  const document: ManuscriptDocument = {
+    format: "sestina-manuscript-draft", schemaVersion: "1.0.0", projectId: `rprj_${"0".repeat(26)}`, manuscriptId: `rman_${"0".repeat(26)}`,
+    draftId: "draft-statement", parentDraftId: null, previousDraftId: null, version: 1, title: "研究稿件", language: "zh-CN", references: [],
+    terminology: [], selection: { ...theorySelection, revisionEvidence: [] },
+    sections: [{ id: "results-section", kind: "results", title: "结果", blocks: [block] }],
+  };
+  const identity = {
+    projectId: document.projectId, manuscriptId: document.manuscriptId, draftId: document.draftId,
+    artifactId: "rart_manuscript", revisionId: "rrev_manuscript", receiptId: "receipt-statement", revisionDigest: "a".repeat(64),
+    title: document.title, language: document.language, version: 1,
+  };
+  const statement = {
+    blockId: block.id, resultMaterialRef: { artifactId: "rart_results", revisionId: "rrev_v3", version: 3 },
+    status: "current" as const,
+    review: { target: { artifactId: "rart_results", revisionId: "rrev_v2", version: 2 },
+      decision: { kind: "comparison" as const, group: { kind: "group" as const, group: "甲" } }, reason: "作者核对两次输出后选择比较。" },
+    outputs: [{ role: "old" as const, ref: oldRef }, { role: "new" as const, ref: newRef }],
+  };
+  const projection = createManuscriptExportProjection(document, identity, new Map(), new Map([[block.id, statement]]));
+  const exported = projection.sections[0]?.blocks[0], appendix = projection.sourceAppendix.find(item => item.blockId === block.id);
+  expect(exported?.originalText).toBe(block.text);
+  expect(exported?.authorStatement).toEqual(statement);
+  expect(appendix?.lines.join("\n")).toContain("rart_results@rrev_v3");
+  expect(appendix?.lines.join("\n")).toContain("rart_results@rrev_v2");
+  expect(appendix?.lines.join("\n")).toContain("甲");
+  expect(appendix?.lines.join("\n")).toContain(statement.review.reason);
+  expect(appendix?.lines.join("\n")).toContain(oldRef.runId);
+  expect(appendix?.lines.join("\n")).toContain(newRef.runId);
+  const xml = required(unzipEntries(await createManuscriptDocx(projection))["word/document.xml"], "word_document").toString("utf8");
+  expect(xml).toContain(block.text);
+  expect(xml).toContain(statement.review.reason);
+  expect(xml).toContain(oldRef.runId);
+  expect(xml).toContain(newRef.runId);
+
+  const source = { text: block.text, reason: statement.review.reason };
+  const originalWithSource = createManuscriptExportProjection(document, identity, new Map(), new Map([[block.id, { ...statement, source }]]));
+  expect(originalWithSource).toEqual(projection);
+  const expandedBlock = { ...block, text: `${block.text}\n\n新增的表图阅读说明。` };
+  const expandedDocument = { ...document, sections: [{ ...document.sections[0]!, blocks: [expandedBlock] }] };
+  const expanded = createManuscriptExportProjection(expandedDocument, identity, new Map(), new Map([[block.id, { ...statement, source }]]));
+  expect(expanded.sourceAppendix.find(item => item.blockId === block.id)?.lines).toContain(block.text);
+  const expandedXml = required(unzipEntries(await createManuscriptDocx(expanded))["word/document.xml"], "expanded_word").toString("utf8");
+  expect(expandedXml).toContain("复核对应的作者原句");
+  expect(expandedXml).toContain(block.text);
+
+  const retained = {
+    ...statement,
+    review: { ...statement.review, decision: { kind: "old_only" as const }, reason: "保留原句及其两版比较的适用范围。" },
+  };
+  const retainedProjection = createManuscriptExportProjection(document, identity, new Map(), new Map([[block.id, retained]]));
+  const retainedLines = retainedProjection.sourceAppendix.find(item => item.blockId === block.id)?.lines.join("\n");
+  expect(retainedLines).toContain("保留原句的原适用范围");
+  expect(retainedLines).toContain(oldRef.output.digest);
+  expect(retainedLines).toContain(newRef.output.digest);
+
+  const artifactId = `rart_${"1".repeat(26)}`, revisionId = `rrev_${"2".repeat(26)}`;
+  const wording = "两版甲组由不同记录构成。新版甲组仅包含第 4 条观测。";
+  const manuscriptReview = {
+    scope: "manuscript_wording" as const,
+    target: { artifactId, revisionId: `rrev_${"3".repeat(26)}`, draftId: "draft-before-review", blockId: block.id },
+    text: wording, reason: "第 1、2 条进入丙组，第 4 条进入甲组，作者保留「仅」。",
+    group: statement.review.decision.group, sources: { old: oldRef, new: newRef },
+  };
+  const wordingDocument = { ...document, sections: [{ ...required(document.sections[0], "results_section"),
+    blocks: [{ ...block, text: wording, statementReview: manuscriptReview }] }] };
+  const { review: resultsReview, ...statementReferences } = statement;
+  const wordingProjection = createManuscriptExportProjection(wordingDocument, { ...identity, artifactId, revisionId },
+    new Map(), new Map([[block.id, { ...statementReferences, manuscriptReview }]]));
+  const wordingLines = wordingProjection.sourceAppendix.find(item => item.blockId === block.id)?.lines.join("\n") ?? "";
+  expect(wordingLines).toContain("作者对稿件措辞的判断");
+  for (const value of [wording, manuscriptReview.reason, "甲", manuscriptReview.target.revisionId, oldRef.output.digest, newRef.output.digest])
+    expect(wordingLines).toContain(value);
+  expect(wordingLines).not.toContain(resultsReview.reason);
+  const wordingXml = required(unzipEntries(await createManuscriptDocx(wordingProjection))["word/document.xml"], "word_document").toString("utf8");
+  expect(wordingXml).toContain(manuscriptReview.reason);
+
+  for (const [kind, role, source, label, absentRun] of [
+    ["old_only", "old", oldRef, "仅旧版", newRef.runId],
+    ["new", "new", newRef, "仅新版", oldRef.runId],
+  ] as const) {
+    const single = { ...statement, review: { ...statement.review, decision: { kind } }, outputs: [{ role, ref: source }] };
+    const singleDocument = { ...document, sections: [{ ...required(document.sections[0], "results_section"), blocks: [{ ...block, resultRefs: [source] }] }] };
+    const singleProjection = createManuscriptExportProjection(singleDocument, identity, new Map(), new Map([[block.id, single]]));
+    const singleLines = singleProjection.sourceAppendix.find(item => item.blockId === block.id)?.lines.join("\n") ?? "";
+    expect(singleLines).toContain(label);
+    expect(singleLines).toContain(source.runId);
+    expect(singleLines).not.toContain(absentRun);
+  }
+
+  const kept = { blockId: statement.blockId, resultMaterialRef: statement.resultMaterialRef,
+    status: "review_required" as const, outputs: [{ role: null, ref: oldRef }] };
+  const keptDocument = { ...document, sections: [{ ...required(document.sections[0], "results_section"), blocks: [{ ...block, text: "整稿手改后的句子。", resultRefs: [oldRef], updateStatus: "review_required" as const }] }] };
+  const keptProjection = createManuscriptExportProjection(keptDocument, identity, new Map(), new Map([[block.id, kept]]));
+  const keptLines = keptProjection.sourceAppendix.find(item => item.blockId === block.id)?.lines.join("\n") ?? "";
+  expect(keptLines).toContain("review_required");
+  expect(keptLines).toContain(oldRef.runId);
+  expect(keptLines).not.toContain(statement.review.reason);
+  expect(keptLines).not.toContain(newRef.runId);
+  const keptMarkdown = renderManuscriptHandoffMarkdown(keptDocument, keptProjection, true);
+  expect(keptMarkdown).toContain("作者说明待复核");
+  expect(keptMarkdown).not.toContain(statement.review.reason);
+  const returned = parseExternalManuscriptSnapshot({ bytes: Buffer.from(keptMarkdown), format: "markdown", projection: keptProjection,
+    baseMarkdown: renderManuscriptHandoffMarkdown(keptDocument, keptProjection) });
+  expect(returned.blocks).toMatchObject([{ blockId: block.id, externalText: "整稿手改后的句子。" }]);
+  expect(returned.unmapped).toEqual([]);
 });
 
 it("exports only the exact adopted manuscript identity into a common deterministic editable DOCX projection", async () => {

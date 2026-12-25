@@ -238,12 +238,14 @@ export function AgentMemoryProposal({
   candidateId,
   en,
   disabled,
+  readOnly = false,
 }: {
   projectId: string;
   runId: string;
   candidateId: string;
   en: boolean;
   disabled: boolean;
+  readOnly?: boolean;
 }) {
   const [proposal, setProposal] = useState<{
     projectStateRevision: number;
@@ -430,7 +432,7 @@ export function AgentMemoryProposal({
               "The memory candidate is saved. Confirm it before selecting it for another task.",
             )}
           </p>
-          <KernelMemoryPanel projectId={projectId} en={en} embedded />
+          <KernelMemoryPanel projectId={projectId} en={en} embedded readOnly={readOnly} />
         </>
       )}
     </div>

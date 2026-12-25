@@ -8,7 +8,8 @@ import {
   decodeFigurePrepareResult,
   decodeFigureReadResult,
   decodeFigureSaveResult,
-  type FigureDocumentDto,
+  isComparisonFigureDocument,
+  type SingleFigureDocumentDto,
   type FigureGroupSelection,
   type FigureListDto,
   type FigurePreviewResultDto,
@@ -18,9 +19,10 @@ import {
 import type { ResultsSourceDto } from "../../api/results-dto.js";
 import { Button } from "../primitives/Button.js";
 import { FigureAssetImage } from "./FigureAssetImage.js";
+import { GroupMeanComparisonRevision } from "./GroupMeanComparisonFigure.js";
 import { figureSettingsForSource, figureGroupIdentityKey, figureEmptyMessage, moveFigureGroup } from "./figure-ui-model.js";
 
-function exactGroup(figure: FigureDocumentDto, key: string) {
+function exactGroup(figure: SingleFigureDocumentDto, key: string) {
   return figure.plotData.points.find((point) => figureGroupIdentityKey(point.identity) === key);
 }
 
@@ -33,12 +35,12 @@ function displayReason(reason: string | null, en: boolean) {
   return reason ?? (en ? "Defined" : "有定义");
 }
 
-function settingsFrom(document: FigureDocumentDto): FigureSettings {
+function settingsFrom(document: SingleFigureDocumentDto): FigureSettings {
   const { sourceId, metric, layoutVersion, termId, groups, showSampleStandardDeviation, precision, title, caption, altText, authorExplanation } = document.spec;
   return { sourceId, metric, ...(termId ? { termId } : {}), ...(layoutVersion ? { layoutVersion } : {}), groups: structuredClone(groups), showSampleStandardDeviation, precision, title, caption, altText, authorExplanation };
 }
 
-function previewFromDocument(document: FigureDocumentDto): FigurePreviewResultDto {
+function previewFromDocument(document: SingleFigureDocumentDto): FigurePreviewResultDto {
   return { status: "ready", previewHash: document.previewHash, spec: document.spec, plotData: document.plotData, assets: document.assets, issues: [] };
 }
 
@@ -60,7 +62,7 @@ export function ResultsFigurePanel({
   const [list, setList] = useState<FigureListDto>();
   const [preview, setPreview] = useState<FigurePreviewResultDto>();
   const [saved, setSaved] = useState<FigureReadResultDto>();
-  const [comparisonBase, setComparisonBase] = useState<FigureDocumentDto>();
+  const [comparisonBase, setComparisonBase] = useState<SingleFigureDocumentDto>();
   const [selectedDraft, setSelectedDraft] = useState("");
   const [selectedAdopted, setSelectedAdopted] = useState("");
   const [reason, setReason] = useState("");
@@ -97,10 +99,19 @@ export function ResultsFigurePanel({
     setPreview(undefined); setExported("");
   };
   const chooseSource = (sourceId: string) => {
+    if (saved && isComparisonFigureDocument(saved.document)) { setSaved(undefined); setSelectedDraft(""); setSelectedAdopted(""); }
     const next = sources.find((item) => item.sourceId === sourceId);
     if (!next) { setSettings(undefined); setPreview(undefined); return; }
     setSettings((current) => figureSettingsForSource(current, next, en));
     setPreview(undefined); setExported("");
+  };
+  const showDocument = (result: FigureReadResultDto) => {
+    setSaved(result);
+    const document = isComparisonFigureDocument(result.document) ? undefined : result.document;
+    setComparisonBase(document);
+    setSettings(document ? settingsFrom(document) : undefined);
+    setPreview(document ? previewFromDocument(document) : undefined);
+    setReason(""); setExported("");
   };
   const loadFigures = () => perform(async () => {
     const result = await researchRoomApi.kernel(projectId, "figures_list", { input: {} }, decodeFigureList);
@@ -109,16 +120,14 @@ export function ResultsFigurePanel({
   });
   const loadDraft = (figureId: string, draftId: string) => perform(async () => {
     const result = await researchRoomApi.kernel(projectId, "figures_read", { input: { figureId, draftId } }, decodeFigureReadResult);
-    setSaved(result); setComparisonBase(result.document); setSelectedDraft(`${figureId}\u001f${draftId}`); setSelectedAdopted("");
-    setSettings(settingsFrom(result.document)); setPreview(previewFromDocument(result.document)); setExported("");
+    showDocument(result); setSelectedDraft(`${figureId}\u001f${draftId}`); setSelectedAdopted("");
   });
   const loadAdopted = (key: string) => perform(async () => {
     const selected = list?.adopted.find((item) => adoptedChoiceKey(item) === key);
     if (!selected) return;
     const result = await researchRoomApi.kernel(projectId, "figures_read", { input: { artifactId: selected.artifactId, revisionId: selected.revisionId } }, decodeFigureReadResult);
     if (result.adoption?.artifactId !== selected.artifactId || result.adoption.revisionId !== selected.revisionId) throw Error("exact_figure_adoption_mismatch");
-    setSaved(result); setComparisonBase(result.document); setSelectedDraft(`${result.document.figureId}\u001f${result.document.draftId}`); setSelectedAdopted(key);
-    setSettings(settingsFrom(result.document)); setPreview(previewFromDocument(result.document)); setExported("");
+    showDocument(result); setSelectedDraft(`${result.document.figureId}\u001f${result.document.draftId}`); setSelectedAdopted(key);
   });
   const generate = () => perform(async () => {
     if (!settings || !source) throw Error("verified_result_source_required");
@@ -135,6 +144,7 @@ export function ResultsFigurePanel({
     const key = JSON.stringify(body);
     if (saveOperation.current?.key !== key) saveOperation.current = { key, requestId: crypto.randomUUID() };
     const result = await researchRoomApi.kernel(projectId, "figures_save", { input: { ...body, requestId: saveOperation.current.requestId } }, decodeFigureSaveResult);
+    if (isComparisonFigureDocument(result.document)) throw Error("invalid_figure_projection");
     saveOperation.current = null;
     setSaved(result); setComparisonBase(result.document); setSelectedDraft(`${result.document.figureId}\u001f${result.document.draftId}`); setSelectedAdopted("");
     setNotice(say(`已保存图形草稿 v${result.document.version}。请核对精确来源、点表和图像后准备 Review。`, `Saved figure draft v${result.document.version}. Inspect the exact source, point table and image before preparing Review.`));
@@ -159,6 +169,7 @@ export function ResultsFigurePanel({
   });
 
   const pointRows = preview?.plotData?.points ?? [];
+  const savedComparison = saved && isComparisonFigureDocument(saved.document) ? saved.document : undefined;
   const oldFigure = comparisonBase;
   const comparisonKeys = oldFigure && preview?.plotData
     ? [...new Set([...oldFigure.plotData.points.map((point) => figureGroupIdentityKey(point.identity)), ...preview.plotData.points.map((point) => figureGroupIdentityKey(point.identity))])]
@@ -172,10 +183,10 @@ export function ResultsFigurePanel({
     </div>
     {list && <div className="results-figure-library">
       <label>{say("继续编辑已保存图形草稿", "Continue editing a saved figure draft")}<select aria-label={say("继续编辑已保存图形草稿", "Continue editing a saved figure draft")} disabled={busy} value={selectedDraft} onChange={(event) => { if (!event.target.value) { setSelectedDraft(""); setSaved(undefined); setComparisonBase(undefined); setPreview(undefined); return; } const [figureId, draftId] = event.target.value.split("\u001f"); if (figureId && draftId) void loadDraft(figureId, draftId); }}><option value="">{say("新建图形草稿", "New figure draft")}</option>{list.figures.flatMap((figure) => figure.draftIds.map((draftId) => <option key={`${figure.figureId}\u001f${draftId}`} value={`${figure.figureId}\u001f${draftId}`} disabled={!figure.available || draftId.startsWith("unavailable:")}>{figure.title} · {figure.figureId} · {draftId}{!figure.available ? ` · ${figure.reason ?? say("不可用", "unavailable")}` : ""}</option>))}</select></label>
-      <label>{say("从确切已采纳图形开始修改／比较", "Edit or compare from an exact adopted figure")}<select aria-label={say("从确切已采纳图形开始修改／比较", "Edit or compare from an exact adopted figure")} disabled={busy} value={selectedAdopted} onChange={(event) => { if (event.target.value) void loadAdopted(event.target.value); }}><option value="">{say("选择已采纳图形版本", "Choose an adopted figure revision")}</option>{list.adopted.map((item) => <option key={adoptedChoiceKey(item)} value={adoptedChoiceKey(item)} disabled={!item.available}>{item.title} · {item.artifactId}@{item.revisionId} · {item.status === "current" ? say("当前", "current") : item.status === "newer_available" ? say("有较新来源", "newer source available") : say("不可用", "unavailable")}</option>)}</select></label>
+      <label>{say("从确切已采纳图形开始修改／比较", "Edit or compare from an exact adopted figure")}<select aria-label={say("从确切已采纳图形开始修改／比较", "Edit or compare from an exact adopted figure")} disabled={busy} value={selectedAdopted} onChange={(event) => { if (event.target.value) void loadAdopted(event.target.value); else setSelectedAdopted(""); }}><option value="">{say("选择已采纳图形版本", "Choose an adopted figure revision")}</option>{list.adopted.map((item) => <option key={adoptedChoiceKey(item)} value={adoptedChoiceKey(item)} disabled={!item.available}>{item.title} · {item.artifactId}@{item.revisionId} · {item.status === "current" ? say("当前", "current") : item.status === "newer_available" ? say("有较新来源", "newer source available") : say("不可用", "unavailable")}</option>)}</select></label>
     </div>}
     {!sources.length && <p role="status">{say("暂无可用于图形的已核验 Results 来源。", "No verified Results source is available for figures.")}</p>}
-    <fieldset disabled={busy || readOnly}>
+    {!savedComparison && <fieldset disabled={busy || readOnly}>
       <legend>{say("图形规格", "Figure specification")}</legend>
       <label>{say("精确 Results 来源", "Exact Results source")}<select aria-label={say("图形 Results 来源", "Figure Results source")} value={settings?.sourceId ?? ""} onChange={(event) => { chooseSource(event.target.value); }}><option value="">{say("选择已核验结果", "Choose a verified result")}</option>{sources.map((item) => <option key={item.sourceId} value={item.sourceId}>{item.ref.sourceKind} · {item.ref.runId} · {item.ref.jobAttemptId} · {item.ref.output.name} · {item.ref.output.digest.slice(0, 12)}</option>)}</select></label>
       {source && settings && <>
@@ -209,9 +220,11 @@ export function ResultsFigurePanel({
         <div className="action-row"><Button disabled={!settings.groups.length || !metricSupported.has(settings.metric)} onClick={() => void generate()}>{say("生成／重新核对图形预览", "Generate or refresh figure preview")}</Button>{preview?.status === "ready" && <Button variant="primary" disabled={!preview.assets || !preview.plotData} onClick={() => void saveFigure()}>{say("保存为新的不可变图形草稿版本", "Save as a new immutable figure draft version")}</Button>}</div>
       </>}
       {!source && settings && <p role="status">{say("该图形的来源已不在当前已核验结果列表中。请重新选择确切可用来源；无法重建时不要使用缓存图。", "This figure’s source is absent from the current verified Results list. Choose an exact available source; do not reuse cached output when it cannot be re-established.")}</p>}
-    </fieldset>
+    </fieldset>}
     {error && <p className="inline-error" role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    {savedComparison && saved && <GroupMeanComparisonRevision key={selectedAdopted || selectedDraft || savedComparison.draftId} projectId={projectId} en={en} readOnly={readOnly}
+      initialResult={{ ...saved, document: savedComparison }} sources={sources} busy={busy} perform={perform} onSaved={setSaved} onReview={onReview} />}
     {preview && <section className="results-figure-preview" aria-label={say("图形与数值预览", "Figure and values preview")}>
       <h3>{say("预览状态", "Preview status")}: {preview.status === "ready" ? say("可核对", "Ready to inspect") : preview.status === "unsupported" ? say("不支持此输入／超出限制", "Unsupported input or limit exceeded") : say("渲染失败", "Rendering failed")}</h3>
       {preview.spec && <p>{say("预览摘要", "Preview hash")}: {preview.previewHash} · {say("规格来源", "Source")}: {preview.spec.source.ref.runId} · {preview.spec.source.ref.jobAttemptId} · {preview.spec.source.projectionDigest}</p>}
@@ -228,11 +241,12 @@ export function ResultsFigurePanel({
         {preview.spec?.caption && <p><strong>{say("作者图注", "Author caption")}:</strong> {preview.spec.caption}</p>}
       </>}
       {oldFigure && preview.plotData && preview.previewHash !== oldFigure.previewHash && <details open><summary>{say("旧版本与新预览逐组比较", "Compare saved version and new preview by group")}</summary><div className="manuscript-diff-columns"><section><h4>{say("旧版本来源方法与准备", "Previous source method and preparation")}</h4><p>{oldFigure.spec.source.ref.runId} · {oldFigure.spec.source.ref.jobAttemptId} · {oldFigure.spec.source.ref.output.digest} · {oldFigure.spec.source.projectionDigest}</p><pre>{JSON.stringify({ method: oldFigure.spec.source.projection.method, preparationCommitment: oldFigure.spec.source.projection.preparationCommitment ?? null, coverage: oldFigure.plotData.coverage }, null, 2)}</pre></section><section><h4>{say("新预览来源方法与准备", "New preview source method and preparation")}</h4><p>{preview.spec?.source.ref.runId ?? "?"} · {preview.spec?.source.ref.jobAttemptId ?? "?"} · {preview.spec?.source.ref.output.digest ?? "?"} · {preview.spec?.source.projectionDigest ?? "?"}</p><pre>{JSON.stringify({ method: preview.spec?.source.projection.method ?? null, preparationCommitment: preview.spec?.source.projection.preparationCommitment ?? null, coverage: preview.plotData.coverage }, null, 2)}</pre></section></div><div className="manuscript-preview-table-wrap" tabIndex={0} role="region" aria-label={say("旧新图形数值比较", "Old and new figure values comparison")}><table><thead><tr><th>{say("身份", "Identity")}</th><th>{say("旧值 / n / 单位", "Old value / n / unit")}</th><th>{say("新值 / n / 单位", "New value / n / unit")}</th><th>{say("定义状态", "Defined status")}</th></tr></thead><tbody>{comparisonKeys.map((key) => { const oldPoint = exactGroup(oldFigure, key), newPoint = preview.plotData?.points.find((point) => figureGroupIdentityKey(point.identity) === key); return <tr key={key}><th scope="row">{oldPoint?.label ?? newPoint?.label ?? key}</th><td>{oldPoint ? `${displayRaw(oldPoint.rawValue, en)} / n=${oldPoint.effectiveN} / ${oldPoint.unit ?? say("单位未知", "unit unknown")}` : say("组别新增", "new group")}</td><td>{newPoint ? `${displayRaw(newPoint.rawValue, en)} / n=${newPoint.effectiveN} / ${newPoint.unit ?? say("单位未知", "unit unknown")}` : say("组别未选／不存在", "group unselected or absent")}</td><td>{oldPoint ? displayReason(oldPoint.undefinedReason, en) : "—"} → {newPoint ? displayReason(newPoint.undefinedReason, en) : "—"}</td></tr>; })}</tbody></table></div></details>}
-      {saved && <section aria-label={say("已保存图形版本", "Saved figure revision")}><h3>{say("已保存图形", "Saved figure")}: {saved.document.figureId} · {saved.document.draftId} · v{saved.document.version}</h3><p>{say("规格版本", "Specification version")}: {saved.document.schemaVersion} · {saved.document.assets.renderVersion}{saved.document.assets.fontFamily ? ` · ${say("字体", "Font")}: ${saved.document.assets.fontFamily}` : ""} · {say("来源状态", "Source status")}: {saved.sourceState.status}{saved.sourceState.reason ? ` · ${saved.sourceState.reason}` : ""}</p><p>{say("SVG", "SVG")}: {saved.document.assets.svg.bytes} bytes · {saved.document.assets.svg.digest} · PNG {saved.document.assets.png.width}×{saved.document.assets.png.height} · {saved.document.assets.png.bytes} bytes · {saved.document.assets.png.digest}</p>
+    </section>}
+    {saved && !savedComparison && preview && <section aria-label={say("已保存图形版本", "Saved figure revision")}><h3>{say("已保存图形", "Saved figure")}: {saved.document.figureId} · {saved.document.draftId} · v{saved.document.version}</h3><p>{say("规格版本", "Specification version")}: {saved.document.schemaVersion} · {saved.document.assets.renderVersion}{saved.document.assets.fontFamily ? ` · ${say("字体", "Font")}: ${saved.document.assets.fontFamily}` : ""} · {say("来源状态", "Source status")}: {saved.sourceState.status}{saved.sourceState.reason ? ` · ${saved.sourceState.reason}` : ""}</p><p>{say("SVG", "SVG")}: {saved.document.assets.svg.bytes} bytes · {saved.document.assets.svg.digest} · PNG {saved.document.assets.png.width}×{saved.document.assets.png.height} · {saved.document.assets.png.bytes} bytes · {saved.document.assets.png.digest}</p>
         {saved.adoption ? <p>{say("确切采纳版本", "Exact adopted revision")}: {saved.adoption.artifactId}@{saved.adoption.revisionId} · {saved.adoption.revisionDigest}</p> : <><label>{say("准备 Review 理由", "Reason for Review")}<textarea aria-label={say("图形采纳 Review 理由", "Figure adoption Review reason")} rows={2} value={reason} onChange={(event) => { setReason(event.target.value); }} /></label><Button disabled={busy || readOnly || !reason.trim()} onClick={() => void prepare()}>{say("准备图形正式采纳 Review", "Prepare figure adoption Review")}</Button></>}
         <div className="action-row"><Button variant="quiet" disabled={!saved.adoption || !desktop() || busy} onClick={() => { if (saved.adoption) void exportExact(saved.adoption.artifactId, saved.adoption.revisionId, "svg", saved.document.assets.svg.digest); }}>{say("导出确切已采纳 SVG", "Export exact adopted SVG")}</Button><Button variant="quiet" disabled={!saved.adoption || !desktop() || busy} onClick={() => { if (saved.adoption) void exportExact(saved.adoption.artifactId, saved.adoption.revisionId, "png", saved.document.assets.png.digest); }}>{say("导出确切已采纳 PNG", "Export exact adopted PNG")}</Button></div>
         {exported && <p role="status">{exported}</p>}
-      </section>}
     </section>}
+    {savedComparison && saved?.adoption && <div className="action-row"><Button variant="quiet" disabled={!desktop() || busy} onClick={() => { if (saved.adoption) void exportExact(saved.adoption.artifactId, saved.adoption.revisionId, "svg", saved.document.assets.svg.digest); }}>{say("导出确切已采纳 SVG", "Export exact adopted SVG")}</Button><Button variant="quiet" disabled={!desktop() || busy} onClick={() => { if (saved.adoption) void exportExact(saved.adoption.artifactId, saved.adoption.revisionId, "png", saved.document.assets.png.digest); }}>{say("导出确切已采纳 PNG", "Export exact adopted PNG")}</Button>{exported && <p role="status">{exported}</p>}</div>}
   </section>;
 }

@@ -38,6 +38,37 @@ export interface FigureSpecDto extends FigureSettings {
     verification: "not_assessed";
   };
 }
+export interface ComparisonFigureSettings {
+  kind: "group-mean-comparison";
+  language: "zh-CN" | "en";
+  oldSourceId: string;
+  newSourceId: string;
+  oldLabel: string;
+  newLabel: string;
+  groups: FigureGroupSelection[];
+  precision: number;
+  title: string;
+  caption: string;
+  altText: string;
+  authorExplanation: string;
+}
+type ComparisonRole = "old" | "new";
+export interface ComparisonFigureSpecDto extends ComparisonFigureSettings {
+  schemaVersion: "1.0.0";
+  sources: Record<ComparisonRole, FigureSpecDto["source"]>;
+  copyAuthorship: FigureSpecDto["copyAuthorship"];
+}
+export interface ComparisonFigureSideDto {
+  role: ComparisonRole;
+  rawValue: number | null;
+  valueDisplay: string | null;
+  effectiveN: number;
+  reason: "group_absent" | "no_valid_values" | null;
+  binding: ResultsBindingDto | null;
+  countBinding: ResultsBindingDto | null;
+  x: number | null;
+  y: number;
+}
 export interface FigurePointDto {
   id: string;
   identity: FigureGroupIdentity;
@@ -81,6 +112,16 @@ export interface FigurePlotDataDto {
     ticks: number[];
   };
   points: FigurePointDto[];
+  layout: Record<string, unknown>;
+  plotDataDigest: string;
+}
+export interface ComparisonFigurePlotDataDto {
+  schemaVersion: "1.0.0";
+  kind: "group-mean-comparison";
+  language: ComparisonFigureSettings["language"];
+  sources: Record<ComparisonRole, Omit<FigureSpecDto["source"], "projection"> & { role: ComparisonRole }>;
+  rows: { id: string; identity: FigureGroupIdentity; label: string; old: ComparisonFigureSideDto; new: ComparisonFigureSideDto }[];
+  axis: FigurePlotDataDto["axis"];
   layout: Record<string, unknown>;
   plotDataDigest: string;
 }
@@ -130,6 +171,10 @@ export interface FigurePreviewResultDto {
   assets: FigureAssetsDto | null;
   issues: FigureIssueDto[];
 }
+export interface ComparisonFigurePreviewResultDto extends Omit<FigurePreviewResultDto, "spec" | "plotData"> {
+  spec: ComparisonFigureSpecDto | null;
+  plotData: ComparisonFigurePlotDataDto | null;
+}
 export interface FigureAdoptionDto {
   figureId: string;
   draftId: string;
@@ -140,7 +185,7 @@ export interface FigureAdoptionDto {
   revisionDigest: string;
   artifactKind: "figure";
 }
-export interface FigureDocumentDto {
+interface FigureDocumentBaseDto {
   format: "sestina-figure-draft";
   schemaVersion: "1.0.0";
   projectId: string;
@@ -148,15 +193,20 @@ export interface FigureDocumentDto {
   draftId: string;
   parentDraftId: string | null;
   version: number;
-  spec: FigureSpecDto;
-  plotData: FigurePlotDataDto;
   assets: FigureAssetsDto;
   previewHash: string;
+}
+export type SingleFigureDocumentDto = FigureDocumentBaseDto & { spec: FigureSpecDto; plotData: FigurePlotDataDto };
+export type ComparisonFigureDocumentDto = FigureDocumentBaseDto & { spec: ComparisonFigureSpecDto; plotData: ComparisonFigurePlotDataDto };
+export type FigureDocumentDto = SingleFigureDocumentDto | ComparisonFigureDocumentDto;
+export function isComparisonFigureDocument(document: FigureDocumentDto): document is ComparisonFigureDocumentDto {
+  return document.spec.kind === "group-mean-comparison";
 }
 export interface FigureReadResultDto {
   document: FigureDocumentDto;
   adoption: FigureAdoptionDto | null;
   sourceState: FigureSourceStateDto;
+  sourceStates?: Record<ComparisonRole, FigureSourceStateDto>;
 }
 export interface FigureSourceStateDto {
   sourceId: string;
@@ -255,10 +305,10 @@ function decodeSourceRef(value: unknown): ResultsSourceRefDto {
   return v as ResultsSourceRefDto;
 }
 
-function sameSourceRef(a: ResultsSourceRefDto, b: ResultsSourceRefDto): boolean {
+export function sameFigureSourceRef(a: ResultsSourceRefDto, b: ResultsSourceRefDto): boolean {
   return a.sourceKind === b.sourceKind && a.runId === b.runId && a.jobAttemptId === b.jobAttemptId && a.executionIdentity === b.executionIdentity &&
     a.output.candidateId === b.output.candidateId && a.output.name === b.output.name && a.output.digest === b.output.digest && a.output.bytes === b.output.bytes &&
-    (a.input?.digest ?? null) === (b.input?.digest ?? null);
+    a.input?.digest === b.input?.digest && a.input?.artifactId === b.input?.artifactId && a.input?.revisionId === b.input?.revisionId;
 }
 
 function decodeSpec(value: unknown): FigureSpecDto {
@@ -269,11 +319,35 @@ function decodeSpec(value: unknown): FigureSpecDto {
   const ref = decodeSourceRef(source.ref);
   const projections = decodeResultsSources({ sources: [source.projection] });
   const projection = projections.sources[0];
-  if (!projection?.sourceId || projection.sourceId !== settings.sourceId || !sameSourceRef(decodeSourceRef(projection.ref), ref)) throw Error("invalid_figure_projection");
+  if (!projection?.sourceId || projection.sourceId !== settings.sourceId || !sameFigureSourceRef(decodeSourceRef(projection.ref), ref)) throw Error("invalid_figure_projection");
   if ((projection.method.id === "welch-two-sample") !== (settings.metric === "meanDifference") ||
       (projection.method.id === "ols-hc3") !== (settings.metric === "coefficient") ||
       v.kind !== (settings.metric === "coefficient" ? "ols-coefficient-ci" : settings.metric === "meanDifference" ? "welch-mean-difference-ci" : "descriptive-summary-point")) throw Error("invalid_figure_projection");
   return { ...settings, schemaVersion: "1.0.0", kind: v.kind as FigureSpecDto["kind"], source: { sourceId: source.sourceId, ref, projection, projectionDigest: source.projectionDigest }, copyAuthorship: copyAuthorship as unknown as FigureSpecDto["copyAuthorship"] };
+}
+
+function decodeComparisonSpec(value: unknown): ComparisonFigureSpecDto {
+  const v = object(value), sources = object(v.sources), authorship = object(v.copyAuthorship);
+  const { language, oldSourceId, newSourceId, oldLabel, newLabel, precision, title, caption, altText, authorExplanation } = v;
+  if (v.kind !== "group-mean-comparison" || v.schemaVersion !== "1.0.0" || !text(oldSourceId) || !oldSourceId || !text(newSourceId) || !newSourceId || oldSourceId === newSourceId ||
+      (language !== "zh-CN" && language !== "en") ||
+      !text(oldLabel) || !oldLabel.trim() || !text(newLabel) || !newLabel.trim() || oldLabel === newLabel || !safeInteger(precision) || precision > 12 ||
+      !text(title) || !text(caption) || !text(altText) || !text(authorExplanation) || !Array.isArray(v.groups) || !v.groups.length || v.groups.length > 32 ||
+      authorship.caption !== "user" || authorship.authorExplanation !== "user" || authorship.verification !== "not_assessed") throw Error("invalid_figure_projection");
+  const groups = v.groups.map(decodeGroupSelection);
+  if (new Set(groups.map(group => JSON.stringify(group.identity))).size !== groups.length) throw Error("invalid_figure_projection");
+  const side = (value: unknown, sourceId: string): FigureSpecDto["source"] => {
+    const v = object(value), ref = decodeSourceRef(v.ref);
+    const projection = decodeResultsSources({ sources: [v.projection] }).sources[0];
+    if (projection?.status !== "completed" || projection.method.id !== "descriptive-statistics" || projection.method.version !== "2.0.0" ||
+        !digest(v.projectionDigest) || v.sourceId !== sourceId || projection.sourceId !== sourceId || !sameFigureSourceRef(decodeSourceRef(projection.ref), ref))
+      throw Error("invalid_figure_projection");
+    return { sourceId, ref, projection, projectionDigest: v.projectionDigest };
+  };
+  const old = side(sources.old, oldSourceId), next = side(sources.new, newSourceId);
+  if (old.ref.runId === next.ref.runId) throw Error("invalid_figure_projection");
+  return { schemaVersion: v.schemaVersion, kind: v.kind, language, oldSourceId, newSourceId, oldLabel, newLabel, groups, precision, title, caption, altText, authorExplanation,
+    sources: { old, new: next }, copyAuthorship: { caption: authorship.caption, authorExplanation: authorship.authorExplanation, verification: authorship.verification } };
 }
 
 function decodePointBinding(value: unknown, sourceId: string, metric: string, identity: FigureGroupIdentity): ResultsBindingDto {
@@ -308,7 +382,7 @@ function decodePoint(value: unknown, metric: FigureMetric, sourceId: string, met
 function decodePlotData(value: unknown, spec: FigureSpecDto): FigurePlotDataDto {
   const v = object(value), axis = object(v.axis), sourceRef = decodeSourceRef(v.sourceRef), projectionMethod = spec.source.projection.method;
   if (v.schemaVersion !== "1.0.0" || v.kind !== spec.kind || v.metric !== spec.metric || v.sourceId !== spec.source.sourceId ||
-      !sameSourceRef(sourceRef, spec.source.ref) || !digest(v.projectionDigest) || v.projectionDigest !== spec.source.projectionDigest || v.methodVersion !== projectionMethod.version ||
+      !sameFigureSourceRef(sourceRef, spec.source.ref) || !digest(v.projectionDigest) || v.projectionDigest !== spec.source.projectionDigest || v.methodVersion !== projectionMethod.version ||
       !["ready", "no_valid_values"].includes(String(v.status)) || !text(v.title) || v.title !== spec.title || !text(v.caption) || v.caption !== spec.caption || !text(v.altText) || v.altText !== spec.altText || typeof v.showSampleStandardDeviation !== "boolean" || v.showSampleStandardDeviation !== spec.showSampleStandardDeviation ||
       !safeInteger(v.precision) || v.precision > 12 || (v.metric !== "mean" && v.showSampleStandardDeviation) || axis.scale !== "linear" || !finiteOrNull(axis.minimum) || !finiteOrNull(axis.maximum) ||
       (axis.minimum !== null && axis.maximum !== null && axis.minimum > axis.maximum) || !Array.isArray(axis.ticks) || axis.ticks.some((tick) => typeof tick !== "number" || !Number.isFinite(tick)) ||
@@ -345,11 +419,58 @@ function decodePlotData(value: unknown, spec: FigureSpecDto): FigurePlotDataDto 
   return { ...v, axis: axis as unknown as FigurePlotDataDto["axis"], points, layout } as unknown as FigurePlotDataDto;
 }
 
+function decodeComparisonPlotData(value: unknown, spec: ComparisonFigureSpecDto): ComparisonFigurePlotDataDto {
+  const v = object(value), sources = object(v.sources), axis = object(v.axis), layout = object(v.layout);
+  if (v.schemaVersion !== spec.schemaVersion || v.kind !== spec.kind || v.language !== spec.language || !digest(v.plotDataDigest) ||
+      !Array.isArray(v.rows) || v.rows.length !== spec.groups.length || axis.scale !== "linear" ||
+      !finiteOrNull(axis.minimum) || !finiteOrNull(axis.maximum) || !Array.isArray(axis.ticks) ||
+      axis.ticks.some(tick => typeof tick !== "number" || !Number.isFinite(tick)) ||
+      (axis.minimum === null) !== (axis.maximum === null) || (axis.minimum !== null && axis.maximum !== null && axis.minimum >= axis.maximum) ||
+      !safeInteger(layout.width, 1) || !safeInteger(layout.height, 1)) throw Error("invalid_figure_projection");
+  const checkSource = (role: ComparisonRole): ComparisonFigurePlotDataDto["sources"][ComparisonRole] => {
+    const value = object(sources[role]), source = spec.sources[role], ref = decodeSourceRef(value.ref);
+    if (value.role !== role || value.sourceId !== source.sourceId || value.projectionDigest !== source.projectionDigest || !sameFigureSourceRef(ref, source.ref))
+      throw Error("invalid_figure_projection");
+    return { role, sourceId: source.sourceId, ref, projectionDigest: source.projectionDigest };
+  };
+  const checkSide = (value: unknown, role: ComparisonRole, identity: FigureGroupIdentity): ComparisonFigureSideDto => {
+    const v = object(value), { effectiveN, rawValue, valueDisplay, reason, x, y } = v;
+    if (v.role !== role || !safeInteger(effectiveN) || !finiteOrNull(rawValue) || !finiteOrNull(x) ||
+        typeof y !== "number" || !Number.isFinite(y) || !(valueDisplay === null || text(valueDisplay)) ||
+        (reason !== null && reason !== "no_valid_values" && reason !== "group_absent") ||
+        (rawValue === null) !== (x === null) || (rawValue === null) !== (valueDisplay === null) ||
+        (rawValue === null) !== (reason !== null) || (effectiveN === 0) !== (rawValue === null)) throw Error("invalid_figure_projection");
+    const source = spec.sources[role], stats = source.projection.statistics;
+    const actual = identity.kind === "overall" ? stats : stats.groups?.find(group => group.group === (identity.kind === "missing" ? null : identity.value));
+    if (reason === "group_absent") {
+      if (actual || v.binding !== null || v.countBinding !== null) throw Error("invalid_figure_projection");
+      return { role, rawValue, valueDisplay, effectiveN, reason, x, y, binding: null, countBinding: null };
+    }
+    const binding = decodePointBinding(v.binding, source.sourceId, "mean", identity);
+    const countBinding = decodePointBinding(v.countBinding, source.sourceId, "nonmissingRows", identity);
+    if (actual?.mean !== rawValue || actual.nonmissingRows !== effectiveN || binding.rawValue !== rawValue || countBinding.rawValue !== effectiveN)
+      throw Error("invalid_figure_projection");
+    return { role, rawValue, valueDisplay, effectiveN, reason, x, y, binding, countBinding };
+  };
+  const rows = v.rows.map((raw, index) => {
+    const row = object(raw), identity = decodeFigureGroupIdentity(row.identity), group = spec.groups[index];
+    if (!text(row.id) || !row.id || !group || row.label !== group.label || JSON.stringify(identity) !== JSON.stringify(group.identity))
+      throw Error("invalid_figure_projection");
+    const old = checkSide(row.old, "old", identity), next = checkSide(row.new, "new", identity);
+    if (old.y === next.y) throw Error("invalid_figure_projection");
+    return { id: row.id, identity, label: group.label, old, new: next };
+  });
+  if (new Set(rows.map(row => row.id)).size !== rows.length) throw Error("invalid_figure_projection");
+  return { schemaVersion: spec.schemaVersion, kind: spec.kind, language: spec.language, plotDataDigest: v.plotDataDigest, layout,
+    sources: { old: checkSource("old"), new: checkSource("new") }, rows,
+    axis: { scale: axis.scale, minimum: axis.minimum, maximum: axis.maximum, ticks: axis.ticks as number[] } };
+}
+
 const allowedSvgAttributes: Record<string, ReadonlySet<string>> = {
   svg: new Set(["xmlns", "width", "height", "viewbox", "role", "aria-labelledby", "font-family"]),
   title: new Set(["id"]),
   desc: new Set(["id"]),
-  rect: new Set(["width", "height", "fill"]),
+  rect: new Set(["x", "y", "width", "height", "fill"]),
   text: new Set(["x", "y", "text-anchor", "font-size", "font-weight", "fill"]),
   line: new Set(["x1", "y1", "x2", "y2", "stroke", "stroke-width", "stroke-dasharray"]),
   circle: new Set(["cx", "cy", "r", "fill", "stroke", "stroke-width"]),
@@ -430,19 +551,26 @@ function decodeAssets(value: unknown): FigureAssetsDto {
   throw Error("invalid_figure_projection");
 }
 
-export function decodeFigurePreviewResult(value: unknown): FigurePreviewResultDto {
+function decodePreview<S, P>(value: unknown, decodeSpecification: (value: unknown) => S, decodePlot: (value: unknown, spec: S) => P) {
   decodeLocalJson(value);
-  const v = object(value), spec = v.spec === null ? null : decodeSpec(v.spec);
+  const v = object(value), spec = v.spec === null ? null : decodeSpecification(v.spec);
   if (!["ready", "unsupported", "render_failed"].includes(String(v.status)) || !digest(v.previewHash) || !Array.isArray(v.issues)) throw Error("invalid_figure_projection");
   const issues = v.issues.map((raw) => {
     const issue = object(raw);
     if (!text(issue.code) || !text(issue.message) || !(issue.pointId === undefined || issue.pointId === null || text(issue.pointId))) throw Error("invalid_figure_projection");
     return issue as unknown as FigureIssueDto;
   });
-  const plotData = v.plotData === null ? null : spec ? decodePlotData(v.plotData, spec) : (() => { throw Error("invalid_figure_projection"); })();
+  if (v.plotData !== null && spec === null) throw Error("invalid_figure_projection");
+  const plotData = v.plotData === null || spec === null ? null : decodePlot(v.plotData, spec);
   const assets = v.assets === null ? null : decodeAssets(v.assets);
   if (v.status === "ready" && (!spec || !plotData || !assets) || v.status === "render_failed" && (!spec || !plotData || assets !== null) || v.status === "unsupported" && (plotData !== null || assets !== null)) throw Error("invalid_figure_projection");
   return { status: v.status as FigurePreviewResultDto["status"], previewHash: v.previewHash, spec, plotData, assets, issues };
+}
+export function decodeFigurePreviewResult(value: unknown): FigurePreviewResultDto {
+  return decodePreview(value, decodeSpec, decodePlotData);
+}
+export function decodeComparisonFigurePreviewResult(value: unknown): ComparisonFigurePreviewResultDto {
+  return decodePreview(value, decodeComparisonSpec, decodeComparisonPlotData);
 }
 
 function decodeAdoption(value: unknown): FigureAdoptionDto | null {
@@ -459,11 +587,15 @@ function decodeSourceState(value: unknown): FigureSourceStateDto {
 }
 
 function decodeDocument(value: unknown): FigureDocumentDto {
-  const v = object(value), spec = decodeSpec(v.spec);
+  const v = object(value);
   if (v.format !== "sestina-figure-draft" || v.schemaVersion !== "1.0.0" || !text(v.projectId) || !text(v.figureId) || !text(v.draftId) ||
       !(v.parentDraftId === null || text(v.parentDraftId)) || !safeInteger(v.version, 1) || !digest(v.previewHash)) throw Error("invalid_figure_projection");
-  const plotData = decodePlotData(v.plotData, spec);
   const assets = decodeAssets(v.assets);
+  if (object(v.spec).kind === "group-mean-comparison") {
+    const spec = decodeComparisonSpec(v.spec);
+    return { ...v, spec, plotData: decodeComparisonPlotData(v.plotData, spec), assets } as unknown as ComparisonFigureDocumentDto;
+  }
+  const spec = decodeSpec(v.spec), plotData = decodePlotData(v.plotData, spec);
   return { ...v, spec, plotData, assets } as unknown as FigureDocumentDto;
 }
 
@@ -471,9 +603,14 @@ export function decodeFigureReadResult(value: unknown): FigureReadResultDto {
   decodeLocalJson(value);
   const v = object(value), document = decodeDocument(v.document);
   const sourceState = decodeSourceState(v.sourceState);
-  if (sourceState.sourceId !== document.spec.sourceId) throw Error("invalid_figure_projection");
   const adoption = decodeAdoption(v.adoption);
   if (adoption && (adoption.figureId !== document.figureId || adoption.draftId !== document.draftId)) throw Error("invalid_figure_projection");
+  if (isComparisonFigureDocument(document)) {
+    const states = object(v.sourceStates), old = decodeSourceState(states.old), next = decodeSourceState(states.new);
+    if (old.sourceId !== document.spec.oldSourceId || next.sourceId !== document.spec.newSourceId) throw Error("invalid_figure_projection");
+    return { document, adoption, sourceState, sourceStates: { old, new: next } };
+  }
+  if (sourceState.sourceId !== document.spec.sourceId) throw Error("invalid_figure_projection");
   return { document, adoption, sourceState };
 }
 

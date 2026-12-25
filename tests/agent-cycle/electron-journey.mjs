@@ -1,3 +1,4 @@
+import { projectSection, ensureMaterialMode } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -128,12 +129,12 @@ try {
   await page.getByLabel("项目名称", { exact: true }).fill("合成材料来源闭环");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await expect(
     page.getByText("尚无正式材料。候选经你的可信确认后才会登记。"),
   ).toBeVisible();
   await shot("empty-project");
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("观察记录.md");
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("观察记录.md");
   await page
     .getByLabel("内容", { exact: true })
     .fill(
@@ -152,7 +153,7 @@ try {
   await expect(page.getByLabel("新评估关注的操作")).toHaveValue("register_material");
   await trusted({ cancel: true });
   await trusted();
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await page.getByRole("button", { name: "v1 · 当前", exact: true }).click();
   await page.getByLabel("来源位置").selectOption("fragment-2");
   await page.getByLabel("问题正文").fill("合成观察不能单独证明因果");
@@ -164,8 +165,8 @@ try {
   const before = await command("materials");
   const artifact = before.artifacts[0],
     v1 = artifact.activeRevisionId;
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("观察记录.md");
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("观察记录.md");
   await page
     .getByLabel("内容", { exact: true })
     .fill("# 合成观察\n第二版增加限定：不同情境尚待比较。");
@@ -174,7 +175,7 @@ try {
   await page.getByRole("button", { name: "准备采纳审议", exact: true }).click();
   await expect(page.getByLabel("新评估关注的操作")).toHaveValue("append_revision");
   await trusted({ expectedText: "第二版增加限定" });
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await page.getByRole("button", { name: "v1", exact: true }).click();
   await expect(
     page.getByText("已有新版；当前来源仍绑定所选旧版本。", { exact: false }),
@@ -205,7 +206,7 @@ try {
   await page.reload();
   await select();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await page.getByRole("button", { name: "v1", exact: true }).click();
   await expect(page.locator(".material-text").first()).toContainText(
     "B：第一版",

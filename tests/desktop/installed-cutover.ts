@@ -130,7 +130,7 @@ try {
     );
   checks.push("installed-bridge-has-no-legacy-writer-or-node-loader");
   await page
-    .getByRole("button", { name: "Switch project", exact: true })
+    .getByRole("button", { name: /^Switch project/ })
     .click();
   await expect(
     page.getByRole("heading", { name: "Open your research", exact: true }),

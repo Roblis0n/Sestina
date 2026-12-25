@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -278,7 +279,7 @@ const selectProject = async () => {
 };
 const waitForProject = async (expectedProjectId) => {
   await expect(
-    page.getByRole("button", { name: "研究任务", exact: true }),
+    (await projectSection(page, "研究任务")),
   ).toBeVisible({ timeout: 30000 });
   await expect
     .poll(
@@ -299,8 +300,8 @@ const openDetails = async (text) => {
   return details;
 };
 const createTask = async (goal, memory = false) => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  await openDetails("建立新的研究任务或调整材料选择");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "general");
   await page.getByLabel("待核查论断或任务目标", { exact: true }).fill(goal);
   await page
     .getByRole("group", { name: "获准材料版本", exact: true })
@@ -346,8 +347,8 @@ try {
     .fill("S09 合成一致备份与受限救援");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "创建项目", exact: true }).click();
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
-  await page
+  await (await projectSection(page, "材料与来源")).click();
+  await ensureMaterialMode(page, "text"); await page
     .getByLabel("名称（粘贴文本请带 .txt 或 .md）")
     .fill("恢复来源.txt");
   await page.getByLabel("内容", { exact: true }).fill(sourceText);
@@ -421,6 +422,8 @@ try {
   const beforeActiveRequests = requests;
   await approveAndStart(active);
   await expect.poll(() => requests).toBe(beforeActiveRequests + 1);
+  await page.getByRole("link", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "恢复与数据", exact: true }).click();
   await openDetails("活动任务备份");
   await page
     .getByRole("button", { name: "创建当前项目一致备份", exact: true })
@@ -575,14 +578,12 @@ try {
   );
   for (const en of [false, true]) {
     if (en) {
-      await page.getByRole("button", { name: "EN", exact: true }).click();
+      await switchLanguage(page, "en");
       // Locators resolve lazily, so refresh the translated summary before reuse.
       recovery = await openDetails("Backups and recovery");
     }
     for (const theme of ["light", "dark", "high_contrast"]) {
-      await page
-        .getByRole("button", { name: en ? "Appearance" : "外观", exact: true })
-        .click();
+      await openPreferences(page);
       await page.locator(`input[name="theme"][value="${theme}"]`).check();
       await page
         .getByRole("button", {

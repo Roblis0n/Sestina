@@ -9,6 +9,7 @@ import {
   freezeKernel,
 } from "../kernel/records.js";
 import { parseResultsSourceRef, type ResultsSourceRef } from "../kernel/results.js";
+import { parseAnalysisTableJoinProvenance, type AnalysisTableJoinProvenance } from "../analysis-table-join-provenance.js";
 
 export interface MaterialBlob {
   readonly digest: string;
@@ -83,6 +84,8 @@ export interface ManagedMaterial {
   readonly sourceUrl?: string;
   /** Candidate ancestry for derived exchanges; absent on historical standalone materials. */
   readonly derivedFromCandidateIds?: readonly string[];
+  /** Exact managed CSV versions, rule and record correspondence for a local left join. */
+  readonly tableJoin?: AnalysisTableJoinProvenance;
   /** Exact local edit provenance; text lives in a forgettable managed blob. */
   readonly textRevision?: {
     readonly artifactId: string;
@@ -123,7 +126,7 @@ export interface ManagedMaterial {
   readonly opinions?: ManagedOpinionProvenance;
   /** Exact generated assets and verified Results provenance; only the figure Kernel writes this marker. */
   readonly figure?: {
-    readonly kind: "descriptive_summary_point" | "welch_mean_difference_ci" | "ols_coefficient_ci";
+    readonly kind: "descriptive_summary_point" | "welch_mean_difference_ci" | "ols_coefficient_ci" | "group_mean_comparison";
     readonly figureId: string;
     readonly draftId: string;
     readonly documentDigest: string;
@@ -233,6 +236,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
     "mode",
     "sourceUrl",
     "derivedFromCandidateIds",
+    "tableJoin",
     "textRevision",
     "literature",
     "authorMatrix",
@@ -290,6 +294,13 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
       v.derivedFromCandidateIds.some((id: unknown) => typeof id !== "string" || !/^mat_[a-f0-9]{32}$/.test(id) || id === v.candidateId))
       throw new KernelFault("invalid_record");
   }
+  const tableJoin = v.tableJoin === undefined ? undefined : parseAnalysisTableJoinProvenance(
+    v.tableJoin, v.derivedFromCandidateIds as string[] | undefined,
+  );
+  if (tableJoin && (v.mode !== "text" || v.parser !== "csv-parse/6.1.0+sestina/1" ||
+      (v.availability !== "parsed" && v.availability !== "partial") || !/\.csv$/iu.test(v.name) ||
+      ["textRevision", "literature", "authorMatrix", "results", "opinions", "manuscript", "figure"].some(key => v[key] !== undefined)))
+    throw new KernelFault("invalid_record");
   if (v.textRevision !== undefined) {
     const r = kernelRecord(v.textRevision, ["artifactId", "baseRevisionId", "draftCandidateId", "previewHash"]);
     kernelId(r.artifactId, "rart_"); kernelId(r.baseRevisionId, "rrev_"); kernelSha(r.previewHash);
@@ -383,11 +394,12 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   let normalizedFigure: ManagedMaterial["figure"];
   if (v.figure !== undefined) {
     const p = kernelRecord(v.figure, ["kind", "figureId", "draftId", "documentDigest", "specDigest", "plotDataDigest", "sourceRefs", "target"]);
-    if (p.kind !== "descriptive_summary_point" && p.kind !== "welch_mean_difference_ci" && p.kind !== "ols_coefficient_ci") throw new KernelFault("invalid_record");
+    if (p.kind !== "descriptive_summary_point" && p.kind !== "welch_mean_difference_ci" && p.kind !== "ols_coefficient_ci" && p.kind !== "group_mean_comparison") throw new KernelFault("invalid_record");
     kernelText(p.figureId, 160); kernelText(p.draftId, 160);
     for (const key of ["documentDigest", "specDigest", "plotDataDigest"]) kernelSha(p[key]);
-    if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length !== 1) throw new KernelFault("invalid_record");
+    if (!Array.isArray(p.sourceRefs) || p.sourceRefs.length !== (p.kind === "group_mean_comparison" ? 2 : 1)) throw new KernelFault("invalid_record");
     const sourceRefs = p.sourceRefs.map(parseResultsSourceRef);
+    if (new Set(sourceRefs.map(ref => kernelHash(ref))).size !== sourceRefs.length) throw new KernelFault("invalid_record");
     if (p.target !== undefined) { const target = kernelRecord(p.target, ["artifactId", "revisionId"]); kernelId(target.artifactId, "rart_"); kernelId(target.revisionId, "rrev_"); }
     normalizedFigure = { ...p, sourceRefs } as unknown as ManagedMaterial["figure"];
   }
@@ -416,7 +428,7 @@ export function parseManagedMaterial(input: unknown): ManagedMaterial {
   });
   if (v.mode === "url" && (v.availability !== "metadata_only" || !v.sourceUrl))
     throw new KernelFault("invalid_record");
-  return freezeKernel({ ...v, ...(normalizedResults ? { results: normalizedResults } : {}), ...(normalizedOpinions ? { opinions: normalizedOpinions } : {}), ...(normalizedManuscript ? { manuscript: normalizedManuscript } : {}), ...(normalizedFigure ? { figure: normalizedFigure } : {}) } as unknown as ManagedMaterial);
+  return freezeKernel({ ...v, ...(tableJoin ? { tableJoin } : {}), ...(normalizedResults ? { results: normalizedResults } : {}), ...(normalizedOpinions ? { opinions: normalizedOpinions } : {}), ...(normalizedManuscript ? { manuscript: normalizedManuscript } : {}), ...(normalizedFigure ? { figure: normalizedFigure } : {}) } as unknown as ManagedMaterial);
 }
 export function parseMaterialSourceRef(input: unknown): MaterialSourceRef {
   const v = kernelRecord(input, [

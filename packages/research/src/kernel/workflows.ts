@@ -20,6 +20,7 @@ import { parseMaterialSourceRef } from "../artifact/managed-material.js";
 import { parseDesignDraftConfig, type DesignDraftConfig } from "./design.js";
 import { parseManuscriptDraftConfig, type ManuscriptDraftConfig } from "./manuscript.js";
 import { parseOpinionDocxCommentOrigin, type OpinionDocxCommentOrigin } from "./opinions.js";
+import { opinionTaskAuthorContext } from "./opinion-author-links.js";
 
 export const WORKFLOW_SCHEMA = "1.0.0" as const;
 export const CLAIM_VERDICTS = [
@@ -284,6 +285,9 @@ export function parseWorkflowInput(input: unknown): WorkflowInput {
       return { sourceId: selected.sourceId, ref, projection, projectionDigest: selected.projectionDigest };
     });
     if (new Set(selectedResults.map((source) => source.sourceId)).size !== selectedResults.length || c.confirmed !== true) agentFail("authority_required");
+    const authorContext = opinionTaskAuthorContext(c);
+    if (authorContext && (authorReasons.length || evidenceRefs.length || selectedResults.length || !materialRefs ||
+      authorContext.items.length !== scope.length || authorContext.items.some(item => !scope.includes(item.id)))) agentFail("opinion_author_basis_local_only");
     c.scope = scope; c.authorReasons = authorReasons; c.evidenceRefs = evidenceRefs; c.selectedResults = selectedResults;
     if (materialRefs) c.materialRefs = materialRefs;
   } else if (v.kind === "design_draft") {

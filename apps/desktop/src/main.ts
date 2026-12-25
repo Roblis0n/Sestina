@@ -45,12 +45,15 @@ import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js"
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
 import { saveFrozenBytes, saveFrozenManuscriptArchive } from "./manuscript-export.js";
+import { RevisionArchiveFiles } from "./revision-archive.js";
+import { createRevisionDocuments } from "./revision-documents.js";
 import { readSelectedManuscriptSnapshot } from "./manuscript-import.js";
 import { saveFrozenFigureAsset } from "./figure-export.js";
-import { createManuscriptDocx, MANUSCRIPT_DOCX_GENERATOR_VERSION, type ManuscriptExportProjection, type ManuscriptHandoffFile, type ManuscriptHandoffPreview } from "@sestina/core";
+import { createManuscriptDocx, MANUSCRIPT_DOCX_GENERATOR_VERSION, manuscriptWordThreadFilename, type ManuscriptExportProjection, type ManuscriptHandoffFile, type ManuscriptHandoffPreview } from "@sestina/core";
 import { augmentManuscriptHandoff, documentByteHash, FrozenManuscriptExports, manuscriptFileNames, manuscriptLayoutVersion, type ManuscriptFileFormat } from "./manuscript-documents.js";
 import { createElectronManuscriptPrintHost, printFrozenManuscriptPdf } from "./manuscript-pdf.js";
 import { renderManuscriptPrintHtml } from "./manuscript-print-html.js";
+import { startResearchRoom, startupErrorCode, type ResearchRoomStartup } from "./startup.js";
 
 // Native dependency resources are copied byte-for-byte outside ASAR. The
 // research renderer cannot configure this installed module search location.
@@ -90,14 +93,14 @@ const override = app.commandLine.getSwitchValue("user-data-dir");
 if (override) app.setPath("userData", resolve(override));
 const primary = app.requestSingleInstanceLock();
 if (!primary) app.quit();
-else void app.whenReady().then(start);
+else void startResearchRoom(start);
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("invalid_payload");
   return value as Record<string, unknown>;
 }
-async function start() {
+async function start(startup: ResearchRoomStartup) {
   // Disable the session dictionary service before any web contents are created.
   // webPreferences.spellcheck alone does not prevent its background download.
   for (const localSession of [
@@ -112,6 +115,7 @@ async function start() {
   const preferences = new DesktopPreferenceStore(data);
   let language =
     (await preferences.read().catch(() => undefined))?.language ?? "zh-CN";
+  startup.language = language;
   const secretSession = withSessionSecrets(
     createDesktopSecrets(join(data, "credentials")),
   );
@@ -215,10 +219,12 @@ async function start() {
   const credentialRequests = new Set<AbortController>();
   const documentExports = new FrozenManuscriptExports<{
     projectId: string; sessionGeneration: number; projectionHash: string; previewHash: string;
-    handoffHash: string; input: { manuscriptId: unknown; draftId: unknown; artifactId: unknown; revisionId: unknown; attachments: unknown; revisionDelivery?: unknown };
+    handoffHash: string; input: { manuscriptId: unknown; draftId: unknown; artifactId: unknown; revisionId: unknown; attachments: unknown; revisionDelivery?: unknown; tracked?: unknown };
     files: ManuscriptHandoffFile[]; formats: ManuscriptFileFormat[];
   }>();
+  const revisionArchives = new RevisionArchiveFiles(api);
   function closeResources() {
+    revisionArchives.clear();
     documentExports.clear();
     hostExecutionSettings.clear();
     secretSession.clear();
@@ -480,6 +486,42 @@ async function start() {
       return { path, cancelled: false };
     },
     kernelStatus: () => api.status(),
+    revisionArchive: async body => {
+      const epoch = navigation;
+      if (body.operation === "saveReturn") {
+        const { projectId, sessionGeneration } = api.status();
+        if (!projectId || projectId !== body.projectId || sessionGeneration !== body.sessionGeneration) throw Error("session_changed");
+        const input = { manuscriptId: body.manuscriptId, historyId: body.historyId, returnId: body.returnId };
+        const read = async () => {
+          if (window.isDestroyed() || navigation !== epoch) throw Error("session_changed");
+          return await api.revisionArchive("saveReturn", input, projectId, sessionGeneration) as { name: string; digest: string; bytes: Uint8Array };
+        };
+        const original = await read();
+        const selected = await dialog.showSaveDialog(window, { title: language === "en" ? "Save original return" : "保存回件原文副本",
+          defaultPath: basename(original.name), filters: [{ name: "Word", extensions: ["docx"] }], properties: ["showOverwriteConfirmation"] });
+        if (selected.canceled || !selected.filePath) return { cancelled: true };
+        const directory = await realpath(dirname(selected.filePath));
+        const relation = activeProjectPath ? relative(await realpath(join(activeProjectPath, ".sestina")), directory) : "";
+        if (!relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
+        const target = join(directory, basename(selected.filePath));
+        if (dirname(target) !== directory || !/\.docx$/iu.test(target)) throw Error("invalid_payload");
+        await saveFrozenBytes(target, original.bytes, async () => {
+          if ((await read()).digest !== original.digest) throw Error("source_changed");
+        }, bytes => {
+          if (documentByteHash(bytes) !== original.digest) throw Error("source_changed");
+          return { digest: original.digest };
+        }, { noOverwrite: true });
+        return { cancelled: false, verified: true };
+      }
+      return revisionArchives.handle(body, async () => {
+        const result = await dialog.showOpenDialog(window, {
+          title: body.operation === "return" ? (language === "en" ? "Select the returned Word manuscript" : "选择协作者发回的 Word 稿件") :
+            language === "en" ? "Select a local revision package" : "选择本地返修包",
+          properties: ["openFile"], filters: body.operation === "return" ? [{ name: "Word", extensions: ["docx"] }] : [{ name: "ZIP", extensions: ["zip"] }],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      }, () => !window.isDestroyed() && epoch === navigation);
+    },
     importManuscriptExternal: async (body) => {
       const before = api.status(), epoch = navigation;
       if (!before.projectId || body.projectId !== before.projectId || body.sessionGeneration !== before.sessionGeneration || before.readOnly) throw Error("session_changed");
@@ -571,9 +613,11 @@ async function start() {
         body.formats.some(format => format !== "docx" && format !== "pdf") || new Set(body.formats).size !== body.formats.length) throw Error("invalid_payload");
       const formats = body.formats as ManuscriptFileFormat[];
       if (body.revisionDelivery !== undefined && (!formats.includes("docx") || !formats.includes("pdf"))) throw Error("revision_delivery_documents_required");
+      if (body.tracked !== undefined && !formats.includes("docx")) throw Error("revision_delivery_documents_required");
       const pending = documentExports.begin(body.requestId);
       const checkCancellation = () => { if (pending.signal.aborted) throw Error("export_cancelled"); };
-      const input = { manuscriptId: body.manuscriptId, draftId: body.draftId, artifactId: body.artifactId, revisionId: body.revisionId, attachments: body.attachments, ...(body.revisionDelivery === undefined ? {} : { revisionDelivery: body.revisionDelivery }) };
+      const input = { manuscriptId: body.manuscriptId, draftId: body.draftId, artifactId: body.artifactId, revisionId: body.revisionId, attachments: body.attachments, ...(body.revisionDelivery === undefined ? {} : { revisionDelivery: body.revisionDelivery }),
+        ...(body.tracked === undefined ? {} : { tracked: body.tracked }) };
       const readProjection = async () => {
         const projection = await api.execute({ action: "manuscript_export_projection", projectId: before.projectId, sessionGeneration: before.sessionGeneration,
           input: { manuscriptId: input.manuscriptId, draftId: input.draftId, artifactId: input.artifactId, revisionId: input.revisionId } }) as ManuscriptExportProjection;
@@ -583,12 +627,11 @@ async function start() {
       };
       try {
         const projection = await readProjection();
-        const handoff = await api.execute({ action: "manuscript_handoff_preview", projectId: before.projectId, sessionGeneration: before.sessionGeneration, input }) as ManuscriptHandoffPreview;
-        if (body.handoffHash !== undefined && handoff.previewHash !== body.handoffHash || body.revisionDelivery !== undefined && body.handoffHash === undefined) throw Error("source_changed");
-        checkCancellation();
+        const ordinaryDocx = formats.includes("docx") ? await createManuscriptDocx(projection) : undefined;
         const generated: { format: ManuscriptFileFormat; bytes: Uint8Array }[] = [];
-        if (formats.includes("docx")) generated.push({ format: "docx", bytes: await createManuscriptDocx(projection) });
+        if (ordinaryDocx) generated.push({ format: "docx", bytes: ordinaryDocx });
         checkCancellation();
+        const handoff = api.prepareManuscriptHandoff(input, body.handoffHash, before.projectId, before.sessionGeneration, ordinaryDocx);
         if (formats.includes("pdf")) generated.push({ format: "pdf", bytes: await printFrozenManuscriptPdf(renderManuscriptPrintHtml(projection), pending.signal,
           () => createElectronManuscriptPrintHost(options => new BrowserWindow(options), session.fromPartition("sestina-manuscript-print"))) });
         await readProjection();
@@ -596,7 +639,11 @@ async function start() {
         if (checkedHandoff.previewHash !== handoff.previewHash) throw Error("source_changed");
         const metadata = { projectionHash: projection.projectionHash, artifactId: String(body.artifactId), revisionId: String(body.revisionId),
           layoutVersion: manuscriptLayoutVersion, generatorVersion: `sestina-manuscript-documents/1.0.0;sestina-docx/${MANUSCRIPT_DOCX_GENERATOR_VERSION};docx/9.7.1;electron/${process.versions.electron}` };
-        const files = augmentManuscriptHandoff(handoff.files, generated, metadata);
+        const responseFiles = await createRevisionDocuments(handoff.revisionDelivery?.responseDocument,
+          html => printFrozenManuscriptPdf(html, pending.signal,
+            () => createElectronManuscriptPrintHost(options => new BrowserWindow(options), session.fromPartition("sestina-manuscript-print"))));
+        checkCancellation();
+        const files = augmentManuscriptHandoff(handoff.files, generated, metadata, responseFiles);
         const fileList = files.map(file => ({ name: file.name, mimeType: file.mimeType ?? "application/octet-stream", bytes: file.bytes, digest: file.digest }));
         const previewHash = documentByteHash(JSON.stringify({ ...metadata, files: fileList, handoffHash: handoff.previewHash, formats }));
         const exportId = documentExports.complete(pending, { projectId: before.projectId, sessionGeneration: before.sessionGeneration,
@@ -617,10 +664,17 @@ async function start() {
     saveManuscriptExport: async body => {
       const before = api.status();
       if (!before.projectId || before.projectId !== body.projectId || before.sessionGeneration !== body.sessionGeneration) throw Error("session_changed");
-      if (typeof body.exportId !== "string" || typeof body.previewHash !== "string" || !["docx", "pdf", "zip"].includes(String(body.format))) throw Error("invalid_payload");
-      const exportId = body.exportId, frozen = documentExports.get(exportId), format = body.format as ManuscriptFileFormat | "zip";
+      const documentNames = { ...manuscriptFileNames, annotated_docx: manuscriptWordThreadFilename, zip: "研究稿件交接包.zip",
+        tracked_docx: "研究稿件（显示修订）.docx", clean_docx: "研究稿件（清洁稿）.docx", tracked_discussion_docx: "研究稿件（显示修订与讨论）.docx" };
+      if (typeof body.exportId !== "string" || typeof body.previewHash !== "string" || typeof body.format !== "string" ||
+          !Object.hasOwn(documentNames, body.format)) throw Error("invalid_payload");
+      const exportId = body.exportId, frozen = documentExports.get(exportId), format = body.format as keyof typeof documentNames;
       if (frozen.projectId !== before.projectId || frozen.sessionGeneration !== before.sessionGeneration) throw Error("session_changed");
-      if (frozen.previewHash !== body.previewHash || format !== "zip" && !frozen.formats.includes(format)) throw Error("export_content_changed");
+      if (frozen.previewHash !== body.previewHash) throw Error("export_content_changed");
+      const exportName = documentNames[format];
+      const exportExtension = format.endsWith("docx") ? "docx" : format;
+      const file = format === "zip" ? undefined : frozen.files.find(value => value.name === exportName);
+      if (format !== "zip" && file?.encoding !== "base64") throw Error("export_content_changed");
       const revalidate = async () => {
         if (documentExports.get(exportId) !== frozen) throw Error("export_preview_expired");
         const projection = await api.execute({ action: "manuscript_export_projection", projectId: before.projectId, sessionGeneration: before.sessionGeneration,
@@ -632,9 +686,9 @@ async function start() {
       };
       await revalidate();
       const selected = await dialog.showSaveDialog(window, {
-        title: language === "en" ? `Save frozen ${format.toUpperCase()}` : `保存冻结的 ${format.toUpperCase()}`,
-        defaultPath: format === "zip" ? "研究稿件交接包.zip" : manuscriptFileNames[format],
-        filters: [{ name: format.toUpperCase(), extensions: [format] }], properties: ["showOverwriteConfirmation"],
+        title: language === "en" ? `Save frozen ${exportExtension.toUpperCase()}` : `保存冻结的 ${exportExtension.toUpperCase()}`,
+        defaultPath: exportName,
+        filters: [{ name: exportExtension.toUpperCase(), extensions: [exportExtension] }], properties: ["showOverwriteConfirmation"],
       });
       if (selected.canceled || !selected.filePath) return { cancelled: true };
       await revalidate();
@@ -644,15 +698,16 @@ async function start() {
       const target = join(directory, basename(selected.filePath));
       if (dirname(target) !== directory) throw Error("permission_denied");
       if (format === "zip") {
-        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined });
+        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined });
+        if (frozen.input.revisionDelivery !== undefined)
+          await revisionArchives.recordSaved(target, result.digest, frozen.input, frozen.projectId, frozen.sessionGeneration);
         return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
       }
-      const file = frozen.files.find(value => value.name === manuscriptFileNames[format]);
       if (file?.encoding !== "base64") throw Error("export_content_changed");
       const result = await saveFrozenBytes(target, Buffer.from(file.base64, "base64"), revalidate, bytes => {
         if (bytes.byteLength !== file.bytes || documentByteHash(bytes) !== file.digest) throw Error("export_content_changed");
         return { bytes: bytes.byteLength, digest: file.digest };
-      }, { noOverwrite: frozen.input.revisionDelivery !== undefined });
+      }, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined });
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     exportManuscriptHandoff: async body => {
@@ -1066,8 +1121,9 @@ async function start() {
         exportAgentCandidate: ["projectId", "sessionGeneration", "runId", "candidateId"],
         exportMaterial: ["projectId", "sessionGeneration", "artifactId", "revisionId", "candidateId", "part"],
         exportManuscriptHandoff: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "revisionDelivery", "previewHash"],
-        prepareManuscriptExport: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "formats", "requestId", "projectionHash", "handoffHash", "revisionDelivery"],
+        prepareManuscriptExport: ["projectId", "sessionGeneration", "manuscriptId", "draftId", "artifactId", "revisionId", "attachments", "formats", "requestId", "projectionHash", "handoffHash", "revisionDelivery", "tracked"],
         saveManuscriptExport: ["projectId", "sessionGeneration", "exportId", "previewHash", "format"],
+        revisionArchive: ["projectId", "sessionGeneration", "manuscriptId", "operation", "historyId", "token", "label", "sentKind", "returnId"],
         releaseManuscriptExport: ["projectId", "sessionGeneration", "requestId", "exportId"],
         exportFigureAsset: ["projectId", "sessionGeneration", "artifactId", "revisionId", "format", "digest"],
         providerDeleteConfig: ["second"],
@@ -1084,11 +1140,16 @@ async function start() {
       return handler(body);
     });
   }
-  const assets = record(
-    JSON.parse(
-      await readFile(join(__dirname, "assets.json"), "utf8"),
-    ) as unknown,
-  );
+  startup.stage = "resources";
+  const manifest = await readFile(join(__dirname, "assets.json"), "utf8");
+  let assets: Record<string, unknown>;
+  try {
+    assets = record(JSON.parse(manifest) as unknown);
+  } catch {
+    startup.fail("resources", "ASSET_MANIFEST_INVALID");
+    return;
+  }
+  startup.stage = "application";
   const mime: Record<string, string> = {
     ".html": "text/html",
     ".js": "text/javascript",
@@ -1112,12 +1173,24 @@ async function start() {
     const file = assets[key];
     if (
       typeof file !== "string" ||
+      !file ||
       file.includes("..") ||
       file.includes("\\") ||
       file.startsWith("/")
-    )
+    ) {
+      if (key === "/index.html" || key.startsWith("/assets/"))
+        startup.fail("resources", "ASSET_NOT_LISTED");
       return new Response(null, { status: 404 });
-    return new Response(await readFile(join(__dirname, "client", file)), {
+    }
+    let body: Awaited<ReturnType<typeof readFile>>;
+    try {
+      body = await readFile(join(__dirname, "client", file));
+    } catch (error) {
+      if (!startup.pending) throw error;
+      startup.fail("resources", startupErrorCode(error));
+      return new Response(null, { status: 500 });
+    }
+    return new Response(body, {
       headers: {
         "Content-Type": mime[extname(file)] ?? "application/octet-stream",
         "Content-Security-Policy":
@@ -1150,12 +1223,14 @@ async function start() {
     },
   );
   window.webContents.on("render-process-gone", () => {
+    if (startup.pending || startup.failed || window.isDestroyed()) return;
     closeResources();
     allowClose = true;
     window.destroy();
   });
   window.on("close", (event) => {
-    if (!allowClose) {
+    if (startup.pending) startup.cancel();
+    else if (!allowClose && !startup.failed) {
       event.preventDefault();
       window.webContents.send("sestina:close-requested");
     }
@@ -1163,9 +1238,10 @@ async function start() {
   window.on("closed", () => {
     closeResources();
     api.dispose();
-    app.quit();
+    if (!startup.failed) app.quit();
   });
   app.on("second-instance", () => {
+    if (window.isDestroyed() || startup.pending || startup.failed) return;
     if (window.isMinimized()) window.restore();
     window.focus();
   });
@@ -1176,11 +1252,11 @@ async function start() {
       window.webContents.send("sestina:session-closed");
   });
   app.on("before-quit", (event) => {
-    if (!allowClose && !window.isDestroyed()) {
+    if (startup.pending) startup.cancel();
+    else if (!allowClose && !startup.failed && !window.isDestroyed()) {
       event.preventDefault();
       window.webContents.send("sestina:close-requested");
     }
   });
-  await window.loadURL("sestina://app/project/today");
-  window.show();
+  await startup.show(window);
 }

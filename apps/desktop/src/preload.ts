@@ -1,5 +1,10 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { KERNEL_COMMANDS, DESKTOP_METHODS } from "@sestina/application-ports";
+
+window.addEventListener("sestina:first-screen-ready", () => {
+  ipcRenderer.send("sestina:first-screen-ready");
+}, { once: true });
+
 const methods = Object.fromEntries(
   DESKTOP_METHODS.map((name) => [
     name,

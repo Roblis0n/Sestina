@@ -1,3 +1,4 @@
+import { projectSection, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as playwrightExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -169,9 +170,7 @@ const launch = async () => {
     window.show(); window.restore(); window.setContentSize(1440, 1000); window.focus(); window.webContents.focus();
   });
   await page.waitForFunction(() => innerWidth === 1440 && innerHeight >= 950);
-  if (await page.getByRole("button", { name: "中文", exact: true }).count()) {
-    await page.getByRole("button", { name: "中文", exact: true }).click();
-  }
+  await switchLanguage(page, "zh-CN");
 };
 const shutdown = async () => {
   if (!app && !appProcessHandle) return;
@@ -194,11 +193,11 @@ const openProject = async () => {
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
+  await expect((await projectSection(page, "研究任务"))).toBeVisible();
 };
 const openManuscript = async (tracePrefix) => {
   if (tracePrefix) await checkpoint(`${tracePrefix}-before-navigation`);
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   if (tracePrefix) await checkpoint(`${tracePrefix}-after-navigation`);
   if (tracePrefix) await checkpoint(`${tracePrefix}-before-catalog-read`);
   const currentCatalog = await catalog();
@@ -584,10 +583,10 @@ const inspectComparisonUi = async (lookups) => {
     themeChoices = [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]];
   report.comparisonViewports = [];
   for (const en of [false, true]) {
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     await expect(externalPanel().getByRole("heading", { name: en ? "Import external edits" : "导入外部修改", exact: true })).toBeVisible();
     for (const [theme, zh, english] of themeChoices) {
-      await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+      await openPreferences(page);
       await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
       await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
       for (const width of [1100, 1440]) {
@@ -615,8 +614,8 @@ const inspectComparisonUi = async (lookups) => {
       }
     }
   }
-  await page.getByRole("button", { name: initialLocale === "zh" ? "中文" : "EN", exact: true }).click();
-  await page.getByRole("button", { name: "外观", exact: true }).click();
+  await switchLanguage(page, initialLocale === "zh" ? "zh-CN" : "en");
+  await openPreferences(page);
   await page.getByRole("radio", { name: "浅色", exact: true }).check();
   await page.getByRole("button", { name: "应用外观", exact: true }).click();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000));
@@ -940,7 +939,7 @@ try {
     assert.equal(r3Read.adoption?.receiptId, prior.reviewReceipts[1].receiptId);
     report.continueWritingButtonScreenshots = [];
     for (const [en, locale] of [[false, "zh"], [true, "en"]]) {
-      await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       const button = panel().getByRole("button", { name: en ? "Continue writing from this version" : "从此版本继续写作", exact: true });
       await expect(button).toBeVisible(); await expect(button).toBeEnabled();
       await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.unmaximize(); window.setContentSize(1100, 1500); window.focus(); });
@@ -962,7 +961,7 @@ try {
       report.continueWritingButtonScreenshots.push({ locale, ...layout, focusedByKeyboard: true, screenshot: path });
       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     }
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000));
     const currentHead = await command("manuscript_external_compare", { candidateId: duplicateCandidateId });
     assert.equal(currentHead.head.draftId, receipt.draftId);
@@ -1077,7 +1076,7 @@ try {
     assert.equal(r3Read.adoption?.receiptId, prior.reviewReceipts[1].receiptId);
     report.continueWritingButtonScreenshots = [];
     for (const [en, locale] of [[false, "zh"], [true, "en"]]) {
-      await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+      await switchLanguage(page, en ? "en" : "zh-CN");
       const button = panel().getByRole("button", { name: en ? "Continue writing from this version" : "从此版本继续写作", exact: true });
       await expect(button).toBeVisible(); await expect(button).toBeEnabled();
       await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.unmaximize(); window.setContentSize(1100, 1500); window.focus(); });
@@ -1092,7 +1091,7 @@ try {
       report.continueWritingButtonScreenshots.push({ locale, ...layout, focusedByKeyboard: true, screenshot: path });
       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     }
-    await page.getByRole("button", { name: "中文", exact: true }).click();
+    await switchLanguage(page, "zh-CN");
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000));
     const afterFinishHead = await readFormalHeadForCandidate(duplicate.candidateId);
     assert.equal(afterFinishHead.comparison.head.draftId, receipt.draftId);
@@ -1609,7 +1608,7 @@ try {
     assert.equal(blockById(formalBeforeDiscard, mdLocalOnly.id).text, dirtyEditorScenario.originalText);
     assert.ok(!blockById(formalBeforeDiscard, mdLocalOnly.id).text.includes("TEMP_UNSAVED_EXTERNAL_ISOLATION_20261023"));
     report.dirtyEditorTest.preservedThroughSave = true;
-    await page.getByRole("button", { name: "研究任务", exact: true }).click();
+    await (await projectSection(page, "研究任务")).click();
     await expect(page.getByRole("heading", { name: "离开前保存修改？", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "放弃修改并离开", exact: true }).click();
     await openManuscript();

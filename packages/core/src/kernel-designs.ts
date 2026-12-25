@@ -628,7 +628,8 @@ export class KernelDesigns {
     if ("confirmed" in validationConfig) validationConfig.confirmed = true;
     const validatedWorkflow = parseWorkflowInput({ schemaVersion: "1.0.0", kind: step.workflowKind, revision: 1, config: validationConfig });
     const workflow = { ...validatedWorkflow, config: workflowConfig } as WorkflowInput;
-    const materials = this.materialScopes(refs, false), goal = `${step.purpose}\n\nResearch question: ${view.design.researchQuestion}\nProposed claim: ${view.design.proposedClaim}\nExpected products: ${step.outputs.join("; ")}`;
+    // Results writing reads the verified statistical projection, not the raw source material.
+    const materials = step.workflowKind === "results_draft" ? [] : this.materialScopes(refs, false), goal = `${step.purpose}\n\nResearch question: ${view.design.researchQuestion}\nProposed claim: ${view.design.proposedClaim}\nExpected products: ${step.outputs.join("; ")}`;
     const context = { schemaVersion: "1.0.0" as const, memories: [], constraints: [{ kind: "brief" as const, id: adoption.briefId, version: adoption.briefObjectVersion, contentHash: kernelHash(adoption.briefObject), outbound: false }], retention: "candidates_only" as const, compression: "deterministic" as const, maxBytes: 65536 };
     return { requestId, origin, prefill: { goal, workflow, materials, context, sources: refs, expectedProducts: step.outputs, outboundContext: { purpose: "research_design_step", candidateId: view.candidateId, draftId: view.draftId, adoptionReceiptId: adoption.receiptId, briefVersionId: adoption.briefVersionId, briefDigest: adoption.briefDigest, stepId: step.id, stepDigest: kernelHash(step), sourceRefs: refs, constraints: [adoption.briefVersion] } } };
   }

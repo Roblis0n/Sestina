@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { researchRoomApi } from "../../api/client.js";
+import type { KernelReviewDto } from "../../api/kernel-dto.js";
+import type { AnalysisTableJoinOriginalMethodDto } from "../../api/analysis-table-join-dto.js";
 import {
   decodeAgentRun,
   type AgentBudgetDto,
@@ -29,7 +31,9 @@ import { BibliographyPanel } from "./BibliographyPanel.js";
 import { LiteratureRegisterPanel } from "./LiteratureRegisterPanel.js";
 import type { LiteratureInputDto } from "../../api/literature-dto.js";
 import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+import type { OpinionResearchTaskPrefill } from "./opinion-task-handoff.js";
 import { AnalysisPreparationReview } from "./AnalysisPreparationReview.js";
+import { AnalysisTableJoinPanel } from "./AnalysisTableJoinPanel.js";
 import { OlsMethodEditor, blankOlsMethod, olsConditionsReady } from "./OlsMethodEditor.js";
 
 type ResearchWorkflowKind = Extract<WorkflowInputDto["kind"], "claim_check" | "screening" | "analysis">;
@@ -72,6 +76,17 @@ const v2AnalysisMethod = (method: AnalysisMethodDto): AnalysisMethodV2Dto =>
         ...(method.id === "welch-two-sample" ? { preparation: method.preparation } : {}),
       };
 
+function readAnalysisPreparation(
+  projectId: string,
+  dataset: { artifactId: string; revisionId: string; format: "csv" | "json" },
+  method?: AnalysisMethodDto,
+  signal?: AbortSignal,
+) {
+  return researchRoomApi.kernel(projectId, "workflow_analysis_preview", {
+    input: { ...dataset, ...(method ? { method } : {}) },
+  }, decodeAnalysisPreparationPreview, signal);
+}
+
 export function ResearchWorkflowPanel({
   projectId,
   en,
@@ -82,7 +97,12 @@ export function ResearchWorkflowPanel({
   managedPi,
   runs = [],
   designStepPrefill,
+  opinionPrefill,
+  opinionPrefillReady = false,
+  onOpinionPrefillApplied,
+  originalAnalysis,
   onCreated,
+  onReview,
 }: {
   projectId: string;
   en: boolean;
@@ -93,13 +113,24 @@ export function ResearchWorkflowPanel({
   managedPi?: AgentScopeDto["managedPi"];
   runs?: AgentRunDto[];
   designStepPrefill?: ResearchDesignStepPrefillDto;
+  opinionPrefill?: OpinionResearchTaskPrefill;
+  opinionPrefillReady?: boolean;
+  onOpinionPrefillApplied?: (prefill: OpinionResearchTaskPrefill) => void;
+  originalAnalysis?: {
+    runId: string;
+    config: AnalysisTableJoinOriginalMethodDto;
+    onBack: () => void;
+  };
   onCreated: (run: AgentRunDto) => void;
+  onReview: (review: KernelReviewDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
+  const original = originalAnalysis?.config;
   const panelRef = useRef<HTMLDetailsElement>(null);
-  const [kind, setKind] = useState<ResearchWorkflowKind>("claim_check");
+  const originalSummary = useRef<HTMLElement>(null);
+  const [kind, setKind] = useState<ResearchWorkflowKind>(original ? "analysis" : "claim_check");
   const [selected, setSelected] = useState<string[]>([]),
-    [document, setDocument] = useState("");
+    [document, setDocument] = useState(original?.table.revisionId ?? "");
   const [loaded, setLoaded] = useState<LoadedMaterial[]>([]),
     [mappings, setMappings] = useState<ClaimMappingDto[]>([]);
   const [included, setIncluded] = useState<string[]>([]),
@@ -119,14 +150,14 @@ export function ResearchWorkflowPanel({
     include: "",
     exclude: "",
   });
-  const [format, setFormat] = useState<"json" | "csv">("json"),
+  const [format, setFormat] = useState<"json" | "csv">(original?.format ?? "json"),
     [backend, setBackend] = useState<"trusted_statistics" | "export_only" | "isolated_python">(
-      "isolated_python",
+      original?.backend ?? "isolated_python",
     );
   const [executionKind,setExecutionKind] = useState<"python"|"notebook">("python");
   const [executionOutput,setExecutionOutput] = useState("result.txt");
   const [executionSource,setExecutionSource] = useState("");
-  const [method, setMethod] = useState<AnalysisMethodDto>(blankAnalysisMethod);
+  const [method, setMethod] = useState<AnalysisMethodDto>(() => original?.method ?? blankAnalysisMethod());
   const [analysisMethodKind, setAnalysisMethodKind] = useState<"descriptive-statistics" | "welch-two-sample" | "ols-hc3">("descriptive-statistics");
   const [olsMethod, setOlsMethod] = useState<AnalysisOlsMethodDto>(blankOlsMethod);
   const [referenceGroup, setReferenceGroup] = useState("");
@@ -134,7 +165,7 @@ export function ResearchWorkflowPanel({
   const [independenceRationale, setIndependenceRationale] = useState("");
   const [groupMeaning, setGroupMeaning] = useState("");
   const [independenceConfirmed, setIndependenceConfirmed] = useState(false);
-  const [legacyDictionary, setLegacyDictionary] = useState<Record<string, string>>({});
+  const [legacyDictionary, setLegacyDictionary] = useState<Record<string, string>>(original?.dataDictionary ?? {});
   const [datasetInspection, setDatasetInspection] = useState<AnalysisPreparationPreviewDto>();
   const [datasetInspectionKey, setDatasetInspectionKey] = useState("");
   const [preparationInspection, setPreparationInspection] = useState<AnalysisPreparationPreviewDto>();
@@ -150,8 +181,16 @@ export function ResearchWorkflowPanel({
   const [hours, setHours] = useState(2),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+  const [loadingOriginalPreparation, setLoadingOriginalPreparation] = useState(Boolean(original));
+  const [originalPreparationError, setOriginalPreparationError] = useState(false);
   const dirty = useRef(false),
-    alive = useRef(true);
+    alive = useRef(true),
+    userEdited = useRef(false),
+    lastOpinionAttempt = useRef<OpinionResearchTaskPrefill | undefined>(undefined),
+    latestMaterials = useRef(materials),
+    appliedOpinion = useRef(onOpinionPrefillApplied);
+  latestMaterials.current = materials;
+  appliedOpinion.current = onOpinionPrefillApplied;
   const pendingCreation = useRef<{
     key: string;
     requestId: string;
@@ -166,6 +205,7 @@ export function ResearchWorkflowPanel({
     Object.values(rules).some((v) => typeof v === "string" && v),
   );
   useEffect(()=>{
+    if (original) return;
     if (designStepPrefill) {
       const workflow = designStepPrefill.prefill.workflow;
       if (["claim_check", "screening", "analysis"].includes(workflow.kind)) {
@@ -216,15 +256,103 @@ export function ResearchWorkflowPanel({
       setKind("claim_check");setGoal(p.question??"");setDocument(p.workflow.config.document.split(":")[1]??"");setSelected(p.materials.slice(1).map(m=>m.revisionId));setLoaded(sources);setMappings(p.workflow.config.mappings);setIncluded(p.workflow.config.mappings.map(m=>m.id));setOutbound(false);setConfirmed(false);setMappingPage(0);
       if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}
     })().catch((e:unknown)=>{ setError(`${say("预填核查未完成，请检查来源依赖。","Claim prefill failed; check source dependencies.")} (${e instanceof Error?e.message:"operation_failed"})`); });};
-    const opinionAnalysis=(event:Event)=>{const detail=(event as CustomEvent<{artifactId?:string;revisionId?:string;format?:"json"|"csv";goal?:string}>).detail;if(!detail.artifactId||!detail.revisionId||!detail.format)return;const exists=materials.artifacts.some(a=>a.id===detail.artifactId&&a.revisions.some(r=>r.id===detail.revisionId&&r.managedMaterial));if(!exists){setError(say("所选分析数据版本已不可用，请重新选择。","The selected analysis data revision is unavailable; choose it again."));return;}setKind("analysis");setSelected([]);setDocument(detail.revisionId);setGoal(detail.goal??"");setFormat(detail.format);setMethod(blankAnalysisMethod());setAnalysisMethodKind("descriptive-statistics");setLegacyDictionary({});setDatasetInspection(undefined);setPreparationInspection(undefined);setConfirmed(false);setExecutionSource("");if(panelRef.current){panelRef.current.open=true;panelRef.current.scrollIntoView({block:"start"});}};
     window.addEventListener("sestina-workflow-prefill",prefill);
-    window.addEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);
-    return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);window.removeEventListener("sestina-opinion-analysis-prefill",opinionAnalysis);};
-  },[projectId,materials,designStepPrefill]);
+    return()=>{window.removeEventListener("sestina-workflow-prefill",prefill);};
+  },[projectId,materials,designStepPrefill,original]);
+  useEffect(() => {
+    if (!original) return;
+    originalSummary.current?.focus();
+    const controller = new AbortController();
+    const dataset = { artifactId: original.table.artifactId, revisionId: original.table.revisionId, format: original.format };
+    const datasetKey = JSON.stringify(dataset);
+    setLoadingOriginalPreparation(true);
+    void readAnalysisPreparation(projectId, dataset, original.method, controller.signal).then(result => {
+      if (controller.signal.aborted) return;
+      if (result.source.artifactId !== dataset.artifactId || result.source.revisionId !== dataset.revisionId)
+        throw Error("invalid_workflow_projection");
+      setDatasetInspection(result);
+      setDatasetInspectionKey(datasetKey);
+      setPreparationInspection(result);
+      setPreparationInspectionKey(JSON.stringify({ dataset: datasetKey, method: original.method }));
+    }).catch(() => {
+      if (!controller.signal.aborted) setOriginalPreparationError(true);
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingOriginalPreparation(false);
+    });
+    return () => { controller.abort(); };
+  }, [projectId, original]);
+  useEffect(() => {
+    if (!opinionPrefill || !opinionPrefillReady || lastOpinionAttempt.current === opinionPrefill) return;
+    const request = opinionPrefill;
+    lastOpinionAttempt.current = request;
+    if (panelRef.current) { panelRef.current.open = true; panelRef.current.scrollIntoView({ block: "start" }); }
+    let active = true, finished = false;
+    const isActive = () => active;
+    const fail = (message: string) => { if (active) { finished = true; setError(message); } };
+    const draftMessage = en
+      ? "This workflow has unsaved edits. Save or discard them, then retry from the opinion."
+      : "此工作流有未保存的编辑。请保存或放弃后，从意见重新预填。";
+    const unavailableMessage = en
+      ? "A selected material revision is unavailable. Check the source and retry from the opinion."
+      : "所选材料版本已不可用。请核对来源后，从意见重新预填。";
+    const exists = (ref: { artifactId: string; revisionId: string }) => latestMaterials.current.artifacts.some(
+      artifact => !artifact.tombstone && artifact.id === ref.artifactId && artifact.revisions.some(
+        revision => revision.id === ref.revisionId && revision.managedMaterial,
+      ),
+    );
+    if (readOnly || designStepPrefill) {
+      fail(en ? "This workflow cannot accept opinion inputs in its current state." : "当前工作流状态无法接收意见预填。");
+    } else if (userEdited.current) {
+      fail(draftMessage);
+    } else if (request.kind === "analysis") {
+      if (!exists(request.material)) fail(unavailableMessage);
+      else {
+        setKind("analysis"); setSelected([]); setDocument(request.material.revisionId); setGoal(request.goal);
+        setFormat(request.material.format); setMethod(blankAnalysisMethod()); setAnalysisMethodKind("descriptive-statistics");
+        setLegacyDictionary({}); setDatasetInspection(undefined); setPreparationInspection(undefined);
+        setOutbound(false); setBriefContextOutbound(false); setConfirmed(false); setExecutionSource(""); setError("");
+        finished = true;
+        appliedOpinion.current?.(request);
+      }
+    } else {
+      void (async () => {
+        const input = request.input;
+        const workflow = input.workflow;
+        if (workflow.kind !== "claim_check") throw Error("invalid_workflow_projection");
+        if (!input.materials.every(exists)) throw Error("source_missing");
+        const document = input.materials.find(material => material.fragmentIds.some(
+          fragment => `${material.artifactId}:${material.revisionId}:${fragment}` === workflow.config.document,
+        ));
+        if (!document) throw Error("invalid_workflow_projection");
+        const sources: LoadedMaterial[] = [];
+        for (const material of input.materials) {
+          const source = await researchRoomApi.kernel(projectId, "material_source", { input: { artifactId: material.artifactId, revisionId: material.revisionId } }, decodeMaterialSource);
+          sources.push({ artifactId: material.artifactId, revisionId: material.revisionId, title: source.material.name, source });
+        }
+        if (!isActive()) return;
+        if (userEdited.current) { fail(draftMessage); return; }
+        if (!input.materials.every(exists)) { fail(unavailableMessage); return; }
+        setKind("claim_check"); setGoal(input.question ?? ""); setDocument(document.revisionId);
+        setSelected(input.materials.filter(material => material !== document).map(material => material.revisionId)); setLoaded(sources);
+        setMappings(workflow.config.mappings); setIncluded(workflow.config.mappings.map(mapping => mapping.id));
+        setOutbound(false); setBriefContextOutbound(false); setConfirmed(false); setMappingPage(0); setError("");
+        finished = true;
+        appliedOpinion.current?.(request);
+      })().catch((error: unknown) => {
+        fail(error instanceof Error && error.message === "source_missing"
+          ? unavailableMessage
+          : `${en ? "Claim prefill failed; check source dependencies and retry from the opinion." : "预填核查未完成；请核对来源后从意见重试。"} (${error instanceof Error ? error.message : "operation_failed"})`);
+      });
+    }
+    return () => {
+      active = false;
+      if (!finished && lastOpinionAttempt.current === request) lastOpinionAttempt.current = undefined;
+    };
+  }, [opinionPrefill, opinionPrefillReady, projectId, readOnly, designStepPrefill, en]);
   useEffect(() => {
     alive.current = true;
     const leave = (event: Event) => {
-      if (!dirty.current) return;
+      if (!dirty.current && !userEdited.current) return;
       event.preventDefault();
       const detail = (
         event as CustomEvent<{ discard?: () => void } | undefined>
@@ -232,6 +360,7 @@ export function ResearchWorkflowPanel({
       if (detail)
         detail.discard = () => {
           dirty.current = false;
+          userEdited.current = false;
         };
     };
     window.addEventListener("sestina-before-navigate", leave);
@@ -250,6 +379,7 @@ export function ResearchWorkflowPanel({
           artifactId: a.id,
           title: a.title,
           current: r.id === a.activeRevisionId,
+          tableJoin: Boolean(r.managedMaterial?.tableJoin),
         })),
     );
   const analysisChoice = choices.find((choice) => choice.id === document);
@@ -322,15 +452,10 @@ export function ResearchWorkflowPanel({
   const inspectAnalysisDataset = () => run(async () => {
     const choice = choices.find((item) => item.id === document);
     if (!choice) throw Error("analysis_source_required");
-    const requestKey = JSON.stringify({ artifactId: choice.artifactId, revisionId: choice.id, format });
-    const result = await researchRoomApi.kernel(
-      projectId,
-      "workflow_analysis_preview",
-      { input: { artifactId: choice.artifactId, revisionId: choice.id, format } },
-      decodeAnalysisPreparationPreview,
-    );
+    const dataset = { artifactId: choice.artifactId, revisionId: choice.id, format };
+    const result = await readAnalysisPreparation(projectId, dataset);
     setDatasetInspection(result);
-    setDatasetInspectionKey(requestKey);
+    setDatasetInspectionKey(JSON.stringify(dataset));
     setPreparationInspection(undefined);
     setPreparationInspectionKey("");
     setConfirmed(false);
@@ -338,26 +463,16 @@ export function ResearchWorkflowPanel({
   const inspectAnalysisPreparation = () => run(async () => {
     const choice = choices.find((item) => item.id === document);
     if (!choice) throw Error("analysis_source_required");
+    const dataset = { artifactId: choice.artifactId, revisionId: choice.id, format };
     const selectedMethod = effectiveAnalysisMethod,
       requestKey = JSON.stringify({
-        dataset: JSON.stringify({ artifactId: choice.artifactId, revisionId: choice.id, format }),
+        dataset: JSON.stringify(dataset),
         method: selectedMethod,
       });
-    const result = await researchRoomApi.kernel(
-      projectId,
-      "workflow_analysis_preview",
-      {
-        input: {
-          artifactId: choice.artifactId,
-          revisionId: choice.id,
-          format,
-          method: selectedMethod,
-        },
-      },
-      decodeAnalysisPreparationPreview,
-    );
+    const result = await readAnalysisPreparation(projectId, dataset, selectedMethod);
     setPreparationInspection(result);
     setPreparationInspectionKey(requestKey);
+    setOriginalPreparationError(false);
     setConfirmed(false);
   });
   const run = async (work: () => Promise<void>) => {
@@ -592,6 +707,7 @@ export function ResearchWorkflowPanel({
       });
       setPreviousRunId("");
       dirty.current = false;
+      userEdited.current = false;
       onCreated(created);
     });
   const sourceOptions = loaded
@@ -641,13 +757,30 @@ export function ResearchWorkflowPanel({
     Boolean(mapping.claim.trim()) &&
     passageFor(mapping).slice(mapping.start, mapping.end) === mapping.claim;
   return (
-    <details id="research-workflow-inputs" className="kernel-workflow-panel" ref={panelRef}>
-      <summary>
-        {say(
+    <details id={original ? undefined : "research-workflow-inputs"} className="kernel-workflow-panel" ref={panelRef}
+      open={original ? true : undefined} data-testid={original ? "table-join-analysis-preparation" : undefined}>
+      <summary ref={original ? originalSummary : undefined}>
+        {original ? say("沿用原方法准备新分析", "Prepare a new analysis using the original method") : say(
           "科研工作流：引用核查、资料筛选与数据分析",
           "Research workflows: citation checking, screening and analysis",
         )}
       </summary>
+      {originalAnalysis && (
+        <>
+          <dl className="table-join-impact-pair">
+            <div><dt>{say("原 Run", "Original run")}</dt><dd>{originalAnalysis.runId}</dd></div>
+            <div><dt>{say("新派生表版本", "New derived table revision")}</dt><dd>{originalAnalysis.config.table.revisionId}</dd></div>
+          </dl>
+          <Button variant="quiet" disabled={busy} data-testid="table-join-return-results" onClick={originalAnalysis.onBack}>
+            {say("返回原结果", "Return to the original result")}
+          </Button>
+          {loadingOriginalPreparation && <p role="status">{say("正在为新表生成准备快照…", "Preparing a snapshot for the new table…")}</p>}
+          {originalPreparationError && <p className="inline-error" role="alert">{say(
+            "无法重新生成准备快照。请检查新派生表，或通过下方的预览重试。",
+            "Could not prepare a new snapshot. Check the new derived table or retry using the preview controls below.",
+          )}</p>}
+        </>
+      )}
       <p>
         {say(
           "先核对输入和规则，保存后在任务中批准范围并开始。结果先作为候选，研究判断由您作出。",
@@ -671,7 +804,7 @@ export function ResearchWorkflowPanel({
           {error}
         </p>
       )}
-      <fieldset disabled={busy || readOnly}>
+      <fieldset disabled={busy || readOnly || loadingOriginalPreparation} onChangeCapture={() => { userEdited.current = true; }}>
         <legend>{say("工作流输入", "Workflow inputs")}</legend>
         {designStepPrefill && (
           <p role="status">
@@ -689,7 +822,7 @@ export function ResearchWorkflowPanel({
           {say("工作流", "Workflow")}
           <select
             aria-label={say("工作流", "Workflow")}
-            disabled={Boolean(designStepPrefill)}
+            disabled={Boolean(designStepPrefill ?? original)}
             value={kind}
             onChange={(e) => {
               setKind(e.target.value as typeof kind);
@@ -721,6 +854,9 @@ export function ResearchWorkflowPanel({
             rows={2}
           />
         </label>
+        {kind === "analysis" && !designStepPrefill && !original && !readOnly && (
+          <AnalysisTableJoinPanel projectId={projectId} materials={materials} en={en} onReview={onReview} />
+        )}
         {kind !== "screening" && (
           <label>
             {say(
@@ -734,10 +870,12 @@ export function ResearchWorkflowPanel({
                   ? "Input data revision"
                   : "Document revision",
               )}
-              disabled={Boolean(designStepPrefill && kind !== "analysis")}
+              disabled={Boolean(original) || (Boolean(designStepPrefill) && kind !== "analysis")}
               value={document}
               onChange={(e) => {
                 setDocument(e.target.value);
+                if (kind === "analysis" && choices.some((choice) => choice.id === e.target.value && choice.tableJoin))
+                  setFormat("csv");
                 setMappings([]);
                 setLoaded([]);
                 setDatasetInspection(undefined);
@@ -759,6 +897,7 @@ export function ResearchWorkflowPanel({
                   {c.current
                     ? say("当前版本", "Current revision")
                     : say("历史版本", "Historical revision")}
+                  {kind === "analysis" && c.tableJoin ? say(" · 派生表", " · Derived table") : ""}
                 </option>
               ))}
             </select>
@@ -1133,7 +1272,7 @@ export function ResearchWorkflowPanel({
           <>
             <label>
               {say("分析方法", "Analysis method")}
-              <select aria-label={say("分析方法", "Analysis method")} value={analysisMethodKind} onChange={(event) => {
+              <select aria-label={say("分析方法", "Analysis method")} value={analysisMethodKind} disabled={Boolean(original)} onChange={(event) => {
                 const next = event.target.value as typeof analysisMethodKind;
                 setAnalysisMethodKind(next);
                 setPreparationInspection(undefined);
@@ -1163,6 +1302,7 @@ export function ResearchWorkflowPanel({
               <select
                 aria-label={say("数据格式", "Data format")}
                 value={format}
+                disabled={Boolean(original)}
                 onChange={(e) => {
                   setFormat(e.target.value as typeof format);
                   setDatasetInspection(undefined);
@@ -1228,6 +1368,7 @@ export function ResearchWorkflowPanel({
                         <select
                           aria-label={say(zh, english)}
                           value={currentAnalysisMethod.variables[key] ?? ""}
+                          disabled={Boolean(original)}
                           onChange={(event) => {
                             const value = event.target.value || null;
                             if (key === "subject" && value === null && currentAnalysisMethod.duplicates !== "keep_all") {
@@ -1270,6 +1411,7 @@ export function ResearchWorkflowPanel({
                       <input
                         aria-label={say("数值变量含义", "Value variable meaning")}
                         value={currentAnalysisMethod.preparation.dictionary.valueMeaning ?? ""}
+                        readOnly={Boolean(original)}
                         onChange={(event) => { updateAnalysisMethod((current) => ({
                           ...current,
                           preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, valueMeaning: event.target.value || null } },
@@ -1281,6 +1423,7 @@ export function ResearchWorkflowPanel({
                       <input
                         aria-label={say("数值单位", "Value unit")}
                         value={currentAnalysisMethod.preparation.dictionary.unit ?? ""}
+                        readOnly={Boolean(original)}
                         onChange={(event) => { updateAnalysisMethod((current) => ({
                           ...current,
                           preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, unit: event.target.value || null } },
@@ -1292,6 +1435,7 @@ export function ResearchWorkflowPanel({
                       <input
                         aria-label={say("观察单位", "Observation unit")}
                         value={currentAnalysisMethod.preparation.dictionary.observationUnit ?? ""}
+                        readOnly={Boolean(original)}
                         onChange={(event) => { updateAnalysisMethod((current) => ({
                           ...current,
                           preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, observationUnit: event.target.value || null } },
@@ -1303,6 +1447,7 @@ export function ResearchWorkflowPanel({
                       <input
                         aria-label={say("样本单位", "Sample unit")}
                         value={currentAnalysisMethod.preparation.dictionary.sampleUnit ?? ""}
+                        readOnly={Boolean(original)}
                         onChange={(event) => { updateAnalysisMethod((current) => ({
                           ...current,
                           preparation: { ...current.preparation, dictionary: { ...current.preparation.dictionary, sampleUnit: event.target.value || null } },
@@ -1325,7 +1470,7 @@ export function ResearchWorkflowPanel({
             </fieldset>}
             {Object.keys(legacyDictionary).length > 0 && (
               <details>
-                <summary>{say("查看旧数据字典文本（保留原文，未确认单位）", "Review legacy data dictionary text (preserved, units not inferred)")}</summary>
+                <summary>{original ? say("查看沿用的数据字典", "View the inherited data dictionary") : say("查看旧数据字典文本（保留原文，未确认单位）", "Review legacy data dictionary text (preserved, units not inferred)")}</summary>
                 <dl>{Object.entries(legacyDictionary).map(([field, definition]) => <div key={field}><dt>{field}</dt><dd>{definition}</dd></div>)}</dl>
               </details>
             )}
@@ -1339,6 +1484,7 @@ export function ResearchWorkflowPanel({
                     <textarea
                       aria-label={say(`${column.name} 缺失标记`, `${column.name} missing markers`)}
                       value={currentAnalysisMethod.preparation.missingMarkers[column.name]?.join("\n") ?? ""}
+                      readOnly={Boolean(original)}
                       onChange={(event) => { updateAnalysisMethod((current) => {
                         const markers = { ...current.preparation.missingMarkers }, values = event.target.value.split(/\r?\n/).filter((value) => value.length > 0);
                         if (values.length) markers[column.name] = values;
@@ -1358,6 +1504,7 @@ export function ResearchWorkflowPanel({
               <select
                 aria-label={say("重复记录处理", "Duplicate handling")}
                 value={currentAnalysisMethod.duplicates}
+                disabled={Boolean(original)}
                 onChange={(event) => {
                   updateAnalysisMethod((current) => ({
                     ...current,
@@ -1417,7 +1564,7 @@ export function ResearchWorkflowPanel({
               <select
                 aria-label={say("执行方式", "Execution mode")}
                 value={backend}
-                disabled={welch || ols}
+                disabled={Boolean(original) || welch || ols}
                 onChange={(e) => {
                   setBackend(e.target.value as typeof backend);
                   setConfirmed(false);
@@ -1580,13 +1727,13 @@ export function ResearchWorkflowPanel({
           {say("保存工作流草稿", "Save workflow draft")}
         </Button>
       </fieldset>
-      <BibliographyPanel
+      {!original && <><BibliographyPanel
         projectId={projectId}
         en={en}
         readOnly={readOnly || busy}
         materials={materials}
       />
-      <LiteratureRegisterPanel projectId={projectId} en={en} readOnly={readOnly || busy} />
+      <LiteratureRegisterPanel projectId={projectId} en={en} readOnly={readOnly || busy} /></>}
     </details>
   );
 }

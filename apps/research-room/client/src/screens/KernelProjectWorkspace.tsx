@@ -1,6 +1,8 @@
-import { KernelMemoryDrawer } from "../components/product/KernelMemoryDrawer.js";
 import { KernelMaterialsPanel } from "../components/product/KernelMaterialsPanel.js";
 import { AgentTaskPanel } from "../components/product/AgentTaskPanel.js";
+import { OpinionDeliveryNavigation } from "../components/product/opinion-delivery-navigation.js";
+import type { RevisionDeliveryEntryPointDto, RevisionDeliveryNavigationDto } from "../api/revision-delivery-dto.js";
+import { ActiveTaskBackup } from "../components/product/ActiveTaskBackup.js";
 import { KernelNewReview } from "../components/product/KernelNewReview.js";
 import { KernelResultDetail } from "../components/product/KernelResultDetail.js";
 import { KernelStartCenter } from "./KernelStartCenter.js";
@@ -26,6 +28,8 @@ import { DesktopAbout } from "../components/product/DesktopAbout.js";
 import { ResearchDesignPanel } from "../components/product/ResearchDesignPanel.js";
 import { ReproductionPanel } from "../components/product/ReproductionPanel.js";
 import { ManuscriptPanel } from "../components/product/ManuscriptPanel.js";
+import { correctionWorkspaceHref, ObservationCorrectionWorkspace } from "../components/product/ObservationCorrectionWorkspace.js";
+import type { ManuscriptRevisionEntry } from "../components/product/ManuscriptRevisionWorkspace.js";
 import {
   decodeResearchDesignView,
   type ResearchDesignDraftInputDto,
@@ -33,6 +37,7 @@ import {
 } from "../api/research-design-dto.js";
 import type { ManuscriptDraftInputDto } from "../api/manuscript-dto.js";
 import type { OpinionManuscriptBindingDto } from "../api/opinions-dto.js";
+import type { OpinionReviewRoute } from "../components/product/opinion-review-origin.js";
 import "../styles/kernel-workspace.css";
 
 interface LeaveRequest {
@@ -63,6 +68,9 @@ export function KernelProjectWorkspace({
 }) {
   const en = language === "en";
   const [readOnly, setReadOnly] = useState(false);
+  const [projectTitle, setProjectTitle] = useState<string>();
+  const [workspaceFailed, setWorkspaceFailed] = useState(false);
+  const [rebuilt, setRebuilt] = useState(false);
   const [projectId, setProjectId] = useState<string>(),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -88,8 +96,19 @@ export function KernelProjectWorkspace({
     [pendingManuscriptAdoption, setPendingManuscriptAdoption] = useState<{ manuscriptId: string; draftId: string; reviewId: string }>();
   const [opinionManuscript, setOpinionManuscript] = useState<OpinionManuscriptBindingDto>(),
     [initialOpinionCandidateId, setInitialOpinionCandidateId] = useState<string>();
+  const [opinionJourney, setOpinionJourney] = useState<OpinionReviewRoute & { taskPosition: number }>();
+  const [deliveryRoute, setDeliveryRoute] = useState<{
+    projectId: string; entry: RevisionDeliveryEntryPointDto; target?: RevisionDeliveryNavigationDto;
+    taskPosition?: number; manuscriptPosition: number;
+  }>();
+  const [revisionRoute, setRevisionRoute] = useState<{
+    projectId: string; entry: ManuscriptRevisionEntry; target?: RevisionDeliveryNavigationDto;
+    taskPosition?: number; manuscriptPosition?: number; reviewId?: string;
+  }>();
+  const [correctionReturn, setCorrectionReturn] = useState<{ projectId: string; href: string; route: "review" | "run" | "task" | "manuscript"; id?: string }>();
   const [cursor, setCursor] = useState<string>(),
     [refresh, setRefresh] = useState(0);
+  const designBasesByRun = useRef(new Map<string, { candidateId: string; draftId: string }>());
   const sequence = useRef(0),
     historyPosition = useRef<number>(historyIndex(0)),
     restoringHistory = useRef(false),
@@ -105,6 +124,86 @@ export function KernelProjectWorkspace({
       : route.page === "settings"
         ? "settings"
         : "project";
+  const projectSection = ["project", "brief", "history", "materials", "design", "tasks", "manuscript", "reproduction", "correction"].includes(route.page);
+  function clearTaskPrefill() {
+    setDesignDraftInput(undefined);
+    setDesignBase(undefined);
+    setDesignStepPrefill(undefined);
+    setManuscriptDraftInput(undefined);
+    setOpinionManuscript(undefined);
+    setInitialOpinionCandidateId(undefined);
+  }
+  function openTaskForm(fill: () => void) {
+    guard(() => {
+      clearTaskPrefill();
+      fill();
+      changeLocation("/project/tasks");
+    });
+  }
+  const delivery = deliveryRoute?.projectId === projectId ? deliveryRoute : undefined;
+  const taskDelivery = delivery?.taskPosition === historyPosition.current && !route.id ? delivery : undefined;
+  const revision = revisionRoute?.projectId === projectId ? revisionRoute : undefined;
+  const taskRevision = revision?.taskPosition === historyPosition.current && !route.id ? revision : undefined;
+  function showDelivery(entry: RevisionDeliveryEntryPointDto, target?: RevisionDeliveryNavigationDto) {
+    if (!projectId) return;
+    guard(() => {
+      changeLocation("/project/manuscript");
+      setRevisionRoute(undefined);
+      setDeliveryRoute({ projectId, entry, target, manuscriptPosition: historyPosition.current });
+    });
+  }
+  function showDeliveryIssue(target: RevisionDeliveryNavigationDto, entry: RevisionDeliveryEntryPointDto) {
+    if (!projectId) return;
+    guard(() => {
+      clearTaskPrefill();
+      const manuscriptPosition = historyPosition.current;
+      changeLocation("/project/tasks");
+      setRevisionRoute(undefined);
+      setDeliveryRoute({ projectId, entry, target, manuscriptPosition, taskPosition: historyPosition.current });
+    });
+  }
+  function showManuscriptRevision(entry: ManuscriptRevisionEntry, target?: RevisionDeliveryNavigationDto) {
+    if (!projectId) return;
+    guard(() => {
+      changeLocation("/project/manuscript"); setDeliveryRoute(undefined);
+      setRevisionRoute({ projectId, entry, target, manuscriptPosition: historyPosition.current });
+    });
+  }
+  function showManuscriptRevisionReply(target: RevisionDeliveryNavigationDto, entry: ManuscriptRevisionEntry) {
+    if (!projectId) return;
+    guard(() => {
+      clearTaskPrefill();
+      const manuscriptPosition = historyPosition.current;
+      changeLocation("/project/tasks"); setDeliveryRoute(undefined);
+      setRevisionRoute({ projectId, entry, target, manuscriptPosition, taskPosition: historyPosition.current });
+    });
+  }
+  function resumeManuscriptReview(manuscriptId: string, draftId: string, reviewId: string, entry: ManuscriptRevisionEntry) {
+    if (!projectId) return;
+    guard(() => {
+      setPendingManuscriptAdoption({ manuscriptId, draftId, reviewId });
+      setRevisionRoute({ projectId, entry, reviewId, manuscriptPosition: historyPosition.current });
+      changeLocation(`/project/reviews/${encodeURIComponent(reviewId)}`);
+    });
+  }
+  function closeProject() {
+    guard(() => void run(async () => {
+      await researchRoomApi.kernelClose();
+      setProjectId(undefined);
+      setProjectTitle(undefined);
+      setBriefDraft(undefined);
+      clearTaskPrefill();
+      designBasesByRun.current.clear();
+      setPendingDesignAdoption(undefined);
+      setPendingManuscriptAdoption(undefined);
+      setOpinionJourney(undefined);
+      setDeliveryRoute(undefined);
+      setRevisionRoute(undefined);
+      setCorrectionReturn(undefined);
+      setData(undefined);
+      changeLocation("/project/today", true);
+    }));
+  }
   function changeLocation(href: string, replace = false) {
     const target = new URL(href, window.location.origin);
     if (
@@ -112,6 +211,8 @@ export function KernelProjectWorkspace({
       !target.pathname.startsWith("/project/")
     )
       return;
+    if (route.page === "tasks" && target.pathname !== "/project/tasks") clearTaskPrefill();
+    if (window.location.pathname + window.location.search === target.pathname + target.search && !replace) return;
     if (replace)
       window.history.replaceState(
         { sestinaPosition: historyPosition.current },
@@ -127,8 +228,13 @@ export function KernelProjectWorkspace({
     setKind("");
     setStatus("");
     setSource("");
+    setFrom("");
+    setTo("");
+    setMinRevision("");
+    setMaxRevision("");
     setQuery("");
     setCursor(undefined);
+    setRebuilt(false);
     setLocation(target.pathname + target.search);
     setError("");
     requestAnimationFrame(() =>
@@ -148,6 +254,7 @@ export function KernelProjectWorkspace({
     } else proceed();
   }
   const navigate = (href: string) => {
+    if (href === window.location.pathname + window.location.search) return;
     guard(() => {
       changeLocation(href);
     });
@@ -181,6 +288,41 @@ export function KernelProjectWorkspace({
   function openReview(r: KernelReviewDto) {
     changeLocation(`/project/reviews/${encodeURIComponent(r.id)}`);
     setRefresh((x) => x + 1);
+  }
+  function correctionReturnPoint(target: "review" | "run" | "task" | "manuscript", id?: string, resumeAnalysis = false) {
+    if (!projectId) return;
+    const href = new URL(location, window.location.origin);
+    if (resumeAnalysis) href.searchParams.set("step", "analysis");
+    setCorrectionReturn({ projectId, href: href.pathname + href.search, route: target, ...(id ? { id } : {}) });
+  }
+  function openCorrectionReview(reviewId: string, draft?: { manuscriptId: string; draftId: string }) {
+    guard(() => {
+      correctionReturnPoint("review", reviewId);
+      if (draft) setPendingManuscriptAdoption({ ...draft, reviewId });
+      changeLocation(`/project/reviews/${encodeURIComponent(reviewId)}`);
+    });
+  }
+  const returnToCorrection = correctionReturn?.projectId === projectId && (
+    correctionReturn?.route === "review" && route.page === "review" && route.id === correctionReturn.id ||
+    correctionReturn?.route === "run" && route.page === "tasks" && route.id === correctionReturn.id ||
+    correctionReturn?.route === "task" && route.page === "tasks" && !route.id ||
+    correctionReturn?.route === "manuscript" && route.page === "manuscript"
+  ) ? correctionReturn.href : undefined;
+  function openOpinionReview(source: OpinionReviewRoute) {
+    if (source.projectId !== projectId || window.location.pathname !== "/project/tasks") return;
+    setOpinionJourney({ ...source, taskPosition: historyPosition.current });
+    changeLocation(`/project/reviews/${encodeURIComponent(source.origin.reviewId)}`);
+  }
+  const reviewSource = opinionJourney?.projectId === projectId && route.page === "review" &&
+    route.id === opinionJourney?.origin.reviewId ? opinionJourney : undefined;
+  function returnToOpinion(revisionId?: string) {
+    if (!reviewSource || window.location.pathname !== url.pathname) return;
+    guard(() => {
+      clearTaskPrefill();
+      changeLocation("/project/tasks");
+      setOpinionJourney({ ...reviewSource, taskPosition: historyPosition.current,
+        origin: { ...reviewSource.origin, revisionId } });
+    });
   }
   async function recordDesignAdoption(value: { reviewId: string; receiptId: string }) {
     const pending = pendingDesignAdoption;
@@ -234,6 +376,7 @@ export function KernelProjectWorkspace({
           const id = (value as { projectId: string | null }).projectId;
           if (id) {
             setProjectId(id);
+            setProjectTitle(value.projectTitle);
             setReadOnly(value.readOnly === true);
           }
         }
@@ -285,10 +428,9 @@ export function KernelProjectWorkspace({
         return;
       }
       historyPosition.current = position;
-      guard(() => {
-        setCursor(undefined);
-        setLocation(target);
-      });
+      if (route.page === "tasks" && window.location.pathname !== "/project/tasks") clearTaskPrefill();
+      setCursor(undefined);
+      setLocation(target);
     };
     window.addEventListener("popstate", pop);
     return () => {
@@ -300,18 +442,22 @@ export function KernelProjectWorkspace({
     const revision = ++sequence.current;
     setData(undefined);
     setError("");
+    setWorkspaceFailed(false);
     const view =
-      route.page === "project"
+      route.page === "project" && !url.searchParams.has("context")
         ? route.id
           ? "object"
           : "project"
         : route.page === "history"
           ? route.kind === "receipt"
             ? "receipt"
-            : "history"
+            : route.kind && route.id ? undefined : "history"
           : route.page === "search"
             ? "search"
-            : "today";
+            : route.page === "today" || (route.page === "settings" && route.section === "advanced")
+              ? "today"
+              : undefined;
+    if (!view) return;
     const controller = new AbortController();
     void researchRoomApi
       .kernel(
@@ -362,12 +508,14 @@ export function KernelProjectWorkspace({
           active.current &&
           revision === sequence.current &&
           !controller.signal.aborted
-        )
+        ) {
+          setWorkspaceFailed(true);
           setError(
             en
-              ? "Current information could not be read. Reload to rebuild the view; saved research is unchanged."
-              : "暂时无法读取当前信息。请重新读取以重建视图，已保存的研究内容不会改变。",
+              ? "Could not read this view."
+              : "暂时无法读取此视图。",
           );
+        }
       });
     return () => {
       controller.abort();
@@ -418,50 +566,39 @@ export function KernelProjectWorkspace({
     };
   }, []);
   const label = (key: string) => kernelLabel(key, en);
-  const rows = (items: WorkspaceEntryDto[]) => (
+  function reread() {
+    setCursor(undefined);
+    setRefresh(value => value + 1);
+  }
+  async function rebuild() {
+    if (!projectId || readOnly) return;
+    setRebuilt(false);
+    const report = await researchRoomApi.kernel(projectId, "rebuild_views", {}, decodeLocalJson);
+    if (!Array.isArray(report) || report.some(item =>
+      !item || typeof item !== "object" || Array.isArray(item) || item.ok !== true
+    )) throw new Error("rebuild_incomplete");
+    setRebuilt(true);
+    reread();
+  }
+  const rows = (items: WorkspaceEntryDto[], section: "list" | "attention" | "recent" = "list") => (
     <ul className="kernel-review-list task-list">
-      {items.map((item) => (
-        <li key={`${item.kind}:${item.id}`}>
+      {items.map(item => {
+        const recentReceipt = section === "recent" && item.kind === "receipt";
+        const title = recentReceipt && item.summary ? item.summary : label(item.title);
+        return <li key={`${item.kind}:${item.id}`}>
           <div>
-            <span className="task-kind">
-              {label(item.kind)} · {label(item.status)}
-            </span>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                navigate(item.href);
-              }}
-            >
-              {label(item.title)}
-            </Button>
-            {item.summary && item.summary !== item.title ? (
-              <p>{item.summary}</p>
-            ) : null}
-            <small>
-              {label(item.reason)}
-              {item.matchReason
-                ? ` · ${en ? "Matched" : "匹配"}: ${label(item.matchReason)}`
-                : ""}
-            </small>
-            <small>
-              {label(item.source)} · {en ? "Version" : "版本"} {item.version}
-            </small>
+            {!recentReceipt && <span className="task-kind">{label(item.kind)} · {label(item.status)}</span>}
+            <a className="workspace-entry-link" href={item.href}>{title}</a>
+            {recentReceipt ? <small>
+              {item.summary && label(item.title)} {item.at && <time dateTime={item.at}>
+                {new Date(item.at).toLocaleDateString(en ? "en" : "zh-CN")}
+              </time>}
+            </small> : item.summary && item.summary !== item.title && <p>{item.summary}</p>}
+            {section === "attention" && item.reason && <small>{label(item.reason)}</small>}
+            {route.page === "search" && item.matchReason && <small>{en ? "Matched" : "匹配"} · {label(item.matchReason)}</small>}
           </div>
-          <Button
-            onClick={() => {
-              navigate(item.href);
-            }}
-          >
-            {item.kind === "review"
-              ? en
-                ? "Continue review"
-                : "继续审议"
-              : en
-                ? "View details"
-                : "查看详情"}
-          </Button>
-        </li>
-      ))}
+        </li>;
+      })}
     </ul>
   );
   return (
@@ -472,14 +609,21 @@ export function KernelProjectWorkspace({
           onBack={() => {
             guard(onBack);
           }}
-          onOpened={(id, _path, readonly = false) => {
+          onOpened={(id, _path, readonly = false, title) => {
             setProjectId(id);
+            setProjectTitle(title);
             setReadOnly(readonly);
           }}
         />
       ) : (
         <>
           <aside className="kernel-navigation">
+            <Button variant="quiet" className="project-switch" onClick={closeProject}
+              aria-label={[en ? "Switch project" : "切换项目", projectTitle].filter(Boolean).join(" · ")} disabled={busy}>
+              <span className="project-switch-title" title={projectTitle}>{projectTitle ?? (en ? "Switch project" : "切换项目")}</span>
+              <span aria-hidden="true">⌄</span>
+            </Button>
+            {readOnly && <span className="project-access">{en ? "Read-only" : "只读浏览"}</span>}
             <nav aria-label={en ? "Primary navigation" : "一级导航"}>
               {[
                 ["today", "/project/today", "Today / Review", "今日 / 审议"],
@@ -493,6 +637,7 @@ export function KernelProjectWorkspace({
                   href={href}
                   aria-current={primary === key ? "page" : undefined}
                   onClick={(e) => {
+                    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
                     e.preventDefault();
                     navigate(href ?? "/project/today");
                   }}
@@ -501,39 +646,11 @@ export function KernelProjectWorkspace({
                 </a>
               ))}
             </nav>
-            <Button variant="quiet" onClick={()=>{navigate("/project/tasks");}} aria-pressed={route.page==="tasks"}>{en?"Research tasks":"研究任务"}</Button>
-            <Button variant="quiet" onClick={()=>{navigate("/project/design");}} aria-pressed={route.page==="design"}>{en?"Topic & research design":"选题与研究设计"}</Button>
-            <Button variant="quiet" onClick={()=>{navigate("/project/reproduction");}} aria-pressed={route.page==="reproduction"}>{en?"Paper result reproduction":"论文结果复现"}</Button>
-            <Button variant="quiet" onClick={()=>{navigate("/project/manuscript");}} aria-pressed={route.page==="manuscript"}>{en?"Research manuscript":"研究稿件"}</Button>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                navigate("/project/materials");
-              }}
-              aria-pressed={route.page === "materials"}
-            >
-              {en ? "Materials and sources" : "材料与来源"}
-            </Button>
-            <Button
-              variant="quiet"
-              onClick={() => {
-                guard(
-                  () =>
-                    void run(async () => {
-                      await researchRoomApi.kernelClose();
-                      setProjectId(undefined);
-                      setData(undefined);
-                      changeLocation("/project/today", true);
-                    }),
-                );
-              }}
-            >
-              {en ? "Switch project" : "切换项目"}
-            </Button>
           </aside>
           <div
             className="kernel-content"
             onClick={(event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
               const anchor = (event.target as HTMLElement).closest("a[href]");
               if (
                 anchor instanceof HTMLAnchorElement &&
@@ -578,19 +695,45 @@ export function KernelProjectWorkspace({
               }
             }}
           >
-            {route.page === "reproduction" ? <ReproductionPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview} onNavigate={navigate} /> : route.page === "manuscript" ? <ManuscriptPanel
+            {projectSection && (
+              <nav className="project-sections" aria-label={en ? "Project sections" : "项目分区"}>
+                {([
+                  ["materials", "Materials and sources", "材料与来源"],
+                  ["design", "Topic & research design", "选题与研究设计"],
+                  ["tasks", "Research tasks", "研究任务"],
+                  ["manuscript", "Research manuscript", "研究稿件"],
+                  ["reproduction", "Paper result reproduction", "论文结果复现"],
+                  ["research-correction", "Research correction", "研究更正"],
+                ] as const).map(([page, english, zh]) => (
+                  <a key={page} href={`/project/${page}`} aria-current={route.page === (page === "research-correction" ? "correction" : page) ? "page" : undefined}>
+                    {en ? english : zh}
+                  </a>
+                ))}
+              </nav>
+            )}
+            {returnToCorrection && <Button type="button" variant="quiet" onClick={() => { navigate(returnToCorrection); }}>{en ? "Back to research correction" : "返回本次研究更正"}</Button>}
+            {route.page === "correction" ? <ObservationCorrectionWorkspace key={projectId} projectId={projectId} en={en} readOnly={readOnly} search={url.search} navigate={navigate}
+              onReview={(review, draft) => { openCorrectionReview(review.id, draft); }} onReviewId={openCorrectionReview}
+              onRun={(id, resumeAnalysis) => { guard(() => { correctionReturnPoint("run", id, resumeAnalysis); changeLocation(`/project/tasks?run=${encodeURIComponent(id)}`); }); }}
+              onManuscript={draft => { correctionReturnPoint("manuscript"); showManuscriptRevision({ manuscriptId: draft.manuscriptId, revisionDraftId: draft.draftId, focus: "history" }); }}
+              onOpinion={(target, entry) => { correctionReturnPoint("task"); showDeliveryIssue(target, entry); }}
+              onDelivery={entry => { correctionReturnPoint("manuscript"); showDelivery(entry); }}
+            /> : route.page === "reproduction" ? <ReproductionPanel key={projectId} projectId={projectId} en={en} readOnly={readOnly} onReview={openReview} onNavigate={navigate} /> : route.page === "manuscript" ? <ManuscriptPanel
               key={projectId}
               projectId={projectId}
               en={en}
               readOnly={readOnly}
               onReview={openReview}
               onPendingAdoption={(pending) => { setPendingManuscriptAdoption(pending); }}
-              onProcessOpinions={(manuscript) => { setInitialOpinionCandidateId(undefined); setOpinionManuscript(manuscript); navigate("/project/tasks"); }}
-              onOpenOpinionRound={(candidateId) => { setOpinionManuscript(undefined); setInitialOpinionCandidateId(candidateId); navigate("/project/tasks"); }}
-              onLaunchWriting={(input) => {
-                setDesignDraftInput(undefined); setDesignBase(undefined); setDesignStepPrefill(undefined);
-                setManuscriptDraftInput(input); navigate("/project/tasks");
-              }}
+              revisionDeliveryEntry={delivery?.manuscriptPosition === historyPosition.current ? delivery.entry : undefined}
+              onRevisionDeliveryNavigate={showDeliveryIssue}
+              onRevisionDeliveryReturn={delivery?.target ? entry => { if (delivery.target) showDeliveryIssue(delivery.target, entry); } : undefined}
+              manuscriptRevisionEntry={revision?.manuscriptPosition === historyPosition.current ? revision.entry : undefined}
+              onManuscriptRevisionReply={showManuscriptRevisionReply}
+              onResumeManuscriptReview={resumeManuscriptReview}
+              onProcessOpinions={manuscript => { openTaskForm(() => { setOpinionManuscript(manuscript); }); }}
+              onOpenOpinionRound={id => { openTaskForm(() => { setInitialOpinionCandidateId(id); }); }}
+              onLaunchWriting={input => { openTaskForm(() => { setManuscriptDraftInput(input); }); }}
               onNavigate={navigate}
             /> : route.page === "design" ? <ResearchDesignPanel
               key={projectId}
@@ -602,27 +745,41 @@ export function KernelProjectWorkspace({
                 setPendingDesignAdoption({ candidateId, draftId, reviewId });
               }}
               onLaunchGeneration={(input, base) => {
-                setDesignDraftInput(input);
-                setDesignBase(base);
-                setDesignStepPrefill(undefined);
-                navigate("/project/tasks");
+                openTaskForm(() => {
+                  setDesignDraftInput(input);
+                  setDesignBase(base);
+                });
               }}
-              onLaunchStep={(input) => {
-                setDesignDraftInput(undefined);
-                setDesignBase(undefined);
-                setDesignStepPrefill(input);
-                navigate("/project/tasks");
-              }}
+              onLaunchStep={input => { openTaskForm(() => { setDesignStepPrefill(input); }); }}
               onNavigate={navigate}
-            /> : route.page === "tasks" ? <AgentTaskPanel
+            /> : route.page === "tasks" ? <OpinionDeliveryNavigation.Provider value={{ target: taskRevision?.target ?? taskDelivery?.target, prepare: showDelivery, revise: showManuscriptRevision }}>
+              {taskRevision && <Button type="button" variant="quiet" onClick={() => { showManuscriptRevision(taskRevision.entry, taskRevision.target); }}>
+                {en ? "Back to manuscript revisions" : "返回本次稿件修订"}
+              </Button>}
+              {taskDelivery && <button type="button" className="button button-quiet" onClick={() => { showDelivery(taskDelivery.entry, taskDelivery.target); }}>
+                {en ? "Back to revision delivery" : "返回本次返修交付"}
+              </button>}
+              <AgentTaskPanel
               key={projectId}
               projectId={projectId}
               en={en}
               readOnly={readOnly}
               onReview={openReview}
+              onOpinionReview={openOpinionReview}
+              returnToOpinion={!route.id && opinionJourney?.projectId === projectId &&
+                opinionJourney.taskPosition === historyPosition.current ? opinionJourney : undefined}
               initialRunId={route.id}
+              onSelectRun={id => { changeLocation(id ? `/project/tasks?run=${encodeURIComponent(id)}` : "/project/tasks"); }}
+              onReturnDesign={() => { navigate("/project/design"); }}
+              guardNavigation={guard}
+              onDiscardPrefill={clearTaskPrefill}
+              onDesignRunCreated={id => {
+                if (designBase) designBasesByRun.current.set(id, designBase);
+                setDesignDraftInput(undefined);
+                setDesignBase(undefined);
+              }}
               designDraftInput={designDraftInput}
-              designBase={designBase}
+              designBase={route.id ? designBasesByRun.current.get(route.id) : undefined}
               designStepPrefill={designStepPrefill}
               manuscriptDraftInput={manuscriptDraftInput}
               opinionManuscript={opinionManuscript}
@@ -639,15 +796,19 @@ export function KernelProjectWorkspace({
                 setDesignStepPrefill(undefined);
                 changeLocation(`/project/tasks?run=${encodeURIComponent(run.id)}`, true);
               }}
-            /> : route.page === "materials" ? (
+            /></OpinionDeliveryNavigation.Provider> : route.page === "materials" ? (
               <KernelMaterialsPanel
                 key={projectId}
                 projectId={projectId}
                 search={url.search}
+                guardNavigation={guard}
                 en={en}
                 readOnly={readOnly}
                 onReview={openReview}
+                onCorrectObservation={version => { navigate(correctionWorkspaceHref(version)); }}
               />
+            ) : route.page === "project" && url.searchParams.has("context") ? (
+              <KernelMemoryPanel projectId={projectId} en={en} readOnly={readOnly} />
             ) : readOnly && route.page === "new" ? (
               <section>
                 <h1>{en ? "Read-only project" : "只读项目"}</h1>
@@ -671,15 +832,17 @@ export function KernelProjectWorkspace({
                   {en ? "Browse history" : "浏览历史"}
                 </Button>
               </section>
-            ) : route.page === "review" && route.id ? (
-              <fieldset disabled={readOnly} className="review-access">
-                <legend className="sr-only">
-                  {en ? "Review access" : "审议访问"}
-                </legend>
+            ) : route.page === "review" && route.id ? (<>
+                {revision?.reviewId === route.id && <Button type="button" variant="quiet" onClick={() => { showManuscriptRevision({ ...revision.entry, focus: "history" }); }}>
+                  {en ? "Back to manuscript revisions" : "返回稿件修订"}
+                </Button>}
                 <KernelReviewPanel
                   key={`${projectId}:${route.id}`}
                   projectId={projectId}
                   reviewId={route.id}
+                  opinionSource={reviewSource}
+                  onReturnToOpinion={returnToOpinion}
+                  readOnly={readOnly}
                   language={language}
                   onReview={openReview}
                   onChanged={() => {
@@ -698,7 +861,7 @@ export function KernelProjectWorkspace({
                     });
                   }}
                 />
-              </fieldset>
+                </>
             ) : route.page === "brief" ||
               (route.page === "project" &&
                 data?.detail &&
@@ -758,6 +921,7 @@ export function KernelProjectWorkspace({
                   <KernelConnectionsPanel
                     projectId={projectId}
                     en={en}
+                    readOnly={readOnly}
                     onReview={openReview}
                   />
                 ) : route.section === "privacy" ? (
@@ -767,7 +931,7 @@ export function KernelProjectWorkspace({
                         ? "Only the exact content you select and confirm is sent. An interrupted request is never resent automatically."
                         : "仅发送你本次选择并确认的精确内容。中断的请求不会自动重发。"}
                     </p>
-                    <KernelMemoryPanel projectId={projectId} en={en} />
+                    <KernelMemoryPanel projectId={projectId} en={en} readOnly={readOnly} />
                   </>
                 ) : route.section === "appearance" ? (
                   <Button
@@ -801,60 +965,27 @@ export function KernelProjectWorkspace({
                   </>
                 ) : route.section === "recovery" ? (
                   <>
-                    <p>
-                      {en
-                        ? "Saved drafts and results reopen from the local project. Close the project before running recovery."
-                        : "已保存的草稿和结果保存在本地项目中。运行恢复前需关闭项目。"}
-                    </p>
-                    <Button
-                      onClick={() => {
-                        guard(
-                          () =>
-                            void run(async () => {
-                              await researchRoomApi.kernelClose();
-                              setProjectId(undefined);
-                            }),
-                        );
-                      }}
-                    >
+                    {!readOnly && <ActiveTaskBackup projectId={projectId} en={en} readOnly={readOnly} />}
+                    <Button disabled={busy} onClick={closeProject}>
                       {en ? "Close project for recovery" : "关闭项目并进入恢复"}
                     </Button>
+                  </>
+                ) : route.section === "advanced" ? (
+                  <>
+                    <h2>{en ? "Project diagnostics" : "项目诊断"}</h2>
+                    {data && <pre>{JSON.stringify({
+                      projectId: data.projectId, revision: data.sourceProjectStateRevision,
+                      inputHash: data.inputHash, policy: data.policyVersion, evaluatedAt: data.evaluatedAt,
+                    }, null, 2)}</pre>}
+                    {!readOnly && <Button disabled={busy} onClick={() => void run(rebuild)}>
+                      {en ? "Rebuild project views" : "重建项目视图"}
+                    </Button>}
+                    {rebuilt && <p role="status">{en ? "Project views rebuilt." : "项目视图已重建。"}</p>}
                   </>
                 ) : desktop() ? (
                   <DesktopAbout en={en} guard={guard} />
                 ) : (
-                  <>
-                    <p>
-                      {en
-                        ? "Sestina — local research, with decisions made by you."
-                        : "Sestina：在本地开展研究，由你作出决定。"}
-                    </p>
-                    <p>
-                      {en
-                        ? "This is the controlled browser candidate. The published preview remains v0.2.0; desktop installation belongs to the next stage."
-                        : "当前为受控浏览器候选应用。已发布预览仍为 v0.2.0，桌面安装属于下一阶段。"}
-                    </p>
-                    <details>
-                      <summary>{en ? "Technical details" : "技术详情"}</summary>
-                      <pre>
-                        {data
-                          ? JSON.stringify(
-                              {
-                                projectId: data.projectId,
-                                revision: data.sourceProjectStateRevision,
-                                inputHash: data.inputHash,
-                                policy: data.policyVersion,
-                                evaluatedAt: data.evaluatedAt,
-                              },
-                              null,
-                              2,
-                            )
-                          : en
-                            ? "Not available"
-                            : "暂不可用"}
-                      </pre>
-                    </details>
-                  </>
+                  <h2>{en ? "Sestina Research Room" : "Sestina 研究室"}</h2>
                 )}
               </section>
             ) : route.page === "not_found" || route.page === "read_only" ? (
@@ -878,13 +1009,6 @@ export function KernelProjectWorkspace({
               </section>
             ) : (
               <section>
-                {readOnly ? (
-                  <p role="status">
-                    {en
-                      ? "Read-only · research writes and model requests are disabled."
-                      : "只读浏览：研究写入和模型请求已停用。"}
-                  </p>
-                ) : null}
                 <header className="task-heading">
                   <h1 tabIndex={-1}>
                     {route.page === "today"
@@ -903,7 +1027,7 @@ export function KernelProjectWorkspace({
                             ? "History"
                             : "历史"}
                   </h1>
-                  {route.page === "today" ? (
+                  {route.page === "today" && !readOnly ? (
                     <Button
                       variant="primary"
                       onClick={() => {
@@ -916,10 +1040,10 @@ export function KernelProjectWorkspace({
                 </header>
                 {route.page === "today" && data ? (
                   <>
-                    <div className="today-task">
+                    {(data.brief.question || data.brief.task) && <div className="today-task">
                       <h2>{en ? "Current research" : "当前研究"}</h2>
-                      <p>{data.brief.question}</p>
-                      <p>{data.brief.task}</p>
+                      {data.brief.question && <p>{data.brief.question}</p>}
+                      {data.brief.task && <p>{data.brief.task}</p>}
                       <Button
                         onClick={() => {
                           navigate("/project/state/brief");
@@ -927,28 +1051,17 @@ export function KernelProjectWorkspace({
                       >
                         {en ? "Research Brief" : "研究简报"}
                       </Button>
-                      <Button
-                        onClick={() => {
-                          navigate("/project/state/brief/edit");
-                        }}
-                      >
-                        {en ? "Edit Brief" : "修改简报"}
-                      </Button>
-                    </div>
-                    <h2>{en ? "Needs your attention" : "等待你处理"}</h2>
-                    <Button
-                      variant="quiet"
-                      onClick={() => {
-                        navigate("/project/history?kind=review");
-                      }}
-                    >
+                    </div>}
+                    <div className="attention-heading">
+                      <h2>{en ? "Needs your attention" : "等待你处理"}</h2>
+                      <a href="/project/history?kind=review">
                       {en ? "Saved reviews" : "已保存审议"}
-                    </Button>
+                      </a>
+                    </div>
                   </>
                 ) : null}
-                {route.page === "project" ? (
+                {route.page === "project" && !route.id ? (
                   <div className="brief-actions">
-                    <KernelMemoryDrawer projectId={projectId} en={en} />
                     <Button
                       onClick={() => {
                         setBriefDraft(undefined);
@@ -973,7 +1086,7 @@ export function KernelProjectWorkspace({
                     </Button>
                   </div>
                 ) : null}
-                {route.page === "search" || route.page === "project" ? (
+                {route.page === "search" || (route.page === "project" && !route.id && !url.searchParams.has("context")) ? (
                   <form
                     className="workspace-filters"
                     onSubmit={(e) => {
@@ -1158,14 +1271,13 @@ export function KernelProjectWorkspace({
                     </p>
                   </>
                 ) : null}{" "}
-                {url.searchParams.has("context") ? (
-                  <KernelMemoryPanel projectId={projectId} en={en} />
-                ) : route.page === "history" &&
+                {route.page === "history" &&
                   route.kind &&
                   route.kind !== "receipt" ? (
                   <KernelHistoryPanel
                     projectId={projectId}
                     en={en}
+                    readOnly={readOnly}
                     onReview={openReview}
                     initialKind={route.kind}
                     recordId={route.id}
@@ -1205,16 +1317,16 @@ export function KernelProjectWorkspace({
                                     ? "Open research issues"
                                     : "待处理研究问题"}
                               </h3>
-                              {rows(items)}
+                              {rows(items, "attention")}
                             </section>
                           ) : null;
                         })
                       : rows(data.items)}
                     {!data.items.length ? (
                       <p>
-                        {en
-                          ? "No items match this view."
-                          : "当前没有符合条件的内容。"}
+                        {route.page === "today"
+                          ? (en ? "Nothing needs your attention." : "暂无待处理事项。")
+                          : (en ? "No items match this view." : "当前没有符合条件的内容。")}
                       </p>
                     ) : null}
                   </>
@@ -1226,54 +1338,19 @@ export function KernelProjectWorkspace({
                 {route.page === "today" && data?.recent.length ? (
                   <>
                     <h2>{en ? "Recent saved changes" : "最近保存的修改"}</h2>
-                    {rows(data.recent)}
+                    {rows(data.recent, "recent")}
                   </>
                 ) : null}
-                <div className="brief-actions">
-                  <Button
-                    disabled={busy}
-                    onClick={() => {
-                      void run(async () => {
-                        if (!readOnly) {
-                          const report = await researchRoomApi.kernel(
-                            projectId,
-                            "rebuild_views",
-                            {},
-                            decodeLocalJson,
-                          );
-                          if (
-                            !Array.isArray(report) ||
-                            report.some(
-                              (item) =>
-                                !item ||
-                                typeof item !== "object" ||
-                                Array.isArray(item) ||
-                                !("ok" in item) ||
-                                item.ok !== true,
-                            )
-                          )
-                            throw new Error("rebuild_incomplete");
-                        }
-                        setCursor(undefined);
-                        setRefresh((x) => x + 1);
-                      });
-                    }}
-                  >
-                    {en ? "Reload and rebuild view" : "重新读取并重建视图"}
-                  </Button>
-                  <Button
-                    disabled={!data?.nextCursor || busy}
-                    onClick={() => {
-                      setCursor(data?.nextCursor ?? undefined);
-                    }}
-                  >
+                {data?.nextCursor && (
+                  <Button disabled={busy} onClick={() => { setCursor(data.nextCursor ?? undefined); }}>
                     {en ? "Next page" : "下一页"}
                   </Button>
-                </div>
-                {route.page === "history" && !route.id ? (
+                )}
+                {route.page === "history" && !route.id && !route.section ? (
                   <KernelHistoryPanel
                     projectId={projectId}
                     en={en}
+                    readOnly={readOnly}
                     onReview={openReview}
                   />
                 ) : null}
@@ -1283,9 +1360,12 @@ export function KernelProjectWorkspace({
         </>
       )}
       {error ? (
-        <p role="alert" className="persistent-message">
+        <div role="alert" className="persistent-message">
           {error}
-        </p>
+          {workspaceFailed && <Button disabled={busy} onClick={reread}>
+            {en ? "Retry reading" : "重新读取"}
+          </Button>}
+        </div>
       ) : null}
       <Modal
         open={Boolean(leave)}

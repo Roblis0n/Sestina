@@ -16,8 +16,8 @@
  *   5. Workspace globs are exact and internal-only trees are absent
  *   6. Every package directory has valid @sestina/* package.json
  *   7. Public entry points exist with real exports
- *   8. Cross-package imports only reference full package names (no subpaths);
- *      relative imports must not escape the package root
+ *   8. Cross-package imports use package roots, except explicitly declared
+ *      public subpaths on the narrow allowlist; relative imports stay within roots
  *   9. Renderer must not depend on core/storage/secrets/providers
  *  10. No unexpanded variables in release/artifacts/packaging manifests
  *  11. No NUL bytes in text-like tracked files (git would classify them binary)
@@ -25,6 +25,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { resolve, relative, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -312,10 +313,11 @@ function checkCategoryCrossImports(catDir, catLabel, otherNames) {
     for (const f of walkFiles(pkgDir)) {
       if (!/\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/.test(f)) continue;
       for (const imp of extractImports(f)) {
+        const target = imp.match(/^(@sestina\/[^/]+)/)?.[1] ?? imp;
         if (
-          otherNames.has(imp) &&
-          imp !== ownName &&
-          !CROSS_CATEGORY_IMPORT_ALLOWLIST.get(ownName)?.has(imp)
+          otherNames.has(target) &&
+          target !== ownName &&
+          !CROSS_CATEGORY_IMPORT_ALLOWLIST.get(ownName)?.has(target)
         ) {
           err(
             `${f} imports "${imp}" — cross-import between ${catLabel} packages is forbidden`,
@@ -477,6 +479,9 @@ process.stderr.write("\n=== Check 8: Cross-package boundary violations ===\n");
 
 const allPkgDirs = collectAllPackageDirs();
 const allNames = new Set(allPkgDirs.map((p) => p.name));
+const PUBLIC_SUBPATH_IMPORT_ALLOWLIST = new Set([
+  "@sestina/cli::@sestina/skills/research-integrity",
+]);
 let boundaryErrors = 0;
 
 for (const pkg of allPkgDirs) {
@@ -497,9 +502,13 @@ for (const pkg of allPkgDirs) {
           const targetPkg =
             "@sestina/" + imp.slice("@sestina/".length, slashIdx);
           if (allNames.has(targetPkg)) {
-            // Known package with subpath — FORBIDDEN
+            const target = allPkgDirs.find((candidate) => candidate.name === targetPkg);
+            const targetPath = target && readPackageJson(target.dir)?.exports?.[`./${imp.slice(slashIdx + 1)}`];
+            if (PUBLIC_SUBPATH_IMPORT_ALLOWLIST.has(`${pkg.name}::${imp}`) &&
+                typeof targetPath === "string" && targetPath.startsWith("./") &&
+                fileExists(`${target.dir}/${targetPath}`)) continue;
             err(
-              `${fileRel} imports "${imp}" — cross-package imports must use only the package name (no subpaths). Use "${targetPkg}" instead.`,
+              `${fileRel} imports "${imp}" — cross-package imports must use the package name or an explicitly permitted public subpath. Use "${targetPkg}" instead.`,
             );
             boundaryErrors++;
           }
@@ -675,11 +684,57 @@ let nulErrors = 0;
 // Failure to inspect the Git index fails closed; non-Git fixtures scan all files.
 const localReferenceRoots = ["ZCode-main", "minimax-code-main", "pi-main"];
 let trackedReferences;
+let localScratch = false;
 if (existsSync(resolve(ROOT, ".git"))) {
-  const tracked = spawnSync("git", ["-C", ROOT, "ls-files", "-z", "--", ...localReferenceRoots], {encoding:"utf8",windowsHide:true});
+  const tracked = spawnSync("git", ["-C", ROOT, "ls-files", "-z", "--", ...localReferenceRoots, "temp/"], {encoding:"utf8",windowsHide:true});
   if (tracked.status !== 0) err("Unable to verify local reference input boundaries");
   else trackedReferences = new Set(tracked.stdout.split("\0").filter(Boolean));
+  if (trackedReferences && ![...trackedReferences].some(name => name.startsWith("temp/")) && fileExists("temp")) {
+    const ignored = spawnSync("git", ["-C", ROOT, "check-ignore", "-v", "--", "temp/"], {encoding:"utf8",windowsHide:true});
+    if (ignored.status !== 0 && ignored.status !== 1) err("Unable to verify the root scratch directory");
+    localScratch = ignored.status === 0 && /^\.gitignore:\d+:\/?temp\/\ttemp\/\r?\n?$/.test(ignored.stdout);
+  }
 }
+
+// Desktop evidence contains binary files without an asset extension. Do not
+// exclude the directory, general log files, temporary files or source files.
+// Recognize a binary only inside Git-confirmed, untracked local scratch.
+function localBinaryKind(path, bytes) {
+  if (!localScratch || !path.startsWith("temp/") || bytes.length < 4) return null;
+  const header = bytes.readUInt32LE(0);
+  const blob = path.match(/\/\.sestina\/materials\/blobs\/([0-9a-f]{64})$/);
+  if (blob || /\/\.sestina-handoff-[\da-f-]{36}\.tmp$/i.test(path)) {
+    if (header !== 0x04034b50 || bytes.length < 52 || bytes.readUInt32LE(bytes.length - 22) !== 0x06054b50) return null;
+    if (blob && createHash("sha256").update(bytes).digest("hex") !== blob[1]) return null;
+    return "local ZIP container";
+  }
+  if (path.includes("/.sestina/") && /\.sqlite-(shm|wal)$/.test(path)) {
+    if (!fileExists(path.slice(0, -4))) return null;
+    const valid = path.endsWith("-wal") ? [0x377f0682, 0x377f0683].includes(bytes.readUInt32BE(0))
+      : bytes.length >= 32768 && header === 3007000;
+    return valid ? "SQLite sidecar" : null;
+  }
+  const font = path.match(/\/standard_fonts\/([\w.-]+\.pfb)$/);
+  if (font) {
+    const packaged = resolve(ROOT, "apps/research-room/node_modules/pdfjs-dist/standard_fonts", font[1]);
+    return existsSync(packaged) && readFileSync(packaged).equals(bytes) ? "packaged PDF font" : null;
+  }
+  // Chromium profile files: require both the owning component's path and a binary header.
+  if (/\/[\w-]+\.bdic$/.test(path) && bytes.toString("ascii", 0, 4) === "BDic") return "binary dictionary";
+  if (/\/(Network\/Trust Tokens|Shared Dictionary\/db)$/.test(path) &&
+      bytes.toString("ascii", 0, 16) === "SQLite format 3\0") return "profile SQLite";
+  if (/\/Local Storage\/leveldb\/(\d+\.log|MANIFEST-\d+)$/.test(path) &&
+      fileExists(dirname(path) + "/CURRENT") && bytes.length >= 7 &&
+      bytes[6] === 1 && bytes.readUInt16LE(4) <= bytes.length - 7) return "profile LevelDB";
+  if (/\/(Code Cache\/(js|wasm)|Shared Dictionary\/cache)\/index$/.test(path) &&
+      header === 0xa7725c30) return "profile cache";
+  if (/\/(Code Cache\/(js|wasm)|Shared Dictionary\/cache)\/index-dir\/the-real-index$/.test(path) &&
+      header + 8 === bytes.length && fileExists(dirname(dirname(path)) + "/index")) return "profile cache";
+  if (/\/(DawnGraphiteCache|DawnWebGPUCache|GPUCache)\/(index|data_\d+)$/.test(path) &&
+      header === (path.endsWith("/index") ? 0xc103cac3 : 0xc104cac3)) return "profile GPU cache";
+  return null;
+}
+const localBinaries = new Map();
 // Git classifies a file as binary when a NUL appears within the first 8000
 // bytes; scan that window only, mirroring git's own heuristic.
 for (const fileRel of walkFiles(".")) {
@@ -701,6 +756,11 @@ for (const fileRel of walkFiles(".")) {
   }
   const window = buf.subarray(0, Math.min(8000, buf.length));
   if (window.includes(0)) {
+    const kind = localBinaryKind(repositoryPath, buf);
+    if (kind) {
+      localBinaries.set(kind, (localBinaries.get(kind) ?? 0) + 1);
+      continue;
+    }
     err(
       `${fileRel} contains a NUL byte — git classifies the file as binary; remove it`,
     );
@@ -708,6 +768,7 @@ for (const fileRel of walkFiles(".")) {
   }
 }
 
+for (const [kind, count] of localBinaries) ok("Identified untracked local binary files: " + kind + " (" + count + ")");
 if (nulErrors === 0) {
   ok("No NUL bytes in text-like files");
 }

@@ -24,7 +24,7 @@ export function KernelStartCenter({
   onBack,
 }: {
   en: boolean;
-  onOpened: (id: string, path: string, readOnly?: boolean) => void;
+  onOpened: (id: string, path: string, readOnly?: boolean, projectTitle?: string) => void;
   onBack: () => void;
 }) {
   const [path, setPath] = useState(""),
@@ -93,18 +93,14 @@ export function KernelStartCenter({
   async function open(readOnly = false) {
     const value = (await researchRoomApi.kernelOpen(path, readOnly)) as {
       projectId: string;
+      projectTitle?: string;
     };
     remember(path);
-    onOpened(value.projectId, path, readOnly);
+    onOpened(value.projectId, path, readOnly, value.projectTitle);
   }
   return (
     <section className="kernel-open">
       <h1>{en ? "Open your research" : "打开研究项目"}</h1>
-      <p>
-        {en
-          ? "Choose a local folder. Only saved work can be recovered after closing this window."
-          : "选择本地文件夹。关闭窗口后，只能恢复已经保存的工作。"}
-      </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -191,13 +187,55 @@ export function KernelStartCenter({
               const value = await researchRoomApi.kernelCreate(path, title);
               if (!value.projectId) throw new Error("missing_project");
               remember(path);
-              onOpened(value.projectId, path, false);
+              onOpened(value.projectId, path, false, value.projectTitle ?? title);
             })
           }
         >
           {en ? "Create project" : "创建项目"}
         </Button>
       </details>
+      {recent.length ? (
+        <section>
+          <h2>{en ? "Recent projects" : "最近项目"}</h2>
+          <ul>
+            {recent.map((p) => (
+              <li key={p}>
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    if (desktop())
+                      void run(async () => {
+                        const bridge = desktop();
+                        if (!bridge) throw Error("desktop_required");
+                        const reply = await bridge.methods.pickDirectory({
+                          initialPath: p,
+                        });
+                        if (!reply.ok) throw Error("directory_unavailable");
+                        const value = reply.value as { path?: string };
+                        if (value.path) changePath(value.path);
+                      });
+                    else changePath(p);
+                  }}
+                >
+                  {p}
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <Button
+            onClick={() => {
+              localStorage.removeItem(recentKey);
+              setRecent([]);
+              void desktop()?.methods.preferences({
+                action: "save",
+                input: { recentProjects: [] },
+              });
+            }}
+          >
+            {en ? "Clear recent locations" : "清除最近位置"}
+          </Button>
+        </section>
+      ) : null}
       <details>
         <summary>{en ? "Migration and recovery" : "迁移与恢复"}</summary>
         <p>
@@ -342,53 +380,6 @@ export function KernelStartCenter({
           {en ? "Recreate missing file and open" : "重建缺失文件并打开"}
         </Button>
       </details>
-      {recent.length ? (
-        <section>
-          <h2>{en ? "Recent projects" : "最近项目"}</h2>
-          <p>
-            {en
-              ? "This list stores folder locations on this device, without research content."
-              : "此列表只在本机保存文件夹位置，不保存研究正文。"}
-          </p>
-          <ul>
-            {recent.map((p) => (
-              <li key={p}>
-                <Button
-                  variant="quiet"
-                  onClick={() => {
-                    if (desktop())
-                      void run(async () => {
-                        const bridge = desktop();
-                        if (!bridge) throw Error("desktop_required");
-                        const reply = await bridge.methods.pickDirectory({
-                          initialPath: p,
-                        });
-                        if (!reply.ok) throw Error("directory_unavailable");
-                        const value = reply.value as { path?: string };
-                        if (value.path) changePath(value.path);
-                      });
-                    else changePath(p);
-                  }}
-                >
-                  {p}
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <Button
-            onClick={() => {
-              localStorage.removeItem(recentKey);
-              setRecent([]);
-              void desktop()?.methods.preferences({
-                action: "save",
-                input: { recentProjects: [] },
-              });
-            }}
-          >
-            {en ? "Clear recent locations" : "清除最近位置"}
-          </Button>
-        </section>
-      ) : null}
       {error ? <p role="alert">{error}</p> : null}
       {desktop() ? (
         <DesktopRecovery

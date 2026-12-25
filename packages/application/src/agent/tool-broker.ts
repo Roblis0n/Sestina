@@ -319,6 +319,7 @@ export class ToolBroker {
   async execute(preparedId: string): Promise<BrokerToolResult> {
     await Promise.resolve(); // Recheck after queue delivery, immediately before execution.
     this.runs.assertFence(this.fence);
+    this.runs.verifyOpinionAuthorScope(this.scope());
     const a = this.runs.attemptFor(this.fence, preparedId);
     if (
       a.payload.state === "settled" ||

@@ -7,6 +7,7 @@ import {
   type AnalysisOlsMethodDto,
 } from "./workflow-dto.js";
 import type { AgentScopeDto } from "./agent-dto.js";
+import { decodeAnalysisTableJoinAuthorDecision, type AnalysisTableJoinAuthorDecisionDto } from "./analysis-table-join-dto.js";
 
 export const resultsMetrics = [
   "inputRows",
@@ -39,7 +40,7 @@ export type ResultsSourceRefDto = Record<string, unknown> & {
   runId: string;
   jobAttemptId: string;
   executionIdentity: string;
-  input?: { digest: string };
+  input?: { digest: string; artifactId?: string; revisionId?: string };
   output: { candidateId: string; name: string; digest: string; bytes: number };
 };
 export interface ResultsPreparationCommitmentDto {
@@ -107,6 +108,7 @@ export interface WelchStatisticsDto {
 }
 export interface ResultsSourcesDto {
   sources: ResultsSourceDto[];
+  localDescriptiveSourceIds?: string[];
   localDrafts?: { runId: string; candidateId: string; draftId: string | null; sourceId: string; writingGoal: string; version: number }[];
   unavailableLocalDrafts?: { runId: string; candidateId: string | null; reason: string }[];
 }
@@ -123,6 +125,7 @@ export interface ResultsBlockDto {
   modelText: string;
   selected: boolean;
   updateStatus: string;
+  sourceIds: string[];
   bindingIds: string[];
   bindingStatus: "verified" | "needs_calibration" | "unverified";
 }
@@ -172,8 +175,23 @@ export interface ResultsViewDto {
   comparison?: ResultsComparisonDto["comparison"] | null;
   updateBlockIds?: string[];
   comparisonTarget?: { artifactId: string; revisionId: string } | null;
+  authorStatementReview?: {
+    target: { artifactId: string; revisionId: string };
+    decision: AnalysisTableJoinAuthorDecisionDto;
+    reason: string;
+  };
+  priorAuthorStatementReview?: {
+    version: { artifactId: string; revisionId: string; version: number };
+    review: {
+      target: { artifactId: string; revisionId: string };
+      decision: AnalysisTableJoinAuthorDecisionDto;
+      reason: string;
+    };
+  };
+  authorStatementReviewTarget?: { artifactId: string; revisionId: string };
   baselineMarkdown?: string;
   olsComparison?: OlsComparisonTableDto;
+  localDescriptive?: boolean;
 }
 export interface ResultsComparisonDto {
   base: ResultsViewDto;
@@ -194,6 +212,7 @@ export interface ResultsComparisonDto {
     coherentBlockIds: string[];
     modelChange?: { requiresConfirmation: true; oldModelId: string; newModelId: string };
     olsColumnChange?: { column: "left" | "right"; before: OlsComparisonTableDto; after: OlsComparisonTableDto };
+    tableJoin?: boolean;
   };
 }
 export interface OlsSampleRelationDto {
@@ -521,6 +540,7 @@ const source = (raw: unknown) => {
   const v = record(raw),
     ref = record(v.ref),
     output = record(ref.output);
+  const sourceInput = ref.input === undefined ? undefined : record(ref.input);
   const method = decodeAnalysisMethod(v.method);
   if (
     typeof v.sourceId !== "string" ||
@@ -535,6 +555,9 @@ const source = (raw: unknown) => {
     (method.id !== "ols-hc3" && !Array.isArray(record(v.statistics).groups)) ||
     !Array.isArray(v.notes)
   )
+    throw Error("invalid_results_projection");
+  if (sourceInput && (sourceInput.artifactId !== undefined || sourceInput.revisionId !== undefined) &&
+    (typeof sourceInput.artifactId !== "string" || typeof sourceInput.revisionId !== "string"))
     throw Error("invalid_results_projection");
   if (method.id === "ols-hc3" || method.id === "welch-two-sample" || method.version === "2.0.0") {
     const input = record(ref.input), commitment = decodeAnalysisPreparationCommitment(v.preparationCommitment);
@@ -558,6 +581,12 @@ export function decodeResultsSources(input: unknown): ResultsSourcesDto {
   const v = record(input);
   if (!Array.isArray(v.sources)) throw Error("invalid_results_projection");
   v.sources.forEach(source);
+  if (v.localDescriptiveSourceIds !== undefined) {
+    const ids = v.localDescriptiveSourceIds;
+    const sources = new Set(v.sources.map((item) => String(record(item).sourceId)));
+    if (!Array.isArray(ids) || new Set(ids).size !== ids.length ||
+        ids.some((id) => typeof id !== "string" || !sources.has(id))) throw Error("invalid_results_projection");
+  }
   if (v.localDrafts !== undefined) {
     if (!Array.isArray(v.localDrafts)) throw Error("invalid_results_projection");
     const sources = new Set(v.sources.map((item) => String(record(item).sourceId)));
@@ -592,6 +621,8 @@ export function decodeResults(input: unknown): ResultsViewDto {
     !Array.isArray(v.sources) ||
     !Array.isArray(v.adopted)
   )
+    throw Error("invalid_results_projection");
+  if (v.localDescriptive !== undefined && typeof v.localDescriptive !== "boolean")
     throw Error("invalid_results_projection");
   v.sources.forEach(source);
   const olsComparison = v.olsComparison === undefined ? null : decodeOlsComparisonTable(v.olsComparison);
@@ -661,6 +692,9 @@ export function decodeResults(input: unknown): ResultsViewDto {
       ) ||
       typeof b.updateStatus !== "string" ||
       !Array.isArray(b.bindingIds) ||
+      !Array.isArray(b.sourceIds) ||
+      b.sourceIds.length === 0 ||
+      b.sourceIds.some(id => typeof id !== "string" || !sourceIds.has(id)) ||
       !["table", "observation", "interpretation", "limitations"].includes(
         String(b.kind),
       )
@@ -673,6 +707,8 @@ export function decodeResults(input: unknown): ResultsViewDto {
   });
   if (v.comparison !== undefined && v.comparison !== null) {
     const comparison = record(v.comparison);
+    if (comparison.tableJoin !== undefined && typeof comparison.tableJoin !== "boolean")
+      throw Error("invalid_results_projection");
     if (
       typeof comparison.comparisonId !== "string" ||
       !Array.isArray(comparison.impacts)
@@ -695,6 +731,34 @@ export function decodeResults(input: unknown): ResultsViewDto {
       typeof target.revisionId !== "string"
     )
       throw Error("invalid_results_projection");
+  }
+  if (v.authorStatementReview !== undefined) {
+    const review = record(v.authorStatementReview), target = record(review.target);
+    decodeAnalysisTableJoinAuthorDecision(review.decision);
+    if (v.localDescriptive !== true || record(v.comparison).tableJoin !== true ||
+        typeof review.reason !== "string" || !review.reason.trim() || review.reason.length > 4096 ||
+        typeof target.artifactId !== "string" || typeof target.revisionId !== "string" ||
+        !sameJson(target, v.comparisonTarget)) throw Error("invalid_results_projection");
+  }
+  if (v.priorAuthorStatementReview !== undefined) {
+    const prior = record(v.priorAuthorStatementReview), version = record(prior.version);
+    const review = record(prior.review), target = record(review.target);
+    decodeAnalysisTableJoinAuthorDecision(review.decision);
+    if (v.localDescriptive !== true || record(v.comparison).tableJoin !== true ||
+        typeof version.artifactId !== "string" || typeof version.revisionId !== "string" ||
+        !Number.isSafeInteger(version.version) || Number(version.version) < 1 ||
+        typeof target.artifactId !== "string" || typeof target.revisionId !== "string" ||
+        typeof review.reason !== "string" || !review.reason.trim() || review.reason.length > 4096)
+      throw Error("invalid_results_projection");
+  }
+  if (v.authorStatementReviewTarget !== undefined) {
+    const target = record(v.authorStatementReviewTarget);
+    if (v.localDescriptive !== true || record(v.comparison).tableJoin !== true ||
+        typeof target.artifactId !== "string" || typeof target.revisionId !== "string" ||
+        !v.adopted.some(raw => {
+          const entry = record(raw);
+          return entry.artifactId === target.artifactId && entry.revisionId === target.revisionId && entry.current === true;
+        })) throw Error("invalid_results_projection");
   }
   const blockIds = new Set(v.blocks.map((raw) => String(record(raw).id)));
   if (

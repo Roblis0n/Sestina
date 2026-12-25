@@ -24,6 +24,10 @@ it("opens the typed manuscript entrance without model configuration and keeps ad
     await expect(api.execute({ ...session, action: "manuscript_author_evidence_preview", input: { manuscriptId: created.manuscript.manuscriptId, draftId: created.manuscript.draftId, selections: [], textKind: "synthesis", relationReason: "No source selected" } })).rejects.toThrow("invalid_record");
     expect(KERNEL_COMMANDS).toContain("manuscript_handoff_preview");
     expect(KERNEL_READ_ONLY_COMMANDS).toContain("manuscript_handoff_preview");
+    for (const action of ["manuscript_figure_observation_choices", "manuscript_figure_observation_preview"] as const) {
+      expect(KERNEL_READ_ONLY_COMMANDS).toContain(action);
+      await expect(api.execute({ ...session, action, input: {} })).rejects.toThrow("invalid_record");
+    }
     expect(KERNEL_COMMANDS).toContain("workflow_opinions_delivery_choices");
     expect(KERNEL_READ_ONLY_COMMANDS).toContain("workflow_opinions_delivery_choices");
     expect(KERNEL_COMMANDS).toContain("manuscript_bibliography_choices");

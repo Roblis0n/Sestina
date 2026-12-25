@@ -297,7 +297,9 @@ export class KernelAuthorMatrix {
         const snapshot = snapshots.find(item => same(item.reference, row.sourcePreparation)) ?? agentFail("corrupt_state");
         if (!same(this.normalizeRow({ ...plainRow(row), sourcePreparation: row.sourcePreparation }, snapshot), row)) agentFail("source_changed");
       }
-      this.db.run("INSERT INTO research_author_matrix_events(project_id,matrix_id,sequence,request_id,input_hash,data) VALUES(?,?,?,?,?,?)", this.projectId, matrixId, event.sequence, requestId, inputHash, JSON.stringify(event));
+      this.db.withKernelWrite("workflow", () => {
+        this.db.run("INSERT INTO research_author_matrix_events(project_id,matrix_id,sequence,request_id,input_hash,data) VALUES(?,?,?,?,?,?)", this.projectId, matrixId, event.sequence, requestId, inputHash, JSON.stringify(event));
+      });
     };
     await this.materials.intake({ requestId: event.draftRequestId, name: "作者证据矩阵草稿.json", mode: "text", text: body, derivedFromCandidateIds: candidateIds }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, guard);
     return this.projection(this.record(event).doc);

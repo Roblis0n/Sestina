@@ -32,6 +32,7 @@ it("W04 exposes actual Kernel content, full tail differences and control charact
     },
     "en",
   );
+  expect(result.detail).toContain("Review version: 2");
   expect(result.detail).toContain("B actual decision");
   expect(result.detail).toContain("TAIL");
   expect(result.detail).not.toContain("\u202e");
@@ -45,7 +46,7 @@ it("W04 discloses the exact full endpoint and request inside the trusted view", 
       projectId: "synthetic",
       bindingHash: "b",
       snapshot: {
-        read: { review: {} },
+        read: { review: { version: 4 } },
         manifest: {
           provider: {
             origin: "https://example.test",
@@ -60,6 +61,7 @@ it("W04 discloses the exact full endpoint and request inside the trusted view", 
     },
     "zh",
   );
+  expect(result.detail).toContain("审议记录版本：4");
   expect(result.detail).toContain("/tenant-b/chat/completions");
   expect(result.detail).toContain("actual approved content");
   expect(result.detail).toContain("nonsecret-version");

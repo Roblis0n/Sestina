@@ -46,11 +46,14 @@ function blocks(nodes: ManuscriptExportBlockNodeDto[], keyPrefix: string, en: bo
   });
 }
 
-function contentNode(node: ManuscriptExportContentNodeDto, index: number, en: boolean): ReactNode {
+function contentNode(node: ManuscriptExportContentNodeDto, index: number, en: boolean, tableCaptions: ReadonlyMap<string, string>): ReactNode {
   const key = `${node.type}:${index}`;
   if (node.type === "document_title") return <h3 key={key}>{node.text}</h3>;
   if (node.type === "section_heading") return <h4 key={key}>{node.text}</h4>;
-  if (node.type === "markdown_block") return <section className="manuscript-export-block" key={key} data-block-id={node.blockId}>{blocks(node.nodes, key, en)}</section>;
+  if (node.type === "markdown_block") {
+    const tableCaption = tableCaptions.get(`${node.sectionId}\u001f${node.blockId}`);
+    return <section className="manuscript-export-block" key={key} data-block-id={node.blockId}>{tableCaption && <p><strong>{tableCaption}</strong></p>}{blocks(node.nodes, key, en)}</section>;
+  }
   if (node.type === "status_note") return <aside className="inline-warning" key={key}><strong>{node.label}</strong> {node.message}</aside>;
   if (node.type === "figure") return <figure className="manuscript-export-figure" key={key}>
     <img src={`data:image/png;base64,${node.figure.png.base64}`} alt={node.figure.altText} />
@@ -65,7 +68,8 @@ function contentNode(node: ManuscriptExportContentNodeDto, index: number, en: bo
 }
 
 export function ManuscriptExportContentPreview({ projection, en }: { projection: ManuscriptExportProjectionDto; en: boolean }) {
+  const tableCaptions = new Map(projection.sections.flatMap(section => section.blocks.flatMap(block => block.tableCaption ? [[`${section.sectionId}\u001f${block.blockId}`, block.tableCaption] as const] : [])));
   return <article className="manuscript-rendered-preview manuscript-export-content-preview" data-testid="manuscript-export-content-preview" aria-label={en ? "Frozen manuscript export content" : "冻结的稿件导出内容"}>
-    {projection.content.map((node, index) => contentNode(node, index, en))}
+    {projection.content.map((node, index) => contentNode(node, index, en, tableCaptions))}
   </article>;
 }

@@ -39,7 +39,7 @@ it("upgrades a schema39 copy through the claim revision format40 gate to the cur
     });
     const k = await openResearchDeliberationKernel(f.root, f.options);
     expect((await k.agentRuns(f.cap)).details(f.run.id)).toEqual(before);
-    expect(k.schemaVersion).toBe(58);
+    expect(k.schemaVersion).toBe(AGENT_SCHEMA_VERSION);
     k.close();
     const writer = vi.fn(),
       unchanged = await readFile(path);
@@ -66,7 +66,7 @@ it("upgrades a schema39 copy through the claim revision format40 gate to the cur
       kernelRecovery: true,
     });
     if (!backup.ok) throw Error(JSON.stringify(backup.error));
-    expect(backup.value.databaseSchemaVersion).toBe(58);
+    expect(backup.value.databaseSchemaVersion).toBe(AGENT_SCHEMA_VERSION);
     const restore = {
         projectRoot: f.root,
         backupId: backup.value.backupId,
@@ -82,8 +82,8 @@ it("upgrades a schema39 copy through the claim revision format40 gate to the cur
         expectedManifestHash: preview.value.manifestHash,
       }),
     ).toMatchObject({ ok: true });
-    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(58);
-    expect(AGENT_SCHEMA_VERSION).toBe(58);
+    expect((await readKernelReadonlyContext(f.root))?.source.schema).toBe(AGENT_SCHEMA_VERSION);
+    expect(AGENT_SCHEMA_VERSION).toBeGreaterThanOrEqual(58);
     const exec = vi.fn();
     migration040.up({ exec } as never);
     expect(exec).not.toHaveBeenCalled();

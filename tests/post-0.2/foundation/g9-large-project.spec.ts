@@ -60,7 +60,7 @@ test("G9: real large SQLite project remains paged, searchable and keyboard navig
       "Claim–evidence relationship",
     );
     await page
-      .getByRole("button", { name: "View details", exact: true })
+      .locator(".workspace-entry-link")
       .first()
       .focus();
     await page.keyboard.press("Enter");

@@ -146,10 +146,29 @@ export function currentAuthorExcerpts(input: DocumentVersion): OpinionAuthorChoi
 /** Check the specific selected position/relationship against an actual current
  * adopted document; the historical document must also be independently read. */
 export function authorFactCurrent(fact: OpinionAuthorFact, historical: ManuscriptDocument, current: ManuscriptDocument): boolean {
-  const version = fact.kind === "current_excerpt" ? fact.version : fact.after;
+  const version = "version" in fact ? fact.version : fact.after;
   if (historical.manuscriptId !== version.manuscriptId || historical.draftId !== version.draftId ||
     current.manuscriptId !== version.manuscriptId || current.projectId !== historical.projectId) return false;
   const old = blocks(historical).get(fact.blockId), now = blocks(current).get(fact.blockId);
+  if (fact.kind === "analysis_units") {
+    const digest = kernelHash(fact.via ?? fact.sourceRef);
+    return [old, now].every(row => row?.sectionId === fact.sectionId && row.block.resultRefs.some(ref => kernelHash(ref) === digest));
+  }
+  if (fact.kind === "supplementary_group_comparison") {
+    return Boolean(old && now && old.sectionId === fact.sectionId && now.sectionId === fact.sectionId &&
+      old.block.statementReview && kernelHash(old.block.statementReview.sources.new) === kernelHash(fact.oldSourceRef) &&
+      kernelHash(old.block.statementReview.group) === kernelHash(fact.group) &&
+      kernelHash(old.block.statementReview) === kernelHash(now.block.statementReview ?? null) && old.block.text === now.block.text);
+  }
+  if (fact.kind === "manuscript_mapping_observation" || fact.kind === "word_follow_up_overall_statistics") {
+    return Boolean(old && now && old.sectionId === fact.sectionId && now.sectionId === fact.sectionId &&
+      old.block.kind === "methods" && kernelHash(old.block) === kernelHash(now.block));
+  }
+  if (fact.kind === "manuscript_statement_review") {
+    return [old, now].every(row => row?.sectionId === fact.sectionId &&
+      row.block.updateStatus === "current" && row.block.text === fact.review.text &&
+      kernelHash(row.block.statementReview ?? null) === kernelHash(fact.review));
+  }
   if (fact.kind === "text_change") {
     if (!fact.afterText) return !old && !now;
     if (!old || !now || old.sectionId !== fact.sectionId || now.sectionId !== fact.sectionId || !isAuthorBlock(now.block) ||

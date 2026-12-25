@@ -51,6 +51,7 @@ import {
 import { KernelFault } from "@sestina/core";
 import { KernelApplicationFault, type KernelProvider } from "@sestina/core";
 import { KernelApplicationApi } from "./kernel-api.js";
+import { safeApplicationError } from "@sestina/application";
 import { createKernelOpenAICompatibleProvider } from "./openai-compatible-provider.js";
 import {
   createOpenAICompatibleDeliberationParticipant,
@@ -2263,10 +2264,22 @@ export class ResearchRoomHttpApplication {
         (url.pathname === "/api/kernel/reviews" ||
           (this.#kernelApi.active && url.pathname.startsWith("/api/reviews/")))
       ) {
-        json(response, 200, {
-          ok: true,
-          value: await this.#kernelApi.execute(await readBody(request), true),
-        });
+          const body = await readBody(request);
+          try {
+            json(response, 200, { ok: true, value: await this.#kernelApi.execute(body, true) });
+          } catch (error) {
+            if (!isRecord(body) || typeof body.action !== "string" || !body.action.startsWith("workflow_table_join_")) throw error;
+            const problem = safeApplicationError(error);
+            if (problem.code === "operation_failed" || (error instanceof KernelFault && !problem.reasons.length)) throw error;
+            json(response, 422, {
+              ok: false,
+              error: {
+                code: problem.code,
+                message: "The selected table operation could not be completed.",
+                staleReasons: problem.reasons,
+              },
+            });
+          }
         return;
       }
       if (

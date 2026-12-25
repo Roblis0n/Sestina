@@ -2,11 +2,14 @@ import { createHash } from "node:crypto";
 import {
   FIGURE_FONT_FAMILIES,
   FIGURE_FORMAT,
+  FIGURE_COMPARISON_KIND,
   FIGURE_LIMITS,
   FIGURE_RENDER_VERSION,
   agentFail,
   agentId,
   figurePreviewDigest,
+  figureResultsSources,
+  figureSourceRefs,
   kernelBytesHash,
   kernelHash,
   kernelId,
@@ -15,17 +18,21 @@ import {
   kernelText,
   parseResearchArtifact,
   buildFigurePlotData,
+  buildComparisonFigurePlotData,
+  createComparisonFigureSpec,
   createFigureSpec,
   parseFigureDocument,
   parseFigureSettings,
+  parseComparisonFigureSettings,
   parseResultsSourceRef,
   renderFigureSvg,
   resultsSourceId,
   type FigureAssets,
   type FigureDocument,
-  type FigurePlotData,
+  type AnyFigurePlotData,
+  type AnyFigureSpec,
+  type ComparisonFigureSettings,
   type FigurePreviewResult,
-  type FigureSettings,
   type ResultsSourceProjection,
   type ManagedMaterial,
   type ResearchArtifact,
@@ -38,8 +45,10 @@ import {
   parseKernelReview,
   type KernelReceipt,
 } from "@sestina/research";
-import { KernelMaterials, type MaterialCandidate } from "./kernel-materials.js";
+import { KernelMaterials, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
 import { KernelResults, resolveResultsSource } from "./kernel-results.js";
+import { compareAnalysisTableJoinResults } from "./kernel-analysis-table-join-comparison.js";
+import { verifyObservationCorrectionPairs } from "./kernel-observation-correction.js";
 
 const requestPrefix = "figure:draft:";
 const figureIdPattern = /^rfig_[a-f0-9]{32}$/;
@@ -65,6 +74,7 @@ export interface FigureReadResult {
   readonly document: FigureDocument;
   readonly adoption: FigureAdoption | null;
   readonly sourceState: FigureSourceState;
+  readonly sourceStates?: { readonly old: FigureSourceState; readonly new: FigureSourceState };
 }
 export interface FigureSummary {
   readonly figureId: string;
@@ -78,6 +88,7 @@ export interface FigureSummary {
   readonly available: boolean;
   readonly reason: string | null;
   readonly sourceState: FigureSourceState;
+  readonly sourceStates?: { readonly old: FigureSourceState; readonly new: FigureSourceState };
   readonly updatedAt: string;
 }
 export interface FigureAdoptedVersion {
@@ -112,8 +123,18 @@ function errorCode(error: unknown): string {
   return error instanceof Error ? error.name : "figure_unavailable";
 }
 function unique(items: readonly string[]) { return [...new Set(items)]; }
+export function comparisonSettings(spec: Extract<AnyFigureSpec, { kind: typeof FIGURE_COMPARISON_KIND }>): ComparisonFigureSettings {
+  return { kind: spec.kind, language: spec.language, oldSourceId: spec.oldSourceId, newSourceId: spec.newSourceId, oldLabel: spec.oldLabel, newLabel: spec.newLabel,
+    groups: spec.groups, precision: spec.precision, title: spec.title, caption: spec.caption, altText: spec.altText, authorExplanation: spec.authorExplanation };
+}
+function markerKind(spec: AnyFigureSpec): NonNullable<ManagedMaterial["figure"]>["kind"] {
+  if (spec.kind === FIGURE_COMPARISON_KIND) return "group_mean_comparison";
+  if (spec.kind === "welch-mean-difference-ci") return "welch_mean_difference_ci";
+  if (spec.kind === "ols-coefficient-ci") return "ols_coefficient_ci";
+  return "descriptive_summary_point";
+}
 
-export async function renderFigureAssets(plotData: FigurePlotData): Promise<FigureAssets> {
+export async function renderFigureAssets(plotData: AnyFigurePlotData): Promise<FigureAssets> {
   let renderer: typeof import("@napi-rs/canvas");
   try { renderer = await import("@napi-rs/canvas"); }
   catch { throw new AgentFault("figure_renderer_unavailable"); }
@@ -289,11 +310,28 @@ export class KernelFigures {
     return { sourceId: projection.sourceId, status: newerSourceIds.length ? "newer_available" : "current", newerSourceIds, reason: null };
   }
 
+  private sourceStates(spec: AnyFigureSpec): { sourceState: FigureSourceState; sourceStates?: { old: FigureSourceState; new: FigureSourceState } } {
+    if (spec.kind !== FIGURE_COMPARISON_KIND) return { sourceState: this.sourceState(spec.source.projection) };
+    const state = (projection: ResultsSourceProjection): FigureSourceState => {
+      try { return this.sourceState(projection); }
+      catch (error) { return { sourceId: projection.sourceId, status: "unavailable", newerSourceIds: [], reason: errorCode(error) }; }
+    };
+    const old = state(spec.sources.old.projection), next = state(spec.sources.new.projection), states = [old, next];
+    const status = states.some(item => item.status === "unavailable") ? "unavailable" as const : states.some(item => item.status === "newer_available") ? "newer_available" as const : "current" as const;
+    return { sourceState: { sourceId: kernelHash({ oldSourceId: spec.oldSourceId, newSourceId: spec.newSourceId }), status,
+      newerSourceIds: unique(states.flatMap(item => [...item.newerSourceIds])), reason: states.find(item => item.reason)?.reason ?? null }, sourceStates: { old, new: next } };
+  }
+
   preview(input: unknown): Promise<FigurePreviewResult> {
     return this.previewInternal(input);
   }
   private async previewInternal(input: unknown): Promise<FigurePreviewResult> {
-    const v = kernelRecord(input, ["sourceId", "settings"]), settings = parseFigureSettings(v.settings);
+    const v = kernelRecord(input, ["sourceId", "settings"]);
+    if (typeof v.settings === "object" && v.settings !== null && "kind" in v.settings && v.settings.kind === FIGURE_COMPARISON_KIND) {
+      if (v.sourceId !== undefined) agentFail("invalid_record");
+      return this.previewComparison(parseComparisonFigureSettings(v.settings));
+    }
+    const settings = parseFigureSettings(v.settings);
     kernelSha(v.sourceId);
     if (settings.sourceId !== v.sourceId) agentFail("relation_mismatch");
     const source = this.sourceProjection(v.sourceId);
@@ -335,20 +373,82 @@ export class KernelFigures {
     }
   }
 
+  private async previewComparison(settings: ComparisonFigureSettings): Promise<FigurePreviewResult> {
+    const old = this.sourceProjection(settings.oldSourceId), next = this.sourceProjection(settings.newSourceId);
+    if (!old || !next) {
+      const issue = { code: "source_unavailable", message: "One or both verified Results sources are unavailable." };
+      return { status: "unsupported", previewHash: kernelHash({ settings, issue }), spec: null, plotData: null, assets: null, issues: [issue] };
+    }
+    this.verifySource(old); this.verifySource(next);
+    const comparison = compareAnalysisTableJoinResults(this.materials, { resultRef: old.ref, newSourceRef: next.ref });
+    if (comparison.differences.length) {
+      const issue = { code: "comparison_incompatible", message: `The selected Results sources cannot be compared: ${comparison.differences.join(", ")}.` };
+      return { status: "unsupported", previewHash: kernelHash({ settings, issue }), spec: null, plotData: null, assets: null, issues: [issue] };
+    }
+    const spec = createComparisonFigureSpec({ old, new: next }, settings, comparison.rows);
+    let plotData;
+    try { plotData = buildComparisonFigurePlotData(spec); }
+    catch (error) {
+      if (errorCode(error) !== "invalid_record") throw error;
+      const issue = { code: "figure_geometry_unrepresentable", message: "The selected values or labels cannot be represented within the figure layout limits." };
+      return { status: "unsupported", previewHash: kernelHash({ spec, issue }), spec, plotData: null, assets: null, issues: [issue] };
+    }
+    try {
+      const assets = await renderFigureAssets(plotData), previewHash = figurePreviewDigest(spec, plotData, assets.renderVersion, { svg: assets.svg.digest, png: assets.png.digest });
+      return { status: "ready", previewHash, spec, plotData, assets, issues: [] };
+    } catch (error) {
+      const code = errorCode(error), issueCode = code === "figure_font_unavailable" || code === "figure_renderer_unavailable" ? code : "figure_render_failed";
+      const issue = { code: issueCode, message: "The local renderer could not produce the comparison figure." };
+      return { status: "render_failed", previewHash: kernelHash({ spec, plotDataDigest: plotData.plotDataDigest, renderer: FIGURE_RENDER_VERSION, issue }), spec, plotData, assets: null, issues: [issue] };
+    }
+  }
+
   async save(input: unknown) {
-    const v = kernelRecord(input, ["requestId", "figureId", "baseDraftId", "previewHash", "settings"]);
+    return this.saveDraft(input);
+  }
+
+  /** Only the correction flow can replace both sides. The old one-sided
+   * operation still requires an exact match on its fixed side. */
+  async saveCorrection(input: unknown, verifyPreview: () => void) {
+    return this.saveDraft(input, verifyPreview);
+  }
+
+  private verifyReplacement(base: FigureDocument, spec: AnyFigureSpec, requireCurrent = true) {
+    if (base.spec.kind !== FIGURE_COMPARISON_KIND || spec.kind !== FIGURE_COMPARISON_KIND ||
+        base.spec.oldSourceId === spec.oldSourceId || base.spec.newSourceId === spec.newSourceId ||
+        kernelHash(base.spec.groups) !== kernelHash(spec.groups)) agentFail("relation_mismatch");
+    const { correction } = verifyObservationCorrectionPairs(this.materials, [base.spec.sources.old.ref, base.spec.sources.new.ref],
+      [spec.sources.old.ref, spec.sources.new.ref]);
+    if (requireCurrent && !correction.current) agentFail("stale_revision");
+  }
+
+  private async saveDraft(input: unknown, correction?: () => void) {
+    const v = kernelRecord(input, ["requestId", "figureId", "baseDraftId", "previewHash", "settings", "replacementSide"]);
     agentId(v.requestId); kernelSha(v.previewHash);
     if (v.figureId !== undefined && (typeof v.figureId !== "string" || !figureIdPattern.test(v.figureId))) agentFail("invalid_record");
     if (v.baseDraftId !== undefined) agentId(v.baseDraftId);
-    const settings: FigureSettings = parseFigureSettings(v.settings);
+    if (correction && (v.baseDraftId === undefined || v.replacementSide !== undefined)) agentFail("invalid_record");
+    if (v.replacementSide !== undefined && v.replacementSide !== "old" && v.replacementSide !== "new") agentFail("invalid_record");
+    const settings = typeof v.settings === "object" && v.settings !== null && "kind" in v.settings && v.settings.kind === FIGURE_COMPARISON_KIND
+      ? parseComparisonFigureSettings(v.settings) : parseFigureSettings(v.settings);
     if (v.figureId === undefined && v.baseDraftId !== undefined) agentFail("invalid_record");
+    if (v.replacementSide !== undefined && (v.baseDraftId === undefined || !("kind" in settings))) agentFail("invalid_record");
+    const fixedSide = v.replacementSide === "old" ? "new" : "old";
     const figureId = v.figureId ?? id("rfig_", { projectId: this.projectId, requestId: v.requestId });
     const materialRequestId = `${requestPrefix}${figureId}:${kernelHash(v.requestId).slice(0, 24)}`,
       prior = this.materials.byRequest(materialRequestId);
     if (prior) {
       const existing = this.parseCandidateDocument(prior);
-      const expectedSpec = createFigureSpec(existing.spec.source.projection, settings);
-      if (existing.figureId !== figureId || existing.parentDraftId !== (v.baseDraftId ?? null) || existing.previewHash !== v.previewHash || kernelHash(expectedSpec) !== kernelHash(existing.spec)) agentFail("idempotency_conflict");
+      const sameSettings = existing.spec.kind === FIGURE_COMPARISON_KIND
+        ? "kind" in settings && kernelHash(comparisonSettings(existing.spec)) === kernelHash(settings)
+        : !("kind" in settings) && kernelHash(createFigureSpec(existing.spec.source.projection, settings)) === kernelHash(existing.spec);
+      if (existing.figureId !== figureId || existing.parentDraftId !== (v.baseDraftId ?? null) || existing.previewHash !== v.previewHash || !sameSettings) agentFail("idempotency_conflict");
+      if (existing.parentDraftId && existing.spec.kind === FIGURE_COMPARISON_KIND) {
+        const parent = this.draft({ figureId, draftId: existing.parentDraftId }).record.document;
+        if (correction) this.verifyReplacement(parent, existing.spec);
+        else if (parent.spec.kind === FIGURE_COMPARISON_KIND &&
+            kernelHash(parent.spec.sources[fixedSide]) !== kernelHash(existing.spec.sources[fixedSide])) agentFail("idempotency_conflict");
+      }
       this.validateMaterial(prior.material, { allowSuperseded: true });
       return { ...this.read({ figureId, draftId: existing.draftId }), candidate: prior };
     }
@@ -357,14 +457,23 @@ export class KernelFigures {
       const resolved = this.draft({ figureId, draftId: v.baseDraftId });
       base = resolved.record;
       if (resolved.drafts.at(-1)?.document.draftId !== base.document.draftId) agentFail("stale_object");
+      if (v.replacementSide !== undefined && base.document.spec.kind !== FIGURE_COMPARISON_KIND) agentFail("relation_mismatch");
+      if (!correction && base.document.spec.kind === FIGURE_COMPARISON_KIND &&
+          (!("kind" in settings) ||
+            (fixedSide === "old" ? settings.oldSourceId !== base.document.spec.oldSourceId : settings.newSourceId !== base.document.spec.newSourceId))) agentFail("relation_mismatch");
       target = this.targetFor(base.document);
       if (target) {
         const active = this.artifact(target.artifactId);
         if (active?.activeRevisionId !== target.revisionId) agentFail("stale_object");
       }
     } else if (this.drafts(figureId).length) agentFail("stale_object");
-    const preview = await this.preview({ sourceId: settings.sourceId, settings });
+    const preview = await this.preview("kind" in settings ? { settings } : { sourceId: settings.sourceId, settings });
     if (preview.status !== "ready" || !preview.spec || !preview.plotData || !preview.assets) agentFail(preview.status === "unsupported" ? "unsupported_schema" : "figure_render_failed");
+    if (correction) {
+      correction();
+      this.verifyReplacement(base?.document ?? agentFail("relation_mismatch"), preview.spec);
+    } else if (base?.document.spec.kind === FIGURE_COMPARISON_KIND &&
+        (preview.spec.kind !== FIGURE_COMPARISON_KIND || kernelHash(preview.spec.sources[fixedSide]) !== kernelHash(base.document.spec.sources[fixedSide]))) agentFail("source_changed");
     if (preview.previewHash !== v.previewHash) agentFail("source_changed");
     const document: FigureDocument = parseFigureDocument({
       format: FIGURE_FORMAT, schemaVersion: "1.0.0", projectId: this.projectId, figureId,
@@ -374,14 +483,29 @@ export class KernelFigures {
     }, this.projectId);
     const text = JSON.stringify(document), bytes = Buffer.from(text, "utf8");
     if (bytes.byteLength > FIGURE_LIMITS.documentBytes || bytes.byteLength > 2_097_152) agentFail("figure_asset_invalid");
-    const sourceMaterial = this.materials.read({ artifactId: document.spec.source.ref.input.artifactId, revisionId: document.spec.source.ref.input.revisionId });
-    const ancestors = unique([...(base ? [base.candidate.id] : []), sourceMaterial.material.candidateId]);
+    const sourceMaterials = figureResultsSources(document.spec).map(source => this.materials.read({ artifactId: source.ref.input.artifactId, revisionId: source.ref.input.revisionId }));
+    const ancestors = unique([...(base ? [base.candidate.id] : []), ...sourceMaterials.map(source => source.material.candidateId)]);
     const marker: NonNullable<ManagedMaterial["figure"]> = {
-      kind: document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : document.spec.kind === "ols-coefficient-ci" ? "ols_coefficient_ci" : "descriptive_summary_point", figureId, draftId: document.draftId,
+      kind: markerKind(document.spec), figureId, draftId: document.draftId,
       documentDigest: kernelHash(document), specDigest: kernelHash(document.spec), plotDataDigest: document.plotData.plotDataDigest,
-      sourceRefs: [document.spec.source.ref], ...(target ? { target } : {}),
+      sourceRefs: figureSourceRefs(document.spec), ...(target ? { target } : {}),
     };
-    const candidate = await this.materials.intake({ requestId: materialRequestId, name: "Figure draft.json", mode: "text", text, derivedFromCandidateIds: ancestors }, undefined, undefined, undefined, undefined, undefined, undefined, marker);
+    const commitGuard = () => {
+      correction?.();
+      if (!base) {
+        if (this.drafts(figureId).length) agentFail("stale_object");
+      } else {
+        const current = this.draft({ figureId, draftId: base.document.draftId });
+        if (current.drafts.at(-1)?.document.draftId !== base.document.draftId ||
+            kernelHash(this.targetFor(base.document)) !== kernelHash(target)) agentFail("stale_object");
+        if (target && this.artifact(target.artifactId)?.activeRevisionId !== target.revisionId) agentFail("stale_object");
+      }
+      if (document.spec.kind === FIGURE_COMPARISON_KIND) {
+        this.verifySource(document.spec.sources.old.projection, document.spec.sources.old.ref);
+        this.verifySource(document.spec.sources.new.projection, document.spec.sources.new.ref);
+      }
+    };
+    const candidate = await this.materials.intake({ requestId: materialRequestId, name: "Figure draft.json", mode: "text", text, derivedFromCandidateIds: ancestors }, undefined, undefined, undefined, undefined, undefined, undefined, marker, commitGuard);
     return { ...this.read({ figureId, draftId: document.draftId }), candidate };
   }
 
@@ -400,6 +524,9 @@ export class KernelFigures {
   }
 
   read(input: unknown): FigureReadResult {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.readInScope(input));
+  }
+  private readInScope(input: unknown): FigureReadResult {
     const v = kernelRecord(input, ["figureId", "draftId", "artifactId", "revisionId"]);
     if (v.artifactId !== undefined || v.revisionId !== undefined) {
       if (v.figureId !== undefined || v.draftId !== undefined) agentFail("invalid_record");
@@ -408,7 +535,7 @@ export class KernelFigures {
     if (typeof v.figureId !== "string") agentFail("invalid_record");
     const { record } = this.draft({ figureId: v.figureId, ...(v.draftId === undefined ? {} : { draftId: v.draftId as string }) });
     this.validateMaterial(record.candidate.material, { allowSuperseded: true });
-    return { document: record.document, adoption: this.adoptionForDraft(record.document.figureId, record.document.draftId), sourceState: this.sourceState(record.document.spec.source.projection) };
+    return { document: record.document, adoption: this.adoptionForDraft(record.document.figureId, record.document.draftId), ...this.sourceStates(record.document.spec) };
   }
 
   private adoptionForExact(artifactId: string, revisionId: string) {
@@ -421,12 +548,15 @@ export class KernelFigures {
   }
 
   readAdopted(input: unknown): FigureReadResult {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.adoptedInScope(input));
+  }
+  private adoptedInScope(input: unknown): FigureReadResult {
     const v = kernelRecord(input, ["artifactId", "revisionId"]), { artifact, revision, adoption } = this.adoptionForExact(String(v.artifactId), String(v.revisionId));
     if (artifact.kind !== "analysis" || !revision.managedMaterial?.figure) agentFail("relation_mismatch");
     const candidate = this.materials.candidate(revision.managedMaterial.candidateId), document = this.parseCandidateDocument(candidate);
     this.validateMaterial(revision.managedMaterial);
     if (document.figureId !== adoption.figureId || document.draftId !== adoption.draftId || kernelHash(document) !== revision.managedMaterial.figure.documentDigest) agentFail("figure_binding_changed");
-    return { document, adoption, sourceState: this.sourceState(document.spec.source.projection) };
+    return { document, adoption, ...this.sourceStates(document.spec) };
   }
 
   private pendingFor(figureId: string, draftId: string) {
@@ -481,17 +611,22 @@ export class KernelFigures {
         return { figureId, title: "Unavailable figure", sourceId: "", draftId: "", version: 0, draftIds: [], adoption: null, pendingReview: null, available: false, reason, sourceState: { sourceId: "", status: "unavailable", newerSourceIds: [], reason }, updatedAt: "" };
       }
       const adoption = this.adoptionForDraft(figureId, current.document.draftId);
-      let sourceState: FigureSourceState;
-      try { sourceState = this.sourceState(current.document.spec.source.projection); }
-      catch (error) { sourceState = { sourceId: current.document.spec.sourceId, status: "unavailable", newerSourceIds: [], reason: errorCode(error) }; }
+      const spec = current.document.spec, sourceId = spec.kind === FIGURE_COMPARISON_KIND ? kernelHash({ oldSourceId: spec.oldSourceId, newSourceId: spec.newSourceId }) : spec.sourceId;
+      let state: ReturnType<KernelFigures["sourceStates"]>;
+      try { state = this.sourceStates(spec); }
+      catch (error) { state = { sourceState: { sourceId, status: "unavailable", newerSourceIds: [], reason: errorCode(error) } }; }
+      let sourceState = state.sourceState;
       const available = !broken && sourceState.status !== "unavailable", reason = broken?.reason ?? sourceState.reason;
-      if (broken) sourceState = { sourceId: current.document.spec.sourceId, status: "unavailable", newerSourceIds: [], reason: broken.reason };
-      return { figureId, title: current.document.spec.title, sourceId: current.document.spec.sourceId, draftId: current.document.draftId, version: current.document.version, draftIds: [...records.map((item) => item.document.draftId), ...(broken ? [`unavailable:${broken.candidateId}`] : [])], adoption, pendingReview: this.pendingFor(figureId, current.document.draftId), available, reason, sourceState, updatedAt: current.candidate.createdAt };
+      if (broken) sourceState = { sourceId, status: "unavailable", newerSourceIds: [], reason: broken.reason };
+      return { figureId, title: spec.title, sourceId, draftId: current.document.draftId, version: current.document.version, draftIds: [...records.map((item) => item.document.draftId), ...(broken ? [`unavailable:${broken.candidateId}`] : [])], adoption, pendingReview: this.pendingFor(figureId, current.document.draftId), available, reason, sourceState, ...(state.sourceStates ? { sourceStates: state.sourceStates } : {}), updatedAt: current.candidate.createdAt };
     });
     return { figures, adopted: this.listAdopted().versions };
   }
 
   prepare(input: unknown) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.prepareInScope(input));
+  }
+  private prepareInScope(input: unknown) {
     const v = kernelRecord(input, ["figureId", "draftId", "reason"]);
     if (typeof v.figureId !== "string") agentFail("invalid_record");
     agentId(v.draftId); kernelText(v.reason, 4096);
@@ -534,11 +669,23 @@ export class KernelFigures {
     const resolved = this.draft({ figureId: marker.figureId, draftId: marker.draftId }), record = resolved.record;
     if (row.status === "pending" && !options.allowSuperseded && resolved.drafts.at(-1)?.document.draftId !== marker.draftId) agentFail("stale_object");
     const document = this.parseCandidateDocument({ id: material.candidateId, projectId: this.projectId, material, createdAt: record.candidate.createdAt });
-    if (marker.kind !== (document.spec.kind === "welch-mean-difference-ci" ? "welch_mean_difference_ci" : document.spec.kind === "ols-coefficient-ci" ? "ols_coefficient_ci" : "descriptive_summary_point") || document.draftId !== marker.draftId || kernelHash(document) !== marker.documentDigest || kernelHash(document.spec) !== marker.specDigest || document.plotData.plotDataDigest !== marker.plotDataDigest || kernelHash(marker.sourceRefs) !== kernelHash([document.spec.source.ref])) agentFail("figure_binding_changed");
-    const actual = resolveResultsSource(this.results.runs, parseResultsSourceRef(marker.sourceRefs[0]));
-    if (actual.sourceId !== document.spec.sourceId || kernelHash(actual) !== kernelHash(document.spec.source.projection) || kernelHash(actual) !== document.spec.source.projectionDigest) agentFail("source_changed");
-    const input = this.materials.read({ artifactId: actual.ref.input.artifactId, revisionId: actual.ref.input.revisionId });
-    if (!(material.derivedFromCandidateIds ?? []).includes(input.material.candidateId)) agentFail("figure_binding_changed");
+    if (marker.kind !== markerKind(document.spec) || document.draftId !== marker.draftId || kernelHash(document) !== marker.documentDigest || kernelHash(document.spec) !== marker.specDigest || document.plotData.plotDataDigest !== marker.plotDataDigest || kernelHash(marker.sourceRefs) !== kernelHash(figureSourceRefs(document.spec))) agentFail("figure_binding_changed");
+    const sources = figureResultsSources(document.spec);
+    for (const source of sources) {
+      const actual = resolveResultsSource(this.results.runs, parseResultsSourceRef(source.ref));
+      if (actual.sourceId !== source.sourceId || kernelHash(actual) !== kernelHash(source.projection) || kernelHash(actual) !== source.projectionDigest) agentFail("source_changed");
+      const input = this.materials.read({ artifactId: actual.ref.input.artifactId, revisionId: actual.ref.input.revisionId });
+      if (!(material.derivedFromCandidateIds ?? []).includes(input.material.candidateId)) agentFail("figure_binding_changed");
+    }
+    if (document.spec.kind === FIGURE_COMPARISON_KIND) {
+      const spec = document.spec, comparison = compareAnalysisTableJoinResults(this.materials, { resultRef: spec.sources.old.ref, newSourceRef: spec.sources.new.ref });
+      if (comparison.differences.length || kernelHash(createComparisonFigureSpec({ old: spec.sources.old.projection, new: spec.sources.new.projection }, comparisonSettings(spec), comparison.rows)) !== kernelHash(spec)) agentFail("source_changed");
+      if (document.parentDraftId) {
+        const parent = resolved.drafts.find(item => item.document.draftId === document.parentDraftId)?.document ?? agentFail("figure_binding_changed");
+        if (parent.spec.kind === FIGURE_COMPARISON_KIND && parent.spec.oldSourceId !== spec.oldSourceId &&
+            parent.spec.newSourceId !== spec.newSourceId) this.verifyReplacement(parent, spec, row.status === "pending" && !options.allowSuperseded);
+      }
+    }
     if (document.parentDraftId && !(material.derivedFromCandidateIds ?? []).some((candidateId) => {
       try { return this.parseCandidateDocument(this.materials.candidate(candidateId)).draftId === document.parentDraftId; } catch { return false; }
     })) agentFail("figure_binding_changed");

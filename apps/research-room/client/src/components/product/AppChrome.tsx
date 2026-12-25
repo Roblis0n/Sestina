@@ -14,12 +14,19 @@ import { ProviderDialog } from "./ProviderDialog.js";
 import type { RecoveryDialog } from "./RecoveryDialog.js";
 
 interface AppChromeProps {
-  readonly Recovery?: typeof RecoveryDialog;
+  readonly recovery?: {
+    Dialog: typeof RecoveryDialog;
+    open: boolean;
+    available: boolean;
+    setOpen: (open: boolean) => void;
+    onRestored: (result: ExecutedProjectStateRestoreDto) => Promise<void>;
+    onNotice: (message: string, tone?: "ready" | "warning" | "danger") => void;
+  };
   readonly candidate?: boolean;
   readonly language: AppLanguage;
   readonly provider?: ProviderStatusDto;
   readonly secondOpinionProvider?: ProviderStatusDto;
-  readonly runtime:
+  readonly runtime?:
     | "ready"
     | "analyzing"
     | "cancel_requested"
@@ -30,15 +37,14 @@ interface AppChromeProps {
   readonly busy: boolean;
   readonly providerOpen: boolean;
   readonly secondOpinionProviderOpen: boolean;
+  readonly connectionError?: string | undefined;
+  readonly onReloadConnection?: () => void;
   readonly appearanceOpen: boolean;
-  readonly recoveryOpen: boolean;
-  readonly recoveryAvailable: boolean;
   readonly appearance: AppearancePreferences;
   readonly onLanguage: (language: AppLanguage) => void;
   readonly onProviderOpen: (open: boolean) => void;
   readonly onSecondOpinionProviderOpen: (open: boolean) => void;
   readonly onAppearanceOpen: (open: boolean) => void;
-  readonly onRecoveryOpen: (open: boolean) => void;
   readonly onAppearance: (preferences: AppearancePreferences) => void;
   readonly onSaveProvider: (input: ProviderSaveInput) => Promise<void>;
   readonly onDeleteProviderConfig: () => Promise<void>;
@@ -48,18 +54,11 @@ interface AppChromeProps {
   ) => Promise<void>;
   readonly onDeleteSecondOpinionProviderConfig: () => Promise<void>;
   readonly onDeleteSecondOpinionProviderSecret: () => Promise<void>;
-  readonly onTestSecondOpinionProvider: () => Promise<void>;
-  readonly onRecoveryRestored: (
-    result: ExecutedProjectStateRestoreDto,
-  ) => Promise<void>;
-  readonly onNotice: (
-    message: string,
-    tone?: "ready" | "warning" | "danger",
-  ) => void;
+  readonly onTestSecondOpinionProvider?: () => Promise<void>;
   readonly onError: (message: string) => void;
 }
 export function AppChrome(props: AppChromeProps) {
-  const Recovery = props.Recovery;
+  const recovery = props.recovery;
   const chromeRef = useRef<HTMLElement>(null);
   const providerButtonRef = useRef<HTMLButtonElement>(null);
   const secondOpinionProviderButtonRef = useRef<HTMLButtonElement>(null);
@@ -75,7 +74,7 @@ export function AppChrome(props: AppChromeProps) {
           : "danger";
   const runtimeLabel = t(
     props.language,
-    props.runtime === "ready" ? "runtime_ready" : props.runtime,
+    props.runtime === "ready" || !props.runtime ? "runtime_ready" : props.runtime,
   );
   useLayoutEffect(() => {
     const chrome = chromeRef.current;
@@ -104,7 +103,7 @@ export function AppChrome(props: AppChromeProps) {
   }, []);
   return (
     <>
-      <header ref={chromeRef} className="app-chrome">
+      <header ref={chromeRef} className={props.candidate ? "app-chrome app-chrome--workspace" : "app-chrome"}>
         <a
           className="brand"
           href="#main-content"
@@ -121,13 +120,10 @@ export function AppChrome(props: AppChromeProps) {
           />
           <span>
             <strong>{t(props.language, "research_room")}</strong>
-            <small>
-              {t(props.language, "app_name")} ·{" "}
-              {t(props.language, "local_only")}
-            </small>
+            <small>{!props.candidate && `${t(props.language, "app_name")} · `}{t(props.language, "local_only")}</small>
           </span>
         </a>
-        <div
+        {!props.candidate && <div
           className="app-chrome__status"
           aria-label={props.language === "en" ? "Runtime status" : "运行状态"}
           data-provider-mode={props.provider?.mode ?? "offline_ledger"}
@@ -142,9 +138,9 @@ export function AppChrome(props: AppChromeProps) {
             </small>
           </span>
           <StatusBadge tone={tone}>{runtimeLabel}</StatusBadge>
-        </div>
+        </div>}
         <div className="app-chrome__actions">
-          <div
+          {!props.candidate && <div
             className="language-switch"
             aria-label={t(props.language, "language")}
           >
@@ -167,7 +163,7 @@ export function AppChrome(props: AppChromeProps) {
             >
               EN
             </button>
-          </div>
+          </div>}
           <Button
             ref={appearanceButtonRef}
             type="button"
@@ -176,21 +172,21 @@ export function AppChrome(props: AppChromeProps) {
               props.onAppearanceOpen(true);
             }}
           >
-            {t(props.language, "appearance")}
+            {props.candidate ? (props.language === "en" ? "Preferences" : "偏好设置") : t(props.language, "appearance")}
           </Button>
           {!props.candidate ? (
             <>
-              <Button
+              {recovery && <Button
                 ref={recoveryButtonRef}
                 type="button"
                 variant="quiet"
-                disabled={!props.recoveryAvailable}
+                disabled={!recovery.available}
                 onClick={() => {
-                  props.onRecoveryOpen(true);
+                  recovery.setOpen(true);
                 }}
               >
                 {props.language === "en" ? "Backup & recovery" : "备份与恢复"}
-              </Button>
+              </Button>}
               <Button
                 ref={providerButtonRef}
                 type="button"
@@ -219,6 +215,8 @@ export function AppChrome(props: AppChromeProps) {
         open={props.providerOpen}
         language={props.language}
         status={props.provider}
+        loadError={props.connectionError}
+        onReload={props.onReloadConnection}
         busy={props.busy}
         returnFocusRef={providerButtonRef}
         onClose={() => {
@@ -248,6 +246,8 @@ export function AppChrome(props: AppChromeProps) {
         open={props.secondOpinionProviderOpen}
         language={props.language}
         status={props.secondOpinionProvider}
+        loadError={props.connectionError}
+        onReload={props.onReloadConnection}
         busy={props.busy}
         returnFocusRef={secondOpinionProviderButtonRef}
         onClose={() => {
@@ -262,6 +262,7 @@ export function AppChrome(props: AppChromeProps) {
       <AppearanceDialog
         open={props.appearanceOpen}
         language={props.language}
+        onLanguage={props.candidate ? props.onLanguage : undefined}
         preferences={props.appearance}
         returnFocusRef={appearanceButtonRef}
         onClose={() => {
@@ -269,17 +270,17 @@ export function AppChrome(props: AppChromeProps) {
         }}
         onApply={props.onAppearance}
       />
-      {Recovery ? (
-        <Recovery
-          open={props.recoveryOpen}
+      {recovery ? (
+        <recovery.Dialog
+          open={recovery.open}
           language={props.language}
           busy={props.busy}
           returnFocusRef={recoveryButtonRef}
           onClose={() => {
-            props.onRecoveryOpen(false);
+            recovery.setOpen(false);
           }}
-          onRestored={props.onRecoveryRestored}
-          onNotice={props.onNotice}
+          onRestored={recovery.onRestored}
+          onNotice={recovery.onNotice}
         />
       ) : null}
     </>

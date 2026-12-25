@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, showTaskList, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -52,14 +53,14 @@ const launch = async () => {
   await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.webContents.on("render-process-gone", (_event, details) => { process.stderr.write(`renderer-gone:${JSON.stringify(details)}\n`); }); });
   page.on("request", request => { if (/^https?:/u.test(request.url())) report.externalRequests.push(request.url()); });
   await page.waitForFunction(() => Boolean(window.sestinaDesktop)).catch(async error => { process.stdout.write(JSON.stringify({ url: page.url(), body: await page.locator("body").innerText().catch(() => ""), windows: await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(win => ({ url: win.webContents.getURL(), preferences: win.webContents.getLastWebPreferences() }))) }) + "\n"); throw error; });
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await shot("before-open-project");
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
   report.openDiagnostic = await page.evaluate(async () => ({ url: location.href, text: document.body.innerText.slice(-4000), status: await window.sestinaDesktop.methods.kernelStatus() })).catch(error => ({ error: String(error), url: page.url() }));
   process.stdout.write(`open-status: ${JSON.stringify(report.openDiagnostic)}\n`);
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 90_000 });
   const metrics = await app.evaluate(({ app: instance }) => instance.getAppMetrics());
   report.pids.push(...metrics.map(({ pid, creationTime, type }) => ({ pid, creationTime, type, profile })));
   await checkpoint("project-opened");
@@ -94,16 +95,16 @@ const importMaterial = async (name, text) => {
   const known = (await read("materials")).artifacts.find(item => item.title === name);
   if (known) return known;
   const path = join(area, name); await writeFile(path, text);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await app.evaluate(({ dialog }, filePath) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] }); }, path);
-  await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
+  await ensureMaterialMode(page, "file"); await page.getByRole("button", { name: "选择本地文件", exact: true }).click();
   const row = page.locator(".kernel-review-list > li").filter({ has: page.locator("strong", { hasText: name }) }).last();
   await row.getByRole("button", { name: "准备采纳审议", exact: true }).click(); await approveReview(`import-${name}`);
   const artifact = (await read("materials")).artifacts.find(item => item.title === name); assert.ok(artifact?.activeRevisionId);
   return artifact;
 };
 const reproduction = () => page.getByRole("region", { name: /^(论文结果复现|Paper result reproduction)$/, exact: true });
-const goReproduction = async () => { await page.getByRole("button", { name: "论文结果复现", exact: true }).click(); return reproduction(); };
+const goReproduction = async () => { await (await projectSection(page, "论文结果复现")).click(); return reproduction(); };
 const fill = (label, value) => reproduction().getByLabel(label, { exact: true }).fill(String(value));
 const choose = (label, value) => reproduction().getByLabel(label, { exact: true }).selectOption(value);
 const click = name => reproduction().getByRole("button", { name, exact: true }).click();
@@ -181,7 +182,7 @@ const compareAndAdopt = async (contractId, label) => {
 
 const manuscriptPanel = () => page.getByRole("region", { name: /^(研究稿件|Research manuscript)$/, exact: true });
 const openManuscript = async () => {
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click(); const panel = manuscriptPanel();
+  await (await projectSection(page, "研究稿件")).click(); const panel = manuscriptPanel();
   if (report.manuscriptId) {
     const entry = (await read("manuscripts")).manuscripts.find(item => item.manuscriptId === report.manuscriptId); assert.ok(entry);
     await panel.locator(".manuscript-list").getByRole("button", { name: entry.title, exact: true }).click();
@@ -213,7 +214,7 @@ const createManuscript = async () => {
 const comments = ["意见一：请分别核对两项系数、普通标准误与HC3的区别。", "意见二：请说明样本对应和缺资料目标的状态。"];
 const opinions = () => page.getByRole("region", { name: /^(意见处理与逐条回复|Opinion handling and point-by-point replies)$/, exact: true });
 const openOpinions = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click(); const panel = opinions();
+  await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "opinion"); const panel = opinions();
   if (!(await panel.locator(":scope > details").evaluate(element => element.open))) await panel.locator(":scope > details > summary").click();
   if (report.roundId) { await panel.getByLabel("重新打开已保存轮次", { exact: true }).selectOption(report.roundId); await panel.getByRole("button", { name: "打开意见处置矩阵", exact: true }).click(); }
   return panel;
@@ -416,9 +417,9 @@ const exportReproductionReport = async (reportId = report.changedReportId) => {
   await checkpoint("default-reproduction-export-checked");
 };
 const selectRun = async runId => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
+  await (await projectSection(page, "研究任务")).click();
   const runs = await read("agent_list"), index = runs.findIndex(run => run.id === runId); assert.ok(index >= 0);
-  await page.getByRole("region", { name: "研究任务", exact: true }).locator(":scope > ul > li > button").nth(index).click();
+  await showTaskList(page); await page.getByRole("region", { name: "研究任务", exact: true }).locator(".task-browser__list > ul > li > button").nth(index).click();
   await expect(page.getByRole("heading", { name: runs[index].goal, exact: true })).toBeVisible();
 };
 const prospectiveRun = async () => {
@@ -426,7 +427,7 @@ const prospectiveRun = async () => {
   report.runIdsBeforeProspective ??= (await read("agent_list")).map(item => item.id).sort();
   let template = (await read("agent_list")).find(item => item.goal === goal);
   if (!template) {
-    await page.getByRole("button", { name: "研究任务", exact: true }).click(); const form = page.locator("#research-workflow-inputs");
+    await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const form = page.locator("#research-workflow-inputs");
     if (!(await form.evaluate(element => element.open))) await form.locator("summary").first().click();
     await form.getByLabel("工作流", { exact: true }).selectOption("analysis"); await form.getByLabel("研究目的（可选）", { exact: true }).fill(goal);
     await form.getByLabel("输入数据版本", { exact: true }).selectOption(report.selected.sourceRef.input.revisionId);
@@ -494,8 +495,8 @@ const appearanceSweep = async (name, target, table = false) => {
   report.appearance ??= [];
   for (const en of [false, true]) for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) for (const percent of [100, 200]) {
     if (report.appearance.some(item => item.name === name && item.en === en && item.theme === theme && item.width === width && item.percent === percent)) continue;
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
-    await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click(); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
+    await openPreferences(page); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
     await app.evaluate(({ BrowserWindow }, n) => { const window = BrowserWindow.getAllWindows()[0]; window.unmaximize(); window.setContentSize(n, 980); }, width);
     await page.evaluate(size => { document.documentElement.style.fontSize = `${size}%`; }, percent);
     await expect(target).toBeVisible(); await target.evaluate(element => element.scrollIntoView({ block: "start" }));
@@ -508,7 +509,7 @@ const appearanceSweep = async (name, target, table = false) => {
     await shot(`${name}-${en ? "en" : "zh"}-${theme}-${width}-${percent}`); report.appearance.push({ name, en, theme, width, percent, ...dimensions });
     if (report.appearance.filter(item => item.name === name).length % 12 === 0) process.stdout.write(`appearance ${name}: ${report.appearance.filter(item => item.name === name).length}/24\n`);
   }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await page.getByRole("button", { name: "中文", exact: true }).click();
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await switchLanguage(page, "zh-CN");
 };
 const inspectAppearance = async () => {
   await selectGroup(); await choose("编辑目标项", "0");
@@ -529,7 +530,7 @@ const inspectFinalMapping = async () => {
   await click("核验本次执行产物"); await click("生成确定性对照");
   const table = reproduction().locator(".ols-reproduction-table");
   for (const en of [false, true]) {
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
     await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.unmaximize(); window.setContentSize(1100, 980); });
     await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
     await table.evaluate(element => { element.scrollLeft = 0; element.scrollIntoView({ block: "start" }); }); await table.focus();
@@ -548,7 +549,7 @@ const inspectFinalMapping = async () => {
     assert.ok(right.textRight <= right.regionRight + 1, `last_column_must_be_visible:${JSON.stringify(right)}`);
     await shot(`ols-final-comparison-${en ? "en" : "zh"}-right-1100-200`);
   }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await page.getByRole("button", { name: "中文", exact: true }).click();
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await switchLanguage(page, "zh-CN");
   report.finalMappingAppearance = true; await checkpoint("final-localized-mapping-and-table-checked");
 };
 const createReadableReport = async () => {

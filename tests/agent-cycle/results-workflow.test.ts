@@ -158,7 +158,7 @@ it("adopts a Results draft, compares a second real execution and updates only a 
     };
     const firstDraft = await f.k.saveResults(firstSaveInput, f.cap);
     expect((await f.k.saveResults(firstSaveInput, f.cap)).draftId).toBe(firstDraft.draftId);
-    const firstReview = await f.k.prepareResults({
+    const firstReviewInput = {
       runId: run.id,
       candidateId,
       requestId: "results-cycle-adopt-first",
@@ -166,11 +166,14 @@ it("adopts a Results draft, compares a second real execution and updates only a 
       target: null,
       reason: "Adopt the reviewed Results draft from the first actual analysis.",
       updateBlockIds: [],
-    }, f.cap);
+    };
+    const firstReview = await f.k.prepareResults(firstReviewInput, f.cap);
+    expect((await f.k.prepareResults(firstReviewInput, f.cap)).id).toBe(firstReview.id);
     const initialEffect = firstReview.effectDraft;
     if (!initialEffect?.authorityCommandId) throw Error("results_initial_review_effect_missing");
     const firstReceipt = f.k.commitEffect(firstReview.id, firstReview.version, initialEffect.previewHash, initialEffect.authorityCommandId, f.cap);
     expect(firstReceipt).toBeTruthy();
+    expect((await f.k.prepareResults(firstReviewInput, f.cap)).id).toBe(firstReview.id);
     const managed = f.k.materials(f.cap).artifacts.flatMap((artifact) => artifact.revisions
       .filter((revision) => revision.managedMaterial?.results?.draftCandidateId === firstDraft.draftId)
       .map((revision) => ({ artifact, revision })))[0];

@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -59,11 +60,11 @@ const launch = async () => {
     await page.screenshot({ path: join(area, "startup-failure.png") }).catch(() => {});
     throw error;
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 90_000 });
 };
 const shutdown = async () => {
   if (!app) return;
@@ -89,7 +90,7 @@ const handoff = () => panel().locator(".manuscript-handoff-section");
 const current = () => read("manuscript_read", { manuscriptId });
 const blocks = document => document.sections.flatMap(section => section.blocks);
 const openManuscript = async () => {
-  await page.getByRole("button", { name: "研究稿件", exact: true }).click();
+  await (await projectSection(page, "研究稿件")).click();
   const entry = (await read("manuscripts")).manuscripts.find(item => item.manuscriptId === manuscriptId); assert.ok(entry);
   await panel().locator(".manuscript-list").getByRole("button", { name: entry.title, exact: true }).click();
   await expect(panel().getByRole("heading", { name: "章节结构", exact: true })).toBeVisible();
@@ -97,8 +98,8 @@ const openManuscript = async () => {
 const opinions = () => page.getByRole("region", { name: /^(意见处理与逐条回复|Opinion handling and point-by-point replies)$/ });
 const workspace = () => read("workflow_opinions_read", { candidateId: roundId });
 const openOpinions = async () => {
-  await page.getByRole("button", { name: "研究任务", exact: true }).click();
-  const region = opinions(), details = region.locator(":scope > details");
+  await (await projectSection(page, "研究任务")).click();
+  await ensureTaskWorkflow(page, "opinion"); const region = opinions(), details = region.locator(":scope > details");
   if (!(await details.evaluate(element => element.open))) await details.locator(":scope > summary").click();
   await region.getByLabel("重新打开已保存轮次", { exact: true }).selectOption(roundId);
   await region.getByRole("button", { name: "打开意见处置矩阵", exact: true }).click();
@@ -118,8 +119,8 @@ const approveMaterialReview = async label => {
 const appearance = async (name, targetSelector, { percent = 200, table = false } = {}) => {
   for (const en of [false, true]) for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) {
     if (report.appearance.some(row => row.name === name && row.en === en && row.theme === theme && row.width === width)) continue;
-    await page.getByRole("button", { name: en ? "EN" : "中文", exact: true }).click();
-    await page.getByRole("button", { name: en ? "Appearance" : "外观", exact: true }).click();
+    await switchLanguage(page, en ? "en" : "zh-CN");
+    await openPreferences(page);
     await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
     await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
     await app.evaluate(({ BrowserWindow }, size) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(size, 980); }, width);
@@ -147,7 +148,7 @@ const appearance = async (name, targetSelector, { percent = 200, table = false }
     await shot(`${name}-${en ? "en" : "zh"}-${theme}-${width}-${percent}`); report.appearance.push({ name, en, theme, width, percent, tableKeyboard, ...size });
     await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
   }
-  await page.getByRole("button", { name: "中文", exact: true }).click();
+  await switchLanguage(page, "zh-CN");
 };
 const saveFile = async (button, filePath) => {
   if (await stat(filePath).then(value => value.isFile(), () => false)) return;

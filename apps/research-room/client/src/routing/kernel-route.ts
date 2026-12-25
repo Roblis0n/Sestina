@@ -6,6 +6,7 @@ export interface KernelRoute {
     | "project"
     | "brief"
     | "materials"
+    | "correction"
     | "tasks"
     | "design"
     | "reproduction"
@@ -52,6 +53,7 @@ export function parseKernelRoute(path: string, search = ""): KernelRoute {
   }
   if (path === "/project/today") return { page: "today" };
   if (path === "/project/materials") return { page: "materials" };
+  if (path === "/project/research-correction") return { page: "correction" };
   if (path === "/project/tasks") {
     const run = q.get("run");
     if (run && !/^[a-zA-Z0-9_.:-]{1,160}$/.test(run)) return { page: "not_found" };

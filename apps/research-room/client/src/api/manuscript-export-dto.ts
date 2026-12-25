@@ -181,6 +181,7 @@ export interface ManuscriptExportBlockDto {
   resultRefs: ManuscriptExportResultsSourceRefDto[];
   bindings: ManuscriptExportNumericBindingDto[];
   figure?: ManuscriptExportFigureDto;
+  tableCaption?: string;
 }
 
 export interface ManuscriptExportSectionDto {
@@ -400,9 +401,11 @@ function validateInline(raw: unknown, depth = 0): ManuscriptExportInlineNodeDto 
     if (value.type === "link") {
       stringValue(value.href, 8192);
       stringValue(value.displayText, 8192);
-      let url: URL;
-      try { url = new URL(value.href); } catch { throw Error("invalid_manuscript_export_projection"); }
-      if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw Error("invalid_manuscript_export_projection");
+      if (!/^sestina-object:(?:table|figure):[a-zA-Z0-9_.:-]{1,160}$/u.test(value.href)) {
+        let url: URL;
+        try { url = new URL(value.href); } catch { throw Error("invalid_manuscript_export_projection"); }
+        if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw Error("invalid_manuscript_export_projection");
+      }
     }
     value.children.forEach((node) => validateInline(node, depth + 1));
     return value as unknown as ManuscriptExportInlineNodeDto;
@@ -487,6 +490,10 @@ export function decodeManuscriptExportProjection(raw: unknown): ManuscriptExport
       for (const item of block.resultRefs) own(item);
       for (const item of block.bindings) own(item);
       if (block.figure !== undefined) validateFigure(block.figure);
+      if (block.tableCaption !== undefined) {
+        if (block.kind !== "table") throw Error("invalid_manuscript_export_projection");
+        stringValue(block.tableCaption, 32768);
+      }
     }
   }
   value.references = value.references.map(validateReference);

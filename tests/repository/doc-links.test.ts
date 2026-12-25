@@ -19,6 +19,23 @@ afterEach(() => {
 });
 
 describe("check-doc-links nested documentation", () => {
+  it("resolves encoded spaces in local launcher links and still rejects a missing target", () => {
+    const root = mkdtempSync(join(tmpdir(), "sestina-doc-links-"));
+    temporaryRoots.push(root);
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "打开 Research Room.cmd"), "");
+    const check = (name: string) => {
+      writeFileSync(join(root, "docs", "status.md"), `[启动](../${name}%20Research%20Room.cmd#current)\n`);
+      return spawnSync(process.execPath, [DOC_LINK_SCRIPT, "--root", root], {
+        encoding: "utf-8", timeout: 15_000,
+      });
+    };
+    expect(check("打开").status).toBe(0);
+    const missing = check("不存在");
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("不存在%20Research%20Room.cmd");
+  });
+
   it("reports a broken link inside a nested docs directory", () => {
     const root = mkdtempSync(join(tmpdir(), "sestina-doc-links-"));
     temporaryRoots.push(root);

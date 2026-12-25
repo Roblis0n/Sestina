@@ -1,0 +1,28 @@
+.opinion-reply-comparison section { margin-block: 1.25rem; }
+.opinion-reply-comparison h5 { font-size: 1em; margin-block: 0.3rem 0.75rem; }
+.opinion-reply-comparison .opinion-reply-diff-legend { color: var(--text-secondary); font-size: var(--text-sm); }
+.opinion-reply-versions article > blockquote { margin-block: 0; border: 0; padding: 0; }
+.opinion-reply-comparison .opinion-reply-evidence > p { margin-block: 0.4rem; }
+.opinion-reply-comparison blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.opinion-reply-changes { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.85rem; margin-block: 0.75rem; }
+.opinion-reply-versions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 1rem; }
+.opinion-reply-versions > article, .opinion-reply-evidence { min-width: 0; border: 1px solid var(--border-subtle); padding: 0.75rem; }
+.opinion-reply-text { line-height: 1.8; }
+.opinion-reply-changed-old { background: var(--status-danger-bg); border-bottom: 2px dotted var(--status-danger); }
+.opinion-reply-changed-new { background: var(--accent-soft); border-bottom: 2px solid var(--accent-primary); }
+.opinion-reply-text :is(del, ins) { text-decoration: none; color: inherit; }
+.opinion-reply-changed.is-detailed del { text-decoration: underline dotted 2px; text-underline-offset: 0.2em; }
+.opinion-reply-changed.is-detailed ins { text-decoration: underline solid 2px; text-underline-offset: 0.2em; }
+.opinion-reply-changed:focus { outline: 2px solid currentColor; outline-offset: 3px; scroll-margin-block-start: 5rem; }
+.opinion-reply-evidence + .opinion-reply-evidence { margin-block-start: 0.75rem; }
+.opinion-reply-evidence-segments { padding-inline-start: 1.4rem; }
+.opinion-reply-evidence-segments > li { margin-block: 0.75rem; }
+.issue-replies:focus { outline: 2px solid var(--accent-primary); outline-offset: 4px; scroll-margin-block-start: 5rem; }
+.opinion-pending-review, .opinion-reply-preparation-preview { border: 1px solid var(--border-subtle); padding: 1rem; margin-block: 1rem; }
+.opinion-pending-review blockquote { white-space: pre-wrap; overflow-wrap: anywhere; }
+.opinion-pending-review > h5, .opinion-reply-preparation-preview > h4 { margin-block: 0 0.75rem; }
+.opinion-reply-preparation-preview > h4:focus { outline: 2px solid currentColor; outline-offset: 4px; scroll-margin-block-start: 5rem; }
+.opinion-reply-preparation-preview > ol { padding-inline-start: 1.5rem; }
+.opinion-reply-preparation-preview > ol > li + li { margin-block-start: 1rem; }
+.opinion-reply-preparation-preview > label { display: block; margin-block: 0.75rem; }
+.opinion-pending-review details, .opinion-reply-preparation-preview details { margin-block: 0.65rem; }

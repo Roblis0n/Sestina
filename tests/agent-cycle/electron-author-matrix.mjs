@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureMaterialMode, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -60,14 +61,14 @@ const launch = async (create) => {
   page = await app.firstWindow(); page.setDefaultTimeout(60000);
   page.on("pageerror", (error) => report.errors.push(error.message));
   page.on("request", (request) => { if (/^https?:/iu.test(request.url()) && !["localhost", "127.0.0.1", "sestina.local", "::1"].includes(new URL(request.url()).hostname)) report.externalRequests.push(request.url()); });
-  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await click(page, "中文");
+  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await switchLanguage(page, "zh-CN");
   report.pids.push(...(await app.evaluate(({ app: instance }) => instance.getAppMetrics())).map(({ pid, creationTime, type }) => ({ pid, creationTime, type, profile })));
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.restore(); win.setContentSize(1440, 1000); win.focus(); });
   await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
   await click(page, "选择文件夹");
   if (create) { await page.getByText("在此文件夹创建项目", { exact: true }).click(); await page.getByLabel("项目名称", { exact: true }).fill("合成作者证据矩阵项目"); await page.getByRole("checkbox").check(); await click(page, "创建项目"); }
   else await click(page, "打开项目");
-  await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 120000 });
+  await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 120000 });
   await expect.poll(async () => { try { await read("agent_list"); return true; } catch { return false; } }).toBe(true);
 };
 const shutdown = async () => {
@@ -90,7 +91,7 @@ const approveReview = async (name, effect = "register_material") => {
   report.receipts.push(id);
 };
 const addMaterial = async (name, text, target = "") => {
-  await click(page, "材料与来源"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name); await page.getByLabel("内容", { exact: true }).fill(text); await click(page, "保存候选");
+  await (await projectSection(page, "材料与来源")).click(); await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill(name); await page.getByLabel("内容", { exact: true }).fill(text); await click(page, "保存候选");
   await expect.poll(async () => (await read("materials")).candidates.some((item) => item.material.name === name)).toBe(true);
   const candidates = (await read("materials")).candidates, index = candidates.findLastIndex((item) => item.material.name === name); assert.ok(index >= 0);
   if (target) await page.getByRole("combobox", { name: /^采纳方式/u }).selectOption(target);
@@ -99,8 +100,8 @@ const addMaterial = async (name, text, target = "") => {
 };
 const taskPanel = () => page.locator("#research-workflow-inputs");
 const register = () => page.locator(".literature-register");
-const goRegister = async () => { await click(page, "研究任务"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = register(); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); await expect(panel.getByText("总条目", { exact: false }).first()).toBeVisible(); return panel; };
-const goBibliography = async () => { await click(page, "研究任务"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = page.getByText("文献格式交换与元数据核对", { exact: true }).locator(".."); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); return panel; };
+const goRegister = async () => { await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = register(); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); await expect(panel.getByText("总条目", { exact: false }).first()).toBeVisible(); return panel; };
+const goBibliography = async () => { await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const outer = taskPanel(); if (!await outer.evaluate((node) => node.open)) await outer.locator(":scope > summary").click(); const panel = page.getByText("文献格式交换与元数据核对", { exact: true }).locator(".."); if (!await panel.evaluate((node) => node.open)) await panel.locator(":scope > summary").click(); return panel; };
 const entries = (changed = false) => [
   { id: "only-meta", type: "article-journal", title: "仅有元数据的记录", author: [{ family: "Lin" }], DOI: "10.1234/meta" },
   { id: "abstract", type: "article-journal", title: "只有摘要的记录", author: [{ literal: "合成摘要作者" }], DOI: "10.1234/abstract" },
@@ -113,7 +114,7 @@ const importBibliography = async (changed = false, target = "") => {
   await panel.getByLabel("交换格式", { exact: true }).selectOption("csl-json"); await panel.getByLabel("原始条目", { exact: true }).fill(JSON.stringify(records)); await click(panel, "保存书目候选并检查冲突");
   await expect(panel).toContainText("冲突与不同版本关系");
   const candidate = (await read("materials")).candidates.filter((item) => item.material.name === "书目记录.json").at(-1); assert.ok(candidate);
-  await click(page, "材料与来源"); await click(page, "重新读取材料");
+  await (await projectSection(page, "材料与来源")).click();
   if (target) await page.getByRole("combobox", { name: /^采纳方式/u }).selectOption(target);
   const listed = (await read("materials")).candidates, index = listed.findIndex((item) => item.id === candidate.id); assert.ok(index >= 0);
   await click(page.locator(".kernel-review-list li").nth(index), "准备采纳审议");
@@ -131,7 +132,7 @@ const link = async (id, material, part) => { const current = (await view()).entr
 const appearance = async (name, target) => {
   for (const en of [false, true]) for (const [theme, zh, english] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) for (const size of [100, 200]) {
     if (report.appearance.some((item) => item.name === name && item.en === en && item.theme === theme && item.width === width && item.size === size)) continue;
-    await click(page, en ? "EN" : "中文"); await click(page, en ? "Appearance" : "外观"); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await click(page, en ? "Apply appearance" : "应用外观");
+    await switchLanguage(page, en ? "en" : "zh-CN"); await openPreferences(page); await page.getByRole("radio", { name: en ? english : zh, exact: true }).check(); await click(page, en ? "Apply appearance" : "应用外观");
     if (name === "author-matrix") await expect(target).toContainText(en ? "Matrix file saved." : "矩阵文件已保存。");
     await app.evaluate(({ BrowserWindow }, n) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(n, 980); }, width); await page.evaluate((percent) => { document.documentElement.style.fontSize = `${percent}%`; }, size);
     await expect(target).toBeVisible(); await target.evaluate((node) => node.scrollIntoView({ block: "start" }));
@@ -143,7 +144,7 @@ const appearance = async (name, target) => {
     const measured = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth, focused: document.activeElement !== document.body }));
     assert.ok(measured.scrollWidth <= measured.clientWidth + 2 && measured.focused && started && advanced && restored, `layout_or_focus:${name}:${en}:${theme}:${width}:${size}`); await shot(`${name}-${en ? "en" : "zh"}-${theme}-${width}-${size}`); report.appearance.push({ name, en, theme, width, size, keyboard: { started, advanced, restored }, ...measured });
   }
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await click(page, "中文");
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await switchLanguage(page, "zh-CN");
 };
 const authorPanel = () => page.locator(".author-evidence-matrix");
 const openAuthor = async () => {
@@ -246,23 +247,23 @@ const sourceChangeJourney = async () => {
   await expect(authorPanel()).toContainText("提供范围: 摘要"); await expect(authorPanel()).toContainText("解析状态: 已解析");
   await expect(authorPanel().getByText("仍可核验，已有来源变化，需逐行复核", { exact: false })).toHaveCount(3);
   await authorPanel().getByText("仍可核验，已有来源变化，需逐行复核", { exact: false }).first().scrollIntoViewIfNeeded();
-  await shot("source-stale-zh"); await click(page, "EN");
+  await shot("source-stale-zh"); await switchLanguage(page, "en");
   await expect(authorPanel()).toContainText("No material supplied"); await expect(authorPanel()).toContainText("Full text not supplied");
   await expect(authorPanel()).toContainText("Supplied scope: Abstract"); await expect(authorPanel()).toContainText("Parsing: Parsed");
   await expect(authorPanel().getByText("Still verifiable; sources changed, review the affected rows", { exact: false })).toHaveCount(3);
-  await click(page, "Appearance"); await page.getByRole("radio", { name: "High contrast", exact: true }).check(); await click(page, "Apply appearance");
+  await openPreferences(page); await page.getByRole("radio", { name: "High contrast", exact: true }).check(); await click(page, "Apply appearance");
   await authorPanel().getByText("Still verifiable; sources changed, review the affected rows", { exact: false }).first().scrollIntoViewIfNeeded(); await shot("source-stale-en-high-contrast");
-  await click(page, "中文");
+  await switchLanguage(page, "zh-CN");
   await authorPanel().getByLabel("作者矩阵采纳理由", { exact: true }).fill("合成反例：尝试采纳过期来源。");
   await click(authorPanel(), "作者矩阵送入正式审议");
   await expect(authorPanel().getByRole("alert")).toContainText("literature_dependency_stale", { timeout: 12000 });
   await expect(authorPanel().getByRole("alert")).toContainText("确切旧来源仍可核验");
   await authorPanel().getByRole("alert").scrollIntoViewIfNeeded(); await shot("source-stale-blocked-zh-200");
-  await click(page, "EN"); await expect(authorPanel().getByRole("alert")).toContainText("The exact old sources remain verifiable");
+  await switchLanguage(page, "en"); await expect(authorPanel().getByRole("alert")).toContainText("The exact old sources remain verifiable");
   await authorPanel().getByRole("alert").scrollIntoViewIfNeeded(); await shot("source-stale-blocked-en-200");
   const staleLayout = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));
   assert.ok(staleLayout.scrollWidth <= staleLayout.clientWidth + 2, "stale notice must fit at 200% text");
-  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await click(page, "中文");
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; }); await switchLanguage(page, "zh-CN");
   await authorPanel().getByLabel("正式矩阵版本", { exact: true }).selectOption(report.adoptedV2.revisionId);
   await click(authorPanel(), "用此作者矩阵准备综述");
   const literature = page.locator(".literature-workflow"); await click(literature, "打开矩阵并选择条目");
@@ -278,7 +279,7 @@ const sourceChangeJourney = async () => {
   await checkpoint("stale-source-verified");
   if (process.argv.includes("--stale-only")) { report.passed = true; await checkpoint("passed"); return; }
   await shutdown(); await launch(false);
-  await click(page, "材料与来源");
+  await (await projectSection(page, "材料与来源")).click();
   const material = page.locator(".material-panel article").filter({ has: page.getByRole("heading", { name: "合成正文.txt", exact: true }) });
   await expect(material).toHaveCount(1); await trusted(() => click(material, "遗忘受管材料"), undefined, "forget-source-confirmation");
   await expect(page.getByText("材料访问已撤销", { exact: false })).toBeVisible();
@@ -291,7 +292,7 @@ const sourceChangeJourney = async () => {
     try { await read("workflow_author_matrix_read", { matrixId, ...(draftId ? { draftId } : {}) }); throw Error("forgotten_draft_was_readable"); }
     catch (error) { if (!/material_unavailable|material_candidate_forgotten|source_missing/u.test(String(error))) throw error; rejected.push(String(error)); }
   }
-  await authorPanel().getByRole("alert").scrollIntoViewIfNeeded(); await shot("source-forgotten-zh"); await click(page, "EN");
+  await authorPanel().getByRole("alert").scrollIntoViewIfNeeded(); await shot("source-forgotten-zh"); await switchLanguage(page, "en");
   await expect(authorPanel().getByRole("alert")).toContainText("The exact source is damaged, forgotten or unverifiable");
   await authorPanel().getByRole("alert").scrollIntoViewIfNeeded(); await shot("source-forgotten-en-high-contrast");
   assert.equal((await read("agent_list")).length, 0);
@@ -300,7 +301,7 @@ const sourceChangeJourney = async () => {
 };
 const forgetProbe = async () => {
   assert.ok(report.adoptedV1 && report.adoptedV2 && report.draft);
-  await launch(false); await click(page, "材料与来源");
+  await launch(false); await (await projectSection(page, "材料与来源")).click();
   const source = (await read("materials")).artifacts.find((item) => item.id === report.full.artifactId); assert.ok(source);
   if (!source.tombstone) {
     const material = page.locator(".material-panel article").filter({ has: page.getByRole("heading", { name: "合成正文.txt", exact: true }) });
@@ -320,7 +321,7 @@ const forgetProbe = async () => {
   }
   await app.evaluate(({ BrowserWindow }) => { const win = BrowserWindow.getAllWindows()[0]; win.unmaximize(); win.setContentSize(1100, 980); });
   await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
-  await alert.scrollIntoViewIfNeeded(); await shot("source-forgotten-zh-200"); await click(page, "EN");
+  await alert.scrollIntoViewIfNeeded(); await shot("source-forgotten-zh-200"); await switchLanguage(page, "en");
   await expect.poll(() => authorPanel().getByRole("alert").innerText()).not.toBe(alertText);
   const englishAlert = await authorPanel().getByRole("alert").innerText(); await alert.scrollIntoViewIfNeeded(); await shot("source-forgotten-en-200");
   const forgottenLayout = await page.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth }));

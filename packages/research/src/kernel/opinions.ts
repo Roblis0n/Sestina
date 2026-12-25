@@ -4,7 +4,7 @@ import {
   agentInt,
 } from "./agent.js";
 import { parseMaterialSourceRef, type MaterialSourceRef } from "../artifact/managed-material.js";
-import { kernelHash, kernelRecord, kernelText, kernelSha, KernelFault } from "./records.js";
+import { kernelHash, kernelRecord, kernelText, kernelSha, kernelTime, KernelFault } from "./records.js";
 import { parseResultsSourceRef, type ResultsSourceRef } from "./results.js";
 import { parseReproductionRule, type OlsReproductionComparison, type OlsReproductionMetric, type ReproductionJudgment, type ReproductionRule } from "./reproduction.js";
 import { parseManuscriptExternalLocator, type ManuscriptExternalLocator } from "./manuscript-reflow.js";
@@ -119,6 +119,42 @@ export interface OpinionDocxCommentOrigin {
     unsupportedParts: readonly string[];
   };
 }
+/** Relationship confirmed while comparing a returned Word thread with a sent delivery. */
+export interface OpinionWordFollowUp {
+  sentCandidateId: string;
+  returnCandidateId: string;
+  sentDigest: string;
+  returnedDigest: string;
+  sentParentCommentId: string;
+  rootParagraphId: string;
+  rootDurableId: string;
+  firstReplyParagraphId: string;
+  firstReplyDurableId: string;
+  firstReplyAuthor: string;
+  followUpParagraphId: string;
+  followUpDurableId: string;
+  originalCommentId: string;
+  originalItemId: string;
+  replyArtifactId: string;
+  replyRevisionId: string;
+  replyReceiptId: string;
+  replyResponseId: string;
+  /** Frozen delivery index used when the sent Word carries a migrated thread. */
+  transferIndexCandidateId?: string;
+  transferIndexDigest?: string;
+}
+export interface OpinionWordThreadState {
+  id: string;
+  itemId: string;
+  originalCommentId: string;
+  sent: { candidateId: string; digest: string; name: string };
+  returned: { candidateId: string; digest: string; name: string };
+  externalState: { sent: "open" | "resolved"; returned: "open" | "resolved" };
+  reply: { artifactId: string; revisionId: string; receiptId: string; responseId: string; text: string; author: string };
+  manuscript: { manuscriptId: string; draftId: string; artifactId: string; revisionId: string; receiptId: string };
+  indexCandidateId: string;
+  indexDigest: string;
+}
 export interface OpinionComment {
   id: string;
   text: string;
@@ -132,6 +168,7 @@ export interface OpinionComment {
   supersededBy: string | null;
   /** Snapshot scoped, untrusted file provenance for an imported Word comment. */
   docxOrigin?: OpinionDocxCommentOrigin;
+  followUp?: OpinionWordFollowUp;
 }
 export interface OpinionSourceInputComment {
   sourceRef: MaterialSourceRef;
@@ -271,6 +308,12 @@ export interface OpinionResponseBasisReview {
   basisDigest: string;
   reason: string;
 }
+export interface OpinionAuthorBasisSuggestion {
+  associationId: string;
+  start: number;
+  end: number;
+  text: string;
+}
 export interface OpinionResponse {
   id: string;
   itemIds: string[];
@@ -282,6 +325,20 @@ export interface OpinionResponse {
   claimBindings: OpinionClaimBinding[];
   bindingHistory?: OpinionClaimBinding[];
   unverifiedClaims: string[];
+}
+export interface OpinionFollowUpReplyRef {
+  artifactId: string;
+  revisionId: string;
+  receiptId: string;
+  responseId: string;
+}
+export interface OpinionFollowUpDecision {
+  itemId: string;
+  action: "end" | "resume";
+  decidedAt: string;
+  actorId: string;
+  reason?: string;
+  availableReplies?: OpinionFollowUpReplyRef[];
 }
 export interface OpinionRound {
   format: "sestina-opinion-round";
@@ -301,6 +358,8 @@ export interface OpinionRound {
   /** Kernel-verified associations to independently adopted author work. */
   authorAssociations?: OpinionAuthorAssociation[];
   authorAssociationHistory?: OpinionAuthorAssociation[];
+  wordThreadStates?: OpinionWordThreadState[];
+  followUpHistory?: OpinionFollowUpDecision[];
 }
 export interface OpinionSourceRefreshMapping {
   oldCommentId: string;
@@ -363,6 +422,7 @@ export interface OpinionReplyOutput {
     itemIds: string[];
     text: string;
     claimBindings: OpinionClaimBinding[];
+    authorBasisSuggestions?: OpinionAuthorBasisSuggestion[];
     unverifiedClaims: string[];
   }[];
 }
@@ -486,7 +546,7 @@ function parseTargetReview(input: unknown): OpinionTargetReview {
   return { ...v, previousTarget, newTarget, reviewedChangeIds: reviewedChangeIds as string[] } as unknown as OpinionTargetReview;
 }
 function parseComment(input: unknown): OpinionComment {
-  const v = kernelRecord(input, ["id", "text", "author", "date", "sourceRef", "start", "end", "sourceStatus", "supersededBy", "docxOrigin"]);
+  const v = kernelRecord(input, ["id", "text", "author", "date", "sourceRef", "start", "end", "sourceStatus", "supersededBy", "docxOrigin", "followUp"]);
   stringId(v.id); const docxOrigin = v.docxOrigin === undefined ? undefined : parseOpinionDocxCommentOrigin(v.docxOrigin);
   kernelText(v.text, docxOrigin ? 2_097_152 : 16384); kernelIntSpan(v.start, v.end);
   if (v.text.length !== Number(v.end) - Number(v.start)) throw new KernelFault("invalid_record");
@@ -498,7 +558,23 @@ function parseComment(input: unknown): OpinionComment {
   if (sourceStatus === "current" && supersededBy !== null) throw new KernelFault("invalid_record");
   const sourceRef = v.sourceRef === null && docxOrigin ? null : parseMaterialSourceRef(v.sourceRef);
   if (!sourceRef && (!docxOrigin || v.start !== 0 || v.end !== v.text.length)) throw new KernelFault("invalid_record");
-  return { ...v, sourceRef, sourceStatus, supersededBy, ...(docxOrigin ? { docxOrigin } : {}) } as unknown as OpinionComment;
+  let followUp: OpinionWordFollowUp | undefined;
+  if (v.followUp !== undefined) {
+    const row = kernelRecord(v.followUp, ["sentCandidateId", "returnCandidateId", "sentDigest", "returnedDigest", "sentParentCommentId",
+      "rootParagraphId", "rootDurableId", "firstReplyParagraphId", "firstReplyDurableId", "firstReplyAuthor", "followUpParagraphId", "followUpDurableId",
+      "originalCommentId", "originalItemId", "replyArtifactId", "replyRevisionId", "replyReceiptId", "replyResponseId",
+      "transferIndexCandidateId", "transferIndexDigest"]);
+    for (const key of ["sentCandidateId", "returnCandidateId", "originalCommentId", "originalItemId", "replyArtifactId", "replyRevisionId", "replyReceiptId", "replyResponseId"]) agentId(row[key]);
+    kernelSha(row.sentDigest); kernelSha(row.returnedDigest); kernelText(row.sentParentCommentId, 128); kernelText(row.firstReplyAuthor, 512, true);
+    if ((row.transferIndexCandidateId === undefined) !== (row.transferIndexDigest === undefined)) throw new KernelFault("invalid_record");
+    if (row.transferIndexCandidateId !== undefined) { agentId(row.transferIndexCandidateId); kernelSha(row.transferIndexDigest); }
+    for (const key of ["rootParagraphId", "rootDurableId", "firstReplyParagraphId", "firstReplyDurableId", "followUpParagraphId", "followUpDurableId"])
+      if (typeof row[key] !== "string" || !/^[0-9A-F]{8}$/.test(row[key])) throw new KernelFault("invalid_record");
+    if (!docxOrigin || docxOrigin.snapshotCandidateId !== row.returnCandidateId || docxOrigin.fileDigest !== row.returnedDigest || !docxOrigin.externalState.parentCommentId)
+      throw new KernelFault("invalid_record");
+    followUp = row as unknown as OpinionWordFollowUp;
+  }
+  return { ...v, sourceRef, sourceStatus, supersededBy, ...(docxOrigin ? { docxOrigin } : {}), ...(followUp ? { followUp } : {}) } as unknown as OpinionComment;
 }
 function kernelIntSpan(start: unknown, end: unknown) {
   agentInt(start); agentInt(end);
@@ -615,6 +691,19 @@ function parseClaimBinding(input: unknown): OpinionClaimBinding {
   } else if (v.author !== undefined) throw new KernelFault("invalid_record");
   return v as unknown as OpinionClaimBinding;
 }
+export function parseOpinionAuthorBasisSuggestion(input: unknown): OpinionAuthorBasisSuggestion {
+  const value = kernelRecord(input, ["associationId", "start", "end", "text"]);
+  stringId(value.associationId);
+  kernelIntSpan(value.start, value.end);
+  kernelText(value.text, 4096);
+  if (value.text.length !== Number(value.end) - Number(value.start) || !value.text.isWellFormed()) agentFail("invalid_record");
+  return value as unknown as OpinionAuthorBasisSuggestion;
+}
+function parseOpinionAuthorSuggestions(input: unknown) {
+  const suggestions = list(input, 128).map(parseOpinionAuthorBasisSuggestion);
+  if (new Set(suggestions.map(suggestion => kernelHash(suggestion))).size !== suggestions.length) agentFail("invalid_record");
+  return suggestions;
+}
 function parseResponse(input: unknown): OpinionResponse {
   const v = kernelRecord(input, ["id", "itemIds", "selected", "text", "status", "staleReasons", "basisReview", "claimBindings", "bindingHistory", "unverifiedClaims"]);
   stringId(v.id); const itemIds = list(v.itemIds, 128, true); itemIds.forEach(stringId);
@@ -640,7 +729,7 @@ function parseResponse(input: unknown): OpinionResponse {
 }
 
 export function parseOpinionRound(input: unknown): OpinionRound {
-  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "roundId", "version", "previousDraftId", "manuscript", "comments", "sourceUpdates", "targetReviews", "items", "unprocessed", "responses", "authorAssociations", "authorAssociationHistory"]);
+  const v = kernelRecord(input, ["format", "schemaVersion", "projectId", "roundId", "version", "previousDraftId", "manuscript", "comments", "sourceUpdates", "targetReviews", "items", "unprocessed", "responses", "authorAssociations", "authorAssociationHistory", "wordThreadStates", "followUpHistory"]);
   if (v.format !== "sestina-opinion-round" || v.schemaVersion !== OPINION_SCHEMA) throw new KernelFault("invalid_record");
   agentId(v.projectId); stringId(v.roundId); agentInt(v.version);
   if (v.previousDraftId !== null) agentId(v.previousDraftId);
@@ -650,6 +739,39 @@ export function parseOpinionRound(input: unknown): OpinionRound {
     items = list(v.items, 512).map(parseItem), unprocessed = list(v.unprocessed, 512).map(parseUnprocessed), responses = list(v.responses, 512).map(parseResponse);
   if (new Set(comments.map((c) => c.id)).size !== comments.length || new Set(items.map((i) => i.id)).size !== items.length || new Set(responses.map((r) => r.id)).size !== responses.length) throw new KernelFault("invalid_record");
   const itemIds = new Set(items.map((item) => item.id));
+  const followUpHistory = v.followUpHistory === undefined ? undefined : list(v.followUpHistory, 8192).map(raw => {
+    const decision = kernelRecord(raw, ["itemId", "action", "decidedAt", "actorId", "reason", "availableReplies"]);
+    agentId(decision.itemId); agentId(decision.actorId); kernelTime(decision.decidedAt);
+    if (decision.action !== "end" && decision.action !== "resume") throw new KernelFault("invalid_record");
+    if (decision.reason !== undefined) kernelText(decision.reason, 4096, true);
+    if (decision.availableReplies !== undefined) list(decision.availableReplies, 512).forEach(rawReply => {
+      const reply = kernelRecord(rawReply, ["artifactId", "revisionId", "receiptId", "responseId"]);
+      for (const key of ["artifactId", "revisionId", "receiptId", "responseId"]) agentId(reply[key]);
+    });
+    return decision as unknown as OpinionFollowUpDecision;
+  });
+  const wordThreadStates = v.wordThreadStates === undefined ? undefined : list(v.wordThreadStates, 512).map(raw => {
+    const state = kernelRecord(raw, ["id", "itemId", "originalCommentId", "sent", "returned", "externalState", "reply", "manuscript", "indexCandidateId", "indexDigest"]);
+    for (const key of ["id", "itemId", "originalCommentId", "indexCandidateId"]) agentId(state[key]);
+    kernelSha(state.indexDigest);
+    for (const key of ["sent", "returned"]) {
+      const file = kernelRecord(state[key], ["candidateId", "digest", "name"]);
+      agentId(file.candidateId); kernelSha(file.digest); kernelText(file.name, 200);
+    }
+    const externalState = kernelRecord(state.externalState, ["sent", "returned"]);
+    if ((externalState.sent !== "open" && externalState.sent !== "resolved") ||
+        (externalState.returned !== "open" && externalState.returned !== "resolved") || externalState.sent === externalState.returned)
+      throw new KernelFault("invalid_record");
+    const reply = kernelRecord(state.reply, ["artifactId", "revisionId", "receiptId", "responseId", "text", "author"]);
+    for (const key of ["artifactId", "revisionId", "receiptId", "responseId"]) agentId(reply[key]);
+    kernelText(reply.text, 2_097_152); kernelText(reply.author, 512, true);
+    const version = kernelRecord(state.manuscript, ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId"]);
+    for (const key of ["manuscriptId", "draftId", "artifactId", "revisionId", "receiptId"]) agentId(version[key]);
+    const item = items.find(row => row.id === state.itemId);
+    if (!item || item.commentId !== state.originalCommentId) throw new KernelFault("invalid_record");
+    return state as unknown as OpinionWordThreadState;
+  });
+  if (wordThreadStates && new Set(wordThreadStates.map(state => state.id)).size !== wordThreadStates.length) throw new KernelFault("invalid_record");
   const authorAssociations = v.authorAssociations === undefined ? undefined : list(v.authorAssociations, 1024).map(parseOpinionAuthorAssociation);
   const authorAssociationHistory = v.authorAssociationHistory === undefined ? undefined : list(v.authorAssociationHistory, 4096).map(parseOpinionAuthorAssociation);
   if (authorAssociations && (new Set(authorAssociations.map(a => a.id)).size !== authorAssociations.length || authorAssociations.some(a => !itemIds.has(a.itemId)))) throw new KernelFault("invalid_record");
@@ -664,6 +786,11 @@ export function parseOpinionRound(input: unknown): OpinionRound {
       (comment.sourceRef ? comment.end > comment.sourceRef.locator.end - comment.sourceRef.locator.start : !comment.docxOrigin)) throw new KernelFault("invalid_record");
   }
   const commentIds = new Set(comments.map((comment) => comment.id));
+  for (const comment of comments) if (comment.followUp) {
+    const source = comments.find(row => row.id === comment.followUp?.originalCommentId);
+    const item = items.find(row => row.id === comment.followUp?.originalItemId);
+    if (!source || source.followUp || item?.commentId !== source.id) throw new KernelFault("invalid_record");
+  }
   for (const comment of comments) if (comment.supersededBy !== null && !commentIds.has(comment.supersededBy)) throw new KernelFault("invalid_record");
   if (new Set(sourceUpdates.map((update) => update.id)).size !== sourceUpdates.length) throw new KernelFault("invalid_record");
   for (const update of sourceUpdates) for (const entry of update.entries) {
@@ -716,6 +843,8 @@ export function parseOpinionRound(input: unknown): OpinionRound {
   for (const response of responses) if (response.itemIds.some((id) => !items.some((item) => item.id === id))) throw new KernelFault("invalid_record");
   for (const item of items) for (const response of responses) if (response.itemIds.includes(item.id) && !item.changes.every((change) => change.itemIds.includes(item.id))) throw new KernelFault("invalid_record");
   return { ...v, manuscript, comments, sourceUpdates, targetReviews, items, unprocessed, responses,
+    ...(wordThreadStates === undefined ? {} : { wordThreadStates }),
+    ...(followUpHistory === undefined ? {} : { followUpHistory }),
     ...(authorAssociations === undefined ? {} : { authorAssociations }),
     ...(authorAssociationHistory === undefined ? {} : { authorAssociationHistory }) } as unknown as OpinionRound;
 }
@@ -779,20 +908,43 @@ export function parseOpinionDecompositionOutput(input: unknown) {
 export function parseOpinionReplyOutput(input: unknown) {
   const v = kernelRecord(input, ["revision", "responses"]); agentInt(v.revision); if (v.revision !== 1) agentFail("invalid_record");
   const responses = list(v.responses, 512).map((raw) => {
-    const row = kernelRecord(raw, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims"]);
+    const row = kernelRecord(raw, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims", "authorBasisSuggestions"]);
     stringId(row.id); const itemIds = list(row.itemIds, 128, true); itemIds.forEach(stringId); kernelText(row.text, 16384, true);
     const claimBindings = list(row.claimBindings, 128).map(parseClaimBinding), unverifiedClaims = list(row.unverifiedClaims, 128); unverifiedClaims.forEach((claim) => { kernelText(claim, 4096); });
     if (claimBindings.some(binding => binding.kind === "author_basis")) agentFail("opinion_author_basis_local_only");
-    return { id: row.id, itemIds: itemIds as string[], text: row.text, claimBindings, unverifiedClaims: unverifiedClaims as string[] };
+    return { id: row.id, itemIds: itemIds as string[], text: row.text, claimBindings, unverifiedClaims: unverifiedClaims as string[],
+      ...(row.authorBasisSuggestions === undefined ? {} : { authorBasisSuggestions: parseOpinionAuthorSuggestions(row.authorBasisSuggestions) }) };
   });
   if (new Set(responses.map((r) => r.id)).size !== responses.length) agentFail("invalid_record");
   return { revision: 1 as const, responses } as OpinionReplyOutput;
 }
 
+export function parseStoredOpinionReplyOutput(input: unknown) {
+  const value = kernelRecord(input, ["revision", "responses"]);
+  const responses = list(value.responses, 512).map(input => {
+    const { status, ...response } = kernelRecord(input, ["id", "itemIds", "text", "claimBindings", "unverifiedClaims", "status", "authorBasisSuggestions"]);
+    if (status !== "needs_calibration") agentFail("result_unproven");
+    return response;
+  });
+  return parseOpinionReplyOutput({ revision: value.revision, responses });
+}
+
 const cell = (value: string) => value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
 function authorAssociationSummary(association: OpinionAuthorAssociation) {
-  const fact = association.fact, version = fact.kind === "current_excerpt" ? fact.version : fact.after;
+  const fact = association.fact, version = "version" in fact ? fact.version : fact.after;
   const change = fact.kind === "text_change" ? `文字 / Text: “${fact.before?.text ?? ""}” → “${fact.afterText?.text ?? ""}”`
+    : fact.kind === "manuscript_statement_review"
+      ? `稿件措辞复核 / Manuscript wording review: “${fact.review.text}” · ${fact.base.revisionId} · ${fact.review.reason}`
+    : fact.kind === "manuscript_mapping_observation"
+      ? `Methods 映射与观测 / Methods mapping and observation: ${fact.basis.mapping.key} → ${fact.basis.mapping.after} · 观测记录 / observation ${fact.basis.observation.record} · 值 / value ${fact.basis.observation.value} · Run ${fact.basis.newSourceRef.runId}`
+    : fact.kind === "analysis_units"
+      ? [fact.via ? "补充对照 / Additional comparison" : "统计口径 / Statistical units", fact.group.kind === "overall" ? "总体" : fact.group.group ?? "缺失分组",
+        fact.sourceRef.runId, "有效观测数 " + String(fact.effectiveRows), "不同主体标识数 " + String(fact.distinctSubjects ?? "未知"),
+        "记录均值 " + String(fact.recordMean ?? "—"), ...(fact.supplement ? ["主体等权均值 " + String(fact.supplement.subjectMean), fact.supplement.candidateId] : [])].join(" · ")
+    : fact.kind === "supplementary_group_comparison"
+      ? `补充分组对照 / Supplementary comparison: ${fact.group.group ?? "缺失分组"} · ${fact.oldSourceRef.runId} → ${fact.newSourceRef.runId} · n = ${fact.before.effectiveRows} → ${fact.after.effectiveRows} · mean = ${fact.before.mean ?? "—"} → ${fact.after.mean ?? "—"}`
+    : fact.kind === "word_follow_up_overall_statistics"
+      ? `总体统计 / Overall statistics: ${[fact.oldSourceRef, fact.newSourceRef].map(ref => `Run ${ref.runId} / ${ref.output.name} / ${ref.output.digest}`).join(" → ")}`
     : `${fact.kind === "current_excerpt" ? "既有摘录，仅作解释依据 / Existing excerpt, not a new citation" : fact.kind === "citation_added" ? "新增引用 / Citation added" : "移除引用 / Citation removed"}: “${fact.citation.quote}” · reference=${fact.reference.id} · matrix=${fact.citation.authorEvidence?.matrixRef.artifactId}@${fact.citation.authorEvidence?.matrixRef.revisionId}/${fact.citation.authorEvidence?.rowId}`;
   return `${association.id}: ${change} · ${fact.sectionId}/${fact.blockId} · ${version.artifactId}@${version.revisionId} · receipt=${version.receiptId} · 作者关联理由 / Author reason: ${association.reason}`;
 }
@@ -836,6 +988,9 @@ export function renderOpinionMatrix(roundInput: OpinionRound) {
 }
 export function renderOpinionReplies(roundInput: OpinionRound) {
   const round = parseOpinionRound(roundInput), items = new Map(round.items.map((item) => [item.id, item]));
+  const statementReviews = new Set((round.authorAssociations ?? []).filter(association =>
+    association.fact.kind === "manuscript_statement_review" || association.fact.kind === "manuscript_mapping_observation" ||
+    association.fact.kind === "analysis_units" || association.fact.kind === "supplementary_group_comparison" || association.fact.kind === "word_follow_up_overall_statistics").map(association => association.id));
   const selected = round.responses.filter((response) => response.selected);
   return [
     "# 逐条回复 / Point-by-point response",
@@ -843,6 +998,7 @@ export function renderOpinionReplies(roundInput: OpinionRound) {
     ...selected.flatMap((response) => {
       const refs = response.claimBindings.filter(claim => claim.kind !== "author_basis").map((claim) => `${claim.kind}:${claim.referenceId} — ${claim.text}`);
       const authorBasis = (round.authorAssociations ?? []).some(association => response.itemIds.includes(association.itemId));
+      const statementBindings = response.claimBindings.filter(claim => claim.kind === "author_basis" && statementReviews.has(claim.referenceId));
       const reproductions = response.itemIds.flatMap((itemId) => (items.get(itemId)?.reproductionRefs ?? []).map((ref) =>
         `${itemId}: ${ref.metric} (${ref.targetId}) · report ${ref.reportId} / ${ref.artifactId}@${ref.revisionId} · receipt ${ref.receiptId} · reported ${ref.reportedText} · actual ${ref.ols?.valueStatus === "probability_underflow" && ref.ols.log10Probability !== null ? `10^(${ref.ols.log10Probability})` : ref.actual ?? "unknown"} ${ref.unit ?? ""} · ${ref.judgment} · reason ${[ref.comparisonReason, ref.undefinedReason, ...ref.missing].filter(Boolean).join(", ") || "—"} · execution ${ref.executionStatus} / run ${ref.runId ?? "not_started"} · timing ${ref.timing} · mapping ${ref.mappingSummary} · rule ${JSON.stringify(ref.rule)}${ref.ols ? ` · model ${ref.ols.modelId ?? "unknown"} · numeric ${ref.ols.numericJudgment} · status ${ref.ols.valueStatus} · conditions ${JSON.stringify(ref.ols.conditions)}` : ""}`));
       const adoptedChanges = response.itemIds.flatMap((itemId) => {
@@ -868,6 +1024,8 @@ export function renderOpinionReplies(roundInput: OpinionRound) {
         "",
         response.text || "[未填写回复 / Response not written]",
         "",
+        ...(statementBindings.length ? ["稿件依据对应的回复文字 / Response text linked to manuscript evidence",
+          ...statementBindings.map(claim => `- “${cell(claim.text)}” · [返修来源与版本索引 / Revision source and version index](返修来源与版本索引.json) · \`${claim.id}\``), ""] : []),
         ...(!authorBasis || refs.length ? [`${response.status === "verified" && !response.staleReasons.length && !response.unverifiedClaims.length ? "Current verified action bindings / 当前已核验动作依据" : "Historical or unverified action bindings / 历史或待核验动作依据"}: ${refs.length ? refs.join("; ") : "none"}`] : []),
         ...(authorBasis ? ["所选作者修改、证据和句级对应的详细位置、版本与采纳回执见返修来源索引。关联不证明科学解释。 / The revision source index records the selected author changes, evidence, exact response ranges, versions and adoption receipts. Association does not validate scientific interpretation."] : []),
         ...(response.unverifiedClaims.length ? ["", "Unverified statements / 待核查声明:", "", ...response.unverifiedClaims.map((claim) => `- ${claim}`)] : []),

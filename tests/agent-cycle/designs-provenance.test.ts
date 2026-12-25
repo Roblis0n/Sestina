@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ToolBroker } from "@sestina/application";
+import { AnalysisJobService, LOCAL_ANALYSIS_PROVIDER, ToolBroker } from "@sestina/application";
 import { KernelDesigns, WORKFLOW_TOOL_LIMITS, kernelHash, type AgentScope } from "@sestina/core";
 import { researchDesignSourceKey } from "@sestina/research";
 import { agentFixture } from "./agent-fixture.js";
@@ -139,6 +139,103 @@ async function adoptThroughReview(f: Awaited<ReturnType<typeof agentFixture>>, d
   const receipt = f.k.commitEffect(review.id, review.version, effect.previewHash, required(effect.authorityCommandId, "design_adoption_authority_command_missing"), f.cap);
   return { receipt, preview, review };
 }
+
+it("creates a design-bound Results run from the selected statistics without granting raw materials", async () => {
+  const records = [{ subject: "s1", group: "A", value: 2 }, { subject: "s2", group: "A", value: 4 }];
+  const f = await agentFixture(false, JSON.stringify(records), "design-results.json");
+  const analysis = new AnalysisJobService(f.runs);
+  try {
+    const material = required(f.scope.materials[0], "results_design_material_missing");
+    const original = required(f.source.sourceRef, "results_design_source_missing");
+    const source = { ...original, revisionId: required(original.revisionId, "results_design_revision_missing") };
+    const sourceKey = researchDesignSourceKey(source);
+    const analysisRun = f.runs.create({
+      requestId: "results-design-statistics", projectSessionId: "results-design-session",
+      goal: "Compute the selected descriptive statistics.",
+      scope: {
+        ...f.scope, materials: [{ ...material, outbound: true }], provider: LOCAL_ANALYSIS_PROVIDER,
+        toolLimits: WORKFLOW_TOOL_LIMITS,
+        workflow: { schemaVersion: "1.0.0", kind: "analysis", revision: 1, config: {
+          sourceKey, format: "json", backend: "trusted_statistics",
+          method: { schemaVersion: "1.0.0", id: "descriptive-statistics", version: "1.0.0", variables: { subject: "subject", group: "group", value: "value" }, missing: "exclude_value_keep_record", duplicates: "subject_group_value_keep_first", seed: 0 },
+          dataDictionary: { subject: "Synthetic identifier", group: "Synthetic group", value: "Observed synthetic value" },
+        } },
+      },
+    });
+    f.runs.approve(analysisRun.id, analysisRun.revision, "synthetic-user");
+    analysis.start(analysisRun.id);
+    expect((await analysis.wait(analysisRun.id)).run.status).toBe("completed");
+    const result = f.k.resultsSources({}, f.cap).sources.find(item => item.ref.runId === analysisRun.id);
+    if (!result) throw Error("results_design_statistics_missing");
+    const selected = f.k.resultsInput({ selectedSources: [result.ref], metrics: ["mean"], groups: ["A"], writingGoal: "Describe the observed synthetic values.", confirmed: true }, f.cap);
+    const template = design(sourceKey, sourceKey);
+    const designs = new KernelDesigns(f.k.database, f.k.projectId);
+    const created = await designs.create({
+      requestId: "results-design", question: template.researchQuestion,
+      goal: "Describe the selected statistics.", userContext: "Synthetic local dataset.", selectedSources: [source],
+      design: {
+        ...template,
+        bases: template.bases.filter(item => item.kind !== "source_fact"),
+        steps: [{ ...template.steps[0], id: "write-results", workflowKind: "results_draft", sourceKeys: [sourceKey], workflowConfig: { ...selected.workflow.config, confirmed: false } }],
+      },
+    });
+    const { receipt } = await adoptThroughReview(f, designs, created.candidateId, created.draftId);
+    const prefill = designs.stepPrefill({ candidateId: created.candidateId, draftId: created.draftId, stepId: "write-results" });
+    const input = {
+      requestId: prefill.requestId, projectSessionId: "results-design-session", goal: prefill.prefill.goal,
+      scope: { ...f.scope, materials: selected.materials, tools: ["read_result", "save_candidate"], toolLimits: WORKFLOW_TOOL_LIMITS, provider: LOCAL_ANALYSIS_PROVIDER, workflow: selected.workflow, context: prefill.prefill.context, designOrigin: prefill.origin },
+    };
+    const run = f.runs.create(input);
+    expect(prefill.prefill.materials).toEqual([]);
+    expect(prefill.prefill.sources).toEqual([source]);
+    expect(prefill.prefill.outboundContext.sourceRefs).toEqual([source]);
+    expect(run.scope.materials).toEqual([]);
+    expect(run.scope.designOrigin).toMatchObject({ adoptionReceiptId: receipt.id, stepId: "write-results" });
+    expect(f.runs.create(input).id).toBe(run.id);
+    expect(designs.linkRun({ candidateId: created.candidateId, draftId: created.draftId, stepId: "write-results", requestId: prefill.requestId, runId: run.id }).runId).toBe(run.id);
+    const approved = f.runs.approve(run.id, run.revision, "synthetic-user");
+    expect(approved.scope.materials).toEqual([]);
+    expect(approved.scope.tools).toEqual(["read_result", "save_candidate"]);
+    expect(selected.outboundContext).toMatchObject({ rawInput: "not_included", code: "not_included", reproduction: "not_included" });
+
+    const selectedSourceId = (selected.workflow.config as { selectedSources: { sourceId: string }[] }).selectedSources[0]?.sourceId;
+    const broker = new ToolBroker(f.runs, f.runs.claim(run.id, "results-design-worker"));
+    const page = await broker.call("results-design-read", "read_result", { sourceId: selectedSourceId, offset: 0, limit: 512 });
+    expect(JSON.parse(page.text)).toMatchObject({ sourceId: selectedSourceId });
+
+    // An existing task created by an older version may still carry the raw
+    // source scope. A retry must return it before revalidating new prefill rules.
+    const historicalPrefill = designs.stepPrefill({ candidateId: created.candidateId, draftId: created.draftId, stepId: "write-results", generation: 2 });
+    const historicalInput = {
+      ...input, requestId: historicalPrefill.requestId, goal: historicalPrefill.prefill.goal,
+      scope: { ...input.scope, materials: [material], designOrigin: historicalPrefill.origin },
+    };
+    const historical = f.runs.repository.transaction(() => f.runs.repository.put({
+      ...run, id: "run-results-design-history", requestId: historicalInput.requestId,
+      inputHash: kernelHash(historicalInput), goal: historicalInput.goal,
+      scope: { ...run.scope, materials: historicalInput.scope.materials, designOrigin: historicalPrefill.origin },
+    }));
+    expect(f.runs.create(historicalInput).id).toBe(historical.id);
+
+    const stalePrefill = designs.stepPrefill({ candidateId: created.candidateId, draftId: created.draftId, stepId: "write-results", generation: 3 });
+    const staleInput = { ...input, requestId: stalePrefill.requestId, goal: stalePrefill.prefill.goal, scope: { ...input.scope, designOrigin: stalePrefill.origin } };
+    const analysisCurrent = f.runs.read(analysisRun.id);
+    f.runs.repository.transaction(() => f.runs.repository.put({ ...analysisCurrent, revision: analysisCurrent.revision + 1, revocationEpoch: analysisCurrent.revocationEpoch + 1 }, analysisCurrent.revision));
+    expect(capturedErrorCode(() => f.runs.create(staleInput))).toBe("grant_revoked");
+
+    const revised = await f.k.intakeMaterial({ requestId: "results-design-source-v2", name: "design-results.json", mode: "text", text: JSON.stringify([...records, { subject: "s3", group: "A", value: 8 }]) }, f.cap);
+    const appendReview = f.k.createReview("Update selected result source", f.cap);
+    const ready = await f.k.skipAssessment(appendReview.id, appendReview.version, f.cap);
+    const prepared = f.k.prepareEffect(ready.id, ready.version, { kind: "append_revision", candidateId: revised.id, artifactId: source.artifactId, expectedCurrentRevision: source.revisionId, reason: "Synthetic source revision." }, f.cap);
+    const effect = required(prepared.effectDraft, "results_design_revision_missing");
+    f.k.commitEffect(prepared.id, prepared.version, effect.previewHash, required(effect.authorityCommandId, "results_design_revision_authority_missing"), f.cap);
+    expect(capturedErrorCode(() => f.runs.create(staleInput))).toBe("direction_stale");
+    expect(f.runs.create(historicalInput).id).toBe(historical.id);
+  } finally {
+    await analysis.quiesce();
+    await f.close();
+  }
+});
 
 it("binds task creation to the adopted design and exact Brief, keeps one step waiting, and rejects changed-source starts", async () => {
   const f = await agentFixture(true, sourceText, "synthetic-primary-text.md");

@@ -8,6 +8,7 @@ import {
   parseAnalysisRecords,
   type AnalysisMethod,
   type AnalysisMethodOls,
+  type AnalysisMethodV2,
   type AnalysisOlsResult,
   type AnalysisRow,
 } from "./analysis-workflow.js";
@@ -208,6 +209,44 @@ function duplicateJsonField(text:string): {sourceRecord:number|null;field:string
   };
   readValue(0,null);
   return duplicate;
+}
+
+/** Only when the original mapping omitted the subject may the author select an
+ * additional identifier. Bind to the complete original field, never a sample
+ * or a join key. Keep missing markers and the original record order. */
+export function analysisSubjectFields(
+  text: string, format: string, method: AnalysisMethodV2, selected?: string,
+) {
+  if (format === "json") {
+    // The duplicate-key scanner expects size-bounded, syntactically valid JSON.
+    if (Buffer.byteLength(text, "utf8") > ANALYSIS_LIMITS.maxInputBytes)
+      throw new AnalysisWorkflowError("input_limit_exceeded");
+    try {
+      JSON.parse(text.replace(/^\uFEFF/u, ""));
+      if (duplicateJsonField(text)) throw new AnalysisWorkflowError("invalid_dataset");
+    } catch { throw new AnalysisWorkflowError("invalid_dataset"); }
+  }
+  const { subject, group, value } = method.variables;
+  if (subject !== null) {
+    if (selected !== undefined && selected !== subject) throw new AnalysisWorkflowError("invalid_method");
+    return { choices: [] as string[], identifiers: null };
+  }
+  const records = parseAnalysisRecords(text, format);
+  if (records.columns.length > 128) throw new AnalysisWorkflowError("column_limit_exceeded");
+  const choices = records.columns.filter(field => {
+    if (field === value || field === group || !field.trim() || field.includes("\u0000") ||
+        Buffer.byteLength(field, "utf8") > 128 || field !== field.normalize("NFC") ||
+        ["constructor", "__proto__", "prototype"].includes(field)) return false;
+    return records.every(row => {
+      const raw = row[field];
+      return raw == null || (typeof raw === "string" && raw.length <= 512 && !raw.includes("\u0000"));
+    });
+  });
+  if (selected === undefined) return { choices, identifiers: null };
+  if (!choices.includes(selected)) throw new AnalysisWorkflowError("invalid_method");
+  const identifiers = parseAnalysisDataset(text, format, { ...method, variables: { ...method.variables, subject: selected } })
+    .map(row => row.subject);
+  return { choices, identifiers };
 }
 
 /** Node's reviver preserves numeric source tokens, including numbers that

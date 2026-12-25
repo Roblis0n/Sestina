@@ -15,25 +15,27 @@ import {
   type CandidateDto,
 } from "../../api/material-dto.js";
 import { Button } from "../primitives/Button.js";
+import { AnalysisTableJoinSource } from "./AnalysisTableJoinPreview.js";
 
 export function KernelMaterialsPanel({
   projectId,
   search = "",
   en,
   readOnly,
+  guardNavigation,
   onReview,
+  onCorrectObservation,
 }: {
   projectId: string;
   search?: string;
   en: boolean;
   readOnly: boolean;
+  guardNavigation: (proceed: () => void) => void;
   onReview: (review: KernelReviewDto) => void;
+  onCorrectObservation?: (version: { artifactId: string; revisionId: string }) => void;
 }) {
-  const [list, setList] = useState<MaterialListDto>({
-    artifacts: [],
-    candidates: [],
-  });
-  const [mode, setMode] = useState("text"),
+  const [list, setList] = useState<MaterialListDto>();
+  const [mode, setMode] = useState(() => desktop() ? "file" : "text"),
     [name, setName] = useState(""),
     [text, setText] = useState(""),
     [url, setUrl] = useState("");
@@ -45,6 +47,7 @@ export function KernelMaterialsPanel({
     candidateId?: string;
     fragmentId?: string;
   }>();
+  const correctionArtifactId = selection?.artifactId, correctionRevisionId = selection?.revisionId;
   const [target, setTarget] = useState(""),
     [summary, setSummary] = useState(""),
     [criterion, setCriterion] = useState("");
@@ -149,6 +152,18 @@ export function KernelMaterialsPanel({
     }
     await load();
   };
+  function chooseMode(value: string) {
+    const change = () => {
+      setMode(value);
+      setName("");
+      setText("");
+      setUrl("");
+      saved.current = edits.current;
+      request.current = crypto.randomUUID();
+    };
+    if (edits.current !== saved.current) guardNavigation(change);
+    else change();
+  }
   saveRef.current = save;
   useEffect(() => {
     active.current = true;
@@ -303,7 +318,7 @@ export function KernelMaterialsPanel({
   };
   const adopt = (candidate: CandidateDto) =>
     run(async () => {
-      const artifact = list.artifacts.find((a) => a.id === target);
+      const artifact = list?.artifacts.find((a) => a.id === target);
       await review(
         artifact
           ? {
@@ -321,27 +336,31 @@ export function KernelMaterialsPanel({
         (en ? "Material candidate: " : "材料候选：") + candidate.material.name,
       );
     });
-  const selectedArtifact = list.artifacts.find(
+  const selectedArtifact = list?.artifacts.find(
     (a) => a.id === selection?.artifactId,
   );
   return (
     <section className="material-panel">
       <h1 tabIndex={-1}>{en ? "Materials and sources" : "材料与来源"}</h1>
-      <p>
-        {en
-          ? "Add a managed candidate, inspect its content, then adopt it through Review. Your original files remain unchanged. URL registration does not retrieve full text."
-          : "先形成受管候选，核对内容后经审议采纳。用户原件保持不变；仅登记网址不会取得全文。"}
-      </p>
-      {error ? <p role="alert">{error}</p> : null}
-      <div className="action-row">
+      {error && <div role="alert">{error}
         <Button disabled={busy} onClick={() => void run(load)}>
           {en ? "Reload materials" : "重新读取材料"}
         </Button>
-      </div>
+      </div>}
       {!readOnly ? (
+        <details className="material-add">
+          <summary>{en ? "Add material" : "添加材料"}</summary>
         <fieldset disabled={busy}>
-          <legend>{en ? "Add material candidate" : "添加材料候选"}</legend>
-          {desktop() ? (
+          <legend className="sr-only">{en ? "Add material candidate" : "添加材料候选"}</legend>
+          <label>
+            {en ? "Candidate type" : "候选类型"}
+            <select value={mode} onChange={e => { chooseMode(e.target.value); }}>
+              {desktop() && <option value="file">{en ? "Local file" : "本地文件"}</option>}
+              <option value="text">{en ? "Paste text" : "粘贴文本"}</option>
+              <option value="url">{en ? "Register external source" : "登记外部来源"}</option>
+            </select>
+          </label>
+          {mode === "file" ? (
             <Button
               onClick={() =>
                 void run(async () => {
@@ -366,30 +385,14 @@ export function KernelMaterialsPanel({
             >
               {en ? "Choose local file" : "选择本地文件"}
             </Button>
-          ) : null}
-          <form
+          ) : <form
             onSubmit={(e) => {
               e.preventDefault();
               void run(save);
             }}
           >
             <label>
-              {en ? "Candidate type" : "候选类型"}
-              <select
-                value={mode}
-                onChange={(e) => {
-                  setMode(e.target.value);
-                  changed();
-                }}
-              >
-                <option value="text">{en ? "Paste text" : "粘贴文本"}</option>
-                <option value="url">
-                  {en ? "Register external source" : "登记外部来源"}
-                </option>
-              </select>
-            </label>
-            <label>
-              {en
+              {mode === "url" ? (en ? "Source name" : "来源名称") : en
                 ? "Name (include .txt or .md for pasted text)"
                 : "名称（粘贴文本请带 .txt 或 .md）"}
               <input
@@ -432,9 +435,11 @@ export function KernelMaterialsPanel({
               </label>
             )}
             <Button type="submit">{en ? "Save candidate" : "保存候选"}</Button>
-          </form>
+          </form>}
         </fieldset>
+        </details>
       ) : null}
+      {list ? <>
       <h2>{en ? "Pending candidates" : "待采纳候选"}</h2>
       {(list.unavailableCandidates?.length ?? 0) > 0 && (
         <section role="status" aria-label={en ? "Unavailable pending records" : "不可用的待处理记录"}>
@@ -453,18 +458,10 @@ export function KernelMaterialsPanel({
         </section>
       )}
       {!list.candidates.length ? (
-        <p>
-          {en
-            ? (list.unavailableCandidates?.length ?? 0) > 0
-              ? "No available candidates. You can still add other materials above."
-              : "No pending materials. Start by adding a file, text or source above."
-            : (list.unavailableCandidates?.length ?? 0) > 0
-              ? "当前没有可采纳的候选。可用材料仍可从上方添加。"
-              : "尚无待采纳材料。可从上方添加文件、文本或来源。"}
-        </p>
+        <p>{en ? "No pending materials." : "暂无待采纳材料。"}</p>
       ) : (
         <>
-          <label>
+          {!readOnly && <label>
             {en ? "Adoption target" : "采纳方式"}
             <select
               value={target}
@@ -484,7 +481,7 @@ export function KernelMaterialsPanel({
                   </option>
                 ))}
             </select>
-          </label>
+          </label>}
           <ul className="kernel-review-list">
             {list.candidates.map((c) => (
               <li key={c.id}>
@@ -506,12 +503,12 @@ export function KernelMaterialsPanel({
                   >
                     {en ? "Read candidate" : "阅读候选"}
                   </Button>
-                  <Button
-                    disabled={busy || readOnly}
+                  {!readOnly && <Button
+                    disabled={busy}
                     onClick={() => void adopt(c)}
                   >
                     {en ? "Prepare adoption review" : "准备采纳审议"}
-                  </Button>
+                  </Button>}
                 </div>
               </li>
             ))}
@@ -520,11 +517,7 @@ export function KernelMaterialsPanel({
       )}
       <h2>{en ? "Registered materials and versions" : "已登记材料与版本"}</h2>
       {!list.artifacts.length ? (
-        <p>
-          {en
-            ? "No registered material yet. A candidate becomes a material only after your trusted confirmation."
-            : "尚无正式材料。候选经你的可信确认后才会登记。"}
-        </p>
+        <p>{en ? "No registered materials." : "暂无已登记材料。"}</p>
       ) : (
         list.artifacts.map((a) => (
           <article key={a.id}>
@@ -561,9 +554,15 @@ export function KernelMaterialsPanel({
           </article>
         ))
       )}
+      </> : !error && <p role="status">{en ? "Reading materials…" : "正在读取材料…"}</p>}
       {source ? (
         <section aria-label={en ? "Material reader" : "材料阅读区"}>
           <h2>{source.material.name}</h2>
+          {!readOnly && onCorrectObservation && source.material.parser.startsWith("csv-parse/") && source.material.encoding === "utf-8" &&
+            !source.material.tableJoin && !source.newerRevisionId && correctionArtifactId && correctionRevisionId &&
+            <Button type="button" disabled={busy} onClick={() => { onCorrectObservation({ artifactId: correctionArtifactId, revisionId: correctionRevisionId }); }}>
+              {en ? "Correct an observation in this version" : "更正此版本的观测记录"}
+            </Button>}
           <p>
             {source.material.sourceUrl ??
               (en ? "Managed local copy" : "受管本地副本")}{" "}
@@ -627,6 +626,15 @@ export function KernelMaterialsPanel({
               </Button>
             </p>
           ) : null}
+          {source.material.tableJoin && selection?.artifactId && selection.revisionId && (
+            <AnalysisTableJoinSource
+              key={selection.revisionId}
+              projectId={projectId}
+              artifactId={selection.artifactId}
+              revisionId={selection.revisionId}
+              en={en}
+            />
+          )}
           <div className={difference ? "brief-diff" : ""}>
             <div>
               <h3>{en ? "Selected version" : "所选版本"}</h3>
@@ -644,8 +652,8 @@ export function KernelMaterialsPanel({
               </div>
             ) : null}
           </div>
-          {selectedArtifact && source.fragments.length ? (
-            <fieldset disabled={busy || readOnly}>
+          {!readOnly && selectedArtifact && source.fragments.length ? (
+            <fieldset disabled={busy}>
               <legend>
                 {en
                   ? "Create an Issue from this source"

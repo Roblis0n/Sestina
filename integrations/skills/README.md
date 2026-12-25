@@ -10,7 +10,7 @@ an explicit user handoff creates a Review draft, never a research decision,
 Memory selection, Manifest confirmation or Provider request.
 
 - `canonical/research-integrity.md`, `canonical/scripts/candidate.mjs` and `canonical/agent-corrector/` are the hand-maintained sources for the two Skill families.
-- `pnpm --filter @sestina/skills generate` refreshes the Codex host copy and the TypeScript constants consumed by the CLI.
+- `pnpm --filter @sestina/skills generate` refreshes the Codex host copies and the research-integrity constants consumed by the CLI.
 - `pnpm --filter @sestina/skills check` is read-only and fails when a generated artifact drifts.
 - The generated Skill contains no project Brief, project path, account, secret, benchmark, or provider data.
 
@@ -26,8 +26,10 @@ Removing the generated Skill or MCP block does not remove Sestina Core data.
 ## Agent Corrector companion
 
 `canonical/agent-corrector/` contains the host-neutral companion and its bounded
-references. The same generator produces `hosts/codex/agent-corrector/` and the
-TypeScript exports. Both Skill families are checked by `generate --check`.
+references. The generator produces `hosts/codex/agent-corrector/` for the desktop
+companion. Both Skill families are checked by `generate --check`. The package's
+legacy Corrector exports read these same files; the `research-integrity`
+subentry lets hosts use that Skill without loading Corrector resources.
 
 Agent Corrector provides temporary correction within the current agent. A user
 may explicitly hand off a public proposal through the same Review envelope used

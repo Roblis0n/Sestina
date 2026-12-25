@@ -1,0 +1,80 @@
+.analysis-units {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  margin-block: 0.5rem;
+}
+
+.analysis-units > summary {
+  cursor: pointer;
+}
+
+.analysis-units-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+  min-inline-size: 0;
+  padding-block: 0.5rem;
+}
+
+.analysis-units-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem 1rem;
+  margin-block: 0.4rem;
+}
+
+.analysis-units-facts dd {
+  margin-inline-start: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-units-facts dt {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.analysis-units-table {
+  max-inline-size: 100%;
+  overflow-x: auto;
+}
+
+.analysis-units-table table {
+  border-collapse: collapse;
+  inline-size: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.analysis-units-table caption {
+  padding-block: 0.35rem;
+  text-align: start;
+  font-weight: 600;
+}
+
+.analysis-units-table :is(th, td) {
+  padding: 0.4rem 0.65rem;
+  text-align: start;
+  border-block-end: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+
+.analysis-units-table thead th {
+  font-size: var(--text-sm);
+  border-block-end-color: var(--border-strong);
+  min-inline-size: 3.25rem;
+}
+
+.analysis-units-table .button {
+  min-block-size: 2rem;
+  padding: 0.2rem 0.5rem;
+  white-space: normal;
+}
+
+.analysis-units-records {
+  min-inline-size: 0;
+}
+
+.analysis-units-confirm {
+  border-inline-start: 0.15rem solid currentColor;
+  padding-inline-start: 0.75rem;
+}

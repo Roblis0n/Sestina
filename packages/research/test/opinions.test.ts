@@ -147,6 +147,19 @@ const round: OpinionRound = {
 };
 
 describe("W06 opinion round contracts", () => {
+  it("retains a Word thread state record linked to its original item and rejects an unrelated item", () => {
+    const state = {
+      id: "opn_word_state_01", itemId: "opn_item_01", originalCommentId: "opn_comment_01",
+      sent: { candidateId: "mat_sent", digest: sha("a"), name: "sent.docx" },
+      returned: { candidateId: "mat_return", digest: sha("b"), name: "returned.docx" },
+      externalState: { sent: "open", returned: "resolved" },
+      reply: { artifactId: "rart_reply", revisionId: "rrev_reply", receiptId: "rrcp_reply", responseId: "opn_response", text: "Answer", author: "Author" },
+      manuscript: { manuscriptId: "rman_1", draftId: "md_1", artifactId: "rart_manuscript", revisionId: "rrev_manuscript", receiptId: "rrcp_manuscript" },
+      indexCandidateId: "mat_index", indexDigest: sha("c"),
+    };
+    expect(parseOpinionRound({ ...round, wordThreadStates: [state] }).wordThreadStates).toEqual([state]);
+    expect(() => parseOpinionRound({ ...round, wordThreadStates: [{ ...state, itemId: "other-item" }] })).toThrow();
+  });
   it("preserves source text and split items while retaining uncovered ranges", () => {
     const parsed = parseOpinionRound(round);
     expect(parsed.comments[0]?.text).toBe(round.comments[0]?.text);

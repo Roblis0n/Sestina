@@ -23,6 +23,7 @@ import { decodeMatrixSelection, type MatrixSelectionRowDto, type
   LiteratureInputDto,
 } from "../../api/literature-dto.js";
 import type { ResearchDesignStepPrefillDto } from "../../api/research-design-dto.js";
+import type { OpinionLiteratureTaskPrefill } from "./opinion-task-handoff.js";
 import { decodeLiteratureRegister, type RegisterPreparationDto } from "../../api/literature-register-dto.js";
 import { LiteraturePreparationSummary } from "./LiteraturePreparationSummary.js";
 import { Button } from "../primitives/Button.js";
@@ -36,6 +37,9 @@ export function LiteratureWorkflowPanel({
   managedPi,
   runs,
   designStepPrefill,
+  opinionPrefill,
+  opinionPrefillReady = false,
+  onOpinionPrefillApplied,
   onCreated,
 }: {
   projectId: string;
@@ -46,6 +50,9 @@ export function LiteratureWorkflowPanel({
   managedPi: AgentScopeDto["managedPi"] | undefined;
   runs: AgentRunDto[];
   designStepPrefill?: ResearchDesignStepPrefillDto;
+  opinionPrefill?: OpinionLiteratureTaskPrefill;
+  opinionPrefillReady?: boolean;
+  onOpinionPrefillApplied?: (prefill: OpinionLiteratureTaskPrefill) => void;
   onCreated: (r: AgentRunDto) => void;
 }) {
   const say = (zh: string, english: string) => (en ? english : zh);
@@ -75,7 +82,13 @@ export function LiteratureWorkflowPanel({
       requestId: string;
       validUntil: string;
     } | null>(null),
-    dirty = useRef(false);
+    dirty = useRef(false),
+    userEdited = useRef(false),
+    lastOpinionAttempt = useRef<OpinionLiteratureTaskPrefill | undefined>(undefined),
+    latestMaterials = useRef(materials),
+    appliedOpinion = useRef(onOpinionPrefillApplied);
+  latestMaterials.current = materials;
+  appliedOpinion.current = onOpinionPrefillApplied;
   dirty.current = Boolean(selected.length || matrix || purpose);
   const choices = materials.artifacts
     .filter((a) => !a.tombstone)
@@ -140,6 +153,34 @@ export function LiteratureWorkflowPanel({
     if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
   }, [designStepPrefill]);
   useEffect(() => {
+    if (!opinionPrefill || !opinionPrefillReady || lastOpinionAttempt.current === opinionPrefill) return;
+    lastOpinionAttempt.current = opinionPrefill;
+    if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
+    if (readOnly || designStepPrefill) {
+      setError(en ? "This workflow cannot accept opinion inputs in its current state." : "当前工作流状态无法接收意见预填。");
+      return;
+    }
+    if (userEdited.current) {
+      setError(en ? "This workflow has unsaved edits. Save or discard them, then retry from the opinion." : "此工作流有未保存的编辑。请保存或放弃后，从意见重新预填。");
+      return;
+    }
+    const exists = (ref: { artifactId: string; revisionId: string }) => latestMaterials.current.artifacts.some(
+      artifact => !artifact.tombstone && artifact.id === ref.artifactId && artifact.revisions.some(
+        revision => revision.id === ref.revisionId && revision.managedMaterial,
+      ),
+    );
+    if (!opinionPrefill.evidence.every(exists)) {
+      setError(en ? "A selected material revision is unavailable. Check the source and retry from the opinion." : "所选材料版本已不可用。请核对来源后，从意见重新预填。");
+      return;
+    }
+    setRegisterPreparation(undefined); setKind("evidence_matrix"); setQuestion(opinionPrefill.question);
+    setPurpose(en ? "Add literature evidence for the author-confirmed opinion; verify scope before starting." : "根据作者确认的意见补充文献证据；开始前核对范围。");
+    setSelected([...new Set(opinionPrefill.evidence.map(ref => ref.revisionId))]);
+    setScopes({}); setScreening(""); setMatrix(""); setEntries([]); setEntryIds([]);
+    setPreview(undefined); setConfirmed(false); setOutbound(false); setBriefContextOutbound(false); setError("");
+    appliedOpinion.current?.(opinionPrefill);
+  }, [opinionPrefill, opinionPrefillReady, readOnly, designStepPrefill, en]);
+  useEffect(() => {
     const choose = (event: Event) => {
       const ref = (
         event as CustomEvent<{ artifactId: string; revisionId: string }>
@@ -160,21 +201,16 @@ export function LiteratureWorkflowPanel({
       }
     };
     const leave = (e: Event) => {
-      if (dirty.current) {
+      if (dirty.current || userEdited.current) {
         e.preventDefault();
         const d = (e as CustomEvent<{ discard?: () => void } | undefined>)
           .detail;
         if (d)
           d.discard = () => {
             dirty.current = false;
+            userEdited.current = false;
           };
       }
-    };
-    const opinionPrefill = (event: Event) => {
-      const detail = (event as CustomEvent<{ question?: string; evidence?: { artifactId: string; revisionId: string }[] }>).detail;
-      const revisions = (detail.evidence ?? []).filter((ref) => choices.some((choice) => choice.artifactId === ref.artifactId && choice.revisionId === ref.revisionId)).map((ref) => ref.revisionId);
-      setRegisterPreparation(undefined); setKind("evidence_matrix"); setQuestion(detail.question ?? ""); setPurpose(say("根据作者确认的意见补充文献证据；开始前核对范围。", "Add literature evidence for the author-confirmed opinion; verify scope before starting.")); setSelected(revisions); setScreening(""); setMatrix(""); setEntries([]); setPreview(undefined); setConfirmed(false); setOutbound(false);
-      if (root.current) { root.current.open = true; root.current.scrollIntoView({ block: "start" }); }
     };
     const registerPrefill = (event: Event) => {
       const id = (event as CustomEvent<{ preparationId?: string }>).detail.preparationId;
@@ -196,12 +232,10 @@ export function LiteratureWorkflowPanel({
       }).catch((e: unknown) => { setError(`${say("无法接续已保存准备，请重新核对来源。", "Cannot continue the saved preparation; recheck its sources.")} (${e instanceof Error ? e.message : "operation_failed"})`); });
     };
     window.addEventListener("sestina-literature-select", choose);
-    window.addEventListener("sestina-opinion-literature-prefill", opinionPrefill);
     window.addEventListener("sestina-register-literature-prefill", registerPrefill);
     window.addEventListener("sestina-before-navigate", leave);
     return () => {
       window.removeEventListener("sestina-literature-select", choose);
-      window.removeEventListener("sestina-opinion-literature-prefill", opinionPrefill);
       window.removeEventListener("sestina-register-literature-prefill", registerPrefill);
       window.removeEventListener("sestina-before-navigate", leave);
     };
@@ -348,7 +382,7 @@ export function LiteratureWorkflowPanel({
         )}
       </p>
       {error && <p role="alert">{error}</p>}
-      <fieldset disabled={busy || readOnly}>
+      <fieldset disabled={busy || readOnly} onChangeCapture={() => { userEdited.current = true; }}>
         <legend>{say("文献工作流输入", "Literature workflow inputs")}</legend>
         {designStepPrefill && (
           <p role="status">
@@ -783,6 +817,7 @@ export function LiteratureWorkflowPanel({
                   );
                   pending.current = null;
                   dirty.current = false;
+                  userEdited.current = false;
                   setSelected([]);
                   setMatrix("");
                   setPurpose("");

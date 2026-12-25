@@ -9,11 +9,15 @@ function required<T>(value: T | null | undefined): T {
 }
 
 /** A local-only fixture: overlapping materials and distinct bibliography identities are deliberate. */
-export async function manuscriptAuthorEvidenceFixture(fixtureOptions: { duplicateImport?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "sestina-manuscript-author-evidence-")), cap = Object.freeze({});
+export async function manuscriptAuthorEvidenceFixture(fixtureOptions: { duplicateImport?: boolean; projectRoot?: string; rawBibliographyNote?: string } = {}) {
+  const root = fixtureOptions.projectRoot ?? await mkdtemp(join(tmpdir(), "sestina-manuscript-author-evidence-")), cap = Object.freeze({});
   const options = { resolveUser: (value: unknown) => value === cap ? { kind: "user" as const, actorId: "author" } : undefined };
   await createKernelProject({ projectPath: root, title: "Synthetic author manuscript evidence", confirmed: true });
   const kernel = await openResearchDeliberationKernel(root, options);
+  async function close() {
+    kernel.close();
+    if (fixtureOptions.projectRoot === undefined) await rm(root, { recursive: true, force: true });
+  }
   async function adopt(requestId: string, name: string, text: string) {
     const candidate = await kernel.intakeMaterial({ requestId, name, mode: "text", text }, cap);
     let review = kernel.createReview(`Adopt ${name}`, cap);
@@ -36,7 +40,7 @@ export async function manuscriptAuthorEvidenceFixture(fixtureOptions: { duplicat
     const material = await adopt("source", "Shared source.txt", "First observation. Other unselected sentence. Second observation."),
       abstract = await adopt("abstract", "Abstract.txt", "The abstract alone does not establish a universal effect."),
       appendix = await adopt("appendix", "Appendix.txt", "Supplementary observation describes a limitation."),
-      bib = importBibliography("bibtex", `@article{first,title={First work},doi={10.1000/shared}}\n@article{second,title={Second work},doi={10.1000/shared}}${fixtureOptions.duplicateImport ? "\n@article{first,title={First work},doi={10.1000/shared}}" : ""}`),
+      bib = importBibliography("bibtex", `@article{first,title={First work},doi={10.1000/shared}${fixtureOptions.rawBibliographyNote ? `,note={${fixtureOptions.rawBibliographyNote}}` : ""}}\n@article{second,title={Second work},doi={10.1000/shared}}${fixtureOptions.duplicateImport ? "\n@article{first,title={First work},doi={10.1000/shared}}" : ""}`),
       bibliography = await adopt("bibliography", "Bibliography.json", JSON.stringify(bib)),
       register = new KernelLiteratureRegister(kernel.database, kernel.projectId);
     register.sync({ requestId: "sync", expectedRevision: 0, sources: [bibliography] });
@@ -90,10 +94,9 @@ export async function manuscriptAuthorEvidenceFixture(fixtureOptions: { duplicat
       evidence = new KernelManuscriptAuthorEvidence(kernel.database, kernel.projectId, value => manuscripts.readBibliographyBinding(value));
     return { root, cap, options, kernel, adopt, appendCandidate, material, abstract, appendix, bibliography, bib, first, second, register,
       preparation, authorMatrix, matrixId, matrix, draft, rows, manuscripts, evidence,
-      close: async () => { kernel.close(); await rm(root, { recursive: true, force: true }); } };
+      close };
   } catch (error) {
-    kernel.close();
-    await rm(root, { recursive: true, force: true });
+    await close();
     throw error;
   }
 }

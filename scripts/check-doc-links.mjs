@@ -90,8 +90,8 @@ function main() {
 
       const lineNum = getLineNumber(content, link.index);
 
-      // Resolve the path
-      const targetPath = resolve(dirname(file), pathPart);
+      // Markdown encodes spaces in link destinations. Leave path separators literal.
+      const targetPath = resolve(dirname(file), pathPart.replaceAll("%20", " "));
 
       if (!existsSync(targetPath)) {
         console.error(

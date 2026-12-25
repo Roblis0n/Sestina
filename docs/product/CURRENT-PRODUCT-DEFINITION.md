@@ -1,6 +1,8 @@
-# Current-source applicability note: 2026-10-03
+# Current-source applicability note
 
-The 2026-10-01 delivery is integrated into the main local source. Its exact source identity, current verification, platform limits and next-development position are recorded only in [agent-cycle status](../agent-cycle/IMPLEMENTATION-STATUS.md). The accepted App/Kernel/user-authority target and existing task lifecycle remain authoritative. The published Windows preview v0.3.0-g10.6b5dd243 and older v0.2.0 statements below retain their original artifact scope. Current feature migration ceiling33 is distinct from base Kernel schema25. Definite nonexecution is persisted with its reason; a dispatched operation with a lost result remains unknown. Windows x64 analysis now uses locally probed LPAC isolation; external Windows Host execution and macOS code isolation remain unsupported. Current acceptance limits are recorded in the status entry.
+The base Kernel schema is 25. Projects with later research features use formats up to 59. See the [base schema](../../packages/storage/src/kernel-schema.ts) and [feature migrations](../../packages/storage/src/agent-schema.ts).
+
+Current implementation and platform support are recorded in the [agent-cycle status](../agent-cycle/IMPLEMENTATION-STATUS.md). A task that could not run records the reason. If a dispatched operation loses its result, the outcome stays unknown.
 
 # Product definition
 
@@ -9,24 +11,21 @@ preserve judgment continuity during long-running AI-assisted research: the
 current question, accepted decisions, unresolved issues, evidence boundaries,
 corrections, provenance, and the actual increment added by each revision.
 
-The current local S01/S02 continuation, its narrower material contracts and
-validation status are recorded in [the agent-cycle entry](../agent-cycle/IMPLEMENTATION-STATUS.md).
 The release and G0–G13 statements below retain their historical scope.
 
 ## Current release and accepted target
 
-The current shipped baseline remains `v0.2.0`. The complete post-0.2 product
-target has now been accepted and is governed by the
-[post-0.2 restructure authority](restructure/README.md). It is a target design,
-not a claim that the existing release already implements the new schema,
-persistent Review aggregate, task-first routes, or Electron lifecycle.
+The `v0.2.0` archive and Windows `v0.3.0-g10.6b5dd243` prerelease each retain
+their own release scope. The accepted post-0.2 product target is governed by the
+[restructure authority](restructure/README.md). The current source implements
+later work recorded in the [agent-cycle entry](../agent-cycle/IMPLEMENTATION-STATUS.md).
 
 G1–G9 now implement the schema-25 Kernel, persistent Review/Manifest/effects,
 Memory governance and four-entry interface. The G10/G11 internal candidate adds
 Electron, explicit update orchestration, configuration migration, schema-25
 desktop recovery and packaged read-only integration. Implementation does not
 close its remaining native/OS/signing acceptance. Current capability evidence
-and exact execution entry are recorded in [status](restructure/IMPLEMENTATION-STATUS.md).
+and exact execution entry are recorded in the agent-cycle status.
 
 The authorized local G12/G13 continuation now makes the desktop the current
 source's default build/start/package entry. Its renderer uses only the typed

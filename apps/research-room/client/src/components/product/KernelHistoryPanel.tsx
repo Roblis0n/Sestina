@@ -37,12 +37,14 @@ export function KernelHistoryPanel({
   projectId,
   en,
   onReview,
+  readOnly = false,
   initialKind = "research_room_receipts",
   recordId,
 }: {
   projectId: string;
   en: boolean;
   onReview: (review: KernelReviewDto) => void;
+  readOnly?: boolean;
   initialKind?: string;
   recordId?: string;
 }) {
@@ -104,7 +106,7 @@ export function KernelHistoryPanel({
   }, [kind, projectId, recordId]);
   return (
     <section>
-      <h1>{en ? "Historical workflows" : "历史流程"}</h1>
+      <h2>{en ? "Historical workflows" : "历史流程"}</h2>
       <p>
         {en
           ? "These records are read-only. Past accepted labels do not prove a research change occurred. Continuing creates a new draft; nothing is resumed or sent automatically."
@@ -176,7 +178,7 @@ export function KernelHistoryPanel({
             <summary>{en ? "Compatibility details" : "兼容详情"}</summary>
             <pre>{JSON.stringify(item.projection, null, 2)}</pre>
           </details>
-          <Button
+          {!readOnly && <Button
             disabled={busy}
             onClick={() => {
               setSelected(item.sourceId);
@@ -184,10 +186,10 @@ export function KernelHistoryPanel({
             }}
           >
             {en ? "Continue in a new draft" : "通过新草稿继续"}
-          </Button>
+          </Button>}
         </article>
       ))}
-      {selected ? (
+      {!readOnly && selected ? (
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -232,9 +234,9 @@ export function KernelHistoryPanel({
         <Button disabled={busy} onClick={() => void load()}>
           {en ? "Reload first page" : "重新读取首页"}
         </Button>
-        <Button disabled={busy || !cursor} onClick={() => void load(cursor)}>
+        {cursor && <Button disabled={busy} onClick={() => void load(cursor)}>
           {en ? "Next page" : "下一页"}
-        </Button>
+        </Button>}
       </div>
     </section>
   );

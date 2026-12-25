@@ -24,6 +24,42 @@ const { renderToStaticMarkup } = appRequire("react-dom/server") as {
 };
 
 describe("S07 workflow renderer contracts", () => {
+  it("opens the inherited analysis method on the exact new table", () => {
+    const html = renderToStaticMarkup(createElement(ResearchWorkflowPanel, {
+      projectId: "project",
+      en: true,
+      readOnly: false,
+      provider: null,
+      materials: { artifacts: [], candidates: [] },
+      originalAnalysis: {
+        runId: "old-run",
+        config: {
+          table: { artifactId: "new-table", revisionId: "new-version" },
+          backend: "trusted_statistics",
+          format: "csv",
+          method: {
+            schemaVersion: "1.0.0", id: "descriptive-statistics", version: "2.0.0",
+            variables: { subject: "subject", group: "arm", value: "score" },
+            missing: "exclude_value_keep_record", duplicates: "keep_all", seed: 0,
+            preparation: {
+              version: "1.0.0", numericConversion: "strict_decimal", missingMarkers: { score: ["NA"] },
+              dictionary: { valueMeaning: "Score", unit: "points", observationUnit: null, sampleUnit: null },
+            },
+          },
+          dataDictionary: { arm: "Study arm" },
+        },
+        onBack: () => undefined,
+      },
+      onCreated: () => undefined,
+      onReview: () => undefined,
+    }));
+    expect(html).toContain('data-testid="table-join-analysis-preparation"');
+    expect(html).toContain('data-testid="table-join-return-results"');
+    expect(html).toContain("old-run");
+    expect(html).toContain("new-version");
+    expect(html).toContain("Study arm");
+  });
+
   const managedPi = {
     schemaVersion: "1.0.0" as const,
     maxTokens: 200_000,
@@ -170,6 +206,7 @@ describe("S07 workflow renderer contracts", () => {
       materials: { artifacts: [], candidates: [] },
       provider: null,
       onCreated: () => undefined,
+      onReview: () => undefined,
     };
     const zh = renderToStaticMarkup(
       createElement(ResearchWorkflowPanel, { ...props, en: false }),
@@ -196,6 +233,7 @@ describe("S07 workflow renderer contracts", () => {
       executionHost: "pi-cli",
       managedPi,
       onCreated: () => undefined,
+      onReview: () => undefined,
     };
     const markup = renderToStaticMarkup(createElement(ResearchWorkflowPanel, props));
     expect(markup).toContain("Windows standalone Pi 0.99.1");

@@ -220,3 +220,21 @@ it.each(["expired", "revoked"])(
     }
   },
 );
+
+it("returns the persisted project title when opening, checking and reopening a session", async () => {
+  const f = await applicationFixture();
+  f.kernel.close();
+  const api = new KernelApplicationApi({});
+  try {
+    const opened = await api.open({ projectPath: f.root });
+    expect(opened.projectTitle).toBe("G1 synthetic project");
+    expect(api.status().projectTitle).toBe(opened.projectTitle);
+    api.close();
+    expect(api.status().projectTitle).toBeUndefined();
+    const reopened = await api.open({ projectPath: f.root });
+    expect(reopened.projectTitle).toBe(opened.projectTitle);
+  } finally {
+    api.dispose();
+    await f.cleanup();
+  }
+});

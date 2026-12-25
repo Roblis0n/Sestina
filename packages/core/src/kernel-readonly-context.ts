@@ -16,6 +16,7 @@ import {
 import { openKernelProject } from "./kernel-migration.js";
 import { projectBrief } from "./kernel-brief.js";
 import { unwrapKernelDomain } from "./kernel-effects.js";
+import { projectReadonlyContinuity } from "./readonly-continuity.js";
 
 async function regularFile(path: string) {
   const info = await lstat(path).catch((error: unknown) => {
@@ -114,22 +115,6 @@ export async function readKernelReadonlyContext(projectRoot: string) {
     const episodes = snapshot.state.objects
       .filter((row) => row.kind === "episode")
       .map((row) => unwrapKernelDomain(parseRevisionEpisode(row.data)));
-    const episode = episodes.sort((a, b) => {
-      const current = (status: string) =>
-        [
-          "active",
-          "candidate_submitted",
-          "reviewed",
-          "user_action_required",
-        ].includes(status)
-          ? 1
-          : 0;
-      return (
-        current(b.status) - current(a.status) ||
-        b.updatedAt.localeCompare(a.updatedAt) ||
-        b.id.localeCompare(a.id)
-      );
-    })[0];
     const context = {
       projectId: snapshot.head.projectId,
       source: {
@@ -141,42 +126,7 @@ export async function readKernelReadonlyContext(projectRoot: string) {
         brief.brief && brief.active
           ? { brief: brief.brief, version: brief.active }
           : null,
-      continuity: {
-        currentEpisode: episode
-          ? {
-              id: episode.id,
-              status: episode.status,
-              artifactId: episode.artifactId,
-              baselineRevisionId: episode.lockedStart.baselineRevisionId,
-              candidateRevisionId: episode.candidateRevisionId ?? null,
-            }
-          : null,
-        activeDecisions: decisions
-          .filter(
-            (item): item is typeof item & { status: "accepted" | "frozen" } =>
-              item.status === "accepted" || item.status === "frozen",
-          )
-          .map((item) => ({
-            id: item.id,
-            status: item.status,
-            statement: item.statement,
-            reopenCondition: item.reopenConditions.join("; ") || null,
-          })),
-        relevantIssues: issues.map((item) => ({
-          id: item.id,
-          status: item.status,
-          summary: item.summary,
-          reopenCondition:
-            [...item.transitions]
-              .reverse()
-              .map((row) => row.reason)
-              .find((reason) => reason.includes("Invalidation condition:"))
-              ?.split("Invalidation condition:")[1]
-              ?.trim() ?? null,
-          resolutionRecorded:
-            item.resolution !== undefined || item.status === "waived",
-        })),
-      },
+      continuity: projectReadonlyContinuity(episodes, decisions, issues, "kernel"),
     };
     if ((await snapshotIdentity(path)).fingerprint !== identity.fingerprint)
       throw new Error("read_snapshot_unavailable");

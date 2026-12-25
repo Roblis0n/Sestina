@@ -45,7 +45,7 @@ import {
   migration037,
   migration038,
   migration039,
-  migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058,
+  migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058, migration059,
   verifyKernelTargetShape,
   type StorageDatabase,
 } from "@sestina/storage";
@@ -567,7 +567,8 @@ export function validateKernelDatabase(
       "SELECT version,name,status FROM migrations ORDER BY version",
     );
     if (
-      ![KERNEL_SCHEMA_VERSION, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58].includes(journal.length) ||
+      journal.length < KERNEL_SCHEMA_VERSION ||
+      journal.length > AGENT_SCHEMA_VERSION ||
       journal.some(
         (r, i) =>
           r.version !== i + 1 ||
@@ -589,7 +590,7 @@ export function validateKernelDatabase(
               migration037,
               migration038,
               migration039,
-              migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058,
+              migration040, migration041, migration042, migration043, migration044, migration045, migration046, migration047, migration048, migration049, migration050, migration051, migration052, migration053, migration054, migration055, migration056, migration057, migration058, migration059,
             ][i]?.name,
       )
     )
@@ -659,6 +660,7 @@ export function validateKernelDatabase(
         revision_id: string | null;
         data: string;
       }>("SELECT * FROM research_material_candidates");
+      const materialRowsById = new Map(materialRows.map(row => [row.candidate_id, row]));
       const forgottenRoot = (
         row: (typeof materialRows)[number],
         path = new Set<string>(),
@@ -719,6 +721,16 @@ export function validateKernelDatabase(
           throw new KernelFault("corrupt_state");
         if (row.status === "forgotten" && !forgottenRoot(row))
           throw new KernelFault("corrupt_state");
+        if (material.tableJoin) {
+          if (journal.length < migration059.version) throw new KernelFault("corrupt_state");
+          for (const source of [material.tableJoin.observation, material.tableJoin.reference]) {
+            const origin = materialRowsById.get(source.candidateId);
+            if (origin?.project_id !== row.project_id ||
+                origin.artifact_id !== source.artifactId || origin.revision_id !== source.revisionId ||
+                (origin.status !== "adopted" && (row.status !== "forgotten" || origin.status !== "forgotten")))
+              throw new KernelFault("corrupt_state");
+          }
+        }
         if (row.status === "pending" || row.artifact_id === null) {
           if (
             row.status === "adopted" ||

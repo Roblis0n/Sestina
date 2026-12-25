@@ -1,10 +1,24 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { KernelManuscripts, KernelReproduction } from "@sestina/core";
 import { KernelManuscriptHandoff } from "../../packages/core/src/kernel-manuscript-handoff.js";
+import { KernelRevisionDeliveries } from "../../packages/core/src/kernel-revision-deliveries.js";
 import { assertOpinionReceiptReview, KernelOpinions } from "../../packages/core/src/kernel-opinions.js";
 import { createManuscriptArchive, verifyManuscriptArchive } from "../../packages/core/src/manuscript-archive.js";
 import { agentFixture } from "./agent-fixture.js";
 import { decodeManuscriptHandoffPreview } from "../../apps/research-room/client/src/api/manuscript-dto.js";
+import { analysisTableJoinObservationDetails, analysisTableJoinOverallObservationDetails } from "../../packages/core/src/kernel-analysis-table-join-comparison.js";
+import { manuscriptFigureObservationDetails } from "../../packages/core/src/kernel-manuscript-figure-observations.js";
+
+vi.mock("../../packages/core/src/kernel-analysis-table-join-comparison.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../packages/core/src/kernel-analysis-table-join-comparison.js")>(),
+  analysisTableJoinObservationDetails: vi.fn(),
+  analysisTableJoinOverallObservationDetails: vi.fn(),
+}));
+vi.mock("../../packages/core/src/kernel-manuscript-figure-observations.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../packages/core/src/kernel-manuscript-figure-observations.js")>(),
+  manuscriptFigureObservationDetails: vi.fn(),
+}));
 
 function required<T>(value: T | null | undefined): T { if (value == null) throw Error("fixture_value_missing"); return value; }
 
@@ -73,7 +87,72 @@ it("freezes an exact adopted manuscript, reply, matrix, and the selected scope w
       revisionId: required(otherMatrixReceipt.resultingObjects.find(value => value.kind === "revision")?.id), receiptId: otherMatrixReceipt.id };
     const handoff = new KernelManuscriptHandoff(f.k.database, f.k.projectId), input = { ...identity, artifactId: adoption.artifactId,
       revisionId: adoption.revisionId, attachments: [], revisionDelivery: { replies, matrix, reportIds: [] } };
+    const secondReview = await f.k.prepareOpinionReplies({ candidateId: opened.roundCandidateId, draftId: saved.draftId,
+      matrix: otherMatrix, scope: [required(items[1]).id], requestId: "delivery-second-reply", reason: "Adopt independent second reply" }, f.cap);
+    const secondEffect = required(secondReview.effectDraft), secondReceipt = f.k.commitEffect(secondReview.id, secondReview.version,
+      secondEffect.previewHash, required(secondEffect.authorityCommandId), f.cap);
+    const secondReply = { artifactId: required(secondReceipt.resultingObjects.find(value => value.kind === "artifact")?.id),
+      revisionId: required(secondReceipt.resultingObjects.find(value => value.kind === "revision")?.id), receiptId: secondReceipt.id };
+    const document = { name: "Two replies", description: "Independent decisions", title: "Response to reviewers", preface: "Thank you.",
+      groupBy: "none" as const, includeLocation: true, includeEvidence: true, includeAttachments: true, docx: false, pdf: false };
+    const entries = [{ replies: secondReply, matrix: otherMatrix, reportIds: [] }, { replies, matrix, reportIds: [oldReport.id] }];
+    const combined = { ...input, revisionDelivery: { entries, document } };
+    const combinedPreview = handoff.preview(combined);
+    const combinedIndex = JSON.parse(required(combinedPreview.files.find(row => row.name === "返修来源与版本索引.json")?.text)) as {
+      entries: Record<string, unknown>[];
+    };
+    expect(combinedIndex).toMatchObject({ schemaVersion: "2.0.0", document, entries: [{ replies: secondReply, matrix: otherMatrix },
+      { replies, matrix }] });
+    expect(combinedPreview.revisionDelivery?.entries?.map(entry => entry.itemIds)).toEqual([["delivery-item-1"], ["delivery-item-0"]]);
+    expect(combinedPreview.files.filter(row => row.name.endsWith("/意见处置矩阵.json"))).toHaveLength(2);
+    expect(combinedPreview.files.find(row => row.name === "逐条回复.md")?.text).toContain(second);
+    expect(combinedPreview.files.find(row => row.name === "逐条回复.md")?.text).toContain("Author reply for delivery-item-0.");
+    expect(() => handoff.preview({ ...input, revisionDelivery: { entries: [...entries, required(entries[0])], document } })).toThrow();
+    expect(() => handoff.preview({ ...input, revisionDelivery: { entries: [{ replies, matrix: otherMatrix, reportIds: [] }], document } }))
+      .toThrow("revision_delivery_matrix_mismatch");
+    expect(() => handoff.prepare({ ...input, revisionDelivery: { entries: entries.slice().reverse(), document } }, combinedPreview.previewHash))
+      .toThrow("source_changed");
+    const deliveries = new KernelRevisionDeliveries(f.k.database, f.k.projectId);
+    const draft = await deliveries.saveDraft({ selection: combined });
+    const draft2 = await deliveries.saveDraft({ draftId: draft.draftId, expectedVersion: 1,
+      selection: { ...combined, revisionDelivery: { entries, document: { ...document, name: "New draft title" } } } });
+    expect(draft2).toMatchObject({ draftId: draft.draftId, version: 2 });
+    await expect(deliveries.saveDraft({ draftId: draft.draftId, expectedVersion: 1, selection: combined })).rejects.toThrow("stale_revision");
+    const metadata = (files: typeof combinedPreview.files) => {
+      const archive = createManuscriptArchive(files);
+      return { archiveDigest: createHash("sha256").update(archive).digest("hex"), archivePath: "synthetic.zip", archiveBytes: archive.length,
+        files: files.map(({ name, digest, bytes }) => ({ path: name, digest, bytes })),
+        manuscriptIndex: JSON.parse(required(files.find(row => row.name === "来源与运行索引.json")?.text)) as unknown,
+        index: JSON.parse(required(files.find(row => row.name === "返修来源与版本索引.json")?.text)) as unknown };
+    };
+    const exported = { ...metadata(combinedPreview.files), source: "export" as const, selection: combined };
+    const history = await deliveries.recordHistory(exported);
+    expect(history.wordReadyItemIds).toEqual([]);
+    const sent = { manuscript: { ...identity, artifactId: adoption.artifactId, revisionId: adoption.revisionId },
+      sent: { digest: "f".repeat(64) }, deliveryIndexDigest: "a".repeat(64) };
+    expect(deliveries.wordOrigins(sent)).toEqual([]);
+    expect(deliveries.wordOrigins({ ...sent, deliveryIndexDigest: undefined })).toEqual([]);
+    expect((await deliveries.recordHistory(exported)).historyId).toBe(history.historyId);
+    const reopened = new KernelRevisionDeliveries(f.k.database, f.k.projectId).workspace({ manuscriptId: identity.manuscriptId });
+    expect(reopened.drafts).toMatchObject([{ version: 2, draftId: draft.draftId }]);
+    expect(reopened.history).toMatchObject([{ selection: combined, files: exported.files, archiveDigest: exported.archiveDigest }]);
+    expect(reopened.items.map(item => item.replies[0]?.revisionId)).toEqual([replies.revisionId, secondReply.revisionId]);
+    const relocation = { manuscriptId: identity.manuscriptId, historyId: history.historyId, archivePath: "relocated.zip",
+      archiveDigest: history.archiveDigest, archiveBytes: history.archiveBytes };
+    await expect(deliveries.relocateHistory({ ...relocation, archiveDigest: "0".repeat(64) })).rejects.toThrow();
+    await deliveries.relocateHistory(relocation);
+    await deliveries.relocateHistory({ ...relocation, archivePath: exported.archivePath });
+    await deliveries.relocateHistory(relocation);
+    expect(deliveries.history({ manuscriptId: identity.manuscriptId, historyId: history.historyId }).archivePath).toBe("relocated.zip");
+    const discussion = { ...combined, revisionDelivery: { entries, document: { ...document, includeHistory: true } } };
+    expect(handoff.preview(discussion).revisionDelivery?.responseDocument?.options.includeHistory).toBe(true);
+    expect(combinedPreview.revisionDelivery?.responseDocument?.manuscriptTitle).toBeTruthy();
+    expect(() => handoff.preview({ ...combined, revisionDelivery: { entries, document: { ...document, includeHistory: 1 } } })).toThrow();
+    const forged = { ...exported, source: "import", index: { ...combinedIndex, entries: [{ ...combinedIndex.entries[0], replies }, combinedIndex.entries[1]] } };
+    expect(() => deliveries.previewHistory(forged)).toThrow();
     const preview = handoff.preview(input);
+    const legacy = deliveries.previewHistory({ ...metadata(preview.files), source: "import" });
+    expect(legacy.selection.revisionDelivery.entries).toEqual([input.revisionDelivery]);
     expect(decodeManuscriptHandoffPreview(preview).revisionDelivery?.itemIds).toEqual(["delivery-item-0"]);
     expect(preview.revisionDelivery).toMatchObject({ replies, matrix, itemIds: ["delivery-item-0"] });
     expect(preview.files.map(value => value.name)).toEqual(expect.arrayContaining(["逐条回复.md", "意见处置矩阵.md", "意见处置矩阵.json", "返修来源与版本索引.json"]));
@@ -87,10 +166,149 @@ it("freezes an exact adopted manuscript, reply, matrix, and the selected scope w
       expect.objectContaining({ reportId: newReport.id, included: false, purposes: ["opinion_comparison"] }),
     ]));
     expect(preview.files.some(value => value.name.startsWith("复现依据/"))).toBe(false);
+    {
+      const oldStatistics = '{"overall":{"n":5,"mean":34.8},"side":"old"}';
+      const newStatistics = '{"overall":{"n":5,"mean":34.8},"side":"new"}';
+      const oldFile = { name: "statistics.json", digest: createHash("sha256").update(oldStatistics).digest("hex"), bytes: Buffer.byteLength(oldStatistics), candidateId: "old-candidate" };
+      const newFile = { name: "statistics.json", digest: createHash("sha256").update(newStatistics).digest("hex"), bytes: Buffer.byteLength(newStatistics), candidateId: "new-candidate" };
+      const oldRef = { runId: "old-run", output: oldFile }, newRef = { runId: "new-run", output: newFile };
+      const row = (group: string | null, value: number, referenceRecord: number | null) =>
+        ({ group, value, status: "included", referenceRecord, duplicateOf: null, counted: true, reason: "included" } as const);
+      const details = { group: { kind: "overall", group: null }, old: { runId: oldRef.runId, sourceRef: oldRef, reference: { version: 2 } },
+        next: { runId: newRef.runId, sourceRef: newRef, reference: { version: 3 } }, beforeEffectiveRows: 5, afterEffectiveRows: 5,
+        rows: [10, 24, 30, 40, 70].map((value, i) => ({ observationRecord: i + 1, key: ["A", "C", "B", "D", "E"][i],
+          before: row(i === 2 ? null : "甲", value, i === 2 ? null : i + 1), after: row("甲", value, i + 1) })) };
+      vi.mocked(analysisTableJoinOverallObservationDetails).mockReturnValue(details as never);
+      const realSelection = new KernelOpinions(f.k.database, f.k.projectId).deliverySelection({ ...identity, artifactId: adoption.artifactId,
+        revisionId: adoption.revisionId, replies, matrix, reportIds: [] });
+      const claim = { responseId: "response-delivery-item-0", itemIds: ["delivery-item-0"], binding: { id: "binding-1",
+        kind: "author_basis", referenceId: "association-1", start: 0, end: 7, text: "总体分母相同。" }, status: "current", reasons: [] };
+      const association = { id: "association-1", itemId: "delivery-item-0", reason: "Comparison", fact: {
+        kind: "word_follow_up_overall_statistics", oldSourceRef: oldRef, newSourceRef: newRef } };
+      const mockSelection = vi.spyOn(KernelOpinions.prototype, "deliverySelection").mockReturnValue({ ...realSelection,
+        authorClaimBindings: [claim], authorAssociations: [association] } as never);
+      const mockText = vi.spyOn(handoff.runs, "candidateText").mockImplementation((runId) => runId === "old-run" ? oldStatistics : newStatistics);
+      const selectedOverall = { responseId: claim.responseId, bindingId: claim.binding.id };
+      mockSelection.mockReturnValueOnce({ ...realSelection, authorClaimBindings: [{
+        ...claim, binding: { ...claim.binding, start: 9, end: 16 },
+      }], authorAssociations: [association] } as never);
+      expect(handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, overallObservations: selectedOverall } })
+        .revisionDelivery?.overallObservations?.binding.start).toBe(9);
+      const withOverall = handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, overallObservations: selectedOverall } });
+      expect(analysisTableJoinOverallObservationDetails).toHaveBeenCalledWith(handoff.materials, { resultRef: oldRef, newSourceRef: newRef });
+      const overall = required(withOverall.revisionDelivery?.overallObservations);
+      expect(overall).toMatchObject({ ...selectedOverall, itemId: "delivery-item-0", associationId: "association-1",
+        beforeSummary: { effectiveRows: 5, sum: 174, mean: 34.8 }, afterSummary: { effectiveRows: 5, sum: 174, mean: 34.8 } });
+      const csvText = required(withOverall.files.find(entry => entry.name === overall.path)?.text);
+      expect(csvText).toContain("B,缺失分组,30,是,计入,甲,30,是,计入,未匹配对照记录,实际组名");
+      expect(withOverall.files.find(entry => entry.name === overall.statistics.old.path)?.text).toBe(oldStatistics);
+      expect(withOverall.files.find(entry => entry.name === overall.statistics.next.path)?.text).toBe(newStatistics);
+      const index = JSON.parse(required(withOverall.files.find(entry => entry.name === "返修来源与版本索引.json")?.text)) as { overallObservations: unknown };
+      expect(index.overallObservations).toMatchObject({ ...selectedOverall, associationId: "association-1", binding: claim.binding,
+        statistics: { old: { digest: oldFile.digest }, next: { digest: newFile.digest } } });
+      expect(() => handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery,
+        overallObservations: { ...selectedOverall, bindingId: "wrong" } } })).toThrow();
+      mockText.mockImplementation((runId) => runId === "old-run" ? `${oldStatistics} ` : newStatistics);
+      expect(() => handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery,
+        overallObservations: selectedOverall } })).toThrow("source_changed");
+      expect(handoff.preview(input).revisionDelivery?.overallObservations).toBeUndefined();
+      mockText.mockRestore();
+      mockSelection.mockRestore();
+    }
+    const included = { group: "甲", value: 50, status: "included", referenceRecord: 1, duplicateOf: null, counted: true, reason: "included" } as const;
+    const outside = { group: null, value: 30, status: "included", referenceRecord: null, duplicateOf: null, counted: false, reason: "unmatched_reference" } as const;
+    const missing = { ...included, value: null, status: "missing_value", counted: false, reason: "missing_value" } as const;
+    const detailRows = [
+      { observationRecord: 3, key: "B", before: outside, after: { ...included, value: 30 } },
+      { observationRecord: 4, key: "C", before: included, after: included },
+      ...Array.from({ length: 60 }, (_, i) => ({ observationRecord: i + 5, key: `X${i}`, before: included, after: included })),
+      { observationRecord: 65, key: "empty", before: missing, after: missing },
+      { observationRecord: 66, key: "=2+2", before: { ...outside, group: "缺失分组", referenceRecord: 1, reason: "other_group" }, after: included },
+      { observationRecord: 67, key: "'=2+2", before: outside, after: included },
+    ];
+    const pair = { resultRef: { runId: "first-run" }, newSourceRef: { runId: "second-run" }, group: { kind: "group", group: "甲" }, itemId: "delivery-item-0", responseId: "response-delivery-item-0" } as const;
+    vi.mocked(analysisTableJoinObservationDetails).mockReturnValue({ group: pair.group,
+      old: { runId: "first-run", sourceRef: pair.resultRef, reference: { version: 2 } },
+      next: { runId: "second-run", sourceRef: pair.newSourceRef, reference: { version: 3 } },
+      beforeEffectiveRows: 61, afterEffectiveRows: 64, rows: detailRows } as unknown as ReturnType<typeof analysisTableJoinObservationDetails>);
+    const withObservations = handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, groupObservations: pair } });
+    const csv = required(withObservations.files.find(value => value.name === "正式答复-甲组第2版与第3版观测明细.csv"));
+    expect(Buffer.from(required(csv.text), "utf8").subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
+    const rows = required(csv.text).split(/\r?\n/u);
+    expect(rows[0]).toContain("第2版观测值,第2版计入甲组均值,第2版纳入说明");
+    expect(rows[1]).toContain("B,缺失分组,30,否,未匹配对照记录,甲,30,是,计入");
+    expect(rows[2]).toContain("C,甲,50,是,计入,甲,50,是,计入");
+    expect(rows.filter(line => line.includes("X")).length).toBe(60);
+    expect(rows.find(line => line.includes("empty"))).toContain("甲,,否,数值缺失");
+    expect(rows.find(line => line.startsWith("66,"))).toContain(",'=2+2,缺失分组,30,否,属于其他组,甲,50,是,计入,实际组名,实际组名");
+    expect(rows.find(line => line.startsWith("67,"))).toContain(",''=2+2,缺失分组,30,否,未匹配对照记录,甲,50,是,计入,缺失,实际组名");
+    const detailIndex = JSON.parse(required(withObservations.files.find(value => value.name === "返修来源与版本索引.json")?.text)) as {
+      groupObservations: { csvReadingGuide: { encoding: string; recordNumber: string; observedValue: string; spreadsheetTextEscaping: string } };
+    };
+    expect(detailIndex.groupObservations).toMatchObject({ path: csv.name, digest: csv.digest, itemId: pair.itemId,
+      responseId: pair.responseId, beforeEffectiveRows: 61, afterEffectiveRows: 64 });
+    const readingGuide = detailIndex.groupObservations.csvReadingGuide;
+    expect(readingGuide.encoding).toBe("UTF-8 BOM");
+    expect(readingGuide.recordNumber).toContain("不含表头");
+    expect(readingGuide.observedValue).toContain("数值缺失");
+    expect(readingGuide.spreadsheetTextEscaping).toContain("单引号");
+    const withoutDetailIndex = JSON.parse(required(preview.files.find(value => value.name === "返修来源与版本索引.json")?.text)) as { groupObservations?: unknown };
+    expect(withoutDetailIndex.groupObservations).toBeUndefined();
+    expect(preview.files.some(value => value.name === csv.name)).toBe(false);
+    const figureSource = { manuscript: { ...identity, artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId: adoption.receiptId },
+      sectionId: "section-1", blockId: "figure-block-1", figureNumber: 1,
+      figureRef: { artifactId: "figure-artifact", revisionId: "figure-revision" }, figureId: "figure-1",
+      plotDataDigest: "a".repeat(64), oldSourceRef: { runId: "figure-run-1" }, newSourceRef: { runId: "figure-run-3" }, group: pair.group,
+      oldPlot: { rawValue: 12, effectiveN: 2, reason: null }, newPlot: { rawValue: 40, effectiveN: 2, reason: null } };
+    const figureDetails = { group: pair.group,
+      old: { runId: "figure-run-1", sourceRef: figureSource.oldSourceRef, reference: { version: 1 } },
+      next: { runId: "figure-run-3", sourceRef: figureSource.newSourceRef, reference: { version: 3 } },
+      beforeEffectiveRows: 2, afterEffectiveRows: 2, rows: [
+        { observationRecord: 1, key: "A", before: { ...included, value: 10 }, after: { ...included, group: "丙", value: 10, counted: false, reason: "other_group" } },
+        { observationRecord: 2, key: "A", before: { ...included, value: 14 }, after: { ...included, group: "丙", value: 14, counted: false, reason: "other_group" } },
+        { observationRecord: 3, key: "B", before: { ...outside, value: 30 }, after: { ...included, value: 30 } },
+        { observationRecord: 4, key: "C", before: { ...outside, value: 50 }, after: { ...included, value: 50 } },
+      ] };
+    vi.mocked(manuscriptFigureObservationDetails).mockReturnValue(
+      { source: figureSource, details: figureDetails } as unknown as ReturnType<typeof manuscriptFigureObservationDetails>);
+    const figureSelection = { blockId: figureSource.blockId, group: pair.group };
+    const both = handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery,
+      groupObservations: pair, figureGroupObservations: figureSelection } });
+    const figureCsv = required(both.files.find(value => value.name === "图1-甲组第1版与第3版观测明细.csv"));
+    expect(both.files.find(value => value.name === csv.name)?.text).toBe(csv.text);
+    const figureRows = required(figureCsv.text).split(/\r?\n/u);
+    expect(figureRows[1]).toContain("A,甲,10,是,计入,丙,10,否,属于其他组");
+    expect(figureRows[2]).toContain("A,甲,14,是,计入,丙,14,否,属于其他组");
+    expect(figureRows[3]).toContain("B,缺失分组,30,否,未匹配对照记录,甲,30,是,计入");
+    expect(figureRows[4]).toContain("C,缺失分组,50,否,未匹配对照记录,甲,50,是,计入");
+    const bothIndex = JSON.parse(required(both.files.find(value => value.name === "返修来源与版本索引.json")?.text)) as {
+      figureGroupObservations: unknown; groupObservations: unknown;
+    };
+    expect(bothIndex.figureGroupObservations).toMatchObject({ path: figureCsv.name, source: figureSource,
+      beforeEffectiveRows: 2, afterEffectiveRows: 2 });
+    expect(bothIndex.groupObservations).toMatchObject({ path: csv.name, itemId: pair.itemId, responseId: pair.responseId });
+    expect(both.revisionDelivery?.figureGroupObservations).toMatchObject({ path: figureCsv.name, source: figureSource });
+    const figureOnly = handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, figureGroupObservations: figureSelection } });
+    expect(figureOnly.files.find(value => value.name === figureCsv.name)?.text).toBe(figureCsv.text);
+    expect(figureOnly.files.some(value => value.name === csv.name)).toBe(false);
+    expect(handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, groupObservations: pair } })
+      .files.find(value => value.name === csv.name)?.text).toBe(csv.text);
+    expect(() => handoff.prepare({ ...input, revisionDelivery: { ...input.revisionDelivery, groupObservations: pair } }, both.previewHash))
+      .toThrow("source_changed");
+    expect(() => handoff.prepare(input, withObservations.previewHash)).toThrow("source_changed");
+    expect(() => handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery,
+      groupObservations: { ...pair, itemId: "delivery-item-1" } } })).toThrow();
+    expect(() => handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery,
+      groupObservations: { ...pair, responseId: "response-delivery-item-1" } } })).toThrow();
     const withReports = handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, reportIds: [oldReport.id, newReport.id] } });
     expect(withReports.files.filter(value => value.name.startsWith("复现依据/"))).toHaveLength(4);
     expect(withReports.previewHash).not.toBe(preview.previewHash);
-    const otherItemEdited = await api.saveDraft({ candidateId: opened.roundCandidateId, expectedDraftId: saved.draftId,
+    const nextScope = await api.saveDraft({ candidateId: opened.roundCandidateId, expectedDraftId: saved.draftId,
+      requestId: "delivery-select-next-item", items: saved.round.items, unprocessed: saved.round.unprocessed,
+      responses: saved.round.responses.map(response => ({ ...response, selected: response.id !== "response-delivery-item-0" })) }, "user");
+    expect(handoff.preview(input).revisionDelivery?.currentOpinionStatuses)
+      .toContainEqual({ itemId: "delivery-item-0", status: "unchanged" });
+    const otherItemEdited = await api.saveDraft({ candidateId: opened.roundCandidateId, expectedDraftId: nextScope.draftId,
       requestId: "delivery-unselected-edit", items: saved.round.items.map(row => row.id === "delivery-item-1" ? { ...row, summary: "Other item changed" } : row),
       unprocessed: saved.round.unprocessed, responses: saved.round.responses }, "user");
     expect(handoff.preview({ ...input, revisionDelivery: { ...input.revisionDelivery, reportIds: [oldReport.id, newReport.id] } }).previewHash).toBe(withReports.previewHash);

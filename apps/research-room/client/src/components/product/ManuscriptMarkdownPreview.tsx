@@ -44,7 +44,8 @@ function parseFigureQuote(line: string): FigureQuote | null {
 }
 
 function parseMarkdown(markdown: string): PreviewBlock[] {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n"), blocks: PreviewBlock[] = [];
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
+    .filter(line => !/^<a id="sestina-(?:table|figure)-[A-Za-z0-9_.:-]+"><\/a>$/u.test(line)), blocks: PreviewBlock[] = [];
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? "";
@@ -135,6 +136,20 @@ function parseMarkdown(markdown: string): PreviewBlock[] {
   return blocks;
 }
 
+function renderObjectReferences(text: string): ReactNode[] {
+  const pieces: ReactNode[] = [];
+  const pattern = /\[([^\]]+)\]\(#sestina-(?:table|figure)-([A-Za-z0-9_.:-]+)\)|\*\*([^*\n]+)\*\*/gu;
+  let offset = 0;
+  for (const match of text.matchAll(pattern)) {
+    pieces.push(text.slice(offset, match.index));
+    pieces.push(match[3] ? <strong key={match.index}>{match[3]}</strong> :
+      <a key={`${match.index}:${match[2]}`} href={`#manuscript-block-${match[2]}`}>{match[1]}</a>);
+    offset = match.index + match[0].length;
+  }
+  pieces.push(text.slice(offset));
+  return pieces;
+}
+
 export function ManuscriptMarkdownPreview({ markdown, en, figureAssets = {} }: { markdown: string; en: boolean; figureAssets?: Readonly<Record<string, FigureAssetsDto | undefined>> }) {
   const blocks = parseMarkdown(markdown);
   const rendered: ReactNode[] = blocks.map((block) => {
@@ -142,7 +157,7 @@ export function ManuscriptMarkdownPreview({ markdown, en, figureAssets = {} }: {
       const tag = `h${Math.min(block.level, 6)}`;
       return createElement(tag, { key: block.key }, block.text);
     }
-    if (block.kind === "paragraph") return <p key={block.key} className="manuscript-preview-paragraph">{block.text}</p>;
+    if (block.kind === "paragraph") return <p key={block.key} className="manuscript-preview-paragraph">{renderObjectReferences(block.text)}</p>;
     if (block.kind === "quote") return <blockquote key={block.key}>{block.text}</blockquote>;
     if (block.kind === "code") return <pre key={block.key}><code>{block.text}</code></pre>;
     if (block.kind === "list") {

@@ -1,0 +1,35 @@
+.correction-workspace, .correction-workspace section, .correction-form { display: grid; min-width: 0; gap: .85rem; }
+.correction-workspace { max-width: 100%; }
+.correction-progress { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
+.correction-progress > div { display: grid; align-content: start; gap: .3rem; min-width: 0; }
+.correction-progress .button { white-space: normal; height: auto; min-block-size: 2.5rem; }
+.correction-progress .button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .2em; }
+.correction-progress small { text-align: center; overflow-wrap: anywhere; }
+.correction-impact-titles { display: block; margin-block-start: .3rem; }
+.correction-source-line { overflow-wrap: anywhere; max-height: 6rem; overflow: auto; }
+.correction-workspace :is(article, details, td, th, summary, label, dd, code, blockquote) { min-width: 0; overflow-wrap: anywhere; }
+.correction-workspace :is(h1, h2, h3, h4, p, dl, blockquote) { margin-block: 0; }
+.correction-workspace article, .correction-workspace details[open] > :not(summary) { margin-block: .6rem; }
+.correction-workspace label:not(.correction-check) { display: grid; gap: .35rem; }
+.correction-workspace :is(input:not([type="checkbox"]), select, textarea) { max-width: 100%; min-width: 0; width: 100%; }
+.correction-workspace fieldset { margin: 0; }
+.correction-workspace :is(pre, blockquote) { white-space: pre-wrap; overflow-wrap: anywhere; }
+.correction-workspace pre { max-height: 30rem; overflow: auto; }
+.correction-workspace .correction-check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem; align-items: start; }
+.correction-check input { margin-block-start: .23em; }
+.correction-check small { display: block; }
+.correction-evidence-list { max-height: 19rem; overflow: auto; display: grid; gap: .55em; }
+.correction-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .75rem; min-width: 0; }
+.correction-grid > * { min-width: 0; }
+.correction-grid dt { font-weight: 600; }
+.correction-grid dd { margin-inline-start: 0; }
+.correction-actions { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.correction-actions .button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: .2em; }
+.correction-inset { padding: .8rem; min-width: 0; border: 1px solid var(--border-subtle); border-radius: .5rem; }
+.correction-inset > :not(:last-child) { margin-block-end: .65rem; }
+.correction-cell { white-space: pre-wrap; }
+.correction-table { min-width: 0; max-width: 100%; overflow-x: auto; }
+.correction-table table { width: 100%; border-collapse: collapse; }
+.correction-table :is(th, td) { padding: .45rem; text-align: start; border: 1px solid var(--border-subtle); }
+.correction-table caption { text-align: start; padding: .35rem 0; font-weight: 600; }
+.correction-table:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

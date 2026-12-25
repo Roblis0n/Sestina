@@ -218,6 +218,11 @@ export interface ResultsDocument {
   version: number;
   previousDraftId: string | null;
   comparison?: ResultsComparison;
+  authorStatementReview?: ResultsAuthorStatementReview;
+  /** W03 local table whose rows come from each source's own grouped statistics. */
+  localDescriptive?: true;
+  /** Absent in historical tables. Their Markdown is part of the adoption digest. */
+  descriptiveLayout?: "descriptive-records/1";
   /** Present only for the versioned, explicitly selected two-model table. */
   olsComparison?: OlsComparisonTable;
   comparisonBaseDraftId?: string | null;
@@ -226,6 +231,16 @@ export interface ResultsDocument {
   /** Hash of the submitted save payload, allowing safe idempotent retries. */
   saveInputHash?: string;
 }
+export type ResultsAuthorStatementDecision =
+  | { kind: "old_only" | "new" }
+  | { kind: "comparison"; group: { kind: "group"; group: string } | { kind: "missing"; group: null } };
+
+export interface ResultsAuthorStatementReview {
+  target: { artifactId: string; revisionId: string };
+  decision: ResultsAuthorStatementDecision;
+  reason: string;
+}
+
 export interface ResultsComparison {
   comparisonId: string;
   oldSource: ResultsSourceProjection;
@@ -236,6 +251,8 @@ export interface ResultsComparison {
   impacts: { blockId: string; status: ResultsTextBlock["updateStatus"]; reason: string; defaultSelected: boolean }[];
   /** A proposed change to one explicitly named comparison column. */
   olsColumnChange?: { column: "left" | "right"; before: OlsComparisonTable; after: OlsComparisonTable };
+  /** Whole-table replacement verified by the W03 actual-results comparison. */
+  tableJoin?: true;
   updateChoices: ResultsTextBlock["kind"][];
   coherentBlockIds: string[];
   /** Present only when whole-table replacement needs explicit model-change consent. */
@@ -488,7 +505,7 @@ function display(raw: number | null, metric: ResultMetricId) {
   if ((contrastMetrics.includes(metric) || metric === "coefficient") && raw !== 0 && Math.abs(raw) < 0.005) return { value: raw.toExponential(3), rule: "scientific" as const };
   return { value: raw.toFixed(2).replace(/\.00$/, "").replace(/(\.\d*[1-9])0+$/, "$1"), rule: "decimal-2" as const };
 }
-function metricContext(metric: ResultMetricId, group: string | null, stats: AnalysisStatistics, method: AnalysisMethod, groupKind?: "missing"): { path: string; value: number | null; denominator: ResultsNumericBinding["denominator"]; sample: string; variable: string | null; undefinedReason: string | null } {
+function metricContext(metric: ResultMetricId, group: string | null, stats: AnalysisStatistics, method: AnalysisMethod, groupsByName: ReadonlyMap<string | null, AnalysisStatistics["groups"][number]>, groupKind?: "missing"): { path: string; value: number | null; denominator: ResultsNumericBinding["denominator"]; sample: string; variable: string | null; undefinedReason: string | null } {
   if (method.id === "ols-hc3") agentFail("invalid_record");
   if (contrastMetrics.includes(metric)) {
     if (method.id !== "welch-two-sample" || group !== null || groupKind || !stats.welch) agentFail("invalid_record");
@@ -501,7 +518,7 @@ function metricContext(metric: ResultMetricId, group: string | null, stats: Anal
     const result = values[metric] ?? agentFail("invalid_record");
     return { ...result, denominator: null, sample: `Comparison ${JSON.stringify(w.comparisonGroup)} minus reference ${JSON.stringify(w.referenceGroup)}; independent samples as judged by the researcher`, variable: method.variables.value, undefinedReason: result.value === null ? w.reason : null };
   }
-  const groupStats = groupKind === "missing" ? stats.groups.find((g) => g.group === null) ?? agentFail("invalid_record") : group === null ? null : stats.groups.find((g) => g.group === group) ?? agentFail("invalid_record");
+  const groupStats = groupKind === "missing" ? groupsByName.get(null) ?? agentFail("invalid_record") : group === null ? null : groupsByName.get(group) ?? agentFail("invalid_record");
   const source = groupStats ?? stats;
   const groupField: Partial<Record<ResultMetricId, string | undefined>> = {
     inputRows: group === null ? "inputRows" : undefined,
@@ -592,11 +609,15 @@ export function buildResultsBindings(source: ResultsSourceProjection, metrics: r
     return buildOlsBindings(source, metrics);
   }
   const statistics = source.statistics as AnalysisStatistics;
-  if (includeMissingGroup && (source.method.version !== "2.0.0" || source.method.variables.group === null || !statistics.groups.some((g) => g.group === null))) agentFail("invalid_record");
+  const groupsByName = new Map<string | null, AnalysisStatistics["groups"][number]>();
+  for (const group of statistics.groups) {
+    if (!groupsByName.has(group.group)) groupsByName.set(group.group, group);
+  }
+  if (includeMissingGroup && (source.method.version !== "2.0.0" || source.method.variables.group === null || !groupsByName.has(null))) agentFail("invalid_record");
   const bindings: ResultsNumericBinding[] = [];
   for (const metric of metrics) {
     if (!resultMetricSupported(source.method, metric)) agentFail("unsupported_schema");
-    const overall = metricContext(metric, null, statistics, source.method), shown = display(overall.value, metric);
+    const overall = metricContext(metric, null, statistics, source.method, groupsByName), shown = display(overall.value, metric);
     const dictionary = source.method.version === "2.0.0" || source.method.id === "welch-two-sample" ? source.method.preparation.dictionary : null;
     const v2 = dictionary !== null;
     const createBinding = (group: string | null, context: ReturnType<typeof metricContext>, value: ReturnType<typeof display>, groupKind?: "missing"): ResultsNumericBinding => ({ id: resultsBindingId(source.sourceId, metric, group, groupKind), sourceId: source.sourceId, fieldPath: context.path, metric, group, ...(groupKind ? { groupKind } : {}), ...(contrastMetrics.includes(metric) && source.method.id === "welch-two-sample" ? { contrast: { ...source.method.comparison } } : {}), rawValue: context.value, displayValue: value.value, displayRule: value.rule, denominator: context.denominator, sampleDefinition: context.sample, variable: context.variable, meaning: v2 ? (valueMetrics.includes(metric) || contrastMetrics.includes(metric) ? dictionary.valueMeaning : null) : context.variable ? source.dataDictionary[context.variable] ?? null : null, unit: v2 ? (countMetrics.includes(metric) ? "records" : [...valueMetrics, "meanDifference", "standardError", "ci95Lower", "ci95Upper"].includes(metric) ? dictionary.unit : null) : null, methodConditions: { methodId: source.method.id, methodVersion: source.method.version, missing: source.method.missing, duplicates: source.method.duplicates }, ...(v2 ? { observationUnit: dictionary.observationUnit, sampleUnit: dictionary.sampleUnit, undefinedReason: context.undefinedReason } : {}) });
@@ -605,11 +626,11 @@ export function buildResultsBindings(source: ResultsSourceProjection, metrics: r
     if (!(source.method.id === "welch-two-sample" && metric === "sampleStandardDeviation")) bindings.push(createBinding(null, overall, shown));
     for (const group of groups) {
       if (["inputRows", "duplicateRows"].includes(metric) || contrastMetrics.includes(metric)) continue;
-      const context = metricContext(metric, group, statistics, source.method), value = display(context.value, metric);
+      const context = metricContext(metric, group, statistics, source.method, groupsByName), value = display(context.value, metric);
       bindings.push(createBinding(group, context, value));
     }
     if (includeMissingGroup && !["inputRows", "duplicateRows"].includes(metric)) {
-      const context = metricContext(metric, null, statistics, source.method, "missing"), value = display(context.value, metric);
+      const context = metricContext(metric, null, statistics, source.method, groupsByName, "missing"), value = display(context.value, metric);
       bindings.push(createBinding(null, context, value, "missing"));
     }
   }
@@ -701,21 +722,21 @@ export function parseResultsDraftOutput(input: unknown, expectedRevision: number
   return { revision: expectedRevision, blocks };
 }
 
-export function resultsTableMarkdown(bindings: readonly ResultsNumericBinding[], groups: readonly string[], olsLayout: "compact" | "ols-compact/1" | "ols-legacy/1" = "compact") {
+export function resultsTableMarkdown(bindings: readonly ResultsNumericBinding[], groups: readonly string[], layout: "compact" | "ols-compact/1" | "ols-legacy/1" | "descriptive-local/1" | "descriptive-records/1" = "compact") {
   if (bindings.some(binding => binding.methodConditions.methodId === "ols-hc3")) {
     const cell = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
     const labels: Partial<Record<ResultMetricId, string>> = { coefficient: "Coefficient", standardError: "HC3 SE", degreesOfFreedom: "Residual df", tStatistic: "t", pTwoSided: "Two-sided p", ci95Lower: "95% CI lower", ci95Upper: "95% CI upper", inputRows: "Input records", effectiveRows: "Complete cases (n)", rSquared: "R²", adjustedRSquared: "Adjusted R²" };
     const terms = [...new Set(bindings.map(binding => binding.termId).filter((value): value is string => value !== undefined))];
     const termBindings = terms.flatMap(termId => bindings.filter(binding => binding.termId === termId)), modelBindings = bindings.filter(binding => binding.termId === undefined);
-    const ordered = olsLayout === "ols-legacy/1" ? [...termBindings, ...modelBindings] : termBindings;
+    const ordered = layout === "ols-legacy/1" ? [...termBindings, ...modelBindings] : termBindings;
     const table = ["| 项 / Term | 指标 / Metric | 数值 / Value | 单位 / Unit |", "| --- | --- | --- | --- |", ...ordered.map(binding => {
       const term = binding.termId === undefined ? "模型 / Model" : binding.termId === "intercept" ? "截距 / Intercept" : binding.termId.slice("field:".length);
       const value = binding.displayValue ?? `不可估计 / Not estimable (${binding.undefinedReason ?? "unknown"})`;
-      const unit = olsLayout === "compact" && ["degreesOfFreedom", "tStatistic", "pTwoSided"].includes(binding.metric) ? "无量纲 / dimensionless" : binding.unit ?? "未知 / Unknown";
+      const unit = layout === "compact" && ["degreesOfFreedom", "tStatistic", "pTwoSided"].includes(binding.metric) ? "无量纲 / dimensionless" : binding.unit ?? "未知 / Unknown";
       return `| ${cell(term)} | ${cell(labels[binding.metric] ?? binding.metric)} | ${cell(value)} | ${cell(unit)} |`;
     })].join("\n");
-    if (olsLayout === "ols-legacy/1" || modelBindings.length === 0) return table;
-    const summary = modelBindings.map(binding => `${labels[binding.metric] ?? binding.metric}: ${binding.displayValue ?? `不可估计 / Not estimable (${binding.undefinedReason ?? "unknown"})`}${binding.unit ? ` ${binding.unit}` : olsLayout === "compact" && ["rSquared", "adjustedRSquared"].includes(binding.metric) ? " (无量纲 / dimensionless)" : ""}`).join("; ");
+    if (layout === "ols-legacy/1" || modelBindings.length === 0) return table;
+    const summary = modelBindings.map(binding => `${labels[binding.metric] ?? binding.metric}: ${binding.displayValue ?? `不可估计 / Not estimable (${binding.undefinedReason ?? "unknown"})`}${binding.unit ? ` ${binding.unit}` : layout === "compact" && ["rSquared", "adjustedRSquared"].includes(binding.metric) ? " (无量纲 / dimensionless)" : ""}`).join("; ");
     return `${table}\n\n样本和拟合 / Sample and fit: ${summary}。`;
   }
   const contrasts = bindings.filter((binding) => binding.contrast !== undefined);
@@ -736,16 +757,22 @@ export function resultsTableMarkdown(bindings: readonly ResultsNumericBinding[],
     return lines.join("\n");
   }
   const metrics = [...new Set(bindings.filter((b) => b.group === null).map((b) => b.metric))];
-  const cell = (value: string) => value.replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+  const localDescriptive = layout === "descriptive-local/1" || layout === "descriptive-records/1";
+  const cell = (value: string) => (localDescriptive ? value.replace(/[\\`*_{}[\]<>]/g, "\\$&") : value).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
+  const labels: Partial<Record<ResultMetricId, string>> = {
+    nonmissingRows: layout === "descriptive-records/1" ? "有效观测数 / Valid observations" : "有效样本数 / Valid n",
+    mean: "均值 / Mean",
+  };
+  const noValues = localDescriptive ? "不可计算（无有效值） / Not calculable (no valid values)" : "未知 / Unknown (no valid values)";
   const rows = [
-    `| 分组 / Group | ${metrics.map((m) => m).join(" | ")} |`,
+    `| 分组 / Group | ${metrics.map(metric => localDescriptive ? labels[metric] ?? metric : metric).join(" | ")} |`,
     `| ${["---", ...metrics.map(() => "---")].join(" | ")} |`,
     ...[null, ...groups].map((group) => `| ${cell(group ?? "Overall / 总体")} | ${metrics.map((metric) => {
       const binding = bindings.find((b) => b.metric === metric && b.group === group && !b.groupKind);
       if (!binding) return "不适用 / N/A";
       if (binding.displayValue !== null) return binding.displayValue;
       if (binding.undefinedReason === "requires_at_least_two_values") return "未知 / Unknown (requires at least two valid values)";
-      if (binding.undefinedReason === "no_valid_values") return "未知 / Unknown (no valid values)";
+      if (binding.undefinedReason === "no_valid_values") return noValues;
       return "未知 / Unknown";
     }).map(cell).join(" | ")} |`),
     ...(bindings.some((binding) => binding.groupKind === "missing") ? [`| Missing group / 缺失分组 | ${metrics.map((metric) => {
@@ -753,7 +780,7 @@ export function resultsTableMarkdown(bindings: readonly ResultsNumericBinding[],
       if (!binding) return "不适用 / N/A";
       if (binding.displayValue !== null) return binding.displayValue;
       if (binding.undefinedReason === "requires_at_least_two_values") return "未知 / Unknown (requires at least two valid values)";
-      if (binding.undefinedReason === "no_valid_values") return "未知 / Unknown (no valid values)";
+      if (binding.undefinedReason === "no_valid_values") return noValues;
       return "未知 / Unknown";
     }).map(cell).join(" | ")} |`] : []),
   ];

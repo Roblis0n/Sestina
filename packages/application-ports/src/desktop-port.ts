@@ -16,6 +16,7 @@ export const DESKTOP_METHODS = [
   "pickDirectory",
   "pickMaterial",
   "importManuscriptExternal",
+  "revisionArchive",
   "exportMaterial",
   "exportAgentCandidate",
   "exportManuscriptHandoff",
@@ -47,6 +48,12 @@ export type ManuscriptExportAttachment =
   | { readonly kind: "run_candidate"; readonly runId: string; readonly candidateId: string }
   | { readonly kind: "material"; readonly artifactId: string; readonly revisionId: string }
   | { readonly kind: "bibliography"; readonly artifactId: string; readonly revisionId: string; readonly entryIds: readonly string[]; readonly format: "bibtex" | "ris" | "csl-json" };
+export interface TrackedManuscriptSelection {
+  readonly baseRevisionId: string;
+  readonly author: string;
+  readonly includeChanges: boolean;
+  readonly includeEvidence: boolean;
+}
 export interface PrepareManuscriptExportInput {
   readonly projectId: string;
   readonly sessionGeneration: number;
@@ -59,10 +66,35 @@ export interface PrepareManuscriptExportInput {
   readonly attachments: readonly ManuscriptExportAttachment[];
   readonly formats: readonly ManuscriptExportFormat[];
   readonly handoffHash?: string;
+  readonly tracked?: TrackedManuscriptSelection;
   readonly revisionDelivery?: {
+    readonly tracked?: TrackedManuscriptSelection;
+    readonly wordReplies?: {
+      readonly mode?: "append" | "selected_manuscript"; readonly author?: string; readonly replyRevisionId?: string;
+      readonly sourceCandidateId?: string; readonly indexCandidateId?: string; readonly indexDigest?: string; readonly historyId?: string;
+      readonly relocations?: readonly { readonly itemId: string; readonly sourceRevisionId: string; readonly targetRevisionId: string;
+        readonly blockId: string; readonly start: number; readonly end: number; readonly quote: string; readonly confirmed: true }[];
+    };
+    readonly entries: readonly {
+      readonly replies: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
+      readonly matrix: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
+      readonly reportIds: readonly string[];
+    }[];
+    readonly document: {
+      readonly name: string; readonly description: string; readonly title: string; readonly preface: string;
+      readonly groupBy: "none" | "round" | "source";
+      readonly includeLocation: boolean; readonly includeEvidence: boolean; readonly includeAttachments: boolean;
+      readonly docx: boolean; readonly pdf: boolean;
+    };
+    readonly baseHistoryId?: string;
+  } | {
     readonly replies: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
     readonly matrix: { readonly artifactId: string; readonly revisionId: string; readonly receiptId: string };
     readonly reportIds: readonly string[];
+    readonly figureGroupObservations?: {
+      readonly blockId: string;
+      readonly group: { readonly kind: "group"; readonly group: string } | { readonly kind: "missing"; readonly group: null };
+    };
   };
 }
 export interface SaveManuscriptExportInput {
@@ -70,7 +102,7 @@ export interface SaveManuscriptExportInput {
   readonly sessionGeneration: number;
   readonly exportId: string;
   readonly previewHash: string;
-  readonly format: ManuscriptExportFormat | "zip";
+  readonly format: ManuscriptExportFormat | "annotated_docx" | "zip" | "clean_docx" | "tracked_docx" | "tracked_discussion_docx";
 }
 export interface ReleaseManuscriptExportInput {
   readonly projectId: string;

@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, ensureHostPanel, openPreferences, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -74,14 +75,14 @@ const launch = async () => {
   page = await app.firstWindow(); observe(page); page.setDefaultTimeout(120_000);
   await page.waitForFunction(() => Boolean(window.sestinaDesktop));
   await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; w.restore(); w.setContentSize(1440, 1000); w.focus(); w.webContents.focus(); });
-  await expect(page.getByRole("button", { name: "中文", exact: true })).toBeVisible({ timeout: 120_000 });
-  await click(page, "中文");
+  await expect(page.locator(".language-screen").or(page.getByRole("button", { name: /^(偏好设置|Preferences)$/u })).first()).toBeVisible({ timeout: 120_000 });
+  await switchLanguage(page, "zh-CN");
   let loaded = false;
   try { await command("manuscripts"); loaded = true; } catch { /* Fresh task profile. */ }
   if (!loaded) {
     await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
     await click(page, "选择文件夹"); await click(page, "打开项目");
-    await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible({ timeout: 120_000 });
+    await expect((await projectSection(page, "研究任务"))).toBeVisible({ timeout: 120_000 });
     await expect.poll(async () => { try { await command("manuscripts"); return true; } catch { return false; } }, { timeout: 120_000 }).toBe(true);
   }
 };
@@ -109,7 +110,7 @@ const current = async () => {
 };
 const navigate = async (name) => { await click(page, name); await page.waitForTimeout(100); };
 const openManuscript = async () => {
-  if (!page.url().includes("/project/manuscript")) await navigate("研究稿件");
+  if (!page.url().includes("/project/manuscript")) await (await projectSection(page, "研究稿件")).click();
   await expect(panel()).toBeVisible();
   await expect(panel().getByRole("heading", { name: "章节结构", exact: true })).toBeVisible({ timeout: 120_000 });
   const catalog = await command("manuscripts"), entry = catalog.manuscripts.find((m) => m.manuscriptId === manuscriptId);
@@ -166,8 +167,8 @@ const seedLiterature = async () => {
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
   report.syntheticPort = server.address().port;
-  await navigate("研究任务");
-  const details = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first();
+  await (await projectSection(page, "研究任务")).click();
+  await ensureHostPanel(page); const details = page.locator("details").filter({ hasText: "外部助手接入与能力" }).first();
   if (!await details.evaluate((n) => n.open)) await details.locator("summary").click();
   await click(page, "发现本机入口");
   const card = page.getByRole("region", { name: "Pi CLI", exact: true });
@@ -202,7 +203,7 @@ const syntheticEntries = (updated = false) => [
   { id: "synthetic-same-doi-other-version", "citation-key": "alpha-preprint", type: "article", title: "相同 DOI 的另一个合成版本", author: [{ family: "张", given: "明" }], issued: { "date-parts": [[2022]] }, DOI: "10.1234/synthetic-alpha", version: "preprint" },
 ];
 const importBibliography = async (updated = false) => {
-  await navigate("研究任务");
+  await (await projectSection(page, "研究任务")).click();
   const records = syntheticEntries(updated), inputDigest = sha(Buffer.from(JSON.stringify(records)));
   let reused;
   const before = await command("materials");
@@ -210,6 +211,7 @@ const importBibliography = async (updated = false) => {
     const source = await command("material_source", { candidateId: candidate.id });
     if (JSON.parse(source.text).inputDigest === inputDigest) { reused = candidate; break; }
   }
+  await ensureTaskWorkflow(page, "research");
   const workflow = page.locator("#research-workflow-inputs");
   if (!await workflow.evaluate((n) => n.open)) await workflow.locator(":scope > summary").click();
   const details = page.getByText("文献格式交换与元数据核对", { exact: true }).locator("..");
@@ -221,8 +223,7 @@ const importBibliography = async (updated = false) => {
     await click(details, "保存书目候选并检查冲突");
     await expect(details).toContainText(updated ? "冲突与不同版本关系" : "同 DOI 不同记录或版本");
   }
-  await navigate("材料与来源");
-  await click(page, "重新读取材料");
+  await (await projectSection(page, "材料与来源")).click();
   const listed = await command("materials"), candidates = listed.candidates.filter((c) => c.material.name === "书目记录.json");
   assert.ok(candidates.length > 0);
   const candidate = reused ?? candidates.at(-1);
@@ -309,10 +310,10 @@ const prepareAndSaveExports = async (adopted, prefix) => {
 const appearance = async (name, focus) => {
   report.appearance ??= [];
   for (const english of [false, true]) {
-    await click(page, english ? "EN" : "中文");
+    await switchLanguage(page, english ? "en" : "zh-CN");
     for (const [theme, zh, en] of [["light", "浅色", "Light"], ["dark", "深色", "Dark"], ["high_contrast", "高对比", "High contrast"]]) for (const width of [1100, 1440]) {
       await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setContentSize(width, 1000), width);
-      await click(page, english ? "Appearance" : "外观");
+      await openPreferences(page);
       await page.getByRole("radio", { name: english ? en : zh, exact: true }).check();
       await click(page, english ? "Apply appearance" : "应用外观");
       await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
@@ -326,8 +327,8 @@ const appearance = async (name, focus) => {
       await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
     }
   }
-  await click(page, "中文");
-  await click(page, "外观"); await page.getByRole("radio", { name: "浅色", exact: true }).check(); await click(page, "应用外观");
+  await switchLanguage(page, "zh-CN");
+  await openPreferences(page); await page.getByRole("radio", { name: "浅色", exact: true }).check(); await click(page, "应用外观");
 };
 const bindingJourney = async () => {
   if (!report.bibliographyV1) { report.bibliographyV1 = await importBibliography(); await checkpoint("adopted-bibliography-ready"); }

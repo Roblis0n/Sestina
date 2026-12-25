@@ -118,7 +118,7 @@ try {
     await page.getByRole("link", { name: "Project", exact: true }).click();
     assert.ok((await page.locator(".task-list li").count()) <= 50);
     await page
-      .getByRole("button", { name: "Switch project", exact: true })
+      .getByRole("button", { name: /^Switch project/ })
       .click();
     await expect(
       page.getByRole("heading", { name: "Open your research", exact: true }),
@@ -169,7 +169,7 @@ try {
     "50-continuous-scroll-inputs-no-long-task-over-200ms-and-paginated-list",
   );
   await page
-    .getByRole("button", { name: "Switch project", exact: true })
+    .getByRole("button", { name: /^Switch project/ })
     .click();
   async function measureMaintenance(
     action: string,

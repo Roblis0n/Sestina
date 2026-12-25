@@ -1,32 +1,46 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  agentFail, agentId, agentInt, kernelHash, kernelId, kernelRecord, kernelSha,
+  AgentFault, KernelFault, agentFail, agentId, agentInt, kernelHash, kernelId, kernelRecord, kernelSha,
   kernelText, parseKernelReceipt, parseKernelReview, parseMaterialSourceRef,
-  parseResultsSourceRef,
+  parseResultsSourceRef, resultsSourceId,
   parseManuscriptDocument, parseManuscriptSelection, parseManuscriptDraftConfig,
   parseManuscriptDraftPayload, manuscriptBlockDigest, manuscriptDraftDigest,
-  manuscriptReferenceId, manuscriptCitationReferenceId, manuscriptBibliographyReferenceId, renderManuscriptMarkdown, buildResultsBindings, olsComparisonPresentation, calibrateOlsComparisonAuthorBlock,
+  manuscriptReferenceId, manuscriptCitationReferenceId, manuscriptBibliographyReferenceId, renderManuscriptMarkdown, buildResultsBindings, figureBindings, figureResultsSources, olsComparisonPresentation, calibrateOlsComparisonAuthorBlock,
   parseBibliographyEntry, projectBibliographyEntry, type BibliographyEntry, type BibliographyConflict, type BibliographyBinding, type BibliographyManuscriptProjection,
   type ManuscriptDocument, type ManuscriptSection, type ManuscriptBlock,
+  type ManuscriptEditRecord, type ManuscriptEditInput,
+  parseManuscriptStatementReview, manuscriptStatementReviewTextMatches, type ManuscriptStatementReview,
   type ManuscriptSelection, type ManuscriptDraftConfig, type ManuscriptDraftBlockInput,
   type ManuscriptReference, type ResultsNumericBinding, type ManuscriptDesignConstraints,
+  type ResultsAuthorStatementDecision, type ResultsSourceRef,
   type ManuscriptCitation, type ManuscriptCitationSource, type ManuscriptCitationRemap,
   parseManuscriptExternalSnapshot, parseManuscriptExternalMappings, parseManuscriptExternalResolutions,
-  type ManuscriptExternalSnapshot, type ManuscriptExternalFormatBlock, type ManuscriptExternalMapping,
+  parseManuscriptExternalWordRevisionIds, applyManuscriptExternalWordRevisions,
+  type ManuscriptExternalSnapshot, type ManuscriptExternalFormatBlock, type ManuscriptExternalMapping, type ManuscriptExternalWordRevision,
 } from "@sestina/research";
-import type { StorageDatabase } from "@sestina/storage";
+import { withReadSnapshot, type StorageDatabase } from "@sestina/storage";
 import { createKernelRepositories, readKernelSnapshot } from "@sestina/research-store";
 import { KernelMaterials, MaterialFault, withMaterialVerificationMemo, withMaterialVerificationScope, type MaterialCandidate } from "./kernel-materials.js";
 import { KernelDesigns } from "./kernel-designs.js";
 import { KernelManuscriptAuthorEvidence } from "./kernel-manuscript-author-evidence.js";
 import { KernelLiterature } from "./kernel-literature.js";
-import { KernelResults, resolveResultsSource } from "./kernel-results.js";
+import { descriptiveInterpretationId, KernelResults, resolveResultsSource } from "./kernel-results.js";
+import { compareAnalysisTableJoinResults } from "./kernel-analysis-table-join-comparison.js";
 import { KernelFigures } from "./kernel-figures.js";
 import { KernelReproduction } from "./kernel-reproduction.js";
+import { buildExecutedMethodText } from "./kernel-manuscript-method-text.js";
+import { readManuscriptExecutedMethodEvidence } from "./kernel-manuscript-executed-method-evidence.js";
+import { projectManuscriptMappingBasis } from "./kernel-manuscript-mapping-basis.js";
+import { changedManuscriptSentence, matchHistoricalResultsReview } from "./kernel-manuscript-results-review.js";
 import { projectBrief } from "./kernel-brief.js";
 import { createManuscriptExportProjection, type ManuscriptExportFigureInput, type ManuscriptExportProjection } from "./manuscript-document-export.js";
-import { ManuscriptExternalFormatError, parseExternalManuscriptSnapshot } from "./manuscript-external-format.js";
+import { ManuscriptExternalFormatError, parseExternalManuscriptSnapshot, renderManuscriptHandoffMarkdown } from "./manuscript-external-format.js";
+import { mergeManuscriptWordRevisions, type ManuscriptWordMerge } from "./manuscript-word-merge.js";
+import { manuscriptEditAllowed, manuscriptEditSourceDigest, sameManuscriptFields } from "./manuscript-collation.js";
 import { parseManuscriptExternalFormatResult } from "@sestina/research";
+import { correctionFigure, historicalMethodText, validatePaperEdits, type PaperInput } from "./kernel-paper-revision.js";
+import { paperEvidence } from "./kernel-paper-evidence.js";
+import { verifyObservationCorrectionPairs } from "./kernel-observation-correction.js";
 
 const id = (prefix: string, seed: unknown) => `${prefix}${kernelHash(seed).slice(0, 32)}`;
 const researchId = (prefix: string, seed: unknown) => {
@@ -41,13 +55,27 @@ const citationReferenceIds = (block: ManuscriptBlock) => [...block.citations.map
 const requestPrefix = "manuscript:";
 const externalSnapshotPrefix = `${requestPrefix}external:snapshot:`;
 const externalSavePrefix = `${requestPrefix}external:save:`;
+const externalSaveQueues = new WeakMap<StorageDatabase, Promise<unknown>>();
 const externalSnapshotRequest = (snapshotId: string) => `${externalSnapshotPrefix}${snapshotId}`;
 const externalRawRequest = (snapshotId: string) => `${requestPrefix}external:raw:${snapshotId}`;
 const externalSaveRequest = (snapshotId: string, requestId: string) => `${externalSavePrefix}${snapshotId}:${kernelHash(requestId).slice(0, 32)}`;
 const byteDigest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const externalLocator = (locator: ManuscriptExternalFormatBlock["locator"] | undefined) => locator ? typeof locator === "string" ? locator : JSON.stringify(locator) : undefined;
-const numericTokens = (text: string) => text.match(/[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s*(?:%|％|[\p{L}μµ°][\p{L}\p{N}μµ°/%·^.-]*))?/gu) ?? [];
+const legacyNumericTokens = (text: string) => text.match(/[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)(?:\s*(?:%|％|[\p{L}μµ°][\p{L}\p{N}μµ°/%·^.-]*))?/gu) ?? [];
+const symbolicNumericUnit = /^(?:%|％|‰|℃|℉|°[CF])/u;
+const scientificNumericUnit = /^(?:[munpµμcdkMGT]?(?:g|L|l|m|s|A|K|mol|Hz|Pa|N|J|W|V|Ω|ohm)|min|hr|days?|years?)(?:[/·*](?:[munpµμcdkMGT]?(?:g|L|l|m|s|A|K|mol|Hz|Pa|N|J|W|V|Ω)|min)(?:\^?-?\d+)?)?(?![A-Za-z])/u;
+const chineseNumericUnit = /^(?:毫克|微克|千克|公斤|克|毫升|升|毫米|厘米|千米|公里|米|毫秒|小时|秒|分钟|天|年|分)(?=$|[^\p{Script=Han}]|[的时为与和])/u;
+function numericTokens(text: string, block: ManuscriptBlock) {
+  const knownUnits = block.bindings.flatMap(binding => binding.unit?.trim() ? [binding.unit.trim()] : []).sort((a, b) => b.length - a.length);
+  return [...text.matchAll(/[+-]?(?:\d+(?:[.,]\d+)*|\.\d+)/gu)].map(match => {
+    const suffix = text.slice(match.index + match[0].length).trimStart();
+    const knownUnit = knownUnits.find(unit => suffix.startsWith(unit) && !/[\p{L}]/u.test(suffix.charAt(unit.length)));
+    return { value: match[0], unit: knownUnit ?? symbolicNumericUnit.exec(suffix)?.[0] ?? scientificNumericUnit.exec(suffix)?.[0] ?? chineseNumericUnit.exec(suffix)?.[0] ?? "" };
+  });
+}
+export const numericOrUnitChanged = (before: string, after: string, block: ManuscriptBlock) => kernelHash(numericTokens(before, block)) !== kernelHash(numericTokens(after, block));
 const blockContent = (text: string, caption?: string, explanation?: string) => ({ text, caption: caption ?? null, explanation: explanation ?? null });
+const isDescriptiveAuthorStatement = (block: ManuscriptBlock) => block.sourceBlockId === descriptiveInterpretationId && block.basis === "author_claim" && Boolean(block.resultMaterialRef);
 interface BibliographyBundle { entries: BibliographyEntry[]; conflicts: BibliographyConflict[] }
 function parseBibliographyBundle(input: unknown): BibliographyBundle {
   const bundle = kernelRecord(input, ["schemaVersion", "entries", "addedIds", "conflicts", "inputDigest", "totalImported"]);
@@ -67,16 +95,23 @@ function parseBibliographyBundle(input: unknown): BibliographyBundle {
   if (kernelHash(conflicts) !== kernelHash(expected)) agentFail("relation_mismatch");
   return { entries, conflicts };
 }
-const blockAuthority = (sectionId: string, block: ManuscriptBlock) => kernelHash({
+
+export function readManuscriptMappingBasis(db: StorageDatabase, projectId: string, input: unknown) {
+  return new KernelManuscripts(db, projectId).mappingBasis(input);
+}
+
+const blockAuthority = (sectionId: string, block: ManuscriptBlock, wordSource = false) => kernelHash({
   sectionId, kind: block.kind, basis: block.basis, sourceRefs: block.sourceRefs,
   citations: block.citations.map(({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation }) => ({ sourceKey, start, end, quote, sourceRef, locator, manuscriptLocation })),
-  authorEvidence: block.authorEvidence ?? null, citationIdentity: block.citations.map(c => ({ referenceId: c.referenceId ?? null, authorEvidence: c.authorEvidence ?? null })),
+  authorEvidence: wordSource && block.authorEvidence ? { ...block.authorEvidence, supportStatus: null } : block.authorEvidence ?? null,
+  citationIdentity: block.citations.map(c => ({ referenceId: c.referenceId ?? null, authorEvidence: c.authorEvidence ?? null })),
   citationRemaps: block.citationRemaps ?? [], resultRefs: block.resultRefs, resultSources: block.resultSources,
   ...(block.resultsPresentation ? { resultsPresentation: block.resultsPresentation } : {}),
+  ...(!wordSource && block.statementReview ? { statementReview: block.statementReview } : {}),
   bindings: block.bindings, figureRef: block.figureRef ?? null, planRef: block.planRef ?? null,
   literatureMaterialRef: block.literatureMaterialRef ?? null, resultMaterialRef: block.resultMaterialRef ?? null,
   derivedFromBlocks: block.derivedFromBlocks ?? [], reproductionReportId: block.reproductionReportId ?? null,
-  bindingStatus: block.bindingStatus, updateStatus: block.updateStatus,
+  ...(wordSource ? { sourceBlockId: block.sourceBlockId ?? null } : { bindingStatus: block.bindingStatus, updateStatus: block.updateStatus }),
 });
 const citationSource = (citation: ManuscriptCitation): ManuscriptCitationSource => ({ sourceKey: citation.sourceKey, start: citation.start, end: citation.end, quote: citation.quote, sourceRef: citation.sourceRef, locator: citation.locator });
 const citationSourceKey = (citation: ManuscriptCitationSource) => kernelHash(citation);
@@ -181,6 +216,7 @@ export interface ManuscriptSourceChoice {
   id: string; kind: "brief" | "design" | "figure" | "literature" | "results" | "reproduction" | "revision_evidence" | "source"; title: string;
   artifactId: string | null; revisionId: string | null; candidateId: string | null; draftId: string | null;
   sourceRef: unknown; current: boolean; adopted: boolean; available: boolean; receiptId: string | null; runId: string | null;
+  figureSources?: { role: "old" | "new"; sourceId: string; ref: ResultsSourceRef; projectionDigest: string }[];
 }
 export interface ManuscriptSummary {
   manuscriptId: string; title: string; language: string; draftId: string; version: number; draftIds: string[];
@@ -199,11 +235,28 @@ export interface ManuscriptReproductionCandidate {
 export interface ManuscriptReproductionCandidateIssue {
   reportId: string; status: "not_adopted" | "unverifiable"; reason: string;
 }
+type ResultsMaterialVersion = NonNullable<ManuscriptBlock["resultMaterialRef"]> & { version: number | null };
+export interface ManuscriptAuthorStatement {
+  blockId: string;
+  resultMaterialRef: ResultsMaterialVersion;
+  status: ManuscriptBlock["updateStatus"];
+  review?: { target: ResultsMaterialVersion; decision: ResultsAuthorStatementDecision; reason: string };
+  source?: { text: string; reason: string | null };
+  manuscriptReview?: ManuscriptStatementReview;
+  historicalReview?:
+    | { status: "matched"; text: string; review: { target: ResultsMaterialVersion; decision: ResultsAuthorStatementDecision; reason: string } }
+    | { status: "unmatched"; reason: "text_changed_or_ambiguous" | "output_mismatch" | "source_unavailable" };
+  wordingChange?: { before: string; after: string };
+  judgmentStatus?: "review_required";
+  outputs: { role: "old" | "new" | null; ref: ResultsSourceRef }[];
+}
 export interface ManuscriptUpdateBlockChange {
   blockId: string; oldBlock: ManuscriptBlock; newBlock: ManuscriptBlock; changedFields: string[];
   oldFigure?: ReturnType<KernelManuscripts["figureSummary"]>; newFigure?: ReturnType<KernelManuscripts["figureSummary"]>; figureChangedFields?: string[];
   reproductionConflict?: { authorEdited: boolean; originalText: string; currentText: string; proposedText: string };
   resultConflict?: { authorEdited: boolean; originalText: string; currentText: string; proposedText: string };
+  oldAuthorStatement?: ManuscriptAuthorStatement;
+  newAuthorStatement?: ManuscriptAuthorStatement;
 }
 export interface ManuscriptUpdateChange {
   sourceKey: string; kind: ManuscriptSourceChoice["kind"]; blockIds: string[]; oldRevisionId: string; newRevisionId: string;
@@ -216,6 +269,7 @@ export interface ManuscriptReadResult {
   manuscript: ManuscriptDocument; markdown: string; previewHash: string;
   adoption: ManuscriptAdoption | null; pendingReview: { reviewId: string; draftId: string } | null;
   sourceStates: ManuscriptSourceState[];
+  authorStatements: ManuscriptAuthorStatement[];
 }
 
 export interface ManuscriptBibliographyBindingChoice {
@@ -266,15 +320,23 @@ export interface ManuscriptExternalSnapshotView {
   unsupported: { code: string; message: string; locator?: string }[];
   warnings: { code: string; message: string; locator?: string }[];
   savedDraftIds: string[];
+  savedWordSelections?: { draftId: string; wordRevisionIds: string[] }[];
+  wordRevisionHistory?: ManuscriptWordHistoryRecord[];
+  wordRevisionHistoryIncomplete?: true;
 }
+type ManuscriptWordHistoryRecord = { draftId: string; wordRevisionIds: string[] } & (
+  { kind: "adopted"; adoption: ManuscriptAdoption } | { kind: "draft" | "unconfirmed" }
+);
 export interface ManuscriptExternalCandidateSummary {
   candidateId: string; available: boolean; name?: string; format?: "markdown" | "docx"; createdAt?: string; rawDigest?: string; baselineDraftId?: string; reason?: string;
 }
 export interface ManuscriptExternalComparisonBlock {
   sectionId: string; blockId: string; kind: string; baseText: string; currentText: string; externalText: string;
-  status: "unchanged" | "external_only" | "local_only" | "conflict" | "converged"; impacts: string[];
+  status: "unchanged" | "external_only" | "local_only" | "conflict" | "converged" | "word_merged"; impacts: string[];
   baseFigureCaption?: string; currentFigureCaption?: string; externalFigureCaption?: string;
   baseFigureAuthorExplanation?: string; currentFigureAuthorExplanation?: string; externalFigureAuthorExplanation?: string;
+  wordRevisions?: readonly ManuscriptExternalWordRevision[];
+  wordMerge?: ManuscriptWordMerge;
 }
 export interface ManuscriptExternalComparison {
   snapshot: ManuscriptExternalSnapshotView;
@@ -372,33 +434,54 @@ export class KernelManuscripts {
 
   /** Build manuscript evidence only from a verified, exact adopted figure revision. */
   private adoptedFigure(ref: { artifactId: string; revisionId: string }) {
+    return withMaterialVerificationMemo(this.db, this.projectId, "manuscript-figure:" + JSON.stringify([ref.artifactId, ref.revisionId]),
+      () => this.verifyAdoptedFigure(ref));
+  }
+  private verifyAdoptedFigure(ref: { artifactId: string; revisionId: string }) {
     const read = this.figures.readAdopted(ref), figure = read.document;
-    if (!read.adoption || figure.projectId !== this.projectId || read.adoption.artifactId !== ref.artifactId || read.adoption.revisionId !== ref.revisionId ||
-      figure.spec.source.sourceId !== figure.plotData.sourceId || kernelHash(figure.spec.source.ref) !== kernelHash(figure.plotData.sourceRef) ||
-      figure.spec.source.projectionDigest !== kernelHash(figure.spec.source.projection) || figure.plotData.projectionDigest !== figure.spec.source.projectionDigest)
+    if (!read.adoption || figure.projectId !== this.projectId || read.adoption.artifactId !== ref.artifactId || read.adoption.revisionId !== ref.revisionId)
       agentFail("result_unproven");
-    const sourceRef = parseResultsSourceRef(figure.spec.source.ref), projection = resolveResultsSource(new KernelResults(this.db, this.projectId).runs, sourceRef);
-    if (kernelHash(projection) !== kernelHash(figure.spec.source.projection)) agentFail("result_unproven");
-    const bindings = uniq(figure.plotData.points.flatMap(point =>
-      [point.binding, point.standardDeviationBinding, ...(point.contrastInterval ? [point.contrastInterval.lowerBinding, point.contrastInterval.upperBinding] : [])].filter((binding): binding is ResultsNumericBinding => binding !== null)), binding => binding.id);
+    const sources = figureResultsSources(figure.spec), runs = new KernelResults(this.db, this.projectId).runs;
+    const resultSources = sources.map(source => {
+      const ref = parseResultsSourceRef(source.ref), projection = resolveResultsSource(runs, ref);
+      if (kernelHash(projection) !== kernelHash(source.projection) || source.projectionDigest !== kernelHash(source.projection)) agentFail("result_unproven");
+      const plotSource = figure.plotData.kind === "group-mean-comparison"
+        ? source.role === "old" ? figure.plotData.sources.old : source.role === "new" ? figure.plotData.sources.new : agentFail("result_unproven")
+        : { sourceId: figure.plotData.sourceId, ref: figure.plotData.sourceRef, projectionDigest: figure.plotData.projectionDigest };
+      if (plotSource.sourceId !== source.sourceId || kernelHash(plotSource.ref) !== kernelHash(ref) || plotSource.projectionDigest !== source.projectionDigest) agentFail("result_unproven");
+      return projection;
+    });
+    const resultRefs = sources.map(source => parseResultsSourceRef(source.ref));
+    const bindings = uniq([...figureBindings(figure.plotData)], binding => binding.id);
     for (const binding of bindings) {
+      const projection = resultSources.find(source => source.sourceId === binding.sourceId) ?? agentFail("result_unproven");
       const canonical = buildResultsBindings(projection, [binding.metric], binding.group === null ? [] : [binding.group], binding.groupKind === "missing").find(candidate => candidate.id === binding.id);
       if (!canonical || kernelHash(canonical) !== kernelHash(binding)) agentFail("result_unproven");
     }
-    return { read, figure, resultRefs: [sourceRef], resultSources: [projection], bindings };
+    return { read, figure, resultRefs, resultSources, bindings };
   }
 
   /** @internal */
   figureSummary(ref: { artifactId: string; revisionId: string }) {
-    const { figure } = this.adoptedFigure(ref), method = figure.spec.source.projection.method, preparation = "preparation" in method ? method.preparation : null;
-    return {
-      figureRef: { artifactId: ref.artifactId, revisionId: ref.revisionId }, title: figure.spec.title, metric: figure.spec.metric,
-      ...(figure.spec.termId === undefined ? {} : { termId: figure.spec.termId }),
-      groups: figure.spec.groups, sourceRef: figure.spec.source.ref,
-      source: { sourceId: figure.spec.source.sourceId, method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates, ...(method.id === "welch-two-sample" ? { comparison: method.comparison, independence: method.independence, algorithm: method.algorithm } : method.id === "ols-hc3" ? { independence: method.independence, algorithm: method.algorithm } : {}) },
+    const { figure } = this.adoptedFigure(ref);
+    const sources = figureResultsSources(figure.spec).map(({ role, sourceId, ref: sourceRef, projection, projectionDigest }) => {
+      const method = projection.method, preparation = "preparation" in method ? method.preparation : null;
+      return { role, sourceRef, source: { sourceId, method: { id: method.id, version: method.version, variables: method.variables, missing: method.missing, duplicates: method.duplicates,
+        ...(method.id === "welch-two-sample" ? { comparison: method.comparison, independence: method.independence, algorithm: method.algorithm } : method.id === "ols-hc3" ? { independence: method.independence, algorithm: method.algorithm } : {}) },
         preparation: preparation ? { numericConversion: preparation.numericConversion, missingMarkers: preparation.missingMarkers, dictionary: preparation.dictionary } : null,
-        preparationCommitment: figure.spec.source.projection.preparationCommitment ?? null, projectionDigest: figure.spec.source.projectionDigest },
-      values: figure.plotData.points.map(point => ({ label: point.label, rawValue: point.rawValue, valueDisplay: point.valueDisplay, effectiveN: point.effectiveN, unit: point.unit, undefinedReason: point.undefinedReason, ...(point.binding.termId ? { termId: point.binding.termId } : {}), ...(point.binding.modelId ? { modelId: point.binding.modelId } : {}), ...(point.contrastInterval ? { confidenceLevel: point.contrastInterval.confidenceLevel, lower: point.contrastInterval.lower, upper: point.contrastInterval.upper } : {}) })),
+        preparationCommitment: projection.preparationCommitment ?? null, projectionDigest } };
+    });
+    const first = sources[0] ?? agentFail("result_unproven"), plotData = figure.plotData;
+    const values = plotData.kind === "group-mean-comparison"
+      ? plotData.rows.flatMap(row => [row.old, row.new].map(side => ({ identity: row.identity, role: side.role, label: `${row.label} (${side.role === "old" ? plotData.oldLabel : plotData.newLabel})`,
+        rawValue: side.rawValue, valueDisplay: side.valueDisplay, effectiveN: side.effectiveN, unit: side.binding?.unit ?? null, undefinedReason: side.reason })))
+      : plotData.points.map(point => ({ label: point.label, rawValue: point.rawValue, valueDisplay: point.valueDisplay, effectiveN: point.effectiveN, unit: point.unit, undefinedReason: point.undefinedReason, ...(point.binding.termId ? { termId: point.binding.termId } : {}), ...(point.binding.modelId ? { modelId: point.binding.modelId } : {}), ...(point.contrastInterval ? { confidenceLevel: point.contrastInterval.confidenceLevel, lower: point.contrastInterval.lower, upper: point.contrastInterval.upper } : {}) }));
+    return {
+      figureRef: { artifactId: ref.artifactId, revisionId: ref.revisionId }, title: figure.spec.title, caption: figure.spec.caption,
+      altText: figure.spec.altText, authorExplanation: figure.spec.authorExplanation, metric: figure.plotData.metric,
+      ...(figure.spec.kind === "group-mean-comparison" || figure.spec.termId === undefined ? {} : { termId: figure.spec.termId }),
+      groups: figure.spec.groups, sourceRef: first.sourceRef, source: first.source,
+      ...(figure.spec.kind === "group-mean-comparison" ? { sources } : {}), values,
       plotDataDigest: figure.plotData.plotDataDigest, specDigest: kernelHash(figure.spec), svgDigest: figure.assets.svg.digest, svgBytes: figure.assets.svg.bytes,
       pngDigest: figure.assets.png.digest, pngBytes: figure.assets.png.bytes, pngWidth: figure.assets.png.width, pngHeight: figure.assets.png.height,
     };
@@ -412,8 +495,12 @@ export class KernelManuscripts {
     );
   }
   private docs(manuscriptId?: string) {
+    return withMaterialVerificationMemo(this.db, this.projectId, "manuscript-documents:" + (manuscriptId ?? ""), () => this.readDocuments(manuscriptId));
+  }
+  private readDocuments(manuscriptId?: string) {
     const found: { candidate: MaterialCandidate; document: ManuscriptDocument; requestId: string; status: string }[] = [];
-    const rows = this.rows().filter(row => row.request_id.startsWith(`${requestPrefix}draft:`)), candidates = this.materials.candidates(rows.map(row => row.candidate_id));
+    const draftPrefix = manuscriptId ? `${requestPrefix}draft:${manuscriptId}:` : `${requestPrefix}draft:`;
+    const rows = this.rows().filter(row => row.request_id.startsWith(draftPrefix)), candidates = this.materials.candidates(rows.map(row => row.candidate_id));
     for (const [index, row] of rows.entries()) {
       try {
         const candidate = candidates[index]; if (!candidate) agentFail("corrupt_state");
@@ -431,6 +518,10 @@ export class KernelManuscripts {
   }
   private doc(manuscriptId: string, draftId?: string) {
     kernelId(manuscriptId, "rman_"); if (draftId !== undefined) agentId(draftId);
+    return withMaterialVerificationMemo(this.db, this.projectId, "manuscript-record:" + JSON.stringify([manuscriptId, draftId]),
+      () => this.readDocument(manuscriptId, draftId));
+  }
+  private readDocument(manuscriptId: string, draftId?: string) {
     let record: ReturnType<KernelManuscripts["docs"]>[number] | undefined;
     if (draftId) {
       const requestId = `${requestPrefix}draft:${manuscriptId}:${draftId}`,
@@ -448,11 +539,11 @@ export class KernelManuscripts {
     if (!record) agentFail("relation_mismatch");
     return record;
   }
-  private externalSnapshotRecord(candidateId: unknown) {
+  private externalSnapshotRecord(candidateId: unknown, storedPresentation = false) {
     if (typeof candidateId !== "string" || !/^mat_[a-f0-9]{32}$/.test(candidateId)) agentFail("invalid_record");
     const row = this.rows().find((item) => item.candidate_id === candidateId);
     if (!row?.request_id.startsWith(externalSnapshotPrefix)) agentFail("relation_mismatch");
-    return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-external-snapshot:${candidateId}`, () => {
+    return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-external-snapshot:${candidateId}:${storedPresentation}`, () => {
       const candidate = this.materials.candidate(candidateId), json = this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8");
       let snapshot: ManuscriptExternalSnapshot;
       try { snapshot = parseManuscriptExternalSnapshot(JSON.parse(json), this.projectId); } catch { return agentFail("corrupt_state"); }
@@ -467,33 +558,95 @@ export class KernelManuscripts {
       const adoption = this.adoptionFor(snapshot.manuscriptId, snapshot.baseline.draftId);
       if (adoption?.artifactId !== snapshot.baseline.artifactId || adoption.revisionId !== snapshot.baseline.revisionId ||
         adoption.receiptId !== snapshot.baseline.receiptId || adoption.revisionDigest !== snapshot.baseline.revisionDigest) agentFail("authority_required");
-      const projection = this.exportProjection({ manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
+      const identity = { manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId };
+      let projection = this.exportProjectionInVerificationScope(identity, storedPresentation ? "stored" : "current");
+      if (!storedPresentation && projection.projectionHash !== snapshot.baseline.projectionHash)
+        projection = this.exportProjectionInVerificationScope(identity, "stored");
+      if (projection.projectionHash !== snapshot.baseline.projectionHash && this.hasExportedAuthorStatements(projection))
+        projection = this.exportProjectionInVerificationScope(identity, "legacy");
       if (projection.projectionHash !== snapshot.baseline.projectionHash) agentFail("manuscript_binding_changed");
       return { candidate, snapshot, raw, rawBytes, baseline, projection };
     });
   }
-  private externalSavedDraftIds(snapshotCandidateId: string) {
-    const saved = new Set<string>();
-    for (const row of this.rows()) {
-      if (!row.request_id.startsWith(externalSavePrefix)) continue;
+  private externalSavedDrafts(snapshotCandidateId: string, snapshot: ManuscriptExternalSnapshot) {
+    const rows = this.rows(), saved = new Set<string>(), savedCandidates = new Set<string>();
+    const history: ManuscriptWordHistoryRecord[] = [], wordSelections = new Map<string, string[]>(),
+      wordBlocks = snapshot.blocks.filter(block => block.wordRevisions?.length),
+      knownRevisionIds = new Set(wordBlocks.flatMap(block => (block.wordRevisions ?? []).map(revision => revision.id)));
+    let incomplete = false;
+    for (const row of rows) {
+      if (!row.request_id.startsWith(`${externalSavePrefix}${snapshot.snapshotId}:`)) continue;
       try {
         const candidate = this.materials.candidate(row.candidate_id), raw = JSON.parse(this.materials.blob(candidate.material.parsed.digest, candidate.material.parsed.bytes).toString("utf8")) as Record<string, unknown>;
-        if (raw.format !== "sestina-manuscript-external-save" || raw.schemaVersion !== "1.0.0" || raw.snapshotCandidateId !== snapshotCandidateId || raw.changed !== true || typeof raw.draftId !== "string") continue;
-        if (!candidate.material.derivedFromCandidateIds?.includes(snapshotCandidateId)) continue;
-        const draft = this.doc(String(raw.manuscriptId), raw.draftId);
-        if (draft.document.manuscriptId === raw.manuscriptId) saved.add(raw.draftId);
-      } catch { /* a forgotten or unavailable snapshot/save receipt is not recoverable evidence */ }
+        if (raw.format !== "sestina-manuscript-external-save" || raw.schemaVersion !== "1.0.0" || raw.snapshotCandidateId !== snapshotCandidateId || raw.snapshotId !== snapshot.snapshotId ||
+          raw.manuscriptId !== snapshot.manuscriptId || raw.rawCandidateId !== snapshot.rawCandidateId || !candidate.material.derivedFromCandidateIds?.includes(snapshotCandidateId)) agentFail("corrupt_state");
+        if (raw.changed === false) continue;
+        if (raw.changed !== true || typeof raw.draftId !== "string" || typeof raw.headDraftId !== "string") agentFail("corrupt_state");
+        const draft = this.doc(snapshot.manuscriptId, raw.draftId), wordRevisionIds = [...parseManuscriptExternalWordRevisionIds(raw.wordRevisionIds)],
+          resolutions = parseManuscriptExternalResolutions(raw.resolutions), mappings = parseManuscriptExternalMappings(raw.mappings);
+        if (draft.document.parentDraftId !== raw.headDraftId || draft.document.previousDraftId !== raw.headDraftId ||
+          !draft.candidate.material.derivedFromCandidateIds?.includes(snapshotCandidateId) || !candidate.material.derivedFromCandidateIds.includes(draft.candidate.id) ||
+          wordRevisionIds.some(revisionId => !knownRevisionIds.has(revisionId)) ||
+          kernelHash({ candidateId: snapshotCandidateId, expectedHeadDraftId: raw.headDraftId, previewHash: raw.previewHash, mappings, resolutions,
+            ...(wordRevisionIds.length ? { wordRevisionIds } : {}) }) !== raw.inputHash) agentFail("corrupt_state");
+        saved.add(raw.draftId);
+        savedCandidates.add(draft.candidate.id);
+        if (!wordRevisionIds.length) {
+          if (wordBlocks.some(block => resolutions.some(choice => choice.sectionId === block.sectionId && choice.blockId === block.blockId && choice.choice !== "local"))) incomplete = true;
+          continue;
+        }
+        if (wordSelections.has(raw.draftId)) continue;
+        wordSelections.set(raw.draftId, wordRevisionIds);
+        const draftId = raw.draftId;
+        try {
+          const artifact = this.materials.list().artifacts.find(item => item.id === snapshot.baseline.artifactId),
+            marker = artifact?.revisions.find(item => item.managedMaterial?.manuscript?.draftId === draftId),
+            adoption = this.adoptionFor(snapshot.manuscriptId, draftId);
+          if (!adoption || adoption.artifactId !== artifact?.id || adoption.revisionId !== marker?.id || artifact.tombstone) {
+            history.push({ draftId, wordRevisionIds, kind: marker || adoption || !artifact || artifact.tombstone ? "unconfirmed" : "draft" });
+            continue;
+          }
+          const parentAdoption = this.adoptionFor(snapshot.manuscriptId, raw.headDraftId);
+          if (!parentAdoption || marker.parentRevisionId !== parentAdoption.revisionId || parentAdoption.artifactId !== artifact.id) agentFail("corrupt_state");
+          const parent = this.doc(snapshot.manuscriptId, raw.headDraftId).document, baseline = this.doc(snapshot.manuscriptId, snapshot.baseline.draftId).document,
+            applied = new Set<string>();
+          for (const block of wordBlocks) {
+            const selected = (block.wordRevisions ?? []).filter(revision => wordRevisionIds.includes(revision.id));
+            if (!selected.length || !resolutions.some(choice => choice.sectionId === block.sectionId && choice.blockId === block.blockId && choice.choice === "external")) continue;
+            const baseBlock = flatten(baseline).find(entry => entry.section.id === block.sectionId && entry.block.id === block.blockId),
+              parentBlock = flatten(parent).find(entry => entry.block.id === block.blockId),
+              savedBlock = flatten(draft.document).find(entry => entry.block.id === block.blockId);
+            if (!baseBlock || !parentBlock || !savedBlock || block.baseText !== baseBlock.block.text) continue;
+            const sourceMatches = blockAuthority(baseBlock.section.id, baseBlock.block, true) === blockAuthority(parentBlock.section.id, parentBlock.block, true) &&
+              blockAuthority(parentBlock.section.id, parentBlock.block, true) === blockAuthority(savedBlock.section.id, savedBlock.block, true),
+              merge = mergeManuscriptWordRevisions(block.baseText, parentBlock.block.text, selected, sourceMatches);
+            if (merge.kind === "merged" && merge.text !== parentBlock.block.text && merge.text === savedBlock.block.text) for (const revision of selected) applied.add(revision.id);
+          }
+          const adopted = wordRevisionIds.filter(revisionId => applied.has(revisionId)), unknown = wordRevisionIds.filter(revisionId => !applied.has(revisionId));
+          if (adopted.length) history.push({ draftId, wordRevisionIds: adopted, kind: "adopted", adoption });
+          if (unknown.length) history.push({ draftId, wordRevisionIds: unknown, kind: "unconfirmed" });
+        } catch { history.push({ draftId, wordRevisionIds, kind: "unconfirmed" }); }
+      } catch { incomplete = true; }
     }
-    return [...saved];
+    if (knownRevisionIds.size && !incomplete) {
+      incomplete = rows.some(row => {
+        if (!row.request_id.startsWith(`${requestPrefix}draft:${snapshot.manuscriptId}:`) || savedCandidates.has(row.candidate_id)) return false;
+        try { return this.materials.candidate(row.candidate_id).material.derivedFromCandidateIds?.includes(snapshotCandidateId) ?? false; }
+        catch { return true; }
+      });
+    }
+    return { savedDraftIds: [...saved], ...(wordSelections.size ? { savedWordSelections: [...wordSelections].map(([draftId, wordRevisionIds]) => ({ draftId, wordRevisionIds })) } : {}),
+      ...(history.length ? { wordRevisionHistory: history } : {}), ...(knownRevisionIds.size && incomplete ? { wordRevisionHistoryIncomplete: true as const } : {}) };
   }
   private externalSnapshotView(candidateId: string, snapshot: ManuscriptExternalSnapshot): ManuscriptExternalSnapshotView {
     const issue = (value: ManuscriptExternalSnapshot["unsupported"][number]) => ({ code: value.code, message: value.message, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }),
       unmapped = snapshot.unmapped.map(value => ({ id: value.id, text: value.text, reason: value.reason, ...(externalLocator(value.locator) ? { locator: externalLocator(value.locator) } : {}) }));
+    const saved = this.externalSavedDrafts(candidateId, snapshot);
     return { candidateId, snapshotId: snapshot.snapshotId, format: snapshot.fileFormat, name: snapshot.name, createdAt: snapshot.createdAt, rawDigest: snapshot.rawDigest,
       parserVersion: snapshot.parserVersion, baseline: { manuscriptId: snapshot.manuscriptId, draftId: snapshot.baseline.draftId, artifactId: snapshot.baseline.artifactId,
         revisionId: snapshot.baseline.revisionId, receiptId: snapshot.baseline.receiptId, revisionDigest: snapshot.baseline.revisionDigest },
       authorMetadata: snapshot.authorMetadata, comments: snapshot.comments, unmapped, unsupported: snapshot.unsupported.map(issue), warnings: snapshot.warnings.map(issue),
-      savedDraftIds: this.externalSavedDraftIds(candidateId) };
+      ...saved };
   }
   private externalFormalHead(snapshot: ManuscriptExternalSnapshot) {
     const artifact = this.materials.list().artifacts.find(item => item.id === snapshot.baseline.artifactId && item.kind === "manuscript");
@@ -529,10 +682,21 @@ export class KernelManuscripts {
         kernelHash([...(candidate.material.derivedFromCandidateIds ?? [])].sort()) !== kernelHash(expectedSources) ||
         record.document.parentDraftId !== receipt.headDraftId || record.document.previousDraftId !== receipt.headDraftId) agentFail("corrupt_state");
       const mappings = parseManuscriptExternalMappings(receipt.mappings), resolutions = parseManuscriptExternalResolutions(receipt.resolutions),
-        comparison = this.externalCompare({ candidateId: stored.candidate.id, mappings });
-      if (comparison.head.draftId !== receipt.headDraftId || comparison.previewHash !== receipt.previewHash) agentFail("manuscript_binding_changed");
-      if (kernelHash({ candidateId: stored.candidate.id, expectedHeadDraftId: receipt.headDraftId, previewHash: receipt.previewHash, mappings, resolutions }) !== receipt.inputHash)
+        wordRevisionIds = parseManuscriptExternalWordRevisionIds(receipt.wordRevisionIds),
+        input = { candidateId: stored.candidate.id, mappings, ...(wordRevisionIds.length ? { wordRevisionIds } : {}) };
+      if (kernelHash({ candidateId: stored.candidate.id, expectedHeadDraftId: receipt.headDraftId, previewHash: receipt.previewHash, mappings, resolutions,
+        ...(wordRevisionIds.length ? { wordRevisionIds } : {}) }) !== receipt.inputHash)
         agentFail("corrupt_state");
+      let comparison = this.externalCompare(input);
+      if (comparison.head.draftId !== receipt.headDraftId) agentFail("manuscript_binding_changed");
+      if (comparison.previewHash !== receipt.previewHash) {
+        comparison = withMaterialVerificationScope(this.db, this.projectId, () => this.externalCompareInVerificationScope(input, false, true));
+      }
+      if (wordRevisionIds.length && comparison.previewHash !== receipt.previewHash) {
+        comparison = withMaterialVerificationScope(this.db, this.projectId, () => this.externalCompareInVerificationScope(input, true, true));
+      }
+      if (comparison.previewHash !== receipt.previewHash) agentFail("manuscript_binding_changed");
+      this.validateExternalWordChoices(comparison.blocks, resolutions, wordRevisionIds);
       return true;
     }
     return agentFail("authority_required");
@@ -604,8 +768,157 @@ export class KernelManuscripts {
     }
     return { blocks, unmapped: unmapped.filter(item => !mappings.some(mapping => mapping.unmappedId === item.id)) };
   }
+  /** Read only formally adopted identities for opinion selection. Opening an
+   * actual passage or its evidence still requires the exact manuscript read. */
+  opinionVersions() {
+    const versions = [];
+    const active = new Map<string, string | null>();
+    for (const artifact of this.materials.registeredArtifacts()) {
+      if (artifact.kind !== "manuscript" || artifact.tombstone) continue;
+      for (const revision of artifact.revisions) {
+        const marker = revision.managedMaterial?.manuscript;
+        if (!marker) continue;
+        const { manuscriptId, draftId } = marker;
+        if (artifact.activeRevisionId === revision.id) {
+          active.set(manuscriptId, active.has(manuscriptId) ? null : revision.id);
+        }
+        const { adoption, title, version } = this.deliveryVersion(manuscriptId, draftId);
+        if (adoption?.artifactId !== artifact.id || adoption.revisionId !== revision.id) agentFail("receipt_mismatch");
+        versions.push({ manuscriptId, draftId, title, version, artifactId: artifact.id,
+          revisionId: revision.id, receiptId: adoption.receiptId });
+      }
+    }
+    return { versions: versions.map(item => ({ ...item, current: active.get(item.manuscriptId) === item.revisionId })) };
+  }
+  deliveryVersion(manuscriptId: string, draftId: string) {
+    const { document } = this.doc(manuscriptId, draftId);
+    return { title: document.title, version: document.version, adoption: this.adoptionFor(manuscriptId, draftId) };
+  }
+  editChain(manuscriptId: string) {
+    kernelId(manuscriptId, "rman_");
+    const docs = this.docs(manuscriptId);
+    const records = new Map(docs.map(record => [record.document.draftId, record]));
+    const chain = [];
+    let record = docs.at(-1) ?? agentFail("relation_mismatch");
+    for (;;) {
+      const { document } = record;
+      if (!records.delete(document.draftId)) agentFail("corrupt_state");
+      const adoption = this.adoptionFor(manuscriptId, document.draftId);
+      chain.push({ document, adoption, candidateId: record.candidate.id });
+      if (!document.parentDraftId) break;
+      record = records.get(document.parentDraftId) ?? agentFail("corrupt_state");
+    }
+    return chain.reverse();
+  }
+
+  /** Return a verified draft and its exact parent candidates. The public
+   * save(document) path cannot create, edit or carry an author operation. */
+  prepareAuthorEdit(manuscriptId: string, draftId: string, authorEdit: ManuscriptEditRecord, edits: readonly ManuscriptEditInput[]) {
+    const latest = this.doc(manuscriptId).document;
+    if (latest.draftId !== (authorEdit.retainedDraftId ?? authorEdit.baseDraftId) || this.pendingFor(manuscriptId, latest.draftId))
+      agentFail("stale_revision");
+    const base = this.doc(manuscriptId, authorEdit.baseDraftId);
+    const previous = base.document;
+    const byBlock = new Map(edits.map(edit => [edit.blockId, edit]));
+    const sections = previous.sections.map(section => ({ ...section, blocks: section.blocks.map((block): ManuscriptBlock => {
+      const edit = byBlock.get(block.id);
+      if (!edit) return block;
+      if (!manuscriptEditAllowed(block) || !sameManuscriptFields(block.text, edit.text)) agentFail("manuscript_scope_violation");
+      const source = this.projectBlock(previous, block.id) ?? agentFail("manuscript_binding_changed");
+      const retained = block.statementReview && manuscriptStatementReviewTextMatches(edit.text, block.statementReview.text);
+      // Keep the frozen computation and its references. A rewritten account
+      // of an executed procedure is the author's prose, never an execution.
+      return { ...block, text: edit.text,
+        basis: block.basis === "missing" || block.kind === "methods" ? "author_claim" : block.basis,
+        bindingStatus: "unverified", updateStatus: "current", editKind: "interpretation",
+        ...(!retained && block.statementReview ? { statementReview: undefined } : {}),
+        editOrigin: { kind: "author", runId: null, candidateId: null, baseDraftId: previous.draftId, baseBlockDigest: source.blockDigest } };
+    }) }));
+    const version = this.docs(manuscriptId).reduce((value, row) => Math.max(value, row.document.version), latest.version) + 1;
+    const document = parseManuscriptDocument({ ...previous, draftId, version,
+      parentDraftId: previous.draftId, previousDraftId: previous.draftId, sections, authorEdit }, this.projectId);
+    this.validateDocumentEvidence(document);
+    const origins = authorEdit.reply ? [authorEdit.reply.roundCandidateId, authorEdit.reply.draftCandidateId] : [];
+    if (authorEdit.collation) origins.push(authorEdit.collation.candidateId);
+    return { document, derivedFromCandidateIds: [...new Set([...this.documentCandidateDependencies(document, base.candidate.id), ...origins])] };
+  }
+  preparePaperCorrection(manuscriptId: string, draftId: string, operation: ManuscriptEditRecord, input: PaperInput) {
+    const base = this.doc(manuscriptId);
+    if (base.document.draftId !== operation.baseDraftId || this.pendingFor(manuscriptId, operation.baseDraftId))
+      agentFail("stale_revision");
+    const document = this.paperDocument(base.document, draftId, operation, input);
+    this.validateDocumentEvidence(document);
+    const parents = this.documentCandidateDependencies(document, base.candidate.id);
+    for (const ref of [input.figure, input.results]) parents.push(this.materials.read(ref).material.candidateId);
+    return { document, derivedFromCandidateIds: [...new Set(parents)] };
+  }
+
+  /** Rebuild on Review from the exact formal parent and the two new formal
+   * objects. No section, author association or copy of a table is trusted. */
+  private paperDocument(parent: ManuscriptDocument, draftId: string, operation: ManuscriptEditRecord, input: PaperInput) {
+    const correction = operation.correction ?? agentFail("relation_mismatch");
+    const prior = parent.selection.results ?? agentFail("relation_mismatch");
+    if (operation.baseDraftId !== parent.draftId ||
+        this.adoptionFor(parent.manuscriptId, parent.draftId)?.revisionId !== operation.baseRevisionId)
+      agentFail("manuscript_binding_changed");
+    const base = this.readResultsMaterial(prior), target = this.readResultsMaterial(input.results);
+    const previousPair = base.results.document.comparison, nextPair = target.results.document.comparison;
+    if (!previousPair?.tableJoin || !nextPair?.tableJoin || kernelHash(target.provenance.target ?? null) !== kernelHash(prior) ||
+        input.results.artifactId !== prior.artifactId || target.provenance.candidateId !== base.provenance.candidateId ||
+        target.results.document.previousDraftId !== base.provenance.draftCandidateId) agentFail("results_binding_changed");
+    const before = [previousPair.oldSource.ref, previousPair.newSource.ref];
+    const after = [nextPair.oldSource.ref, nextPair.newSource.ref];
+    const { correction: verified } = verifyObservationCorrectionPairs(this.materials, before, after);
+    if (!this.adoptionFor(parent.manuscriptId, draftId) && (!verified.current ||
+        [input.figure, input.results].some(ref => this.materials.registeredArtifact(ref.artifactId).activeRevisionId !== ref.revisionId)))
+      agentFail("stale_revision");
+    const adopted = this.adoptedFigure(input.figure);
+    if (kernelHash(adopted.resultRefs) !== kernelHash(after)) agentFail("figure_binding_changed");
+    const choices = new Map(correction.choices.map(item => [item.blockId, item.action]));
+    const supplied = new Map(input.edits.map(edit => [edit.blockId, edit.text]));
+    const sections = parent.sections.map(section => ({ ...section, blocks: section.blocks.flatMap((previous): ManuscriptBlock[] => {
+      const action = choices.get(previous.id) ?? agentFail("manuscript_scope_violation");
+      if (action === "retain") return [previous];
+      if (action === "historical") {
+        if (previous.kind !== "methods" || previous.resultRefs.length !== 1 ||
+            before.some(ref => kernelHash(ref) === kernelHash(previous.resultRefs[0]))) agentFail("manuscript_scope_violation");
+        // Only label the exact inherited text. Its earlier run and material references must remain unchanged.
+        return [{ ...previous, text: historicalMethodText(parent.language, previous.text) }];
+      }
+      if (action === "remove") return [];
+      if (action === "replace") {
+        if (previous.kind === "table") return [{ ...this.resultReplacement(previous, input.results, "replace").block,
+          tableTitle: input.tableTitle }];
+        if (previous.kind !== "figure" || !previous.figureRef ||
+            this.adoptedFigure(previous.figureRef).figure.draftId !== adopted.figure.parentDraftId) agentFail("figure_binding_changed");
+        const spec = adopted.figure.spec;
+        return [{ ...this.figureReplacement(previous, input.figure), updateStatus: "current",
+          figureCaption: spec.caption, figureAltText: spec.altText, figureAuthorExplanation: spec.authorExplanation }];
+      }
+      let block: ManuscriptBlock;
+      if (previous.kind === "methods") {
+        const index = before.findIndex(ref => kernelHash(previous.resultRefs[0] ?? null) === kernelHash(ref));
+        const selected = index === 0 ? nextPair.oldSource : index === 1 ? nextPair.newSource : agentFail("relation_mismatch");
+        const proof = readManuscriptExecutedMethodEvidence(this.db, this.projectId, selected, index === 1 ? nextPair.oldSource.ref : undefined);
+        block = { ...previous, sourceRefs: proof.sourceRefs, resultSources: [proof.source], resultRefs: [proof.source.ref] };
+      } else block = this.resultReplacement(previous, input.results, "replace").block;
+      const text = supplied.get(previous.id) ?? agentFail("manuscript_scope_violation");
+      const origin = this.projectBlock(parent, previous.id) ?? agentFail("manuscript_binding_changed");
+      return [{ ...block, text, basis: "author_claim", bindingStatus: "unverified", updateStatus: "current", editKind: "interpretation",
+        editOrigin: { kind: "author", runId: null, candidateId: null, baseDraftId: parent.draftId, baseBlockDigest: origin.blockDigest } }];
+    }) }));
+    const document = parseManuscriptDocument({ ...parent, draftId, selection: { ...parent.selection, results: input.results },
+      sections, parentDraftId: parent.draftId, previousDraftId: parent.draftId, version: parent.version + 1, authorEdit: operation }, this.projectId);
+    validatePaperEdits(parent, operation, input, correctionFigure(document), before, base.provenance.sourceRefs, paperEvidence(this.materials, after));
+    return document;
+  }
+
   private adoptionFor(manuscriptId: string, draftId: string): ManuscriptAdoption | null {
-    for (const artifact of this.materials.list().artifacts) for (const revision of artifact.revisions) {
+    return withMaterialVerificationMemo(this.db, this.projectId, "manuscript-adoption:" + JSON.stringify([manuscriptId, draftId]),
+      () => this.readAdoption(manuscriptId, draftId));
+  }
+  private readAdoption(manuscriptId: string, draftId: string): ManuscriptAdoption | null {
+    for (const artifact of this.materials.registeredArtifacts()) for (const revision of artifact.revisions) {
       const marker = revision.managedMaterial?.manuscript;
       if (artifact.kind !== "manuscript" || marker?.manuscriptId !== manuscriptId || marker.draftId !== draftId) continue;
       const receipts = this.db.all<{ data: string }>("SELECT data FROM research_transition_receipts WHERE project_id=?", this.projectId), record = this.doc(manuscriptId, draftId), markdown = renderManuscriptMarkdown(record.document), material = revision.managedMaterial;
@@ -627,7 +940,7 @@ export class KernelManuscripts {
     return null;
   }
   private pendingFor(manuscriptId: string, draftId: string) {
-    for (const row of this.db.all<{ data: string }>("SELECT data FROM research_reviews WHERE project_id=?", this.projectId)) try {
+    for (const row of this.db.all<{ data: string }>("SELECT data FROM research_reviews WHERE project_id=? AND status NOT IN ('committed','disposed')", this.projectId)) try {
       const review = parseKernelReview(JSON.parse(row.data)), suggestion = JSON.parse(review.suggestion) as Record<string, unknown>;
       if (suggestion.kind === "manuscript_adoption" && suggestion.manuscriptId === manuscriptId && suggestion.draftId === draftId && review.status !== "committed" && review.status !== "disposed") return { reviewId: review.id, draftId };
     } catch { /* ignore unrelated review */ }
@@ -684,7 +997,8 @@ export class KernelManuscripts {
     }
     const figureRefs = new Map<string, { artifactId: string; revisionId: string }>();
     for (const { block } of flattened) if (block.figureRef) figureRefs.set(`${block.figureRef.artifactId}:${block.figureRef.revisionId}`, block.figureRef);
-    const adoptedFigures = this.figures.listAdopted().versions;
+    const adoptedFigures = figureRefs.size
+      ? withMaterialVerificationMemo(this.db, this.projectId, "manuscript-adopted-figures", () => this.figures.listAdopted().versions) : [];
     for (const selected of figureRefs.values()) {
       const matches = flattened.filter(({ block }) => block.figureRef?.artifactId === selected.artifactId && block.figureRef.revisionId === selected.revisionId),
         selectedVersion = adoptedFigures.find((figure) => figure.artifactId === selected.artifactId && figure.revisionId === selected.revisionId),
@@ -696,8 +1010,10 @@ export class KernelManuscripts {
         reason = !readable ? selectedVersion?.reason ?? "The exact adopted figure revision or its source is unavailable." : currentRevisionId && currentRevisionId !== selected.revisionId ? "A newer adopted figure revision is available; this block keeps its exact historical image until selected for refresh." : sourceState === "newer_available" ? "A newer Results source exists for this figure; a replacement figure must be generated and adopted before this block can be refreshed." : currentRevisionId === selected.revisionId ? "" : "The active figure revision has not been adopted and cannot replace this frozen figure.";
       states.push({ key: `figure:${selected.artifactId}:${selected.revisionId}`, kind: "figure", blockIds: matches.map(({ block }) => block.id), selectedRevisionId: selected.revisionId, currentRevisionId, state, reason });
     }
-    const brief = projectBrief(readKernelSnapshot(this.db, this.projectId)).brief, briefRefs = new Set(flattened.flatMap(({ block }) => relations.get(block.id)?.plans.flatMap((plan) => plan.kind === "brief" ? [plan.versionId] : []) ?? []));
+    const briefRefs = new Set(flattened.flatMap(({ block }) => relations.get(block.id)?.plans.flatMap((plan) => plan.kind === "brief" ? [plan.versionId] : []) ?? []));
     if (doc.selection.briefVersionId) briefRefs.add(doc.selection.briefVersionId);
+    const brief = briefRefs.size
+      ? withMaterialVerificationMemo(this.db, this.projectId, "manuscript-brief", () => projectBrief(readKernelSnapshot(this.db, this.projectId)).brief) : null;
     for (const versionId of briefRefs) {
       const current = brief?.versions.at(-1)?.id ?? null;
       states.push({ key: `brief:${versionId}`, kind: "brief", blockIds: flattened.filter(({ block }) => relations.get(block.id)?.plans.some((plan) => plan.kind === "brief" && plan.versionId === versionId)).map(({ block }) => block.id), selectedRevisionId: versionId, currentRevisionId: current, state: current === versionId ? "current" : current ? "newer_available" : "unavailable", reason: current === versionId ? "" : "The manuscript cites a historical Brief version; it has not been silently replaced." });
@@ -745,13 +1061,47 @@ export class KernelManuscripts {
     const v = kernelRecord(input, ["manuscriptId", "draftId"]), manuscriptId = v.manuscriptId; kernelId(manuscriptId, "rman_");
     const draftId = v.draftId;
     if (draftId !== undefined) agentId(draftId);
-    const { document } = this.doc(manuscriptId, draftId);
+    const record = this.doc(manuscriptId, draftId), { document } = record;
     return withMaterialVerificationMemo(this.db, this.projectId, `manuscript-read:${manuscriptId}:${document.draftId}`, () => {
       if (document.references.some((reference) => reference.bibliographyBinding)) this.validateDocumentEvidence(document);
       const markdown = renderManuscriptMarkdown(document), adoption = this.adoptionFor(document.manuscriptId, document.draftId),
         pendingReview = this.pendingFor(document.manuscriptId, document.draftId), sourceStates = this.sourceStates(document);
       const citationReferenceIds = flatten(document).flatMap(({ block }) => block.citations.map((citation, citationIndex) => ({ blockId: block.id, citationIndex, referenceId: manuscriptCitationReferenceId(citation) })));
-      return { manuscript: document, citationReferenceIds, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates };
+      let previousDocument: ManuscriptDocument | undefined;
+      let previousBlocks = new Map<string, ManuscriptBlock>();
+      if (document.previousDraftId) {
+        try {
+          previousDocument = this.doc(manuscriptId, document.previousDraftId).document;
+          previousBlocks = new Map(flatten(previousDocument).map(({ block }) => [block.id, block]));
+        }
+        catch (error) { if (!(error instanceof KernelFault || error instanceof AgentFault || error instanceof SyntaxError)) throw error; }
+      }
+      const authorStatements = flatten(document).flatMap(({ block }) => {
+        const previous = previousBlocks.get(block.id), statement = this.projectAuthorStatement(block, previous?.text);
+        if (!statement) return [];
+        if (block.updateStatus === "needs_calibration" && block.bindingStatus === "unverified" && !block.bindings.length &&
+            statement.historicalReview?.status === "matched" && statement.wordingChange && previous?.updateStatus === "current" &&
+            previousDocument && block.editOrigin?.baseDraftId === previousDocument.draftId &&
+            block.editOrigin.baseBlockDigest === this.projectBlock(previousDocument, block.id)?.blockDigest &&
+            !numericOrUnitChanged(previous.text, block.text, block)) {
+          const parents = new Set(record.candidate.material.derivedFromCandidateIds ?? []);
+          for (const row of this.rows().filter(item => parents.has(item.candidate_id) && item.request_id.startsWith(externalSnapshotPrefix))) {
+            try {
+              const stored = this.externalSnapshotRecord(row.candidate_id, true);
+              const history = this.externalSavedDrafts(row.candidate_id, stored.snapshot).wordRevisionHistory ?? [];
+              const revisions = new Set(stored.snapshot.blocks.filter(item => item.blockId === block.id)
+                .flatMap(item => item.wordRevisions?.map(revision => revision.id) ?? []));
+              if (history.some(item => item.kind === "adopted" && item.draftId === document.draftId &&
+                  item.wordRevisionIds.some(revisionId => revisions.has(revisionId)))) {
+                statement.judgmentStatus = "review_required";
+                break;
+              }
+            } catch (error) { if (!(error instanceof KernelFault || error instanceof AgentFault || error instanceof SyntaxError)) throw error; }
+          }
+        }
+        return [statement];
+      });
+      return { manuscript: document, citationReferenceIds, markdown, previewHash: kernelHash({ document, markdown, adoption, sourceStates }), adoption, pendingReview, sourceStates, authorStatements };
     });
   }
   private authorEvidenceService() {
@@ -813,7 +1163,9 @@ export class KernelManuscripts {
       const sourceRefs = uniq([...block.sourceRefs.filter(ref => !block.citations.some(citation => citation.authorEvidence && kernelHash(citation.sourceRef) === kernelHash(ref))), ...citations.map(citation => citation.sourceRef)], ref => kernelHash(ref));
       const reconfirmed = new Set(selected.flatMap(({ resolved }) => resolved.excerpts.map(excerpt => kernelHash({ matrix: resolved.matrix, rowId: resolved.rowId, excerptKey: excerpt.excerptKey }))));
       const pendingCorrespondence = block.authorEvidence?.supportStatus === "needs_review" && citations.some(citation => citation.authorEvidence && !reconfirmed.has(citationTarget(citation.authorEvidence)));
-      const newBlock: ManuscriptBlock = { ...block, citations, sourceRefs, bindingStatus: "unverified", updateStatus: pendingCorrespondence ? "review_required" : "current", basis: value.textKind === "hypothesis" ? "hypothesis" : "author_claim",
+      const { statementReview, ...previousBlock } = block;
+      const newBlock: ManuscriptBlock = { ...previousBlock, citations, sourceRefs, bindingStatus: "unverified", updateStatus: pendingCorrespondence ? "review_required" : "current", basis: value.textKind === "hypothesis" ? "hypothesis" : "author_claim",
+        ...(statementReview && !pendingCorrespondence && value.textKind !== "hypothesis" ? { statementReview } : {}),
         authorEvidence: { schemaVersion: "1.0.0", textKind: value.textKind as NonNullable<ManuscriptBlock["authorEvidence"]>["textKind"], relationReason: value.relationReason,
           boundTextDigest: kernelHash(block.text), boundDraftId: document.draftId, supportStatus: pendingCorrespondence ? "needs_review" : "unverified" } };
       changes.push({ blockId: block.id, oldBlock: block, newBlock });
@@ -821,7 +1173,7 @@ export class KernelManuscripts {
     const used = new Set(flatten(document).flatMap(({ block }) => citationReferenceIds(changes.find(change => change.blockId === block.id)?.newBlock ?? block)));
     // Preserve unrelated and historical reference records. Remove only now-unused explicit author references.
     const updatedReferences = [...references.values()].filter(reference => used.has(reference.id) || !reference.bibliographyBinding || reference.id !== manuscriptBibliographyReferenceId(reference.bibliographyBinding));
-    const updated = parseManuscriptDocument({ ...document, references: updatedReferences, sections: document.sections.map(section => ({ ...section, blocks: section.blocks.map(block => changes.find(change => change.blockId === block.id)?.newBlock ?? block) })) }, this.projectId);
+    const updated = parseManuscriptDocument({ ...document, authorEdit: undefined, references: updatedReferences, sections: document.sections.map(section => ({ ...section, blocks: section.blocks.map(block => changes.find(change => change.blockId === block.id)?.newBlock ?? block) })) }, this.projectId);
     const dependencies = uniq(selections.flatMap(selection => selection.resolved.dependencyCandidateIds), key => key);
     const previewHash = kernelHash({ document, changes, references: updatedReferences, sourceStates: this.sourceStates(document), selections: value.selections, replaceCitations: value.replaceCitations ?? [] });
     return { base, document: updated, changes, dependencies, previewHash };
@@ -839,7 +1191,7 @@ export class KernelManuscripts {
       draftId = id("md_", { manuscriptId: value.manuscriptId, requestId: value.requestId }), requestId = `${requestPrefix}draft:${value.manuscriptId}:${draftId}`,
       prior = this.rows().find(row => row.request_id === requestId), plan = withMaterialVerificationScope(this.db, this.projectId, () => this.authorEvidencePlan(request, Boolean(prior)));
     if (plan.previewHash !== value.previewHash) agentFail(prior ? "idempotency_conflict" : "review_preview_changed");
-    const changedIds = new Set(plan.changes.map(change => change.blockId)), document = parseManuscriptDocument({ ...plan.document, draftId, parentDraftId: plan.document.draftId, previousDraftId: plan.document.draftId, version: plan.document.version + 1,
+    const changedIds = new Set(plan.changes.map(change => change.blockId)), document = parseManuscriptDocument({ ...plan.document, authorEdit: undefined, draftId, parentDraftId: plan.document.draftId, previousDraftId: plan.document.draftId, version: plan.document.version + 1,
       sections: plan.document.sections.map(section => ({ ...section, blocks: section.blocks.map(block => changedIds.has(block.id) && block.authorEvidence ? { ...block, authorEvidence: { ...block.authorEvidence, boundDraftId: draftId } } : block) })) }, this.projectId);
     if (prior) {
       if (kernelHash(this.doc(document.manuscriptId, draftId).document) !== kernelHash(document)) agentFail("idempotency_conflict");
@@ -853,6 +1205,204 @@ export class KernelManuscripts {
       if (current.previewHash !== value.previewHash) agentFail("review_preview_changed");
     });
     return this.read({ manuscriptId: document.manuscriptId, draftId });
+  }
+  private statementReviewBase(manuscriptId: string, review: ManuscriptStatementReview) {
+    const { target, text, sources, group } = review;
+    const base = this.doc(manuscriptId);
+    if (base.document.draftId !== target.draftId) agentFail("stale_revision");
+    const adoption = this.adoptionFor(manuscriptId, target.draftId);
+    if (adoption?.artifactId !== target.artifactId || adoption.revisionId !== target.revisionId ||
+        this.materials.registeredArtifact(adoption.artifactId).activeRevisionId !== adoption.revisionId)
+      agentFail("stale_revision");
+    const block = flatten(base.document).find(entry => entry.block.id === target.blockId)?.block;
+    if (block?.text !== text) agentFail("stale_revision");
+    const statement = this.projectAuthorStatement(block);
+    if (!statement?.source || block.bindings.length || statement.outputs.length !== 2 ||
+        kernelHash(statement.outputs.find(output => output.role === "old")?.ref ?? null) !== kernelHash(sources.old) ||
+        kernelHash(statement.outputs.find(output => output.role === "new")?.ref ?? null) !== kernelHash(sources.new))
+      agentFail("source_changed");
+    const comparison = compareAnalysisTableJoinResults(this.materials, { resultRef: sources.old, newSourceRef: sources.new });
+    if (comparison.differences.length || !comparison.rows.some(row => row.kind === group.kind && row.group === group.group))
+      agentFail("relation_mismatch");
+    return base;
+  }
+  authorStatementPreview(input: unknown) {
+    const { manuscriptId, review: supplied } = kernelRecord(input, ["manuscriptId", "review"]);
+    kernelId(manuscriptId, "rman_");
+    const review = parseManuscriptStatementReview(supplied);
+    return withReadSnapshot(this.db, () => withMaterialVerificationScope(this.db, this.projectId, () => {
+      this.statementReviewBase(manuscriptId, review);
+      return { review, previewHash: kernelHash({ projectId: this.projectId, manuscriptId, review }) };
+    }));
+  }
+  async authorStatementSave(input: unknown): Promise<ManuscriptReadResult> {
+    const value = kernelRecord(input, ["manuscriptId", "review", "previewHash", "requestId"]);
+    const { manuscriptId } = value;
+    kernelId(manuscriptId, "rman_");
+    agentId(value.requestId);
+    kernelSha(value.previewHash);
+    const review = parseManuscriptStatementReview(value.review);
+    const draftId = id("md_", { kind: "manuscript-wording-review", manuscriptId, requestId: value.requestId });
+    const requestId = `${requestPrefix}draft:${manuscriptId}:${draftId}`;
+    const prior = this.materials.byRequest(requestId);
+    const previewHash = kernelHash({ projectId: this.projectId, manuscriptId, review });
+    if (previewHash !== value.previewHash) agentFail(prior ? "idempotency_conflict" : "review_preview_changed");
+    if (prior) {
+      const saved = this.read({ manuscriptId, draftId });
+      const savedReview = flatten(saved.manuscript).find(entry => entry.block.id === review.target.blockId)?.block.statementReview;
+      if (kernelHash(savedReview ?? null) !== kernelHash(review)) agentFail("idempotency_conflict");
+      return saved;
+    }
+    const { document, candidate } = withReadSnapshot(this.db, () => withMaterialVerificationScope(this.db, this.projectId, () => {
+      const base = this.statementReviewBase(manuscriptId, review);
+      const { document: previous } = base;
+      const sections = previous.sections.map(section => ({ ...section, blocks: section.blocks.map(block => block.id === review.target.blockId
+        ? { ...block, updateStatus: "current" as const, statementReview: review } : block) }));
+      const document = parseManuscriptDocument({ ...previous, authorEdit: undefined, sections, draftId, version: previous.version + 1,
+        parentDraftId: previous.draftId, previousDraftId: previous.draftId }, this.projectId);
+      this.validateDocumentEvidence(document);
+      return { document, candidate: base.candidate };
+    }));
+    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(document),
+      derivedFromCandidateIds: this.documentCandidateDependencies(document, candidate.id) },
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => {
+        if (!this.materials.byRequest(requestId))
+          withMaterialVerificationScope(this.db, this.projectId, () => this.statementReviewBase(manuscriptId, review));
+      });
+    return this.read({ manuscriptId, draftId });
+  }
+  private executedMethodPlan(input: unknown) {
+    const value = kernelRecord(input, ["manuscriptId", "revisionId", "blockId", "sourceId"]);
+    kernelId(value.manuscriptId, "rman_");
+    kernelId(value.revisionId, "rrev_");
+    agentId(value.blockId);
+    kernelSha(value.sourceId);
+    const base = this.doc(value.manuscriptId);
+    const document = base.document;
+    const adoption = this.adoptionFor(value.manuscriptId, document.draftId) ?? agentFail("stale_revision");
+    if (adoption.revisionId !== value.revisionId ||
+        this.materials.registeredArtifact(adoption.artifactId).activeRevisionId !== adoption.revisionId)
+      agentFail("stale_revision");
+    const entry = flatten(document).find(item => item.block.id === value.blockId) ?? agentFail("result_unproven");
+    if (entry.section.kind !== "results" || entry.block.kind !== "table" ||
+        !entry.block.resultMaterialRef || !entry.block.sourceBlockId ||
+        !this.canonicalResultsBlock(entry.block, entry.block.text)) agentFail("result_unproven");
+    const { results } = this.readResultsMaterial(entry.block.resultMaterialRef);
+    const resultBlock = results.document.blocks.find(block => block.id === entry.block.sourceBlockId);
+    const selected = results.document.sources.find(source => source.sourceId === value.sourceId && resultBlock?.sourceIds.includes(source.sourceId));
+    if (!selected || !entry.block.resultRefs.some(ref => kernelHash(ref) === kernelHash(selected.ref))) agentFail("result_unproven");
+    const comparison = results.document.comparison;
+    const oldRef = comparison?.tableJoin && kernelHash(comparison.newSource.ref) === kernelHash(selected.ref)
+      ? comparison.oldSource.ref : undefined;
+    const proof = readManuscriptExecutedMethodEvidence(this.db, this.projectId, selected, oldRef);
+    const existingMethodBlocks = document.sections.filter(section => section.kind === "methods").flatMap(section =>
+      section.blocks.filter(block => block.kind === "methods" && block.resultRefs.some(ref => kernelHash(ref) === kernelHash(proof.source.ref)))
+        .map(block => ({ sectionId: section.id, blockId: block.id, text: block.text })));
+    const methodsSections = document.sections.filter(section => section.kind === "methods");
+    if (methodsSections.length !== 1) agentFail("manuscript_scope_violation");
+    const preview = { ...proof, existingMethodBlocks };
+    return { base, methodsSectionId: methodsSections[0]?.id ?? agentFail("manuscript_scope_violation"), ...preview,
+      previewHash: kernelHash({ projectId: this.projectId, manuscriptId: value.manuscriptId, revisionId: value.revisionId,
+        blockId: value.blockId, sourceId: value.sourceId, document, adoption, preview }) };
+  }
+  previewExecutedMethod(input: unknown) {
+    return withReadSnapshot(this.db, () => withMaterialVerificationScope(this.db, this.projectId, () => {
+      const plan = this.executedMethodPlan(input);
+      return { source: plan.source, sourceRefs: plan.sourceRefs, evidence: plan.evidence, suggestedText: plan.suggestedText,
+        existingMethodBlocks: plan.existingMethodBlocks, previewHash: plan.previewHash };
+    }));
+  }
+  mappingBasis(input: unknown) {
+    const value = kernelRecord(input, ["manuscriptId", "revisionId", "blockId", "key", "observationRecord"]);
+    kernelId(value.manuscriptId, "rman_"); kernelId(value.revisionId, "rrev_"); agentId(value.blockId);
+    if (value.key !== undefined) kernelText(value.key, 4096);
+    if (value.observationRecord !== undefined) { agentInt(value.observationRecord); if (value.observationRecord < 1) agentFail("invalid_record"); }
+    const manuscriptId = value.manuscriptId;
+    const selectedKey = value.key;
+    const selectedRecord = value.observationRecord;
+    return withReadSnapshot(this.db, () => withMaterialVerificationScope(this.db, this.projectId, () => {
+      const matches = this.materials.list().artifacts.flatMap(artifact => artifact.kind === "manuscript" && !artifact.tombstone
+        ? artifact.revisions.flatMap(revision => {
+          const marker = revision.managedMaterial?.manuscript;
+          return revision.id === value.revisionId && marker?.manuscriptId === manuscriptId ? [{ artifact, revision, marker }] : [];
+        }) : []);
+      if (matches.length !== 1) agentFail("relation_mismatch");
+      const match = matches[0] ?? agentFail("relation_mismatch");
+      const document = this.doc(manuscriptId, match.marker.draftId).document;
+      const adoption = this.adoptionFor(manuscriptId, document.draftId);
+      if (adoption?.artifactId !== match.artifact.id || adoption.revisionId !== match.revision.id) agentFail("authority_required");
+      const entry = flatten(document).find(item => item.block.id === value.blockId);
+      if (entry?.section.kind !== "methods" || entry.block.kind !== "methods" || entry.block.resultSources.length !== 1 || entry.block.resultRefs.length !== 1 ||
+          kernelHash(entry.block.resultSources[0]?.ref) !== kernelHash(entry.block.resultRefs[0])) agentFail("result_unproven");
+      const source = entry.block.resultSources[0] ?? agentFail("result_unproven");
+      const candidates = new Map<string, ResultsSourceRef>();
+      for (const { block } of flatten(document)) {
+        if (block.kind !== "table" || !block.resultMaterialRef || !block.sourceBlockId ||
+            !block.resultRefs.some(ref => kernelHash(ref) === kernelHash(source.ref))) continue;
+        const { results } = this.readResultsMaterial(block.resultMaterialRef);
+        const resultBlock = results.document.blocks.find(item => item.id === block.sourceBlockId);
+        const comparison = results.document.comparison;
+        if (!comparison?.tableJoin || !resultBlock?.sourceIds.includes(source.sourceId) ||
+            kernelHash(comparison.newSource) !== kernelHash(source)) continue;
+        const proof = readManuscriptExecutedMethodEvidence(this.db, this.projectId, source, comparison.oldSource.ref);
+        if (kernelHash(proof.sourceRefs) !== kernelHash(entry.block.sourceRefs) || !proof.evidence.rulesMatch || !proof.evidence.sameObservations) continue;
+        candidates.set(kernelHash(comparison.oldSource.ref), comparison.oldSource.ref);
+      }
+      if (candidates.size !== 1) agentFail("result_unproven");
+      const oldSourceRef = [...candidates.values()][0] ?? agentFail("result_unproven");
+      const version = { manuscriptId: document.manuscriptId, draftId: document.draftId, artifactId: adoption.artifactId,
+        revisionId: adoption.revisionId, receiptId: adoption.receiptId };
+      return projectManuscriptMappingBasis({ materials: this.materials, version, sectionId: entry.section.id,
+        blockId: entry.block.id, oldSourceRef, newSource: source,
+        ...(selectedKey !== undefined ? { key: selectedKey } : {}),
+        ...(selectedRecord !== undefined ? { observationRecord: selectedRecord } : {}) });
+    }));
+  }
+  async appendExecutedMethod(input: unknown): Promise<ManuscriptReadResult> {
+    const value = kernelRecord(input, ["manuscriptId", "revisionId", "blockId", "sourceId", "previewHash", "requestId", "text"]);
+    kernelId(value.manuscriptId, "rman_");
+    kernelId(value.revisionId, "rrev_");
+    agentId(value.blockId);
+    kernelSha(value.sourceId);
+    kernelSha(value.previewHash);
+    agentId(value.requestId);
+    kernelText(value.text, 8192);
+    const selection = { manuscriptId: value.manuscriptId, revisionId: value.revisionId, blockId: value.blockId, sourceId: value.sourceId };
+    const draftId = id("md_", { kind: "executed-method", manuscriptId: value.manuscriptId, requestId: value.requestId });
+    const methodId = id("mb_", { ...selection, previewHash: value.previewHash, text: value.text });
+    const requestId = `${requestPrefix}draft:${value.manuscriptId}:${draftId}`;
+    if (this.materials.byRequest(requestId)) {
+      const saved = this.read({ manuscriptId: value.manuscriptId, draftId });
+      const block = flatten(saved.manuscript).find(entry => entry.block.id === methodId)?.block ?? agentFail("idempotency_conflict");
+      const parent = saved.manuscript.parentDraftId ? this.adoptionFor(value.manuscriptId, saved.manuscript.parentDraftId) : null;
+      if (block.text !== value.text || block.resultRefs.length !== 1 || resultsSourceId(block.resultRefs[0]) !== value.sourceId ||
+          parent?.revisionId !== value.revisionId) agentFail("idempotency_conflict");
+      return saved;
+    }
+    const plan = withReadSnapshot(this.db, () => withMaterialVerificationScope(this.db, this.projectId, () => this.executedMethodPlan(selection)));
+    if (plan.previewHash !== value.previewHash) agentFail("review_preview_changed");
+    if (plan.existingMethodBlocks.length) agentFail("relation_mismatch");
+    const suggested = value.text === plan.suggestedText;
+    const methodBlock: ManuscriptBlock = { id: methodId, kind: "methods", text: value.text,
+      basis: suggested ? "executed_fact" : "author_claim", sourceRefs: plan.sourceRefs, citations: [],
+      resultRefs: [plan.source.ref], resultSources: [plan.source], bindings: [],
+      bindingStatus: suggested ? "verified" : "unverified", updateStatus: "current" };
+    const previous = plan.base.document;
+    const document = parseManuscriptDocument({ ...previous, authorEdit: undefined, draftId, parentDraftId: previous.draftId,
+      previousDraftId: previous.draftId, version: previous.version + 1,
+      sections: previous.sections.map(section => section.id === plan.methodsSectionId
+        ? { ...section, blocks: [...section.blocks, methodBlock] } : section) }, this.projectId);
+    withMaterialVerificationScope(this.db, this.projectId, () => { this.validateDocumentEvidence(document); });
+    await this.materials.intake({ requestId, name: "研究稿件.json", mode: "text", text: JSON.stringify(document),
+      derivedFromCandidateIds: this.documentCandidateDependencies(document, plan.base.candidate.id) },
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, () => {
+        if (!this.materials.byRequest(requestId)) {
+          const current = withMaterialVerificationScope(this.db, this.projectId, () => this.executedMethodPlan(selection));
+          if (current.previewHash !== value.previewHash) agentFail("review_preview_changed");
+          if (current.existingMethodBlocks.length) agentFail("relation_mismatch");
+        }
+      });
+    return this.read({ manuscriptId: value.manuscriptId, draftId });
   }
   private adoptedBibliographyChoices(document: ManuscriptDocument): ManuscriptBibliographyChoice[] {
     const choices: ManuscriptBibliographyChoice[] = [];
@@ -962,7 +1512,7 @@ export class KernelManuscripts {
     });
     const changed = references.some((reference, index) => kernelHash(reference) !== kernelHash(plan.document.references[index]));
     if (!changed) return this.read({ manuscriptId: plan.document.manuscriptId, draftId: plan.document.draftId });
-    const document = parseManuscriptDocument({ ...plan.document, references, draftId, parentDraftId: plan.document.draftId, previousDraftId: plan.document.draftId, version: plan.document.version + 1 }, this.projectId);
+    const document = parseManuscriptDocument({ ...plan.document, authorEdit: undefined, references, draftId, parentDraftId: plan.document.draftId, previousDraftId: plan.document.draftId, version: plan.document.version + 1 }, this.projectId);
     if (prior) {
       const existing = this.doc(document.manuscriptId, document.draftId).document;
       if (kernelHash(existing) !== kernelHash(document)) agentFail("idempotency_conflict");
@@ -981,7 +1531,10 @@ export class KernelManuscripts {
   exportProjection(input: unknown): ManuscriptExportProjection {
     return withMaterialVerificationScope(this.db, this.projectId, () => this.exportProjectionInVerificationScope(input));
   }
-  private exportProjectionInVerificationScope(input: unknown): ManuscriptExportProjection {
+  private hasExportedAuthorStatements(projection: ManuscriptExportProjection) {
+    return projection.sections.some(section => section.blocks.some(block => block.authorStatement));
+  }
+  private exportProjectionInVerificationScope(input: unknown, presentation: "current" | "stored" | "legacy" = "current"): ManuscriptExportProjection {
     const value = kernelRecord(input, ["manuscriptId", "draftId", "artifactId", "revisionId"]);
     if (typeof value.manuscriptId !== "string" || typeof value.draftId !== "string" ||
       typeof value.artifactId !== "string" || typeof value.revisionId !== "string") agentFail("invalid_record");
@@ -1007,9 +1560,30 @@ export class KernelManuscripts {
         png: { base64: png.data, digest: png.digest, bytes: png.bytes, width: png.width, height: png.height },
         specDigest: kernelHash(exact.figure.spec),
         plotDataDigest: exact.figure.plotData.plotDataDigest,
+        ...(exact.figure.spec.kind === "group-mean-comparison" ? { sources: figureResultsSources(exact.figure.spec).map(source => {
+          if (source.role !== "old" && source.role !== "new") agentFail("result_unproven");
+          return { role: source.role, sourceId: source.sourceId, ref: source.ref, projectionDigest: source.projectionDigest };
+        }) } : {}),
       });
     }
-    return createManuscriptExportProjection(document, {
+    const correctedWording = new Set(presentation === "current" && flatten(document).some(({ block }) =>
+      block.updateStatus === "needs_calibration" && isDescriptiveAuthorStatement(block) && !block.bindings.length)
+      ? this.readInVerificationScope({ manuscriptId: document.manuscriptId, draftId: document.draftId }).authorStatements
+        .filter(statement => statement.judgmentStatus === "review_required").map(statement => statement.blockId)
+      : []);
+    const authorStatements = new Map<string, ManuscriptAuthorStatement>();
+    if (presentation !== "legacy") for (const { block } of flatten(document)) {
+      const statement = this.projectAuthorStatement(block);
+      if (statement) {
+        const { source, historicalReview, wordingChange, ...exported } = statement;
+        void source; void historicalReview; void wordingChange;
+        authorStatements.set(block.id, correctedWording.has(block.id) ? { ...exported, status: "review_required" } : exported);
+      }
+    }
+    const displayedDocument = correctedWording.size ? { ...document, sections: document.sections.map(section => ({ ...section,
+      blocks: section.blocks.map(block => correctedWording.has(block.id) ? { ...block, updateStatus: "review_required" as const } : block),
+    })) } : document;
+    return createManuscriptExportProjection(displayedDocument, {
       projectId: this.projectId,
       manuscriptId: document.manuscriptId,
       draftId: document.draftId,
@@ -1020,7 +1594,7 @@ export class KernelManuscripts {
       title: document.title,
       language: document.language,
       version: document.version,
-    }, figures);
+    }, figures, authorStatements);
   }
   async externalImport(input: unknown, snapshotBytes: Uint8Array): Promise<{ snapshot: ManuscriptExternalSnapshotView }> {
     const v = kernelRecord(input, ["manuscriptId", "baselineDraftId", "baselineReceiptId", "format", "name", "requestId", "handoffManifest"]);
@@ -1031,14 +1605,30 @@ export class KernelManuscripts {
     const expectedExtension = v.format === "markdown" ? /\.(?:md|markdown)$/i : /\.docx$/i;
     if (!expectedExtension.test(v.name)) agentFail("invalid_record");
     if (!(snapshotBytes instanceof Uint8Array) || snapshotBytes.byteLength === 0 || snapshotBytes.byteLength > 32 * 1024 * 1024) agentFail("material_too_large");
-    const immutableBytes = new Uint8Array(snapshotBytes), rawDigest = byteDigest(immutableBytes), baseline = this.doc(v.manuscriptId, v.baselineDraftId), adoption = this.adoptionFor(v.manuscriptId, v.baselineDraftId);
-    if (adoption?.receiptId !== v.baselineReceiptId) agentFail("authority_required");
-    const projection = this.exportProjection({ manuscriptId: v.manuscriptId, draftId: v.baselineDraftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId });
-    const baselineIdentity: ManuscriptExternalSnapshot["baseline"] = { projectId: this.projectId, manuscriptId: v.manuscriptId, draftId: v.baselineDraftId,
-      artifactId: adoption.artifactId, revisionId: adoption.revisionId, receiptId: adoption.receiptId, revisionDigest: adoption.revisionDigest,
-      candidateId: baseline.candidate.id, projectionHash: projection.projectionHash };
-    const formatResult = parseExternalManuscriptSnapshot({ bytes: immutableBytes, format: v.format,
-      projection, baseMarkdown: renderManuscriptMarkdown(baseline.document, { includeOlsSourceStatus: true }), ...(v.handoffManifest !== undefined ? { handoffManifest: v.handoffManifest } : {}) });
+    const immutableBytes = new Uint8Array(snapshotBytes), rawDigest = byteDigest(immutableBytes), format = v.format;
+    const { manuscriptId, baselineDraftId, baselineReceiptId } = v;
+    const { baseline, baselineIdentity, formatResult, rawSources } = withMaterialVerificationScope(this.db, this.projectId, () => {
+      const baseline = this.doc(manuscriptId, baselineDraftId), adoption = this.adoptionFor(manuscriptId, baselineDraftId);
+      if (adoption?.receiptId !== baselineReceiptId) agentFail("authority_required");
+      const identity = { manuscriptId, draftId: baselineDraftId, artifactId: adoption.artifactId, revisionId: adoption.revisionId };
+      let projection = this.exportProjection(identity);
+      const parseFormat = (source: ManuscriptExportProjection) => parseExternalManuscriptSnapshot({ bytes: immutableBytes, format,
+        projection: source, baseMarkdown: renderManuscriptHandoffMarkdown(baseline.document, source), ...(v.handoffManifest !== undefined ? { handoffManifest: v.handoffManifest } : {}) });
+      let formatResult = parseFormat(projection);
+      const baselineMismatch = (result: typeof formatResult) => result.unsupported.some(issue => issue.code === "handoff_baseline_mismatch");
+      if (this.hasExportedAuthorStatements(projection) && baselineMismatch(formatResult)) {
+        for (const presentation of ["stored", "legacy"] as const) {
+          const prior = this.exportProjectionInVerificationScope(identity, presentation);
+          if (prior.projectionHash === projection.projectionHash) continue;
+          const priorResult = parseFormat(prior);
+          if (!baselineMismatch(priorResult)) { projection = prior; formatResult = priorResult; break; }
+        }
+      }
+      const baselineIdentity: ManuscriptExternalSnapshot["baseline"] = { projectId: this.projectId, ...identity,
+        receiptId: adoption.receiptId, revisionDigest: adoption.revisionDigest, candidateId: baseline.candidate.id, projectionHash: projection.projectionHash };
+      const rawSources = [baseline.candidate.id, ...this.externalSourceCandidateIds(baseline.document)].sort();
+      return { baseline, baselineIdentity, formatResult, rawSources };
+    });
     const parsed = parseManuscriptExternalFormatResult({ format: formatResult.format, parserVersion: formatResult.parserVersion, rawDigest: formatResult.rawDigest,
       rawBytes: formatResult.rawBytes, authorMetadata: formatResult.authorMetadata, blocks: formatResult.blocks, comments: formatResult.comments, unmapped: formatResult.unmapped,
       unsupported: formatResult.unsupported, warnings: formatResult.warnings });
@@ -1061,7 +1651,6 @@ export class KernelManuscripts {
         throw error;
       }
     };
-    const rawSources = [baseline.candidate.id, ...this.externalSourceCandidateIds(baseline.document)].sort();
     const rawCandidate = await externalIntake({ requestId: externalRawRequest(snapshotId), name: v.name, mode: "copy", derivedFromCandidateIds: rawSources }, immutableBytes);
     if (rawCandidate.material.original.digest !== rawDigest || rawCandidate.material.original.bytes !== immutableBytes.byteLength) agentFail("source_changed");
     const snapshot: ManuscriptExternalSnapshot = {
@@ -1072,8 +1661,7 @@ export class KernelManuscripts {
     };
     const snapshotCandidate = await externalIntake({ requestId: externalSnapshotRequest(snapshotId), name: "外部稿件候选快照.json", mode: "text",
       text: JSON.stringify(snapshot), derivedFromCandidateIds: [rawCandidate.id, baseline.candidate.id] });
-    const stored = this.externalSnapshotRecord(snapshotCandidate.id);
-    return { snapshot: this.externalSnapshotView(snapshotCandidate.id, stored.snapshot) };
+    return { snapshot: this.externalRead({ candidateId: snapshotCandidate.id }) };
   }
   externalList(input: unknown): { candidates: ManuscriptExternalCandidateSummary[] } {
     return withMaterialVerificationScope(this.db, this.projectId, () => this.externalListInVerificationScope(input));
@@ -1097,30 +1685,56 @@ export class KernelManuscripts {
   externalRead(input: unknown): ManuscriptExternalSnapshotView {
     return withMaterialVerificationScope(this.db, this.projectId, () => this.externalReadInVerificationScope(input));
   }
+  /** Internal delivery access to the verified frozen source, never a path supplied by a client. */
+  externalWordReplySource(candidateId: string) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => {
+      const stored = this.externalSnapshotRecord(candidateId);
+      if (stored.snapshot.fileFormat !== "docx") agentFail("relation_mismatch");
+      return { snapshot: stored.snapshot, rawBytes: Uint8Array.from(stored.rawBytes) };
+    });
+  }
   private externalReadInVerificationScope(input: unknown): ManuscriptExternalSnapshotView {
     const v = kernelRecord(input, ["candidateId"]), stored = this.externalSnapshotRecord(v.candidateId);
     return this.externalSnapshotView(stored.candidate.id, stored.snapshot);
   }
+  private validateExternalWordChoices(blocks: readonly ManuscriptExternalComparisonBlock[], resolutions: ReturnType<typeof parseManuscriptExternalResolutions>, wordRevisionIds: readonly string[]) {
+    const selected = new Set(wordRevisionIds), byBlock = new Map(resolutions.map(resolution => [`${resolution.sectionId}\0${resolution.blockId}`, resolution]));
+    for (const block of blocks) {
+      if (!block.wordRevisions?.length) continue;
+      const hasSelected = block.wordRevisions.some(revision => selected.has(revision.id)), resolution = byBlock.get(`${block.sectionId}\0${block.blockId}`);
+      if (hasSelected && (!resolution || resolution.choice === "local")) agentFail("manuscript_scope_violation");
+      if (!hasSelected && resolution && resolution.choice !== "local") agentFail("manuscript_scope_violation");
+      if (block.wordMerge?.kind === "conflict" && resolution?.choice === "external") agentFail("manuscript_scope_violation");
+    }
+  }
   externalCompare(input: unknown): ManuscriptExternalComparison {
     return withMaterialVerificationScope(this.db, this.projectId, () => this.externalCompareInVerificationScope(input));
   }
-  private externalCompareInVerificationScope(input: unknown): ManuscriptExternalComparison {
-    const v = kernelRecord(input, ["candidateId", "mappings"]), stored = this.externalSnapshotRecord(v.candidateId), snapshot = stored.snapshot,
-      mappings = parseManuscriptExternalMappings(v.mappings), baseline = stored.baseline.document, head = this.externalFormalHead(snapshot), current = head.record.document,
+  private externalCompareInVerificationScope(input: unknown, legacyWordComparison = false, legacyImpacts = false): ManuscriptExternalComparison {
+    const v = kernelRecord(input, ["candidateId", "mappings", "wordRevisionIds"]), stored = this.externalSnapshotRecord(v.candidateId), snapshot = stored.snapshot,
+      mappings = parseManuscriptExternalMappings(v.mappings), wordRevisionIds = parseManuscriptExternalWordRevisionIds(v.wordRevisionIds), selectedRevisions = new Set(wordRevisionIds),
+      baseline = stored.baseline.document, head = this.externalFormalHead(snapshot), current = head.record.document,
       projection = this.externalMappedBlocks(snapshot, baseline, mappings), baselineByKey = new Map(flatten(baseline).map(({ section, block }) => [`${section.id}\0${block.id}`, { section, block }])), currentById = new Map(flatten(current).map(({ section, block }) => [block.id, { section, block }])),
       unsupported = snapshot.unsupported.map(issue => ({ code: issue.code, message: issue.message, ...(externalLocator(issue.locator) ? { locator: externalLocator(issue.locator) } : {}) })),
       warnings = snapshot.warnings.map(issue => ({ code: issue.code, message: issue.message, ...(externalLocator(issue.locator) ? { locator: externalLocator(issue.locator) } : {}) })), blocks: ManuscriptExternalComparisonBlock[] = [];
+    const knownRevisionIds = new Set(projection.blocks.flatMap(block => (block.wordRevisions ?? []).map(revision => revision.id)));
+    if (wordRevisionIds.some(revisionId => !knownRevisionIds.has(revisionId))) agentFail("manuscript_scope_violation");
     for (const external of projection.blocks) {
       const key = `${external.sectionId}\0${external.blockId}`, original = baselineByKey.get(key), local = currentById.get(external.blockId);
       if (!original) continue;
-      const baseFigureCaption = original.block.figureCaption ?? "", baseFigureAuthorExplanation = original.block.figureAuthorExplanation ?? "",
+      const selectedWordRevisions = external.wordRevisions?.filter(revision => selectedRevisions.has(revision.id)),
+        externalText = selectedWordRevisions ? applyManuscriptExternalWordRevisions(external.baseText, selectedWordRevisions) : external.externalText,
+        baseFigureCaption = original.block.figureCaption ?? "", baseFigureAuthorExplanation = original.block.figureAuthorExplanation ?? "",
         externalFigureCaption = external.externalFigureCaption ?? baseFigureCaption, externalFigureAuthorExplanation = external.externalFigureAuthorExplanation ?? baseFigureAuthorExplanation,
         currentText = local?.block.text ?? "", currentFigureCaption = local?.block.figureCaption ?? "", currentFigureAuthorExplanation = local?.block.figureAuthorExplanation ?? "",
-        baseContent = blockContent(original.block.text, baseFigureCaption, baseFigureAuthorExplanation), externalContent = blockContent(external.externalText, externalFigureCaption, externalFigureAuthorExplanation),
+        baseContent = blockContent(original.block.text, baseFigureCaption, baseFigureAuthorExplanation), externalContent = blockContent(externalText, externalFigureCaption, externalFigureAuthorExplanation),
         currentContent = blockContent(currentText, currentFigureCaption, currentFigureAuthorExplanation), externalChanged = kernelHash(baseContent) !== kernelHash(externalContent),
         localContentChanged = !local || kernelHash(baseContent) !== kernelHash(currentContent), localAuthorityChanged = Boolean(local && blockAuthority(local.section.id, local.block) !== blockAuthority(original.section.id, original.block)),
         localChanged = localContentChanged || localAuthorityChanged, converged = Boolean(local && !localAuthorityChanged && kernelHash(externalContent) === kernelHash(currentContent)),
-        status: ManuscriptExternalComparisonBlock["status"] = !externalChanged && !localChanged ? "unchanged" : externalChanged && !localChanged ? "external_only" : !externalChanged ? "local_only" : converged ? "converged" : "conflict",
+        wordMerge = !legacyWordComparison && selectedWordRevisions?.length ? mergeManuscriptWordRevisions(external.baseText, currentText, selectedWordRevisions,
+          Boolean(local && blockAuthority(local.section.id, local.block, true) === blockAuthority(original.section.id, original.block, true))) : undefined,
+        status: ManuscriptExternalComparisonBlock["status"] = wordMerge?.kind === "conflict" ? "conflict" : wordMerge?.kind === "merged" && localChanged ? "word_merged" :
+          !externalChanged && !localChanged ? "unchanged" : externalChanged && !localChanged ? "external_only" : !externalChanged ? "local_only" : converged ? "converged" : "conflict",
         impacts = new Set<string>();
       if (external.nodeKind === "manual_mapping") impacts.add("manual_mapping_requires_user_review");
       if (externalChanged) impacts.add("external_text_changed");
@@ -1132,13 +1746,19 @@ export class KernelManuscripts {
       }
       if (externalChanged && original.block.kind === "figure") { impacts.add("figure_caption_or_explanation_requires_review"); impacts.add("frozen_figure_data_unchanged"); }
       else if (externalChanged) {
-        if (original.block.bindings.length || original.block.resultRefs.length) impacts.add("result_text_needs_calibration");
-        if (kernelHash(numericTokens(original.block.text)) !== kernelHash(numericTokens(external.externalText))) impacts.add("numeric_or_unit_values_changed");
-        if (original.block.citations.length || original.block.sourceRefs.length) impacts.add("citation_or_source_context_requires_review");
-        if (original.block.citations.some(citation => citation.manuscriptLocation.offset > external.externalText.length)) impacts.add("citation_position_may_be_clamped_for_review");
+        const reviewedStatement = (Boolean(external.wordRevisions?.length) || Boolean(original.block.statementReview)) &&
+          isDescriptiveAuthorStatement(original.block) && !original.block.bindings.length;
+        const before = wordMerge?.kind === "merged" ? currentText : original.block.text, after = wordMerge?.kind === "merged" ? wordMerge.text : externalText;
+        const numericChanged = legacyImpacts ? kernelHash(legacyNumericTokens(before)) !== kernelHash(legacyNumericTokens(after)) : numericOrUnitChanged(before, after, local?.block ?? original.block);
+        if (original.block.bindings.length || original.block.resultRefs.length && !reviewedStatement || !legacyImpacts && numericChanged) impacts.add("result_text_needs_calibration");
+        if (numericChanged) impacts.add("numeric_or_unit_values_changed");
+        if (!legacyImpacts && external.wordRevisions?.length && before !== after) impacts.add("wording_requires_author_review");
+        if (original.block.citations.length || original.block.sourceRefs.length || reviewedStatement) impacts.add("citation_or_source_context_requires_review");
+        if (original.block.citations.some(citation => citation.manuscriptLocation.offset > externalText.length)) impacts.add("citation_position_may_be_clamped_for_review");
       }
       const row: ManuscriptExternalComparisonBlock = { sectionId: original.section.id, blockId: original.block.id, kind: original.block.kind,
-        baseText: original.block.text, currentText, externalText: external.externalText, status, impacts: [...impacts],
+        baseText: original.block.text, currentText, externalText, status, impacts: [...impacts],
+        ...(external.wordRevisions?.length ? { wordRevisions: external.wordRevisions } : {}), ...(wordMerge ? { wordMerge } : {}),
         ...(original.block.kind === "figure" ? { baseFigureCaption, currentFigureCaption, externalFigureCaption, baseFigureAuthorExplanation, currentFigureAuthorExplanation, externalFigureAuthorExplanation } : {}) };
       blocks.push(row);
     }
@@ -1151,16 +1771,25 @@ export class KernelManuscripts {
     }
     const unmapped = projection.unmapped.map(item => ({ id: item.id, text: item.text, reason: item.reason, ...(externalLocator(item.locator) ? { locator: externalLocator(item.locator) } : {}) })),
       snapshotView = this.externalSnapshotView(stored.candidate.id, snapshot), previewHash = kernelHash({ candidateId: stored.candidate.id, snapshotId: snapshot.snapshotId,
-        rawDigest: snapshot.rawDigest, baseline: snapshot.baseline, head: { document: current, adoption: head.adoption }, mappings, blocks, unmapped, unsupported, warnings });
+        rawDigest: snapshot.rawDigest, baseline: snapshot.baseline, head: { document: current, adoption: head.adoption }, mappings, blocks, unmapped, unsupported, warnings,
+        ...(wordRevisionIds.length ? { wordRevisionIds } : {}) });
     return { snapshot: snapshotView, head: { draftId: current.draftId, adoption: head.adoption }, previewHash, blocks, unmapped, unsupported, warnings };
   }
   async externalSave(input: unknown): Promise<{ changed: boolean; read: ManuscriptReadResult | null }> {
-    const v = kernelRecord(input, ["candidateId", "expectedHeadDraftId", "previewHash", "requestId", "resolutions", "mappings"]);
+    const previous = externalSaveQueues.get(this.db) ?? Promise.resolve();
+    const next = previous.catch(() => undefined).then(() => this.externalSaveOnce(input));
+    externalSaveQueues.set(this.db, next);
+    try { return await next; }
+    finally { if (externalSaveQueues.get(this.db) === next) externalSaveQueues.delete(this.db); }
+  }
+  private async externalSaveOnce(input: unknown): Promise<{ changed: boolean; read: ManuscriptReadResult | null }> {
+    const v = kernelRecord(input, ["candidateId", "expectedHeadDraftId", "previewHash", "requestId", "resolutions", "mappings", "wordRevisionIds"]);
     agentId(v.expectedHeadDraftId); kernelText(v.previewHash, 64); kernelText(v.requestId, 128);
     const stored = this.externalSnapshotRecord(v.candidateId), snapshot = stored.snapshot,
-      mappings = parseManuscriptExternalMappings(v.mappings), resolutions = parseManuscriptExternalResolutions(v.resolutions),
+      mappings = parseManuscriptExternalMappings(v.mappings), resolutions = parseManuscriptExternalResolutions(v.resolutions), wordRevisionIds = parseManuscriptExternalWordRevisionIds(v.wordRevisionIds),
       saveRequestId = externalSaveRequest(snapshot.snapshotId, v.requestId), inputHash = kernelHash({ candidateId: stored.candidate.id,
-        expectedHeadDraftId: v.expectedHeadDraftId, previewHash: v.previewHash, mappings, resolutions }), savedReceiptCandidate = this.materials.byRequest(saveRequestId);
+        expectedHeadDraftId: v.expectedHeadDraftId, previewHash: v.previewHash, mappings, resolutions, ...(wordRevisionIds.length ? { wordRevisionIds } : {}) }),
+      savedReceiptCandidate = this.materials.byRequest(saveRequestId);
     if (savedReceiptCandidate) {
       let savedReceipt: Record<string, unknown>;
       try { savedReceipt = JSON.parse(this.materials.blob(savedReceiptCandidate.material.parsed.digest, savedReceiptCandidate.material.parsed.bytes).toString("utf8")) as Record<string, unknown>; }
@@ -1173,32 +1802,32 @@ export class KernelManuscripts {
       if (previous.document.manuscriptId !== snapshot.manuscriptId) agentFail("corrupt_state");
       return { changed: true, read: this.read({ manuscriptId: previous.document.manuscriptId, draftId: previous.document.draftId }) };
     }
-    const preview = this.externalCompare({ candidateId: v.candidateId, mappings: v.mappings });
+    const preview = this.externalCompare({ candidateId: v.candidateId, mappings: v.mappings, ...(wordRevisionIds.length ? { wordRevisionIds } : {}) });
     if (preview.head.draftId !== v.expectedHeadDraftId || preview.previewHash !== v.previewHash) agentFail("manuscript_binding_changed");
+    this.validateExternalWordChoices(preview.blocks, resolutions, wordRevisionIds);
+    const assertHead = () => {
+      const head = this.externalFormalHead(snapshot);
+      if (head.record.document.draftId !== preview.head.draftId || kernelHash(head.adoption) !== kernelHash(preview.head.adoption)) agentFail("manuscript_binding_changed");
+      return head.record;
+    };
     const
-      currentRecord = this.externalFormalHead(snapshot).record, current = currentRecord.document, currentById = new Map(flatten(current).map(({ section, block }) => [block.id, { section, block }])),
+      currentRecord = assertHead(), current = currentRecord.document, currentById = new Map(flatten(current).map(({ section, block }) => [block.id, { section, block }])),
       previewByKey = new Map(preview.blocks.map(block => [`${block.sectionId}\0${block.blockId}`, block])), mapped = this.externalMappedBlocks(snapshot, stored.baseline.document, mappings),
       externalByKey = new Map(mapped.blocks.map(block => [`${block.sectionId}\0${block.blockId}`, block])), resolutionsByKey = new Map(resolutions.map(resolution => [`${resolution.sectionId}\0${resolution.blockId}`, resolution]));
     if (resolutions.some(resolution => !previewByKey.has(`${resolution.sectionId}\0${resolution.blockId}`))) agentFail("manuscript_scope_violation");
+    const usesCurrentWordText = preview.blocks.some(block => block.wordMerge?.kind === "merged" && block.wordMerge.text !== block.externalText &&
+      resolutionsByKey.get(`${block.sectionId}\0${block.blockId}`)?.choice === "external");
     const resolutionSeed = { snapshotId: snapshot.snapshotId, candidateId: stored.candidate.id, headDraftId: current.draftId,
-      mappings, resolutions };
+      mappings, resolutions, ...(wordRevisionIds.length ? { wordRevisionIds } : {}), ...(usesCurrentWordText ? { previewHash: preview.previewHash } : {}) };
     const nextDraftId = id("md_", { kind: "external_manuscript_reflow", ...resolutionSeed }), draftRequest = `${requestPrefix}draft:${current.manuscriptId}:${nextDraftId}`;
     const citationPositionAdjustments: string[] = [];
     const persistReceipt = async (changed: boolean, draftId: string | null, draftCandidateId: string | null) => {
       const receipt = { format: "sestina-manuscript-external-save", schemaVersion: "1.0.0", snapshotCandidateId: stored.candidate.id,
         snapshotId: snapshot.snapshotId, manuscriptId: current.manuscriptId, headDraftId: current.draftId, previewHash: preview.previewHash,
-        inputHash, mappings, resolutions, draftId, changed, rawCandidateId: stored.raw.id, citationPositionAdjustments };
+        inputHash, mappings, resolutions, ...(wordRevisionIds.length ? { wordRevisionIds } : {}), draftId, changed, rawCandidateId: stored.raw.id, citationPositionAdjustments };
       await this.materials.intake({ requestId: saveRequestId, name: "外部稿件采纳选择.json", mode: "text", text: JSON.stringify(receipt),
         derivedFromCandidateIds: uniq([stored.candidate.id, ...(draftCandidateId ? [draftCandidateId] : [])], candidateId => candidateId) });
     };
-    const existing = this.rows().find(row => row.request_id === draftRequest);
-    if (existing) {
-      const read = this.read({ manuscriptId: current.manuscriptId, draftId: nextDraftId });
-      const prior = this.doc(current.manuscriptId, nextDraftId);
-      if (prior.document.parentDraftId !== current.draftId || prior.document.previousDraftId !== current.draftId) agentFail("corrupt_state");
-      await persistReceipt(true, nextDraftId, prior.candidate.id);
-      return { changed: true, read };
-    }
     const nextById = new Map<string, Partial<ManuscriptBlock>>();
     for (const [key, resolution] of resolutionsByKey) {
       if (resolution.choice === "local") continue;
@@ -1207,7 +1836,7 @@ export class KernelManuscripts {
       if (!local || !baselineEntry) agentFail("manuscript_scope_violation");
       let text = local.block.text, figureCaption = local.block.figureCaption, figureAuthorExplanation = local.block.figureAuthorExplanation;
       if (resolution.choice === "external") {
-        text = external.externalText;
+        text = previewBlock.wordMerge?.kind === "merged" ? previewBlock.wordMerge.text : previewBlock.externalText;
         if (external.externalFigureCaption !== undefined) figureCaption = external.externalFigureCaption;
         if (external.externalFigureAuthorExplanation !== undefined) figureAuthorExplanation = external.externalFigureAuthorExplanation;
       } else {
@@ -1220,23 +1849,38 @@ export class KernelManuscripts {
       if (!textChanged && !figureTextChanged) continue;
       const priorProjection = this.projectBlock(current, local.block.id) ?? agentFail("manuscript_binding_changed"), citationOffsetClamped = local.block.citations.some(citation => citation.manuscriptLocation.offset > text.length),
         citations = local.block.citations.map(citation => citation.manuscriptLocation.offset > text.length ? { ...citation, manuscriptLocation: { ...citation.manuscriptLocation, offset: text.length } } : citation),
-        numericChanged = textChanged && kernelHash(numericTokens(local.block.text)) !== kernelHash(numericTokens(text)), hasBoundResults = local.block.kind !== "figure" && (local.block.bindings.length > 0 || local.block.resultRefs.length > 0),
+        numericChanged = textChanged && numericOrUnitChanged(local.block.text, text, local.block),
+        reviewedStatement = (Boolean(external.wordRevisions?.length) || Boolean(local.block.statementReview)) &&
+          isDescriptiveAuthorStatement(local.block) && !local.block.bindings.length,
+        hasBoundResults = local.block.kind !== "figure" && (local.block.bindings.length > 0 || local.block.resultRefs.length > 0 && !reviewedStatement),
         needsCalibration = local.block.kind !== "figure" && (hasBoundResults && textChanged || numericChanged), basis = local.block.basis === "missing" && textChanged ? "author_claim" as const : local.block.basis,
-        updateStatus: ManuscriptBlock["updateStatus"] = needsCalibration || local.block.updateStatus === "needs_calibration" ? "needs_calibration" : textChanged || figureTextChanged ? "review_required" : local.block.updateStatus,
+        retainCalibration = local.block.updateStatus === "needs_calibration" && !(reviewedStatement && !needsCalibration &&
+          this.read({ manuscriptId: current.manuscriptId, draftId: current.draftId }).authorStatements.some(statement =>
+            statement.blockId === local.block.id && statement.judgmentStatus === "review_required")),
+        updateStatus: ManuscriptBlock["updateStatus"] = needsCalibration || retainCalibration ? "needs_calibration" : textChanged || figureTextChanged ? "review_required" : local.block.updateStatus,
         bindingStatus: ManuscriptBlock["bindingStatus"] = needsCalibration && local.block.bindings.length > 0 ? "needs_calibration" : local.block.bindingStatus;
       if (citationOffsetClamped) citationPositionAdjustments.push(local.block.id);
       nextById.set(local.block.id, { text, citations, basis, ...(local.block.kind === "figure" ? { figureCaption, figureAuthorExplanation } : {}),
+        ...(textChanged && local.block.statementReview ? { statementReview: undefined } : {}),
         ...(textChanged || figureTextChanged ? { editKind: "restructure" as const, editOrigin: { kind: "author" as const, runId: null, candidateId: null, baseDraftId: current.draftId, baseBlockDigest: priorProjection.blockDigest } } : {}),
         updateStatus, bindingStatus, ...(textChanged && local.block.authorEvidence ? { authorEvidence: { ...local.block.authorEvidence, supportStatus: "needs_review" as const }, bindingStatus: "unverified" as const } : {}) });
     }
     if (!nextById.size) { await persistReceipt(false, null, null); return { changed: false, read: null }; }
     const sections = current.sections.map(section => ({ ...section, blocks: section.blocks.map(block => {
       const update = nextById.get(block.id); return update ? { ...block, ...update } : block;
-    }) })), document = parseManuscriptDocument({ ...current, sections, draftId: nextDraftId, parentDraftId: current.draftId,
+    }) })), document = parseManuscriptDocument({ ...current, authorEdit: undefined, sections, draftId: nextDraftId, parentDraftId: current.draftId,
       previousDraftId: current.draftId, version: current.version + 1 }, this.projectId);
     this.validateDocumentEvidence(document);
+    const existing = this.materials.byRequest(draftRequest);
+    if (existing) {
+      const prior = this.doc(current.manuscriptId, nextDraftId);
+      if (prior.candidate.id !== existing.id || kernelHash(prior.document) !== kernelHash(document)) agentFail("manuscript_binding_changed");
+      await persistReceipt(true, nextDraftId, existing.id);
+      return { changed: true, read: this.read({ manuscriptId: current.manuscriptId, draftId: nextDraftId }) };
+    }
     const draftCandidate = await this.materials.intake({ requestId: draftRequest, name: "研究稿件.json", mode: "text", text: JSON.stringify(document),
-      derivedFromCandidateIds: uniq([...this.documentCandidateDependencies(document, currentRecord.candidate.id), stored.candidate.id, stored.raw.id, stored.baseline.candidate.id], candidateId => candidateId) });
+      derivedFromCandidateIds: uniq([...this.documentCandidateDependencies(document, currentRecord.candidate.id), stored.candidate.id, stored.raw.id, stored.baseline.candidate.id], candidateId => candidateId) },
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, assertHead);
     await persistReceipt(true, document.draftId, draftCandidate.id);
     return { changed: true, read: this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId }) };
   }
@@ -1255,7 +1899,12 @@ export class KernelManuscripts {
     for (const view of new KernelDesigns(this.db, this.projectId).list().designs) if (view.adoption) choices.push({ id: `design:${view.candidateId}:${view.draftId}`, kind: "design", title: view.design.researchQuestion, artifactId: null, revisionId: null, candidateId: view.candidateId, draftId: view.draftId, sourceRef: null, current: true, adopted: true, available: true, receiptId: view.adoption.receiptId, runId: null });
     for (const version of this.figures.listAdopted().versions) if (version.available) try {
       const { figure, read } = this.adoptedFigure({ artifactId: version.artifactId, revisionId: version.revisionId });
-      choices.push({ id: `figure:${version.artifactId}:${version.revisionId}`, kind: "figure", title: version.title, artifactId: version.artifactId, revisionId: version.revisionId, candidateId: null, draftId: version.draftId, sourceRef: figure.spec.source.ref, current: version.isCurrent, adopted: true, available: true, receiptId: read.adoption?.receiptId ?? agentFail("authority_required"), runId: figure.spec.source.ref.runId });
+      const sources = figureResultsSources(figure.spec), single = sources.length === 1 ? sources[0] : undefined;
+      const figureSources = figure.spec.kind === "group-mean-comparison" ? sources.map(source => {
+        if (source.role !== "old" && source.role !== "new") agentFail("result_unproven");
+        return { role: source.role, sourceId: source.sourceId, ref: source.ref, projectionDigest: source.projectionDigest };
+      }) : undefined;
+      choices.push({ id: `figure:${version.artifactId}:${version.revisionId}`, kind: "figure", title: version.title, artifactId: version.artifactId, revisionId: version.revisionId, candidateId: null, draftId: version.draftId, sourceRef: single?.ref ?? null, current: version.isCurrent, adopted: true, available: true, receiptId: read.adoption?.receiptId ?? agentFail("authority_required"), runId: single?.ref.runId ?? null, ...(figureSources ? { figureSources } : {}) });
     } catch { /* Corrupt, forgotten or cross-project figures are not selectable. */ }
     for (const artifact of this.materials.list().artifacts) for (const revision of artifact.revisions) {
       const m = revision.managedMaterial, isCurrent = artifact.activeRevisionId === revision.id;
@@ -1314,6 +1963,77 @@ export class KernelManuscripts {
     if (results.document.projectId !== this.projectId || results.document.runId !== provenance.runId || results.document.candidateId !== provenance.candidateId) agentFail("result_unproven");
     return { exact, provenance, results };
   }
+  private projectAuthorStatement(block: ManuscriptBlock, previousText?: string): ManuscriptAuthorStatement | undefined {
+    const ref = block.resultMaterialRef;
+    if (!ref || block.sourceBlockId !== descriptiveInterpretationId || block.basis !== "author_claim") return undefined;
+    const manuscriptReview = block.updateStatus === "current" && block.statementReview && manuscriptStatementReviewTextMatches(block.text, block.statementReview.text) ? block.statementReview : undefined;
+    const statement: ManuscriptAuthorStatement = {
+      blockId: block.id,
+      resultMaterialRef: { ...ref, version: null },
+      status: block.updateStatus,
+      outputs: block.resultRefs.map(source => ({
+        role: manuscriptReview ? kernelHash(source) === kernelHash(manuscriptReview.sources.old) ? "old" : "new" : null,
+        ref: source,
+      })),
+      ...(manuscriptReview ? { manuscriptReview } : {}),
+    };
+    try {
+      const artifact = this.materials.registeredArtifact(ref.artifactId);
+      const versionOf = (revisionId: string) => artifact.revisions.findIndex(revision => revision.id === revisionId) + 1 || null;
+      statement.resultMaterialRef.version = versionOf(ref.revisionId);
+      const { provenance, results: { document } } = this.readResultsMaterial(ref);
+      const sourceBlock = document.blocks.find(candidate => candidate.id === block.sourceBlockId);
+      if (!document.localDescriptive || sourceBlock?.kind !== "interpretation" || !sourceBlock.selected) return undefined;
+      statement.source = { text: sourceBlock.text, reason: null };
+      const comparison = document.comparison;
+      if (comparison?.tableJoin && !manuscriptReview) {
+        const oldRef = kernelHash(comparison.oldSource.ref), newRef = kernelHash(comparison.newSource.ref);
+        for (const output of statement.outputs) {
+          const digest = kernelHash(output.ref);
+          output.role = digest === oldRef ? "old" : digest === newRef ? "new" : null;
+        }
+      }
+      const review = document.authorStatementReview;
+      if (review?.decision.kind === "comparison" && (block.text !== sourceBlock.text || block.updateStatus !== "current")) {
+        const sources = document.sources.filter(source => sourceBlock.sourceIds.includes(source.sourceId));
+        const comparisonRefs = comparison?.tableJoin ? [comparison.oldSource.ref, comparison.newSource.ref] : [];
+        const match = matchHistoricalResultsReview({ currentText: block.text, sourceText: sourceBlock.text,
+          blockRefs: block.resultRefs, sourceRefs: sources.map(source => source.ref), comparisonRefs });
+        if (review.target.artifactId !== ref.artifactId || kernelHash(provenance.target ?? null) !== kernelHash(review.target)) {
+          statement.historicalReview = { status: "unmatched", reason: "source_unavailable" };
+        } else if (match.status === "unmatched") {
+          statement.historicalReview = match;
+        } else {
+          const checked = compareAnalysisTableJoinResults(this.materials, { resultRef: block.resultRefs[0], newSourceRef: block.resultRefs[1] });
+          const group = review.decision.group;
+          if (checked.differences.length || !checked.rows.some(row => row.kind === group.kind && row.group === group.group))
+            statement.historicalReview = { status: "unmatched", reason: "output_mismatch" };
+          else statement.historicalReview = { ...match, review: { ...review, target: { ...review.target, version: versionOf(review.target.revisionId) } } };
+        }
+      }
+      if (review?.target.artifactId === ref.artifactId && kernelHash(provenance.target ?? null) === kernelHash(review.target)) {
+        const sources = document.sources.filter(source => sourceBlock.sourceIds.includes(source.sourceId));
+        if (kernelHash(block.resultRefs) === kernelHash(sources.map(source => source.ref))) {
+          statement.source.reason = review.reason;
+          if (!manuscriptReview && manuscriptStatementReviewTextMatches(block.text, sourceBlock.text) && block.updateStatus === "current") {
+            statement.review = { ...review, target: { ...review.target, version: versionOf(review.target.revisionId) } };
+            if (review.decision.kind === "old_only" && sourceBlock.sourceIds.length === 2) {
+              const originalOldSourceId = sourceBlock.sourceIds[0];
+              for (const output of statement.outputs)
+                output.role = resultsSourceId(output.ref) === originalOldSourceId ? "old" : "new";
+            }
+          }
+        }
+      }
+    } catch (error) {
+      if (!(error instanceof KernelFault || error instanceof AgentFault || error instanceof MaterialFault || error instanceof SyntaxError)) throw error;
+      statement.historicalReview = { status: "unmatched", reason: "source_unavailable" };
+      // A historical manuscript can still display its saved references when the underlying Results cannot be read.
+    }
+    const wordingChange = statement.historicalReview && previousText !== undefined ? changedManuscriptSentence(previousText, block.text) : undefined;
+    if (wordingChange) statement.wordingChange = wordingChange;
+    return statement;
+  }
   private validateCitationRemap(remap: ManuscriptCitationRemap) {
     const { from, to } = remap;
     if (!from.quote || from.quote !== to.quote || from.sourceRef.artifactId !== to.sourceRef.artifactId || from.sourceRef.revisionId === to.sourceRef.revisionId) agentFail("quote_mismatch");
@@ -1349,14 +2069,15 @@ export class KernelManuscripts {
     } catch { return null; }
   }
   private canonicalizeFigureBlocks(input: unknown, previous: ManuscriptDocument) {
-    const document = kernelRecord(input, ["format", "schemaVersion", "projectId", "manuscriptId", "draftId", "parentDraftId", "previousDraftId", "version", "title", "language", "selection", "sections", "references", "terminology"]);
+    const document = kernelRecord(input, ["format", "schemaVersion", "projectId", "manuscriptId", "draftId", "parentDraftId", "previousDraftId", "version", "title", "language", "selection", "sections", "references", "terminology", "authorEdit"]);
+    if (document.authorEdit !== undefined && kernelHash(document.authorEdit) !== kernelHash(previous.authorEdit ?? null)) agentFail("manuscript_binding_changed");
     if (!Array.isArray(document.sections)) agentFail("invalid_record");
     const oldBlocks = new Map(flatten(previous).map(({ block }) => [block.id, block]));
     const sections = document.sections.map((rawSection) => {
       const section = kernelRecord(rawSection, ["id", "kind", "title", "blocks"]);
       if (!Array.isArray(section.blocks)) agentFail("invalid_record");
       const blocks = section.blocks.map((rawBlock) => {
-        const block = kernelRecord(rawBlock, ["id", "kind", "text", "basis", "sourceRefs", "citations", "resultRefs", "resultSources", "resultsPresentation", "bindings", "bindingStatus", "updateStatus", "editKind", "editOrigin", "sourceBlockId", "planRef", "literatureMaterialRef", "citationRemaps", "derivedFromBlocks", "resultMaterialRef", "reproductionReportId", "figureRef", "figureCaption", "figureAltText", "figureAuthorExplanation", "modelText", "authorEvidence"]);
+        const block = kernelRecord(rawBlock, ["id", "kind", "text", "basis", "sourceRefs", "citations", "resultRefs", "resultSources", "resultsPresentation", "bindings", "bindingStatus", "updateStatus", "editKind", "editOrigin", "sourceBlockId", "planRef", "literatureMaterialRef", "citationRemaps", "derivedFromBlocks", "resultMaterialRef", "statementReview", "reproductionReportId", "figureRef", "figureCaption", "figureAltText", "figureAuthorExplanation", "tableTitle", "modelText", "authorEvidence"]);
         if (block.kind !== "figure") return block;
         const ref = kernelRecord(block.figureRef, ["artifactId", "revisionId"]); kernelId(ref.artifactId, "rart_"); kernelId(ref.revisionId, "rrev_");
         const exactRef = { artifactId: ref.artifactId, revisionId: ref.revisionId },
@@ -1370,13 +2091,51 @@ export class KernelManuscripts {
       });
       return { ...section, blocks };
     });
-    return { ...document, sections };
+    return { ...document, authorEdit: undefined, sections };
   }
   private validateDocumentEvidence(doc: ManuscriptDocument) {
     const bySource = new Map<string, ReturnType<typeof resolveResultsSource>>(), runs = new KernelResults(this.db, this.projectId).runs, knownDrafts = new Map(this.docs(doc.manuscriptId).map((record) => [record.document.draftId, record.document]));
     knownDrafts.set(doc.draftId, doc);
     const ancestors = new Set<string>(); let parentDraftId = doc.parentDraftId;
     while (parentDraftId && !ancestors.has(parentDraftId)) { ancestors.add(parentDraftId); parentDraftId = knownDrafts.get(parentDraftId)?.parentDraftId ?? null; }
+    if (doc.authorEdit?.correction) {
+      const operation = doc.authorEdit;
+      const parent = knownDrafts.get(operation.baseDraftId) ?? agentFail("relation_mismatch");
+      const blocks = flatten(doc).map(row => row.block);
+      const results = doc.selection.results ?? agentFail("results_binding_changed");
+      const figure = correctionFigure(doc).figureRef ?? agentFail("figure_binding_changed");
+      const table = blocks.find(block => block.kind === "table" && block.resultMaterialRef?.revisionId === results.revisionId);
+      const tableTitle = table?.tableTitle ?? agentFail("results_binding_changed");
+      const edits = operation.edits.map(({ blockId }) => ({ blockId,
+        text: blocks.find(block => block.id === blockId)?.text ?? agentFail("manuscript_binding_changed") }));
+      const rebuilt = this.paperDocument(parent, doc.draftId, operation, { results, figure, tableTitle, edits });
+      if (kernelHash(rebuilt) !== kernelHash(doc)) agentFail("manuscript_binding_changed");
+    } else if (doc.authorEdit) {
+      const operation = doc.authorEdit;
+      const parent = knownDrafts.get(operation.baseDraftId) ?? agentFail("relation_mismatch");
+      if (operation.retainedDraftId) {
+        const retained = knownDrafts.get(operation.retainedDraftId);
+        if (!retained || retained.version >= doc.version || ancestors.has(retained.draftId) ||
+            this.adoptionFor(doc.manuscriptId, parent.draftId)?.revisionId !== operation.baseRevisionId)
+          agentFail("manuscript_binding_changed");
+      }
+      const previous = new Map(flatten(parent).map(({ block }) => [block.id, block]));
+      const edits = new Map(operation.edits.map(edit => [edit.blockId, edit]));
+      for (const { block } of flatten(doc)) {
+        const prior = previous.get(block.id) ?? agentFail("manuscript_binding_changed");
+        const edit = edits.get(block.id);
+        if (!edit) {
+          if (kernelHash(prior) !== kernelHash(block)) agentFail("manuscript_binding_changed");
+        } else if (!manuscriptEditAllowed(prior) || edit.beforeDigest !== kernelHash(prior.text) ||
+          manuscriptEditSourceDigest(prior) !== manuscriptEditSourceDigest(block) || !sameManuscriptFields(prior.text, block.text) ||
+          block.editOrigin?.kind !== "author" || block.editOrigin.baseDraftId !== parent.draftId ||
+          block.editOrigin.baseBlockDigest !== this.projectBlock(parent, block.id)?.blockDigest ||
+          (prior.resultRefs.length && !edit.reviews.length)) agentFail("manuscript_binding_changed");
+        previous.delete(block.id);
+      }
+      if (previous.size || ![...ancestors].some(parentId => this.adoptionFor(doc.manuscriptId, parentId)?.revisionId === operation.baseRevisionId))
+        agentFail("manuscript_binding_changed");
+    }
     const brief = projectBrief(readKernelSnapshot(this.db, this.projectId)).brief;
     if (doc.selection.briefVersionId && !brief?.versions.some((version) => version.id === doc.selection.briefVersionId)) agentFail("relation_mismatch");
     if (doc.selection.design) {
@@ -1481,6 +2240,20 @@ export class KernelManuscripts {
         const expectedPresentation = results.document.olsComparison && sourceBlock.id === "results-table" ? olsComparisonPresentation(results.document.olsComparison) : null;
         if (kernelHash(block.resultsPresentation ?? null) !== kernelHash(expectedPresentation)) agentFail("result_unproven");
         if (block.text !== sourceBlock.text && block.bindings.length && block.bindingStatus !== "needs_calibration" && block.updateStatus !== "needs_calibration") agentFail("result_unproven");
+        const review = block.statementReview;
+        if (review) {
+          const { target, sources } = review;
+          const base = knownDrafts.get(target.draftId);
+          const prior = base && flatten(base).find(entry => entry.block.id === block.id)?.block;
+          const adoption = ancestors.has(target.draftId) ? this.adoptionFor(doc.manuscriptId, target.draftId) : null;
+          const comparison = results.document.comparison;
+          if (prior?.text !== review.text || !manuscriptStatementReviewTextMatches(block.text, review.text) || block.updateStatus !== "current" ||
+              adoption?.artifactId !== target.artifactId || adoption.revisionId !== target.revisionId ||
+              kernelHash(prior.resultMaterialRef ?? null) !== kernelHash(block.resultMaterialRef) ||
+              !isDescriptiveAuthorStatement(block) || !comparison?.tableJoin ||
+              kernelHash(comparison.oldSource.ref) !== kernelHash(sources.old) || kernelHash(comparison.newSource.ref) !== kernelHash(sources.new))
+            agentFail("manuscript_binding_changed");
+        }
       } else if (!block.derivedFromBlocks?.length && block.kind !== "figure" && (block.bindings.length || (block.sourceBlockId && !block.literatureMaterialRef && !block.reproductionReportId))) agentFail("result_unproven");
       if (block.reproductionReportId) {
         if (block.reproductionReportId !== doc.selection.reproductionReportId) agentFail("relation_mismatch");
@@ -1557,28 +2330,11 @@ export class KernelManuscripts {
       }
     } else missing("related_work", "待补：未选择可追溯的综述版本。 / Pending: no traceable literature review revision was selected.");
     if (selection.results) {
-      const chosen = this.materials.read({ artifactId: selection.results.artifactId, revisionId: selection.results.revisionId }), provenance = chosen.material.results;
-      if (!provenance) agentFail("relation_mismatch");
-      const result = new KernelResults(this.db, this.projectId).readDraft({ runId: provenance.runId, candidateId: provenance.candidateId, draftId: provenance.draftCandidateId }), doc = result.document;
+      const { results: { document: doc } } = this.readResultsMaterial(selection.results);
       const executedMethods = sectionFor("methods");
       for (const source of doc.sources) {
         if (source.method.id !== "welch-two-sample" && source.method.version !== "2.0.0") continue;
-        const method = source.method;
-        const preparation = method.preparation;
-        const commitment = source.preparationCommitment ?? agentFail("result_unproven");
-        const text = [
-          `实际${method.id === "welch-two-sample" ? "Welch 两独立组均值差分析" : "描述统计"}方法：${method.id}/${method.version}。`,
-          `变量：${method.variables.value}；含义：${preparation.dictionary.valueMeaning ?? "未知"}；单位：${preparation.dictionary.unit ?? "未知"}。`,
-          ...(method.id === "welch-two-sample" ? [`分组变量含义：${source.dataDictionary[method.variables.group] ?? "未提供 / Not provided in this historical Run"}。`] : []),
-          `观察单位：${preparation.dictionary.observationUnit ?? "未知"}；样本单位：${preparation.dictionary.sampleUnit ?? "未知"}。主体标识：${method.variables.subject ?? "未指定"}；分组：${method.variables.group ?? "无分组"}。技术行号仅用于定位，不证明样本独立。`,
-          `准备规则：数值转换 ${preparation.numericConversion}；缺失标记 ${method.id === "welch-two-sample" ? JSON.stringify(preparation.missingMarkers).replaceAll("[", "\\[").replaceAll("]", "\\]") : JSON.stringify(preparation.missingMarkers)}；缺失值按规则保留记录并排除在数值统计之外；重复处理 ${method.duplicates}。`,
-          ...(method.id === "welch-two-sample" ? [
-            `方向：${method.comparison.comparisonGroup} − ${method.comparison.referenceGroup}；两独立样本、无权重、双侧检验、零假设差值为0、固定95%置信区间；未先检验方差齐性或切换 pooled t-test。`,
-            `研究者适用性判断：${method.independence.rationale}。该说明不构成系统已证明独立性。算法 ${method.algorithm}；Student-t 概率和分位数使用冻结代码中的 jStat 1.9.6 MIT 来源实现。`,
-            `统计包括每组有效n、均值、样本标准差、样本流，以及有方向差值、标准误、Welch–Satterthwaite自由度、t、双侧p和95%置信区间；不可估计保持原因。数值核验不证明代表性、分布条件、实际意义或因果效应。`,
-          ] : [`统计包括计数、总和、均值、最小值、最大值、中位数，以及样本标准差（分母 n−1）。无法定义的统计量保持未知并保留原因。`]),
-          `来源数据：${source.ref.input.artifactId}/${source.ref.input.revisionId}；原始文件摘要 ${source.ref.input.originalDigest}；受管内容摘要 ${source.ref.input.digest}；执行输入快照摘要 ${source.ref.inputSnapshotDigest}；准备规则确认摘要 ${commitment.confirmationDigest}；准备源摘要 ${commitment.sourceDigest}；准备后快照摘要 ${commitment.snapshotDigest}；方法摘要 ${source.ref.methodDigest}。`,
-        ].join("\n\n");
+        const text = buildExecutedMethodText(source);
         (executedMethods.blocks as ManuscriptBlock[]).push({
           id: id("mb_", { manuscriptId, executedAnalysisMethod: source.sourceId }),
           kind: "methods",
@@ -1651,6 +2407,7 @@ export class KernelManuscripts {
     if (kernelHash(updated.references) !== kernelHash(old.references)) agentFail("manuscript_binding_changed");
     const oldBlocks = new Map(flatten(old).map(({ block }) => [block.id, block])), normalizedSections = updated.sections.map((section) => ({ ...section, blocks: section.blocks.map((block) => {
       const previous = oldBlocks.get(block.id), textChanged = previous ? previous.text !== block.text : false;
+      if (kernelHash(block.statementReview ?? null) !== kernelHash(previous?.statementReview ?? null)) agentFail("manuscript_binding_changed");
       if (!previous) {
         if (block.kind === "figure") return { ...block, bindingStatus: "verified" as const, updateStatus: "current" as const,
           editOrigin: { kind: "author" as const, runId: null, candidateId: null, baseDraftId: old.draftId, baseBlockDigest: kernelHash({ manuscriptId: old.manuscriptId, newBlockId: block.id, figureRef: block.figureRef }) } };
@@ -1666,15 +2423,22 @@ export class KernelManuscripts {
         if (location?.sectionId !== section.id || location.blockId !== block.id || location.offset > block.text.length) agentFail("manuscript_binding_changed");
         return { ...citation, manuscriptLocation: { sectionId: section.id, blockId: block.id, offset: location.offset } };
       });
-      const canonical = this.canonicalResultsBlock(previous, block.text), needsCalibration = textChanged && (previous.bindings.length > 0 || Boolean(previous.reproductionReportId)) && !canonical, needsReview = textChanged && (previous.sourceRefs.length > 0 || previous.citations.length > 0 || previous.resultRefs.length > 0);
+      const canonical = previous.statementReview ? null : this.canonicalResultsBlock(previous, block.text);
+      const needsCalibration = textChanged && (previous.bindings.length > 0 || Boolean(previous.reproductionReportId)) && !canonical;
+      const retainedStatementReview = previous.statementReview && manuscriptStatementReviewTextMatches(block.text, previous.statementReview.text);
+      const previousStatement = textChanged ? this.projectAuthorStatement(previous) : undefined;
+      const retainedResultsReview = previousStatement?.review && previousStatement.source && manuscriptStatementReviewTextMatches(block.text, previousStatement.source.text);
+      const needsReview = textChanged && !retainedStatementReview && !retainedResultsReview && (previous.sourceRefs.length > 0 || previous.citations.length > 0 || previous.resultRefs.length > 0);
       const previousProjection = this.projectBlock(old, previous.id) ?? agentFail("manuscript_binding_changed");
       return { ...previous, text: block.text, basis, citations,
+        ...(textChanged && previous.statementReview && !retainedStatementReview ? { statementReview: undefined } : {}),
         ...(textChanged && previous.authorEvidence ? { authorEvidence: { ...previous.authorEvidence, supportStatus: "needs_review" as const }, bindingStatus: "unverified" as const, updateStatus: "review_required" as const } : {}),
         ...(block.kind === "figure" ? { figureCaption: block.figureCaption, figureAltText: block.figureAltText, figureAuthorExplanation: block.figureAuthorExplanation } : {}),
+        ...(block.kind === "table" ? { tableTitle: block.tableTitle } : {}),
         ...(textChanged || figureCopyEdited ? { editKind: "restructure" as const, editOrigin: { kind: "author" as const, runId: null, candidateId: null, baseDraftId: old.draftId, baseBlockDigest: previousProjection.blockDigest } } : {}),
         ...(canonical ? { bindingStatus: canonical.bindingStatus, updateStatus: canonical.updateStatus } : needsCalibration ? { bindingStatus: "needs_calibration" as const, updateStatus: "needs_calibration" as const } : needsReview ? { updateStatus: "review_required" as const } : textChanged && previous.basis === "missing" ? { updateStatus: "current" as const } : {}) };
     }) }));
-    const newDraftId = id("md_", { manuscriptId: old.manuscriptId, requestId: v.requestId }), doc = parseManuscriptDocument({ ...updated, selection: old.selection, references: old.references, sections: normalizedSections, draftId: newDraftId, parentDraftId: old.draftId, previousDraftId: old.draftId, version: old.version + 1 }, this.projectId);
+    const newDraftId = id("md_", { manuscriptId: old.manuscriptId, requestId: v.requestId }), doc = parseManuscriptDocument({ ...updated, authorEdit: undefined, selection: old.selection, references: old.references, sections: normalizedSections, draftId: newDraftId, parentDraftId: old.draftId, previousDraftId: old.draftId, version: old.version + 1 }, this.projectId);
     this.validateDocumentEvidence(doc);
     const requestId = `${requestPrefix}draft:${doc.manuscriptId}:${doc.draftId}`;
     const prior = this.rows().find((row) => row.request_id === requestId); if (prior) return this.read({ manuscriptId: doc.manuscriptId, draftId: doc.draftId });
@@ -1959,9 +2723,9 @@ export class KernelManuscripts {
         citations = block.citations.map((citation) => ({ ...citation, manuscriptLocation: { sectionId: section.id, blockId: block.id, offset: text.length } })),
         needsCalibration = containsUnboundNumeric, basis = block.basis === "missing" ? "model_candidate" as const : proposed.editKind === "interpretation" || proposed.editKind === "analysis_suggestion" ? "model_candidate" as const : block.basis,
         bindingStatus = needsCalibration ? "needs_calibration" as const : !changed ? block.bindingStatus : usedBindings.length ? "verified" as const : "unverified" as const;
-      return { ...block, text, basis, sourceRefs: block.sourceRefs, citations, resultRefs, resultSources, bindings, bindingStatus, updateStatus: needsCalibration ? "needs_calibration" as const : changed ? "review_required" as const : block.updateStatus, editKind: proposed.editKind, sourceBlockId: undefined, resultMaterialRef: undefined, literatureMaterialRef: undefined, derivedFromBlocks: dependencies, modelText: proposed.text, editOrigin: { kind: "model_candidate" as const, runId: String(v.runId), candidateId: String(v.agentCandidateId), baseDraftId: config.draftId, baseBlockDigest: baseBlocks.get(block.id)?.blockDigest ?? kernelHash({ manuscriptId: tipProjection.manuscriptId, blockId: block.id }) } };
+      return { ...block, text, basis, sourceRefs: block.sourceRefs, citations, resultRefs, resultSources, bindings, bindingStatus, updateStatus: needsCalibration ? "needs_calibration" as const : changed ? "review_required" as const : block.updateStatus, editKind: proposed.editKind, sourceBlockId: undefined, resultMaterialRef: undefined, literatureMaterialRef: undefined, statementReview: undefined, derivedFromBlocks: dependencies, modelText: proposed.text, editOrigin: { kind: "model_candidate" as const, runId: String(v.runId), candidateId: String(v.agentCandidateId), baseDraftId: config.draftId, baseBlockDigest: baseBlocks.get(block.id)?.blockDigest ?? kernelHash({ manuscriptId: tipProjection.manuscriptId, blockId: block.id }) } };
     }) }));
-    const nextDraftId = id("md_", { manuscriptId: tipProjection.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...tipProjection, sections, draftId: nextDraftId, parentDraftId: tipProjection.draftId, previousDraftId: tipProjection.draftId, version: tipProjection.version + 1 }, this.projectId), requestId = `${requestPrefix}draft:${document.manuscriptId}:${document.draftId}`;
+    const nextDraftId = id("md_", { manuscriptId: tipProjection.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...tipProjection, authorEdit: undefined, sections, draftId: nextDraftId, parentDraftId: tipProjection.draftId, previousDraftId: tipProjection.draftId, version: tipProjection.version + 1 }, this.projectId), requestId = `${requestPrefix}draft:${document.manuscriptId}:${document.draftId}`;
     const existingByRequest = this.rows().find((row) => row.request_id === requestId);
     if (existingByRequest) return this.read({ manuscriptId: document.manuscriptId, draftId: document.draftId });
     this.validateDocumentEvidence(document);
@@ -1970,6 +2734,9 @@ export class KernelManuscripts {
   }
   private readRunConfig(runId: string) { const runs = new KernelResults(this.db, this.projectId).runs, run = runs.read(runId); if (run.forgotten || run.status !== "completed" || run.scope.workflow?.kind !== "manuscript_draft") agentFail("illegal_transition"); return parseManuscriptDraftConfig(run.scope.workflow.config); }
   prepare(input: unknown) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.prepareInScope(input));
+  }
+  private prepareInScope(input: unknown) {
     const v = kernelRecord(input, ["manuscriptId", "draftId"]), record = this.doc(String(v.manuscriptId), String(v.draftId)), doc = record.document;
     const externalReflow = this.validateExternalReflowDraft(record);
     if (!externalReflow) {
@@ -2040,24 +2807,28 @@ export class KernelManuscripts {
     }
     return { block: { ...previous, sourceRefs, citations, ...(citationRemaps.length ? { citationRemaps } : {}), updateStatus: previous.editOrigin?.kind === "author" ? "review_required" as const : previous.updateStatus }, references: newReferences };
   }
-  private resultReplacement(doc: ManuscriptDocument, previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }, resolution?: "keep" | "replace"): ManuscriptBlock {
+  private resultReplacement(previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }, resolution?: "replace") {
     const { results } = this.readResultsMaterial(materialRef), nextSourceBlock = results.document.blocks.find((block) => block.id === previous.sourceBlockId);
     if (!nextSourceBlock?.selected) agentFail("result_unproven");
     const nextSources = results.document.sources.filter((source) => nextSourceBlock.sourceIds.includes(source.sourceId)), nextRefs = uniq(nextSources.map((source) => source.ref), (ref) => kernelHash(ref)), nextBindings = results.document.bindings.filter((binding) => nextSourceBlock.bindingIds.includes(binding.id));
     if (!nextRefs.length || nextSources.length !== nextRefs.length) agentFail("result_unproven");
     const oldSourceBlock = previous.resultMaterialRef ? this.readResultsMaterial(previous.resultMaterialRef).results.document.blocks.find((block) => block.id === previous.sourceBlockId) : undefined;
-    const authorEdited = previous.editOrigin?.kind === "author" || (oldSourceBlock !== undefined && previous.text !== oldSourceBlock.text), preserveText = resolution !== "replace" && (authorEdited || oldSourceBlock === undefined);
+    const reviewedStatement = nextSourceBlock.id === descriptiveInterpretationId && Boolean(results.document.authorStatementReview);
+    const authorEdited = !oldSourceBlock || previous.editOrigin?.kind === "author" || previous.text !== oldSourceBlock.text;
+    const preserveText = !reviewedStatement && resolution !== "replace" && authorEdited;
     const semantic = (bindings: readonly ResultsNumericBinding[]) => bindings.map(({ id: omittedId, sourceId: omittedSourceId, ...binding }) => { void omittedId; void omittedSourceId; return binding; }).sort((left, right) => `${left.metric}:${left.groupKind ?? (left.group ?? "overall")}:${left.fieldPath}`.localeCompare(`${right.metric}:${right.groupKind ?? (right.group ?? "overall")}:${right.fieldPath}`));
     const numericContextChanged = kernelHash(semantic(previous.bindings)) !== kernelHash(semantic(nextBindings));
     const nextText = preserveText ? previous.text : nextSourceBlock.text;
     const needsCalibration = preserveText && numericContextChanged && (previous.bindings.length > 0 || nextBindings.length > 0);
     const interpretive = nextSourceBlock.kind === "interpretation" || nextSourceBlock.kind === "limitations" || nextSourceBlock.bindingStatus === "unverified";
-    const basis = previous.basis === "hypothesis" || previous.basis === "author_claim" || previous.basis === "model_candidate" ? previous.basis : interpretive ? "model_candidate" as const : "executed_fact" as const;
-    const { resultsPresentation: previousPresentation, ...previousBlock } = previous;
-    void previousPresentation;
-    return {
+    const basis = reviewedStatement ? "author_claim" : previous.basis === "hypothesis" || previous.basis === "author_claim" || previous.basis === "model_candidate" ? previous.basis : interpretive ? "model_candidate" : "executed_fact";
+    const { resultsPresentation: previousPresentation, statementReview: previousReview, editKind, editOrigin, ...previousBlock } = previous;
+    void previousPresentation; void previousReview;
+    const retainEdit = !reviewedStatement && resolution !== "replace";
+    const block: ManuscriptBlock = {
       ...previousBlock,
-      ...(resolution === "replace" ? { editKind: undefined, editOrigin: undefined } : {}),
+      ...(retainEdit && editKind ? { editKind } : {}),
+      ...(retainEdit && editOrigin ? { editOrigin } : {}),
       kind: (previous.sourceBlockId === "ols-method" || /^ols-method-(left|right)$/.test(previous.sourceBlockId ?? "")) && nextSources.some(source => source.method.id === "ols-hc3") ? "methods" : nextSourceBlock.kind === "table" ? "table" : nextBindings.length ? "results" : "prose",
       text: nextText,
       basis,
@@ -2071,11 +2842,15 @@ export class KernelManuscripts {
       resultMaterialRef: materialRef,
       modelText: nextSourceBlock.modelText,
     };
+    const resultConflict = reviewedStatement || previous.resultSources.some(source => source.method.id === "ols-hc3")
+      ? { authorEdited, originalText: oldSourceBlock?.text ?? "", currentText: previous.text, proposedText: nextSourceBlock.text }
+      : undefined;
+    return { block, resultConflict };
   }
   private figureReplacement(previous: ManuscriptBlock, ref: { artifactId: string; revisionId: string }): ManuscriptBlock {
     if (previous.kind !== "figure") agentFail("relation_mismatch");
     const exact = this.adoptedFigure(ref);
-    return { ...previous, figureRef: ref, basis: "executed_fact", sourceRefs: [], citations: [], resultRefs: exact.resultRefs,
+    return { ...previous, figureRef: ref, ...(exact.figure.spec.kind === "group-mean-comparison" ? { figureAltText: exact.figure.spec.altText } : {}), basis: "executed_fact", sourceRefs: [], citations: [], resultRefs: exact.resultRefs,
       resultSources: exact.resultSources, bindings: exact.bindings, bindingStatus: "verified", updateStatus: "review_required" };
   }
   private literatureReplacement(doc: ManuscriptDocument, sectionId: string, previous: ManuscriptBlock, materialRef: { artifactId: string; revisionId: string }) {
@@ -2110,6 +2885,9 @@ export class KernelManuscripts {
     return false;
   }
   checkUpdates(input: unknown) {
+    return withMaterialVerificationScope(this.db, this.projectId, () => this.checkUpdatesInVerificationScope(input));
+  }
+  private checkUpdatesInVerificationScope(input: unknown) {
     const figureSummary = this.figureSummary.bind(this), reproductionComparison = this.reproductionComparison.bind(this);
     const v = kernelRecord(input, ["manuscriptId", "draftId", "reproductionReportId"]), base = this.read({ manuscriptId: v.manuscriptId, draftId: v.draftId }), doc = base.manuscript, entries = new Map(flatten(doc).map(({ block, section }) => [block.id, { block, section }])), proposals = new Map<string, ManuscriptBlock>(), newReferences: ManuscriptReference[] = [];
     if (v.reproductionReportId !== undefined) {
@@ -2140,11 +2918,15 @@ export class KernelManuscripts {
         const entry = entries.get(blockId); if (!entry) return [];
         const previous = entry.block;
         try {
-          let proposed = previous;
+          let proposed = previous, resultConflict: ManuscriptUpdateBlockChange["resultConflict"];
           if (previous.authorEvidence) proposed = { ...previous, updateStatus: "review_required" };
           else if (previous.derivedFromBlocks?.length) proposed = { ...previous, updateStatus: previous.updateStatus === "needs_calibration" ? "needs_calibration" : "review_required" };
           else if (state.kind === "figure" && state.currentRevisionId && previous.figureRef) proposed = this.figureReplacement(previous, { artifactId: previous.figureRef.artifactId, revisionId: state.currentRevisionId });
-          else if (state.kind === "results" && state.currentRevisionId && previous.resultMaterialRef) proposed = this.resultReplacement(doc, previous, { artifactId: previous.resultMaterialRef.artifactId, revisionId: state.currentRevisionId });
+          else if (state.kind === "results" && state.currentRevisionId && previous.resultMaterialRef) {
+            const replacement = this.resultReplacement(previous, { artifactId: previous.resultMaterialRef.artifactId, revisionId: state.currentRevisionId });
+            proposed = replacement.block;
+            resultConflict = replacement.resultConflict;
+          }
           else if (state.kind === "literature" && state.currentRevisionId && previous.literatureMaterialRef) {
             const replacement = this.literatureReplacement(doc, entry.section.id, previous, { artifactId: previous.literatureMaterialRef.artifactId, revisionId: state.currentRevisionId });
             proposed = replacement.block; newReferences.push(...replacement.references);
@@ -2166,19 +2948,25 @@ export class KernelManuscripts {
           proposals.set(blockId, proposed);
           const oldFigure = previous.kind === "figure" && previous.figureRef ? figureSummary(previous.figureRef) : null,
             newFigure = proposed.kind === "figure" && proposed.figureRef ? figureSummary(proposed.figureRef) : null,
-            resultConflict = state.kind === "results" && state.currentRevisionId && previous.resultMaterialRef && previous.resultSources.some(source => source.method.id === "ols-hc3") ? (() => {
-              const oldResult = this.readResultsMaterial(previous.resultMaterialRef).results.document.blocks.find(block => block.id === previous.sourceBlockId);
-              const newResult = this.readResultsMaterial({ artifactId: previous.resultMaterialRef.artifactId, revisionId: state.currentRevisionId }).results.document.blocks.find(block => block.id === previous.sourceBlockId);
-              if (!newResult?.selected) return undefined;
-              const originalText = oldResult?.text ?? "";
-              return { authorEdited: !oldResult || previous.editOrigin?.kind === "author" || previous.text !== originalText, originalText, currentText: previous.text, proposedText: newResult.text };
-            })() : undefined,
+            oldAuthorStatement = state.kind === "results" ? base.authorStatements.find(statement => statement.blockId === blockId) : undefined,
+            newAuthorStatement = oldAuthorStatement ? this.projectAuthorStatement(proposed) : undefined,
+            comparableValuesChanged = oldFigure && newFigure && oldFigure.sources && newFigure.sources
+              ? oldFigure.values.some(oldValue => {
+                if (!("identity" in oldValue) || !("role" in oldValue)) return false;
+                const nextValue = newFigure.values.find(value => "identity" in value && "role" in value && value.role === oldValue.role && kernelHash(value.identity) === kernelHash(oldValue.identity));
+                return nextValue !== undefined && (oldValue.rawValue !== nextValue.rawValue || oldValue.effectiveN !== nextValue.effectiveN);
+              })
+              : oldFigure && newFigure ? kernelHash(oldFigure.values) !== kernelHash(newFigure.values) : false,
             figureChangedFields = oldFigure && newFigure ? [
-              ...(kernelHash(oldFigure.sourceRef) !== kernelHash(newFigure.sourceRef) || kernelHash(oldFigure.source) !== kernelHash(newFigure.source) ? ["source"] : []),
+              ...(kernelHash(oldFigure.sourceRef) !== kernelHash(newFigure.sourceRef) || kernelHash(oldFigure.source) !== kernelHash(newFigure.source) || kernelHash(oldFigure.sources ?? null) !== kernelHash(newFigure.sources ?? null) ? ["source"] : []),
               ...(oldFigure.metric !== newFigure.metric ? ["metric"] : []),
               ...(oldFigure.termId !== newFigure.termId ? ["term"] : []),
               ...(kernelHash(oldFigure.groups) !== kernelHash(newFigure.groups) ? ["groups"] : []),
-              ...(kernelHash(oldFigure.values) !== kernelHash(newFigure.values) || oldFigure.plotDataDigest !== newFigure.plotDataDigest ? ["values"] : []),
+              ...(comparableValuesChanged ? ["values"] : []),
+              ...(oldFigure.title !== newFigure.title ? ["title"] : []),
+              ...(oldFigure.caption !== newFigure.caption ? ["caption"] : []),
+              ...(oldFigure.altText !== newFigure.altText ? ["altText"] : []),
+              ...(oldFigure.authorExplanation !== newFigure.authorExplanation ? ["authorExplanation"] : []),
               ...(oldFigure.specDigest !== newFigure.specDigest ? ["spec"] : []),
               ...(oldFigure.svgDigest !== newFigure.svgDigest || oldFigure.pngDigest !== newFigure.pngDigest || oldFigure.pngWidth !== newFigure.pngWidth || oldFigure.pngHeight !== newFigure.pngHeight ? ["image"] : []),
             ] : [],
@@ -2195,7 +2983,8 @@ export class KernelManuscripts {
             "source revision",
           ];
           return [{ blockId, oldBlock: previous, newBlock: proposed, changedFields,
-            ...(oldFigure ? { oldFigure } : {}), ...(newFigure ? { newFigure } : {}), ...(figureChangedFields.length ? { figureChangedFields } : {}), ...(resultConflict ? { resultConflict } : {}) }];
+            ...(oldFigure ? { oldFigure } : {}), ...(newFigure ? { newFigure } : {}), ...(figureChangedFields.length ? { figureChangedFields } : {}), ...(resultConflict ? { resultConflict } : {}),
+            ...(oldAuthorStatement ? { oldAuthorStatement } : {}), ...(newAuthorStatement ? { newAuthorStatement } : {}) }];
         } catch (error) {
           const reason = error instanceof Error ? error.message : "selected source unavailable";
           return [{ blockId, oldBlock: previous, newBlock: previous, changedFields: [`Unavailable for safe refresh: ${reason}`] }];
@@ -2204,11 +2993,11 @@ export class KernelManuscripts {
       return { sourceKey: state.key, kind: state.kind, blockIds: state.blockIds, oldRevisionId: state.selectedRevisionId, newRevisionId: state.currentRevisionId ?? state.selectedRevisionId, state: state.state, reason: state.reason, blocks };
     });
     const affectedBlockIds = uniq(sourceChanges.flatMap((change) => change.blocks.filter((entry) => !entry.changedFields.some((field) => field.startsWith("Unavailable"))).map((entry) => entry.blockId)), (item) => item), sections = doc.sections.map((section) => ({ ...section, blocks: section.blocks.map((block) => proposals.get(block.id) ?? block) })), summaryAffected = doc.sections.filter((section) => section.kind === "abstract").some((section) => section.blocks.some((block) => sourceChanges.some((change) => ["figure", "literature", "results", "source", "brief", "design"].includes(change.kind) && change.blockIds.includes(block.id))));
-    const proposedDocument = parseManuscriptDocument({ ...doc, sections, references: uniq([...doc.references.filter((reference) => flatten({ ...doc, sections }).some(({ block }) => citationReferenceIds(block).includes(reference.id))), ...newReferences], (reference) => reference.id) }, this.projectId), hashInput = { base: base.previewHash, sourceChangesDigest: byteDigest(Buffer.from(JSON.stringify(sourceChanges), "utf8")), affectedBlockIds, summaryAffected, proposedDocumentDigest: kernelHash(proposedDocument) };
+    const proposedDocument = parseManuscriptDocument({ ...doc, authorEdit: undefined, sections, references: uniq([...doc.references.filter((reference) => flatten({ ...doc, sections }).some(({ block }) => citationReferenceIds(block).includes(reference.id))), ...newReferences], (reference) => reference.id) }, this.projectId), hashInput = { base: base.previewHash, sourceChangesDigest: byteDigest(Buffer.from(JSON.stringify(sourceChanges), "utf8")), affectedBlockIds, summaryAffected, proposedDocumentDigest: kernelHash(proposedDocument) };
     return { manuscriptId: doc.manuscriptId, draftId: doc.draftId, previewHash: kernelHash(hashInput), sourceChanges, affectedBlockIds, summaryAffected, proposedDocument };
   }
   async update(input: unknown): Promise<ManuscriptReadResult> {
-    const v = kernelRecord(input, ["manuscriptId", "draftId", "requestId", "previewHash", "blockIds", "sourceChoices"]); kernelText(v.requestId, 128); kernelId(v.manuscriptId, "rman_"); agentId(v.draftId);
+    const v = kernelRecord(input, ["manuscriptId", "draftId", "requestId", "previewHash", "blockIds", "sourceChoices", "figureCaptionChoices"]); kernelText(v.requestId, 128); kernelId(v.manuscriptId, "rman_"); agentId(v.draftId);
     if (!Array.isArray(v.blockIds) || v.blockIds.length > 512 || new Set(v.blockIds).size !== v.blockIds.length || !Array.isArray(v.sourceChoices) || v.sourceChoices.length > 64) agentFail("invalid_record");
     const requestId = `${requestPrefix}draft:${v.manuscriptId}:${id("md_", { manuscriptId: v.manuscriptId, requestId: v.requestId })}`, existing = this.rows().find((row) => row.request_id === requestId);
     const choices: (Record<string, unknown> & { kind: string })[] = (v.sourceChoices as unknown[]).map((raw) => {
@@ -2225,9 +3014,17 @@ export class KernelManuscripts {
       } else if (choice.conflictResolution !== undefined || choice.confirmUncertainRelation !== undefined) agentFail("invalid_record");
       return { ...choice, kind };
     });
-    const reproductionChoice = choices.find((choice) => choice.kind === "reproduction"), resultConflictChoice = choices.find(choice => choice.kind === "results" && choice.conflictResolution !== undefined), guardedChoice = reproductionChoice ?? resultConflictChoice,
+    if (v.figureCaptionChoices !== undefined && (!Array.isArray(v.figureCaptionChoices) || v.figureCaptionChoices.length > 512)) agentFail("invalid_record");
+    const captionChoices = (v.figureCaptionChoices as unknown[] | undefined ?? []).map(raw => {
+      const choice = kernelRecord(raw, ["blockId", "resolution", "altText"]); agentId(choice.blockId);
+      if (choice.resolution !== "keep" && choice.resolution !== "replace") agentFail("invalid_record");
+      if (choice.altText !== undefined) kernelText(choice.altText, 4096);
+      return { blockId: choice.blockId, resolution: choice.resolution, ...(choice.altText !== undefined ? { altText: choice.altText } : {}) };
+    });
+    if (new Set(captionChoices.map(choice => choice.blockId)).size !== captionChoices.length) agentFail("invalid_record");
+    const reproductionChoice = choices.find((choice) => choice.kind === "reproduction"), resultConflictChoice = choices.find(choice => choice.kind === "results" && choice.conflictResolution !== undefined), figureChoice = choices.find(choice => choice.kind === "figure"), guardedChoice = reproductionChoice ?? resultConflictChoice ?? (captionChoices.length ? figureChoice : undefined),
       intentRequestId = `${requestPrefix}update-intent:${v.manuscriptId}:${requestId.split(":").at(-1)}`,
-      intentText = JSON.stringify({ format: reproductionChoice ? "sestina-manuscript-reproduction-update-intent" : "sestina-manuscript-results-update-intent", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId, draftId: v.draftId, previewHash: v.previewHash, blockIds: v.blockIds, sourceChoices: v.sourceChoices }), intent = this.materials.byRequest(intentRequestId);
+      intentText = JSON.stringify({ format: reproductionChoice ? "sestina-manuscript-reproduction-update-intent" : resultConflictChoice ? "sestina-manuscript-results-update-intent" : "sestina-manuscript-figure-update-intent", schemaVersion: "1.0.0", projectId: this.projectId, manuscriptId: v.manuscriptId, draftId: v.draftId, previewHash: v.previewHash, blockIds: v.blockIds, sourceChoices: v.sourceChoices, ...(v.figureCaptionChoices !== undefined ? { figureCaptionChoices: v.figureCaptionChoices } : {}) }), intent = this.materials.byRequest(intentRequestId);
     if (intent && this.materials.blob(intent.material.parsed.digest, intent.material.parsed.bytes).toString("utf8") !== intentText) agentFail("idempotency_conflict");
     if (existing) {
       if (guardedChoice && !intent) agentFail("idempotency_conflict");
@@ -2253,7 +3050,9 @@ export class KernelManuscripts {
         if (matching.reproductionComparison.relation === "uncertain" && choice.confirmUncertainRelation !== true) agentFail("relation_mismatch");
         if (matching.blocks.some((entry) => entry.reproductionConflict?.authorEdited) && !["keep", "replace"].includes(String(choice.conflictResolution))) agentFail("manuscript_binding_changed");
       }
-      if (choice.kind === "results" && matching.blocks.some(entry => (v.blockIds as unknown[]).includes(entry.blockId) && entry.resultConflict?.authorEdited) && !["keep", "replace"].includes(String(choice.conflictResolution))) agentFail("manuscript_binding_changed");
+      if (choice.kind === "results" && !["keep", "replace"].includes(String(choice.conflictResolution)) &&
+          preview.sourceChanges.some(change => this.choiceMatchesChange(choice, change) &&
+            change.blocks.some(entry => (v.blockIds as unknown[]).includes(entry.blockId) && entry.resultConflict?.authorEdited))) agentFail("manuscript_binding_changed");
       if (choice.kind === "figure") {
         const current = this.figures.listAdopted().versions.find((figure) => figure.artifactId === choice.artifactId && figure.revisionId === choice.revisionId);
         if (!current?.available || !current.isCurrent) agentFail("source_changed");
@@ -2276,6 +3075,10 @@ export class KernelManuscripts {
     if (selectedBlockIds.some((blockId) => !allowed.has(blockId))) agentFail("manuscript_scope_violation");
     if (selectedBlockIds.length === 0 && selectedEvidence.length === 0) agentFail("invalid_record");
     if (directChoices.length === 0 && selectedBlockIds.length) agentFail("manuscript_scope_violation");
+    const selectedComparisonBlocks = preview.sourceChanges.filter(change => change.kind === "figure" && directChoices.some(choice => this.choiceMatchesChange(choice, change)))
+      .flatMap(change => change.blocks.filter(entry => selectedBlockIds.includes(entry.blockId) && entry.newFigure?.sources).map(entry => entry.blockId));
+    if (selectedComparisonBlocks.some(blockId => !captionChoices.some(choice => choice.blockId === blockId)) ||
+        captionChoices.some(choice => !selectedComparisonBlocks.includes(choice.blockId))) agentFail("manuscript_scope_violation");
     if (reproductionChoice) {
       const change = preview.sourceChanges.find((entry) => this.choiceMatchesChange(reproductionChoice, entry));
       if (!change?.blockIds.length || change.blockIds.some((blockId) => !selectedBlockIds.includes(blockId))) agentFail("manuscript_scope_violation");
@@ -2293,6 +3096,17 @@ export class KernelManuscripts {
       const proposal = proposalById.get(block.id); if (!proposal) agentFail("relation_mismatch");
       const change = preview.sourceChanges.find((entry) => entry.blockIds.includes(block.id) && directChoices.some((choice) => this.choiceMatchesChange(choice, entry)));
       if (!change) agentFail("manuscript_scope_violation");
+      if (change.kind === "figure" && proposal.block.kind === "figure") {
+        const decision = captionChoices.find(choice => choice.blockId === block.id);
+        const figureBlock = decision?.altText !== undefined ? { ...proposal.block, figureAltText: decision.altText } : proposal.block;
+        if (decision?.resolution === "replace") {
+          const suggestedCaption = change.blocks.find(item => item.blockId === block.id)?.newFigure?.caption;
+          if (suggestedCaption === undefined) agentFail("relation_mismatch");
+          const confirmedText = suggestedCaption.trim() && decision.altText !== undefined && !figureBlock.figureAuthorExplanation?.trim();
+          return { ...figureBlock, figureCaption: suggestedCaption, updateStatus: confirmedText ? "current" as const : figureBlock.updateStatus };
+        }
+        return figureBlock;
+      }
       if (change.kind === "reproduction") {
         const selected = directChoices.find((choice) => this.choiceMatchesChange(choice, change)) ?? agentFail("manuscript_scope_violation"), conflict = change.blocks.find((item) => item.blockId === block.id)?.reproductionConflict;
         if (!conflict) agentFail("relation_mismatch");
@@ -2300,7 +3114,11 @@ export class KernelManuscripts {
       }
       if (change.kind === "results") {
         const selected = directChoices.find(choice => this.choiceMatchesChange(choice, change)) ?? agentFail("manuscript_scope_violation"), conflict = change.blocks.find(item => item.blockId === block.id)?.resultConflict;
-        if (conflict?.authorEdited && selected.conflictResolution === "replace") return this.resultReplacement(base, block, { artifactId: String(selected.artifactId), revisionId: String(selected.revisionId) }, "replace");
+        if (conflict?.authorEdited && block.sourceBlockId === descriptiveInterpretationId) {
+          if (selected.conflictResolution === "keep") return { ...block, statementReview: undefined, updateStatus: "review_required" as const };
+          return proposal.block;
+        }
+        if (conflict?.authorEdited && selected.conflictResolution === "replace") return this.resultReplacement(block, { artifactId: String(selected.artifactId), revisionId: String(selected.revisionId) }, "replace").block;
         if (conflict?.authorEdited && selected.conflictResolution === "keep") return { ...proposal.block, text: block.text, basis: "author_claim" as const, bindingStatus: "needs_calibration" as const, updateStatus: "needs_calibration" as const, ...(block.editKind ? { editKind: block.editKind } : {}), ...(block.editOrigin ? { editOrigin: block.editOrigin } : {}) };
       }
       if (change.kind === "literature" && block.kind === "literature" && block.sourceBlockId) {
@@ -2311,12 +3129,13 @@ export class KernelManuscripts {
       }
       return proposal.block;
     }) }));
+    const updatedBlocks = new Map(updatedSections.flatMap(section => section.blocks.map(block => [block.id, block] as const)));
     const directChoiceAppliedToBlock = (choice: Record<string, unknown> & { kind: string }, change: { kind: string; sourceKey: string; oldRevisionId: string; newRevisionId: string }, blockId: string) => {
       const block = flatten(base).find((entry) => entry.block.id === blockId)?.block; if (!block) return false;
       if (choice.kind === "brief") return block.planRef?.kind === "brief" && block.planRef.versionId === change.oldRevisionId;
       if (choice.kind === "design") return block.planRef?.kind === "design" && block.planRef.candidateId === choice.candidateId && block.planRef.draftId === change.oldRevisionId;
       if (choice.kind === "literature") { const ref = block.literatureMaterialRef; return Boolean(ref && ref.artifactId === choice.artifactId && ref.revisionId === change.oldRevisionId); }
-      if (choice.kind === "results") { const ref = block.resultMaterialRef; return Boolean(ref && ref.artifactId === choice.artifactId && ref.revisionId === change.oldRevisionId); }
+      if (choice.kind === "results") { const ref = block.resultMaterialRef; return Boolean(ref && ref.artifactId === choice.artifactId && ref.revisionId === change.oldRevisionId && updatedBlocks.get(blockId)?.resultMaterialRef?.revisionId === choice.revisionId); }
       if (choice.kind === "figure") return Boolean(block.figureRef && block.figureRef.artifactId === choice.artifactId && block.figureRef.revisionId === change.oldRevisionId);
       if (choice.kind === "reproduction") return block.reproductionReportId === change.oldRevisionId;
       if (choice.kind === "source") return [...block.sourceRefs, ...block.citations.map((citation) => citation.sourceRef)].some((ref) => ref.artifactId === choice.artifactId && ref.revisionId === change.oldRevisionId);
@@ -2334,10 +3153,10 @@ export class KernelManuscripts {
     };
     const refsInBody = new Set(updatedSections.flatMap((section) => section.blocks.flatMap(citationReferenceIds))), references = uniq(refs.filter((reference) => refsInBody.has(reference.id)), (reference) => reference.id), affectedAbstractIds = new Set(preview.sourceChanges.filter((change) => ["figure", "results", "literature", "source", "brief", "design"].includes(change.kind)).flatMap((change) => change.blockIds)),
       sectionsWithSummaryReview = updatedSections.map((section) => section.kind === "abstract" ? { ...section, blocks: section.blocks.map((block) => affectedAbstractIds.has(block.id) && block.updateStatus !== "missing" ? { ...block, updateStatus: "review_required" as const } : block) } : section);
-    const draftId = id("md_", { manuscriptId: base.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...base, selection, sections: sectionsWithSummaryReview, references, draftId, parentDraftId: base.draftId, previousDraftId: base.draftId, version: base.version + 1 }, this.projectId);
+    const draftId = id("md_", { manuscriptId: base.manuscriptId, requestId: v.requestId }), document = parseManuscriptDocument({ ...base, authorEdit: undefined, selection, sections: sectionsWithSummaryReview, references, draftId, parentDraftId: base.draftId, previousDraftId: base.draftId, version: base.version + 1 }, this.projectId);
     this.validateDocumentEvidence(document);
     const intentSources = [baseRecord.candidate.id, ...(reproductionChoice ? [String(reproductionChoice.reportId)] : []), ...(resultConflictChoice ? [this.materials.read({ artifactId: String(resultConflictChoice.artifactId), revisionId: String(resultConflictChoice.revisionId) }).material.candidateId] : [])];
-    const savedIntent = guardedChoice ? await this.materials.intake({ requestId: intentRequestId, name: reproductionChoice ? "稿件复现更新选择.json" : "稿件结果更新选择.json", mode: "text", text: intentText, derivedFromCandidateIds: uniq(intentSources, item => item) }) : null;
+    const savedIntent = guardedChoice ? await this.materials.intake({ requestId: intentRequestId, name: reproductionChoice ? "稿件复现更新选择.json" : resultConflictChoice ? "稿件结果更新选择.json" : "稿件图注更新选择.json", mode: "text", text: intentText, derivedFromCandidateIds: uniq(intentSources, item => item) }) : null;
     const assertPreviewFresh = () => {
       if (!guardedChoice) agentFail("invalid_record");
       if (this.docs(base.manuscriptId).at(-1)?.document.draftId !== base.draftId) agentFail("manuscript_binding_changed");

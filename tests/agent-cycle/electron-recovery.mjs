@@ -1,3 +1,4 @@
+import { projectSection, ensureMaterialMode } from "./project-navigation.mjs";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
@@ -42,9 +43,9 @@ try {
   }, state.project);
   await page.getByRole("button", { name: "选择文件夹", exact: true }).click();
   await page.getByRole("button", { name: "打开项目", exact: true }).click();
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   const before = await count();
-  await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("回执恢复.md");
+  await ensureMaterialMode(page, "text"); await page.getByLabel("名称（粘贴文本请带 .txt 或 .md）").fill("回执恢复.md");
   await page
     .getByLabel("内容", { exact: true })
     .fill("local file evidence — synthetic receipt recovery");
@@ -119,7 +120,7 @@ try {
     page.getByRole("heading", { name: "保存结果", exact: true }),
   ).toBeVisible();
   assert.equal(await count(), before + 1);
-  await page.getByRole("button", { name: "材料与来源", exact: true }).click();
+  await (await projectSection(page, "材料与来源")).click();
   await page
     .getByRole("listitem")
     .filter({ hasText: "合成文本层.pdf" })

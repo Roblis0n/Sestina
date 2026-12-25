@@ -26,6 +26,7 @@ import {
   KernelFault,
   kernelRecord,
   kernelText,
+  kernelTime,
   kernelHash,
   parseManagedMaterial,
   parseMaterialLocator,
@@ -34,6 +35,7 @@ import {
   inspectAnalysisNotebook,
   importBibliography,
   type ManagedMaterial,
+  type AnalysisTableJoinProvenance,
   type MaterialFragment,
   type ResearchArtifact,
 } from "@sestina/research";
@@ -98,6 +100,10 @@ export interface MaterialCandidate {
   readonly projectId: string;
   readonly material: ManagedMaterial;
   readonly createdAt: string;
+}
+function internalRevisionRecord(requestId: string) {
+  return requestId.startsWith("revision-delivery:") || requestId.startsWith("revision-word:") ||
+    requestId.startsWith("analysis-subject-means:") || requestId.startsWith("observation-correction:draft:");
 }
 function parseCandidate(input: unknown): MaterialCandidate {
   const c = kernelRecord(input, ["id", "projectId", "material", "createdAt"]);
@@ -372,6 +378,29 @@ export class KernelMaterials {
   }
   /** Agent candidates share the verified immutable material blob mechanism. */
   publishCandidate(bytes: Uint8Array) { if(bytes.byteLength>2_097_152)fault("material_output_limit"); return this.publish(bytes); }
+  async intakeAnalysisTableJoin(
+    text: string,
+    tableJoin: AnalysisTableJoinProvenance,
+    confirmationDigest: string,
+    commitGuard: () => void,
+  ) {
+    const format = this.db.get<{ version: number }>("SELECT max(version) AS version FROM migrations WHERE status='completed'");
+    if ((format?.version ?? 0) < 59) throw new KernelFault("future_schema");
+    const candidate = await this.intake({
+      requestId: "analysis-table-join:" + confirmationDigest,
+      name: "joined-data-" + confirmationDigest.slice(0, 12) + ".csv",
+      mode: "text",
+      text,
+      derivedFromCandidateIds: [tableJoin.observation.candidateId, tableJoin.reference.candidateId],
+    }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, commitGuard, undefined, tableJoin);
+    const saved = this.db.get<{ status: string }>(
+      "SELECT status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
+      this.projectId, candidate.id,
+    );
+    const status = saved?.status;
+    if (status !== "pending" && status !== "adopted") fault("material_unavailable");
+    return { candidateId: candidate.id, status };
+  }
   async intake(
     input: unknown,
     trustedBytes?: Uint8Array,
@@ -381,15 +410,17 @@ export class KernelMaterials {
     opinions?: ManagedMaterial["opinions"],
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
-    commitGuard?: () => void,
+    commitGuard?: (candidate: MaterialCandidate) => void,
     authorMatrix?: ManagedMaterial["authorMatrix"],
+    tableJoin?: AnalysisTableJoinProvenance,
+    createdAt?: string,
   ): Promise<MaterialCandidate> {
     const immutable = structuredClone(input),
       bytes = trustedBytes ? new Uint8Array(trustedBytes) : undefined;
     const previous = intakeQueues.get(this.root) ?? Promise.resolve();
     const pending = previous
       .catch(() => undefined)
-      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure, commitGuard, authorMatrix));
+      .then(() => this.prepare(immutable, bytes, textRevision, literature, results, opinions, manuscript, figure, commitGuard, authorMatrix, tableJoin, createdAt));
     intakeQueues.set(this.root, pending);
     try {
       return await pending;
@@ -407,9 +438,12 @@ export class KernelMaterials {
     opinions?: ManagedMaterial["opinions"],
     manuscript?: ManagedMaterial["manuscript"],
     figure?: ManagedMaterial["figure"],
-    commitGuard?: () => void,
+    commitGuard?: (candidate: MaterialCandidate) => void,
     authorMatrix?: ManagedMaterial["authorMatrix"],
+    tableJoin?: AnalysisTableJoinProvenance,
+    createdAt?: string,
   ): Promise<MaterialCandidate> {
+    if (createdAt !== undefined) kernelTime(createdAt);
     const v = kernelRecord(input, ["requestId", "name", "mode", "text", "url", "derivedFromCandidateIds"]);
     kernelText(v.requestId, 160);
     kernelText(v.name, 200);
@@ -491,6 +525,7 @@ export class KernelMaterials {
       ...(opinions ? { opinions } : {}),
       ...(manuscript ? { manuscript } : {}),
       ...(figure ? { figure } : {}),
+      ...(tableJoin ? { tableJoin } : {}),
     });
     const prior = this.db.get<{ candidate_id: string; input_hash: string }>(
       "SELECT candidate_id,input_hash FROM research_material_candidates WHERE project_id=? AND request_id=?",
@@ -534,6 +569,7 @@ export class KernelMaterials {
       ...(opinions ? { opinions } : {}),
       ...(manuscript ? { manuscript } : {}),
       ...(figure ? { figure } : {}),
+      ...(tableJoin ? { tableJoin } : {}),
       original,
       parsed: { digest: digestBytes(textBytes), bytes: textBytes.length },
       index: { digest: digestBytes(indexBytes), bytes: indexBytes.length },
@@ -548,7 +584,7 @@ export class KernelMaterials {
       id,
       projectId: this.projectId,
       material,
-      createdAt: new Date().toISOString(),
+      createdAt: createdAt ?? new Date().toISOString(),
     };
     if (existsSync(intentPath)) {
       const intent = kernelRecord(
@@ -576,13 +612,11 @@ export class KernelMaterials {
     this.publish(textBytes);
     this.publish(indexBytes);
     withTransaction(this.db, () => {
+      // The caller may bind the candidate to a draft in the same transaction.
+      commitGuard?.(candidate);
       this.db.withKernelWrite("workflow", () => {
         // Recheck within the write transaction against concurrent forgetting.
         checkSources();
-        // The caller's synchronous check shares this write transaction with
-        // candidate publication; other project writers cannot change its baseline
-        // between the check and the INSERT.
-        commitGuard?.();
         this.db.run(
           "INSERT INTO research_material_candidates(candidate_id,project_id,request_id,input_hash,status,data) VALUES(?,?,?,?,'pending',?)",
           candidate.id,
@@ -607,6 +641,16 @@ export class KernelMaterials {
     );
     // Forgotten, corrupt, or unavailable candidates must never become cache misses.
     return row ? this.candidate(row.candidate_id) : null;
+  }
+  intakeIntentCreatedAt(requestId: string): string | undefined {
+    kernelText(requestId, 160);
+    const path = safeChild(this.directory("publications"), kernelHash({ projectId: this.projectId, requestId }) + ".json");
+    if (!existsSync(path)) return undefined;
+    const intent = kernelRecord(JSON.parse(readFileSync(path, "utf8")) as unknown, ["inputHash", "candidate"]);
+    const candidate = parseCandidate(intent.candidate);
+    if (candidate.projectId !== this.projectId) throw new KernelFault("corrupt_state");
+    kernelTime(candidate.createdAt);
+    return candidate.createdAt;
   }
   candidate(id: string, requirePending = false): MaterialCandidate {
     const scope = verificationScopes.get(this.db);
@@ -637,12 +681,13 @@ export class KernelMaterials {
     if (visiting.size >= 32 || (!accounted.has(id) && accounted.size >= 4096))
       throw new KernelFault("corrupt_state");
     if (!/^mat_[a-f0-9]{32}$/.test(id)) fault("material_path_invalid");
-    const row = this.db.get<{ data: string; status: string }>(
-      "SELECT data,status FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
+    const row = this.db.get<{ data: string; status: string; request_id: string }>(
+      "SELECT data,status,request_id FROM research_material_candidates WHERE project_id=? AND candidate_id=?",
       this.projectId,
       id,
     );
     if (!row || row.status === "forgotten") fault("material_unavailable");
+    if (requirePending && internalRevisionRecord(row.request_id)) throw new KernelFault("authority_required");
     if (requirePending && row.status !== "pending")
       throw new KernelFault("idempotency_conflict");
     const c = parseCandidate(JSON.parse(row.data) as unknown);
@@ -657,6 +702,20 @@ export class KernelMaterials {
     } finally { visiting.delete(id); }
     for (const ref of [m.original, m.parsed, m.index])
       this.blob(ref.digest, ref.bytes);
+    if (m.tableJoin) {
+      for (const origin of [m.tableJoin.observation, m.tableJoin.reference]) {
+        const source = checked.get(origin.candidateId)?.material;
+        const binding = this.db.get<{ artifact_id: string; revision_id: string }>(
+          "SELECT artifact_id,revision_id FROM research_material_candidates WHERE project_id=? AND candidate_id=? AND status='adopted'",
+          this.projectId, origin.candidateId,
+        );
+        if (!source || binding?.artifact_id !== origin.artifactId || binding.revision_id !== origin.revisionId ||
+            source.original.digest !== origin.originalDigest || source.parsed.digest !== origin.parsedDigest ||
+            source.index.digest !== origin.indexDigest || source.parser !== origin.parser ||
+            source.privacyVersion !== origin.privacyVersion)
+          throw new KernelFault("corrupt_state");
+      }
+    }
     if(m.textRevision){
       const draft=checked.get(m.textRevision.draftCandidateId)??fault("material_unavailable");
       const text=this.blob(draft.material.parsed.digest,draft.material.parsed.bytes).toString("utf8");
@@ -704,16 +763,22 @@ export class KernelMaterials {
     return true;
   }
   list() {
-    const artifacts: ResearchArtifact[] = this.db
+    return withMaterialVerificationMemo(this.db, this.projectId, "material-list", () => this.listForVerification());
+  }
+  registeredArtifacts(): ResearchArtifact[] {
+    return withMaterialVerificationMemo(this.db, this.projectId, "registered-materials", () => this.db
       .all<{ data: string }>(
         "SELECT data FROM research_artifacts WHERE project_id=? ORDER BY created_at,artifact_id",
         this.projectId,
       )
       .map((row) => {
         const result = parseResearchArtifact(JSON.parse(row.data));
-        if (!result.ok) throw new KernelFault("corrupt_state");
+        if (!result.ok || result.value.projectId !== this.projectId) throw new KernelFault("corrupt_state");
         return result.value;
-      });
+      }));
+  }
+  private listForVerification() {
+    const artifacts = this.registeredArtifacts();
     const exists = this.db.get(
       "SELECT name FROM sqlite_schema WHERE name='research_material_candidates'",
     );
@@ -722,6 +787,7 @@ export class KernelMaterials {
       "SELECT candidate_id,request_id FROM research_material_candidates WHERE project_id=? AND status='pending' ORDER BY rowid", this.projectId,
     ) : [];
     for (const row of rows) {
+      if (internalRevisionRecord(row.request_id)) continue;
       const internalIdentity = /^metadata-selection:(?:request|provenance):[a-f0-9]{64}$/u.test(row.request_id);
       let internal = false;
       try {
@@ -737,6 +803,22 @@ export class KernelMaterials {
       }
     }
     return { artifacts, candidates, unavailableCandidates };
+  }
+  registeredArtifact(artifactId: string): ResearchArtifact {
+    return withMaterialVerificationMemo(this.db, this.projectId, "registered-material:" + artifactId, () => this.readArtifact(artifactId));
+  }
+  private readArtifact(artifactId: string): ResearchArtifact {
+    const row = this.db.get<{ data: string }>(
+      "SELECT data FROM research_artifacts WHERE project_id=? AND artifact_id=?",
+      this.projectId,
+      artifactId,
+    );
+    if (!row) return fault("material_unavailable");
+    const parsed = parseResearchArtifact(JSON.parse(row.data));
+    if (!parsed.ok || parsed.value.id !== artifactId || parsed.value.projectId !== this.projectId)
+      throw new KernelFault("corrupt_state");
+    if (parsed.value.tombstone) return fault("material_unavailable");
+    return parsed.value;
   }
   read(input: unknown) {
     const v = kernelRecord(input, [
@@ -758,19 +840,17 @@ export class KernelMaterials {
       // Resolve this registered artifact and validate its complete candidate
       // ancestry below. Listing every pending draft on each source read makes
       // chained matrix/manuscript reads depend on unrelated pending products.
-      const row = this.db.get<{ data: string }>(
-        "SELECT data FROM research_artifacts WHERE project_id=? AND artifact_id=?",
-        this.projectId,
-        v.artifactId,
-      );
-      const parsed = row ? parseResearchArtifact(JSON.parse(row.data)) : null;
-      if (parsed && !parsed.ok) throw new KernelFault("corrupt_state");
-      const artifact = parsed?.ok ? parsed.value : undefined,
-        revision = artifact?.revisions.find((r) => r.id === v.revisionId);
-      if (!artifact || !revision?.managedMaterial || artifact.tombstone)
-        return fault("material_unavailable");
+      const artifact = this.registeredArtifact(v.artifactId);
+      const revision = artifact.revisions.find((r) => r.id === v.revisionId);
+      if (!revision?.managedMaterial) return fault("material_unavailable");
       m = revision.managedMaterial;
-      this.candidate(m.candidateId);
+      const candidate = this.candidate(m.candidateId).material;
+      if (m.tableJoin || candidate.tableJoin) {
+        if (!m.tableJoin || !candidate.tableJoin ||
+            kernelHash(m) !== kernelHash(candidate) ||
+            JSON.stringify(m.tableJoin.rule) !== JSON.stringify(candidate.tableJoin.rule))
+          throw new KernelFault("corrupt_state");
+      }
       if (artifact.activeRevisionId !== revision.id)
         newerRevisionId = artifact.activeRevisionId ?? null;
     }

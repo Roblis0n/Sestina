@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { openSestina } from "@sestina/core";
+import { migrateKernelProject, openResearchDeliberationKernel, openSestina } from "@sestina/core";
 import type { CliDependencies } from "../src/connections/connection-plan.js";
 import { runCli, type CliIo } from "../src/main.js";
 
@@ -235,6 +235,59 @@ describe.sequential("project-scoped Codex connection workflow", () => {
     expect(selectedExecutable).toBe(explicitCodex);
     expect(verified.stdout.join("")).not.toContain(project);
     expect(verified.stdout.join("")).not.toContain(explicitCodex);
+  });
+
+  it("binds host verification to the committed Kernel Brief while the writer is open", async () => {
+    const sandbox = await mkdtemp(join(tmpdir(), "sestina-host-live-")); roots.push(sandbox);
+    const project = await initializeProject(sandbox);
+    const initial = await activateSyntheticBrief(project);
+    const legacy = await openSestina({ databasePath: join(project, ".sestina", "state.sqlite") });
+    if (!legacy.ok) throw new Error(legacy.error.code);
+    try {
+      const brief = legacy.value.getBriefState(initial.projectId);
+      if (!brief.ok || !brief.value) throw new Error("brief required");
+      await writeFile(join(project, ".sestina", "research-brief.yaml"), brief.value.yaml);
+    } finally { legacy.value.close(); }
+    await migrateKernelProject({ projectRoot: project });
+    const runtimeLocator = await runtimeFixture(sandbox);
+    expect(await runCli(["connect", "--project", project, "--yes", "--json"], capture(sandbox).io, { runtimeLocator })).toBe(0);
+    const capability = Object.freeze({ synthetic: true });
+    const kernel = await openResearchDeliberationKernel(project, { resolveUser: value => value === capability ? { kind: "user", actorId: "synthetic-host-owner" } : undefined });
+    try {
+      const before = kernel.brief(capability);
+      if (!before.brief || !before.active) throw new Error("active Brief required");
+      const draft = kernel.createReview("Update the synthetic Brief", capability);
+      const skipped = await kernel.skipAssessment(draft.id, draft.version, capability);
+      const prepared = kernel.prepareEffect(draft.id, skipped.version, { kind: "patch_brief", targetId: before.brief.id, expectedVersion: before.brief.version, baseVersionId: before.active.id, changes: { currentTask: "Current committed task" }, reason: "Synthetic host binding" }, capability);
+      if (!prepared.effectDraft?.authorityCommandId) throw new Error("prepared effect required");
+      kernel.commitEffect(draft.id, prepared.version, prepared.effectDraft.previewHash, prepared.effectDraft.authorityCommandId, capability);
+      const current = kernel.brief(capability);
+      if (!current.brief || !current.active) throw new Error("updated Brief required");
+      const binding = { projectId: initial.projectId, briefId: current.brief.id, briefVersionId: current.active.id };
+      expect(binding.briefVersionId).not.toBe(initial.briefVersionId);
+      const checkpoint = await openSestina({ databasePath: join(project, ".sestina", "state.sqlite"), readOnly: true, immutable: true });
+      if (!checkpoint.ok) throw new Error("checkpoint reader required");
+      try {
+        const checkpointBrief = checkpoint.value.getBriefState(initial.projectId);
+        if (!checkpointBrief.ok || !checkpointBrief.value) throw new Error("checkpoint Brief required");
+        expect(checkpointBrief.value.version.id).toBe(initial.briefVersionId);
+      } finally { checkpoint.value.close(); }
+      const dependencies: CliDependencies = {
+        runtimeLocator,
+        codexExecutableLocator: () => Promise.resolve({ ok: true, value: { executable: "C:\\Codex\\codex.exe", prefixArgs: [] } }),
+        codexProcessRunner: async request => {
+          const outputPath = request.args[request.args.indexOf("--output-last-message") + 1];
+          if (!outputPath) throw new Error("output path required");
+          await writeFile(outputPath, JSON.stringify({ ...binding, authority: "host_observation", canMutateAuthority: false }));
+          const event = (tool: string) => JSON.stringify({ type: "item.completed", item: { type: "mcp_tool_call", server: "sestina", tool, status: "completed", error: null } });
+          const stdout = `${event("health")}\n${event("get_research_context")}\n`;
+          return { kind: "completed", exitCode: 0, stdout, stdoutBytes: Buffer.byteLength(stdout), stderrBytes: 0, outputLimitExceeded: false };
+        },
+      };
+      const result = capture(sandbox);
+      expect(await runCli(["connection-status", "--project", project, "--verify-host", "--yes", "--json"], result.io, dependencies)).toBe(0);
+      expect(JSON.parse(result.stdout.join(""))).toMatchObject({ hostVerification: "verified" });
+    } finally { kernel.close(); }
   });
 
   it("preserves foreign config bytes, is mtime-idempotent, and backs up an owned runtime update", async () => {

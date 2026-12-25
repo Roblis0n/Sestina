@@ -101,33 +101,16 @@ import type {
   WorkspacePage,
 } from "./dto.js";
 
-import { desktop, desktopRequest } from "./desktop.js";
+import { ResearchRoomApiError } from "./api-error.js";
+import { KernelClient, type KernelClientTransport } from "./kernel-client.js";
+import { decodeLocalJson } from "./kernel-dto.js";
+import { decodeKernelSession } from "../../../shared/kernel-port.js";
+export { ResearchRoomApiError } from "./api-error.js";
 interface RequestOptions {
   readonly method?: "GET" | "POST" | "DELETE";
   readonly body?: unknown;
   readonly mutation?: boolean;
   readonly signal?: AbortSignal;
-}
-
-export class ResearchRoomApiError extends Error {
-  readonly code: string;
-  readonly recoverable: boolean;
-  constructor(
-    code: string,
-    message: string,
-    recoverable = true,
-    readonly reasons: readonly string[] = [],
-    readonly changedObjects: readonly {
-      kind: string;
-      id: string;
-      version: number;
-    }[] = [],
-  ) {
-    super(message);
-    this.name = "ResearchRoomApiError";
-    this.code = code;
-    this.recoverable = recoverable;
-  }
 }
 
 function toApiError(error: unknown): ResearchRoomApiError {
@@ -145,10 +128,30 @@ function toApiError(error: unknown): ResearchRoomApiError {
   );
 }
 
-export class ResearchRoomApi {
+export class ResearchRoomApi extends KernelClient {
   #sessionToken: string | undefined;
-  #kernelGeneration = 0;
-  #kernelSessionGeneration: number | undefined;
+
+  protected readonly kernelTransport: KernelClientTransport = {
+    open: (input) => this.request("/api/kernel/open", decodeLocalJson, {
+      method: "POST", mutation: true, body: input,
+    }),
+    status: () => this.request("/api/kernel/status", decodeKernelSession),
+    create: (input) => this.request("/api/kernel/create", decodeLocalJson, {
+      method: "POST", mutation: true, body: input,
+    }),
+    close: () => this.request("/api/kernel/close", decodeLocalJson, {
+      method: "POST", mutation: true, body: {},
+    }),
+    repair: (input) => this.request("/api/kernel/repair-brief", decodeLocalJson, {
+      method: "POST", mutation: true, body: input,
+    }),
+    maintenance: (input) => this.request("/api/kernel/maintenance", decodeLocalJson, {
+      method: "POST", mutation: true, body: input,
+    }),
+    invoke: (request, signal) => this.request("/api/kernel/reviews", (value) => value, {
+      method: "POST", mutation: true, body: request, ...(signal ? { signal } : {}),
+    }),
+  };
 
   async status(signal?: AbortSignal): Promise<StatusDto> {
     const value = await this.request("/api/status", decodeStatus, { signal });
@@ -1641,114 +1644,6 @@ export class ResearchRoomApi {
       throw toApiError(error);
     }
   }
-  async kernelOpen(projectPath: string, readOnly = false) {
-    const generation = ++this.#kernelGeneration;
-    this.#kernelSessionGeneration = undefined;
-    const value = await this.request("/api/kernel/open", decodeLocalJson, {
-      method: "POST",
-      mutation: true,
-      body: { projectPath, readOnly },
-    });
-    if (generation !== this.#kernelGeneration)
-      throw new ResearchRoomApiError(
-        "session_changed",
-        "The project session changed.",
-      );
-    this.#kernelSessionGeneration =
-      decodeKernelSession(value).sessionGeneration;
-    return value;
-  }
-  async kernelSession() {
-    const generation = this.#kernelGeneration;
-    const value = await this.request("/api/kernel/status", decodeKernelSession);
-    if (generation !== this.#kernelGeneration)
-      throw new ResearchRoomApiError(
-        "session_changed",
-        "The project session changed.",
-      );
-    this.#kernelSessionGeneration = value.sessionGeneration;
-    return value;
-  }
-  async repairKernelBrief(projectPath: string) {
-    return this.request("/api/kernel/repair-brief", decodeLocalJson, {
-      method: "POST",
-      mutation: true,
-      body: { projectPath, confirmed: true },
-    });
-  }
-  async kernelClose() {
-    this.#kernelGeneration++;
-    this.#kernelSessionGeneration = undefined;
-    return this.request("/api/kernel/close", decodeLocalJson, {
-      method: "POST",
-      mutation: true,
-      body: {},
-    });
-  }
-  async kernelCreate(projectPath: string, title: string) {
-    const generation = ++this.#kernelGeneration;
-    this.#kernelSessionGeneration = undefined;
-    const value = await this.request("/api/kernel/create", decodeLocalJson, {
-      method: "POST",
-      mutation: true,
-      body: { projectPath, title, confirmed: true },
-    });
-    if (generation !== this.#kernelGeneration)
-      throw new ResearchRoomApiError(
-        "session_changed",
-        "The project session changed.",
-      );
-    this.#kernelSessionGeneration =
-      decodeKernelSession(value).sessionGeneration;
-    return decodeKernelSession(value);
-  }
-  async kernelMaintenance(body: Record<string, unknown>) {
-    return this.request("/api/kernel/maintenance", decodeLocalJson, {
-      method: "POST",
-      mutation: true,
-      body,
-    });
-  }
-  async kernel<T>(
-    projectId: string,
-    action: string,
-    body: Record<string, unknown>,
-    decode: (v: unknown) => T,
-    signal?: AbortSignal,
-  ): Promise<T> {
-    const generation = this.#kernelGeneration;
-    if (
-      !(KERNEL_COMMANDS as readonly string[]).includes(action) ||
-      this.#kernelSessionGeneration === undefined
-    )
-      throw new ResearchRoomApiError(
-        "invalid_payload",
-        "Invalid local request.",
-      );
-    const request = decodeLocalJson({
-      action,
-      projectId,
-      ...body,
-      sessionGeneration: this.#kernelSessionGeneration,
-    }, 0, action === "manuscript_external_save" ? 2_097_152 : 1_048_576) as unknown as KernelCommandRequest;
-    const transport: KernelTransport = {
-      invoke: (request, signal) =>
-        this.request("/api/kernel/reviews", (value) => value, {
-          method: "POST",
-          mutation: true,
-          body: request,
-          ...(signal ? { signal } : {}),
-        }),
-    };
-    const value = decode(await transport.invoke(request, signal));
-    if (generation !== this.#kernelGeneration)
-      throw new ResearchRoomApiError(
-        "session_changed",
-        "The project session changed.",
-      );
-    return value;
-  }
-
   private async request<T>(
     path: string,
     decode: (value: unknown) => T,
@@ -1760,13 +1655,6 @@ export class ResearchRoomApi {
         "The local session is unavailable.",
       );
     try {
-      if (desktop()) {
-        if (options.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-        const reply = await desktopRequest(path, options.method ?? "GET", options.body);
-        if (options.signal?.aborted) throw new DOMException("Cancelled", "AbortError");
-        if (!reply.ok) throw new ResearchRoomApiError(reply.error?.code ?? "operation_failed", reply.error?.code ?? "operation_failed");
-        return decode(reply.value);
-      }
       const response = await fetch(path, {
         method: options.method ?? "GET",
         headers: {
@@ -1846,10 +1734,3 @@ export class ResearchRoomApi {
 }
 
 export const researchRoomApi = new ResearchRoomApi();
-import { decodeLocalJson } from "./kernel-dto.js";
-import {
-  decodeKernelSession,
-  KERNEL_COMMANDS,
-  type KernelCommandRequest,
-  type KernelTransport,
-} from "../../../shared/kernel-port.js";

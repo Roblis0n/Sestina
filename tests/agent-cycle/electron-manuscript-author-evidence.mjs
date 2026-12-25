@@ -1,3 +1,4 @@
+import { projectSection, ensureTaskWorkflow, switchLanguage } from "./project-navigation.mjs";
 import { _electron, expect as baseExpect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
@@ -73,12 +74,12 @@ const launch = async () => {
   page = await app.firstWindow(); page.setDefaultTimeout(120_000);
   page.on("pageerror", error => result.errors.push(error.message));
   page.on("request", request => { if (/^https?:/iu.test(request.url()) && !["localhost", "127.0.0.1", "sestina.local", "::1"].includes(new URL(request.url()).hostname)) result.externalRequests.push(request.url()); });
-  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await click(page, "中文");
+  await page.waitForFunction(() => Boolean(window.sestinaDesktop)); await switchLanguage(page, "zh-CN");
   await app.evaluate(({ BrowserWindow }) => { const window = BrowserWindow.getAllWindows()[0]; window.restore(); window.setContentSize(1440, 1000); window.focus(); });
   try { await read("manuscripts"); } catch {
     await app.evaluate(({ dialog }, path) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] }); }, project);
     await click(page, "选择文件夹"); await click(page, "打开项目");
-    await expect(page.getByRole("button", { name: "研究任务", exact: true })).toBeVisible();
+    await expect((await projectSection(page, "研究任务"))).toBeVisible();
     await expect.poll(async () => { try { await read("manuscripts"); return true; } catch { return false; } }).toBe(true);
   }
   result.pids.push(...(await app.evaluate(({ app: instance }) => instance.getAppMetrics())).map(({ pid, creationTime, type }) => ({ pid, creationTime, type, profile })));
@@ -98,7 +99,7 @@ const shutdown = async () => {
   result.shutdowns.push({ pid: process.pid, exitCode: process.exitCode, signalCode: process.signalCode, metrics, remaining });
 };
 const openManuscript = async () => {
-  if (!page.url().includes("/project/manuscript")) await click(page, "研究稿件");
+  if (!page.url().includes("/project/manuscript")) await (await projectSection(page, "研究稿件")).click();
   await expect(panel()).toBeVisible();
   if (manuscriptId) {
     const entry = (await read("manuscripts")).manuscripts.find(item => item.manuscriptId === manuscriptId); assert.ok(entry);
@@ -229,7 +230,7 @@ const exportFiles = async (adopted, prefix) => {
   await screenshot(`${prefix}-导出预览`); return paths;
 };
 const reviseMatrix = async matrixId => {
-  await click(page, "研究任务"); const outer = page.locator("#research-workflow-inputs");
+  await (await projectSection(page, "研究任务")).click(); await ensureTaskWorkflow(page, "research"); const outer = page.locator("#research-workflow-inputs");
   if (!await outer.evaluate(node => node.open)) await outer.locator(":scope > summary").click();
   const register = page.locator(".literature-register"); if (!await register.evaluate(node => node.open)) await register.locator(":scope > summary").click();
   await register.getByRole("button", { name: "作者整理证据", exact: true }).last().click();

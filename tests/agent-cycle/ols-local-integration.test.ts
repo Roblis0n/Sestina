@@ -54,7 +54,9 @@ it.skipIf(process.platform !== "win32")("executes real LPAC OLS and binds result
     const adopted = f.k.materials(f.cap).artifacts.flatMap(artifact => artifact.revisions.filter(revision => revision.managedMaterial?.results?.draftCandidateId === draft.draftId).map(revision => ({ artifact, revision })))[0]; if (!adopted) throw Error("result_adoption_missing");
     const settings = { sourceId: first.sourceId, metric: "coefficient", termId: "field:hours", groups: [{ identity: { kind: "overall" }, label: "Hours" }], showSampleStandardDeviation: false, precision: 3, title: "Hours coefficient", caption: "OLS coefficient and 95% HC3 interval.", altText: "The hours coefficient and its 95 percent HC3 interval.", authorExplanation: "" };
     const preview = await f.k.figures("preview", { sourceId: first.sourceId, settings }, f.cap) as FigurePreviewResult;
-    expect(preview.status).toBe("ready"); expect(preview.plotData?.points[0]).toMatchObject({ label: "hours", unit: "points / hours" });
+    expect(preview.status).toBe("ready");
+    if (preview.plotData?.kind !== "ols-coefficient-ci") throw Error("expected_ols_coefficient_figure");
+    expect(preview.plotData.points[0]).toMatchObject({ label: "hours", unit: "points / hours" });
     const figure = await f.k.figures("save", { requestId: "ols-figure", previewHash: preview.previewHash, settings }, f.cap) as { document: FigureDocument };
     expect(figure.document.spec.kind).toBe("ols-coefficient-ci");
     const figureReview = await f.k.figures("prepare", { figureId: figure.document.figureId, draftId: figure.document.draftId, previewHash: figure.document.previewHash, requestId: "ols-figure-review", reason: "Adopt reviewed synthetic figure." }, f.cap) as { review: { id: string; version: number; effectDraft: { previewHash: string; authorityCommandId: string } } };
