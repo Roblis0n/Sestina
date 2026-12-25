@@ -73,7 +73,7 @@ export function KernelStartCenter({
     } catch (failure) {
       const code = failure instanceof ResearchRoomApiError ? failure.code : "";
       setError(
-        code === "too_new"
+        code === "too_new" || code === "future_schema"
           ? en
             ? "This project was saved by a newer version. Open it with that version."
             : "此项目由更新的版本保存，请使用对应版本打开。"

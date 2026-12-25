@@ -463,6 +463,10 @@ try {
       await page.getByRole("radio", { name: en ? english : zh, exact: true }).check();
       await page.getByRole("button", { name: en ? "Apply appearance" : "应用外观", exact: true }).click();
       await page.evaluate(() => document.documentElement.style.fontSize = "200%");
+      const runDetails = page.locator("details").filter({ has: page.locator("summary", { hasText: /^(运行详情|Run details)$/u }) });
+      if (await runDetails.count() > 0 && !(await runDetails.first().evaluate(el => el.open))) {
+        await runDetails.first().locator(":scope > summary").click();
+      }
       const disclosure = page.getByRole("region", { name: en ? "Host execution authorization" : "Host 执行授权", exact: true });
       await disclosure.evaluate(el => el.scrollIntoView({ block: "start", behavior: "instant" }));
       await page.waitForTimeout(150);
