@@ -1012,7 +1012,10 @@ async function start(startup: ResearchRoomStartup) {
       runtime: process.versions.electron,
       schema: 25,
       minimumReadableKernelSchema: 25,
-      maximumProjectSchema: 33,
+      maximumProjectSchema:
+        typeof installed?.maximumProjectSchema === "number"
+          ? installed.maximumProjectSchema
+          : null,
       published: current.channel === "stable" ? "not_checked" : false,
       update: "not_checked",
     }),

@@ -3,7 +3,7 @@ import { readFile, readdir, lstat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { join, resolve, normalize } from "node:path";
-import { desktopExecutable } from "./lib/desktop-distribution.mjs";
+import { desktopExecutable, projectSchemaCeiling } from "./lib/desktop-distribution.mjs";
 import { queryWindowsSignature } from "./lib/desktop-signing.mjs";
 import {
   desktopResources,
@@ -67,9 +67,18 @@ if (
   !/^[a-f0-9]{40}$/.test(identity.sourceCommit)
 )
   throw new Error("candidate_identity_invalid");
+const git = (...args) =>
+  execFileSync("git", args, { cwd: root, windowsHide: true });
+const expectedSource =
+  process.argv[4] ?? git("rev-parse", "HEAD").toString().trim();
+const expectedMaximumProjectSchema = projectSchemaCeiling(
+  git("show", `${expectedSource}:packages/storage/src/agent-schema.ts`).toString(
+    "utf8",
+  ),
+);
 if (
   identity.minimumReadableKernelSchema !== 25 ||
-  identity.maximumProjectSchema !== 38 ||
+  identity.maximumProjectSchema !== expectedMaximumProjectSchema ||
   !/^[a-f0-9]{64}$/.test(identity.featureMigrationSourceSha256)
 )
   throw Error("desktop_schema_identity_invalid");
@@ -94,10 +103,6 @@ if (
   (identity.update?.source || Object.keys(identity.update?.roots ?? {}).length)
 )
   throw Error("candidate_production_trust_refused");
-const git = (...args) =>
-  execFileSync("git", args, { cwd: root, windowsHide: true });
-const expectedSource =
-  process.argv[4] ?? git("rev-parse", "HEAD").toString().trim();
 if (identity.sourceCommit !== expectedSource)
   throw new Error("desktop_expected_source_mismatch");
 if (
@@ -142,6 +147,7 @@ const addedResources = new Set([
   "dist/trusted-preview.html",
   "dist/third-party/pi-0.87.0-LICENSE",
   "dist/third-party/typebox-1.3.27-LICENSE",
+  "dist/third-party/docx-9.7.1-LICENSE",
   ...[
     "LICENSE_FOXIT",
     "LICENSE_LIBERATION",

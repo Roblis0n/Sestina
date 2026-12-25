@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it } from "vitest";
+import { projectSchemaCeiling } from "../../scripts/lib/desktop-distribution.mjs";
 
 const root = resolve(".");
 const desktopRequire = createRequire(join(root, "apps/desktop/package.json"));
@@ -21,6 +22,9 @@ const sha = (bytes: string | Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, stdio: "pipe" });
+const currentProjectSchema = projectSchemaCeiling(
+  git("show", "HEAD:packages/storage/src/agent-schema.ts").toString("utf8"),
+);
 const newResources = [
   "dist/agent-runtime-summary.json",
   "dist/material-parser-worker.cjs",
@@ -28,6 +32,7 @@ const newResources = [
   "dist/trusted-preview.html",
   "dist/third-party/pi-0.87.0-LICENSE",
   "dist/third-party/typebox-1.3.27-LICENSE",
+  "dist/third-party/docx-9.7.1-LICENSE",
   "dist/companion/skills/sestina-research-integrity/scripts/candidate.mjs",
   ...[
     "LICENSE_FOXIT",
@@ -94,7 +99,7 @@ async function fixture(
     ),
     schema: 25,
     minimumReadableKernelSchema: 25,
-    maximumProjectSchema: options.maximumProjectSchema ?? 38,
+    maximumProjectSchema: options.maximumProjectSchema ?? currentProjectSchema,
     platform: "linux",
     arch: "x64",
     version: "0.3.0-synthetic",
@@ -191,7 +196,7 @@ it("attests the feature migration digest against the declared committed source",
     "desktop_source_content_mismatch:featureMigrationSourceSha256",
   );
 });
-it.each([37, 39])("rejects an incorrect current project ceiling %s", async (maximumProjectSchema) => {
+it.each([currentProjectSchema - 1, currentProjectSchema + 1])("rejects an incorrect current project ceiling %s", async (maximumProjectSchema) => {
   const result = await fixture({ maximumProjectSchema });
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("desktop_schema_identity_invalid");
