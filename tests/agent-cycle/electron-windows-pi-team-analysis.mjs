@@ -794,6 +794,29 @@ try {
     const restoredRunsAfterUpgrade = await read('agent_list'); for (const id of priorRunIds) assert.ok(restoredRunsAfterUpgrade.some((run) => run.id === id));
     report.schemaUpgrade.upgradedAgainAfterRestore = true; report.schemaUpgrade.restoredSchemaAfterReopen = version();
     await page.evaluate(() => window.sestinaDesktop.methods.closeProject()); await shutdown();
+    // Check the current build's precise future-schema guidance separately.
+    // The historical 36 reader predates this translation. Require both its
+    // original alert and the exact IPC refusal, never just any failed open.
+    report.stage = 'current-writer-refuses-next-schema';
+    const upgraded = project;
+    project = join(area, 'future-schema-copy');
+    await cp(upgraded, project, { recursive: true, errorOnExist: true, force: false });
+    const newerPath = join(project, '.sestina/state.sqlite');
+    const newerDb = new DatabaseSync(newerPath);
+    try {
+      newerDb.prepare("INSERT INTO migrations(version,name,status,runtime_version,started_at,finished_at) VALUES(?,'synthetic-future','completed','synthetic',1,1)")
+        .run(report.packageIdentity.maximumProjectSchema + 1);
+    } finally { newerDb.close(); }
+    const newerDigest = sha256(await readFile(newerPath));
+    await launch(); await pick();
+    await page.getByRole('button', { name: '打开项目', exact: true }).click();
+    await expect(page.getByText('此项目由更新的版本保存，请使用对应版本打开。', { exact: true })).toBeVisible();
+    assert.equal((await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus())).value.projectId, null);
+    await shot('current-writer-refuses-next-schema');
+    await shutdown();
+    assert.equal(sha256(await readFile(newerPath)), newerDigest);
+    report.nextSchemaRefused = report.packageIdentity.maximumProjectSchema + 1;
+    project = upgraded;
     report.stage = 'schema36-old-writer-refused'; const oldExecutable = resolve(process.env.SESTINA_TEST_SCHEMA36_EXECUTABLE ?? '.tmp/windows-pi-team-20261009/install-accepted/installed/Sestina.exe');
     assert.ok(within(join(root, '.tmp'), oldExecutable));
     const oldManifest = JSON.parse(await readFile(join(root, '.tmp/windows-pi-team-20261009/artifacts-final/candidate-manifest.json'), 'utf8'));
@@ -805,7 +828,15 @@ try {
     assert.equal(oldIdentity.maximumProjectSchema, 36); assert.equal(oldIdentity.sourceCommit, oldManifest.sourceCommit);
     const beforeOldWriter = sha256(await readFile(join(project, '.sestina/state.sqlite')));
     app = await _electron.launch({ ...options, executablePath: oldExecutable, args: ['--user-data-dir=' + join(area, 'old-schema36-profile')] }); page = await app.firstWindow(); page.setDefaultTimeout(20000); await page.waitForFunction(() => Boolean(window.sestinaDesktop));
-    await pick(); await page.getByRole('button', { name: '打开项目', exact: true }).click(); await expect(page.getByText('此项目由更新的版本保存，请使用对应版本打开。', { exact: true })).toBeVisible();
+    await pick(); await page.getByRole('button', { name: '打开项目', exact: true }).click();
+    assert.equal(oldIdentity.sourceCommit, 'aca9e4257e2c9990ba7bd4e332be895d6122f81a');
+    await expect(page.getByRole('alert')).toHaveText('未能打开项目。请检查文件夹、访问权限或下方恢复选项。已有文件仍保留。');
+    await shot('schema36-original-alert');
+    await pick();
+    const refusal = await page.evaluate(path => window.sestinaDesktop.methods.open({ projectPath: path, readOnly: false }), project);
+    assert.equal(refusal.ok, false);
+    assert.equal(refusal.error.code, 'future_schema');
+    report.oldWriterError = refusal.error.code;
     const oldWriterStatus = await page.evaluate(() => window.sestinaDesktop.methods.kernelStatus()); assert.equal(oldWriterStatus.value.projectId, null); await shot('schema36-old-writer-refused');
     await shutdown(); const afterOldWriter = sha256(await readFile(join(project, '.sestina/state.sqlite')));
     report.oldWriter = { passed: beforeOldWriter === afterOldWriter, sourceCommit: oldIdentity.sourceCommit, oldIdentityMaximumSchema: oldIdentity.maximumProjectSchema,

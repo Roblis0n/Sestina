@@ -23,6 +23,7 @@ export default defineConfig({
     ]),
   },
   test: {
+    globalSetup: [resolve("tests/agent-cycle/windows-test-directory.ts")],
     include: ["tests/agent-cycle/**/*.test.ts"],
     fileParallelism: false,
     maxWorkers: 1,
