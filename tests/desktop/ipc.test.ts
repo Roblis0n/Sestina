@@ -446,7 +446,13 @@ it("a crashed renderer cannot keep the application waiting for an unreachable cl
   });
   const child = electron.process();
   try {
-    await electron.firstWindow();
+    const page = await electron.firstWindow();
+    // A crash while the first screen is loading deliberately shows a native
+    // startup failure dialog. Exercise the running window's close guard here.
+    await page.locator(".kernel-open").waitFor({ state: "visible", timeout: 15000 });
+    await expect.poll(() => electron.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some(window => window.isVisible()),
+    )).toBe(true);
     const closed = electron.waitForEvent("close", { timeout: 5000 });
     void closed.catch(() => {});
     await electron

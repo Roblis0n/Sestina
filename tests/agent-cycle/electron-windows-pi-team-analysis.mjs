@@ -322,6 +322,11 @@ const clickWithSyntheticDraftNavigation = async (target) => {
     report.syntheticDraftNavigationDiscards = (report.syntheticDraftNavigationDiscards ?? 0) + 1;
   }
 };
+const openRunDetails = async () => {
+  const summary = page.locator('details > summary').filter({ hasText: /^(运行详情|Run details)$/u });
+  await expect(summary).toBeVisible();
+  if (!(await summary.evaluate(element => element.parentElement.open))) await summary.click();
+};
 const selectRun = async (goal) => {
   await clickWithSyntheticDraftNavigation((await projectSection(page, "研究任务", clickWithSyntheticDraftNavigation)));
   await showTaskList(page, clickWithSyntheticDraftNavigation);
@@ -503,6 +508,7 @@ try {
     observedExecutionStates: [...new Set(executionStates)],
     reviewerReadEvidence: reviewerReads.map(({ artifactName, candidateId, digest, bytes }) => ({ artifactName, candidateId, digest, bytes })) };
 
+  await openRunDetails();
   const reviewerDelivered = analysisPanel.getByRole('listitem').filter({ hasText: '复核候选已交付' }).first();
   await expect(reviewerDelivered).toBeVisible();
   await shot('analysis-review-complete', page, { tag: 'li', text: '复核候选已交付' });
@@ -588,6 +594,7 @@ try {
   assert.equal((await read('read', report.errorReviewId)).review.status, 'draft'); report.syntheticMethodError.reviewPending = true;
 
   report.stage = 'appearance'; await selectRun(correct.goal);
+  await openRunDetails();
   for (const en of [false, true]) {
     await switchLanguage(page, en ? "en" : "zh-CN");
     const uiAnalysis = page.getByRole('region', { name: en ? 'Task analysis' : '任务内分析', exact: true });
@@ -735,7 +742,8 @@ try {
     const backupIndex = backupStatus.backups.findIndex((backup) => backup.databaseSchemaVersion === 36 && backup.valid); assert.ok(backupIndex >= 0);
     await restore.locator('.backup-list > li').nth(backupIndex).getByRole('button', { name: '预览恢复', exact: true }).click(); const preview = restore.getByRole('region', { name: '恢复预览', exact: true }); await expect(preview).toBeVisible(); await preview.locator('summary').click(); await expect(preview).toContainText('Schema 36'); await shot('schema36-restore-preview');
     await app.evaluate(({ dialog }, projectPath) => { const original = dialog.showMessageBox; dialog.showMessageBox = async (_parent, config) => { dialog.showMessageBox = original; if (config.type !== 'warning' || config.title !== 'Sestina' || config.message !== '应用已核对的恢复或迁移？' || config.detail !== `项目文件夹：${projectPath}\n\n项目服务会在修改文件前再次核对来源。来源已变化时，操作会停止。` || JSON.stringify(config.buttons) !== JSON.stringify(['取消', '应用已核对的修改'])) throw Error('unexpected_native_recovery_confirmation'); return { response: 1, checkboxChecked: false }; }; }, project);
-    await restore.locator('.backup-list > li').nth(backupIndex).getByRole('button', { name: '恢复此备份', exact: true }).click(); await expect(restore.getByRole('status')).toContainText('备份已恢复并验证', { timeout: 30000 });
+    await expect(preview).toContainText(backupStatus.backups[backupIndex].backupId);
+    await preview.getByRole('button', { name: '恢复此备份', exact: true }).click(); await expect(restore.getByRole('status')).toContainText('备份已恢复并验证', { timeout: 30000 });
     const restoredVersion = version(); assert.equal(restoredVersion, 36);
     report.schemaUpgrade = { from: 36, to: report.packageIdentity.maximumProjectSchema, backupRestored: true, priorRunsPreserved: priorRunIds.length,
       sourceDatabaseSha256: sha256(originalSource), sourceDatabaseUnchanged: sha256(await readFile(sourcePath)) === sha256(originalSource), restoredSchemaBeforeReopen: restoredVersion };

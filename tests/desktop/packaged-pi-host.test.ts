@@ -7,6 +7,7 @@ import { packagedHostPaths } from "../../apps/desktop/src/packaged-host-paths.js
 import { HostRegistry } from "../../packages/application/src/agent/hosts/registry.js";
 import { stageWindowsPiRuntime } from "../../scripts/lib/windows-pi-package.mjs";
 import { windowsPiExtraResources } from "../../scripts/lib/windows-pi-resources.mjs";
+import { pathToFileURL } from "node:url";
 import { projectSchemaCeiling } from "../../scripts/lib/desktop-distribution.mjs";
 
 describe("installed Windows Pi discovery", () => {
@@ -15,7 +16,11 @@ describe("installed Windows Pi discovery", () => {
       "packages/storage/src/agent-schema.ts",
       "utf8",
     );
-    expect(projectSchemaCeiling(source)).toBe(39);
+    const requireCore = createRequire(resolve("packages/core/package.json"));
+    const { AGENT_SCHEMA_VERSION } = await import(
+      pathToFileURL(requireCore.resolve("@sestina/storage")).href
+    );
+    expect(projectSchemaCeiling(source)).toBe(AGENT_SCHEMA_VERSION);
     expect(
       projectSchemaCeiling("export const AGENT_SCHEMA_VERSION = 33;\n"),
     ).toBe(33);
@@ -204,10 +209,11 @@ describe("installed Windows Pi discovery", () => {
         const stagedPaths = new Set(manifest.files.map((file) => file.path));
         expect(jitiModules).toHaveLength(9);
         expect([...stagedPaths]).toEqual(expect.arrayContaining(jitiModules));
-        for (const path of jitiModules)
-          await expect(
-            readFile(join(destination, ...path.split("/"))),
-          ).resolves.toEqual(await readFile(join(runtimeRoot, ...path.split("/"))));
+        for (const path of jitiModules) {
+          const staged = await readFile(join(destination, ...path.split("/")));
+          const original = await readFile(join(runtimeRoot, ...path.split("/")));
+          expect(staged.equals(original), path).toBe(true);
+        }
         expect(manifest).toMatchObject({
           schemaVersion: "1.0.0",
           piVersion: "0.99.1",

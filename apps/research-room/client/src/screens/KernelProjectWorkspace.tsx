@@ -839,31 +839,34 @@ export function KernelProjectWorkspace({
                 {revision?.reviewId === route.id && <Button type="button" variant="quiet" onClick={() => { showManuscriptRevision({ ...revision.entry, focus: "history" }); }}>
                   {en ? "Back to manuscript revisions" : "返回稿件修订"}
                 </Button>}
-                <KernelReviewPanel
-                  key={`${projectId}:${route.id}`}
-                  projectId={projectId}
-                  reviewId={route.id}
-                  opinionSource={reviewSource}
-                  onReturnToOpinion={returnToOpinion}
-                  readOnly={readOnly}
-                  language={language}
-                  onReview={openReview}
-                  onChanged={() => {
-                    setRefresh((x) => x + 1);
-                  }}
-                  onEditBrief={(review) => {
-                    setBriefDraft(review);
-                    changeLocation("/project/state/brief/edit");
-                  }}
-                  onCommittedReceipt={(value) => {
-                    void Promise.all([recordDesignAdoption(value), recordManuscriptAdoption(value)]).catch(() => {
-                      setError(en
-                        ? "The committed receipt could not be linked to its selected research object. Reopen the object to recover the verified link."
-                        : "已提交的回执暂未关联到对应研究对象。重新打开对象后可恢复核验关联。",
-                      );
-                    });
-                  }}
-                />
+                <fieldset className="review-access">
+                  <legend className="sr-only">{en ? "Review access" : "审议访问"}</legend>
+                  <KernelReviewPanel
+                    key={`${projectId}:${route.id}`}
+                    projectId={projectId}
+                    reviewId={route.id}
+                    opinionSource={reviewSource}
+                    onReturnToOpinion={returnToOpinion}
+                    readOnly={readOnly}
+                    language={language}
+                    onReview={openReview}
+                    onChanged={() => {
+                      setRefresh((x) => x + 1);
+                    }}
+                    onEditBrief={(review) => {
+                      setBriefDraft(review);
+                      changeLocation("/project/state/brief/edit");
+                    }}
+                    onCommittedReceipt={(value) => {
+                      void Promise.all([recordDesignAdoption(value), recordManuscriptAdoption(value)]).catch(() => {
+                        setError(en
+                          ? "The committed receipt could not be linked to its selected research object. Reopen the object to recover the verified link."
+                          : "已提交的回执暂未关联到对应研究对象。重新打开对象后可恢复核验关联。",
+                        );
+                      });
+                    }}
+                  />
+                </fieldset>
                 </>
             ) : route.page === "brief" ||
               (route.page === "project" &&

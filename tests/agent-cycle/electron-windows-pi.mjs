@@ -220,6 +220,9 @@ const launch = async () => {
 };
 const authorizeAndStart = async (taskGoal, approvalShot) => {
   await (await projectSection(page, "研究任务")).click();
+  // A prior task's host disclosure can still be visible until React
+  // finishes changing routes. Wait for the actual list before probing it.
+  await expect(page.getByText("选择任务查看详情", { exact: true })).toBeVisible();
   await ensureHostPanelOpen();
   await page.getByRole("button", { name: "发现本机入口", exact: true }).click();
   const hostCard = page.getByRole("region", { name: "Pi CLI", exact: true });

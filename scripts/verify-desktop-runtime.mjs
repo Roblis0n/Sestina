@@ -23,7 +23,7 @@ try {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["electron", "@primno/dpapi", "@napi-rs/keyring"],
+    external: ["electron", "@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas"],
     alias: {
       "@sestina/application": join(root, "packages/application/src/index.ts"),
       "@sestina/secrets": join(root, "packages/secrets/src/index.ts"),
@@ -35,7 +35,7 @@ try {
     stderr = "",
     exitSignal = null;
   const code = await new Promise((resolveExit, reject) => {
-    const child = spawn(electron, [entry, `--report=${report}`], {
+    const child = spawn(electron, [entry, `--user-data-dir=${join(directory, "profile")}`, `--report=${report}`], {
       env,
       stdio: "pipe",
       windowsHide: true,

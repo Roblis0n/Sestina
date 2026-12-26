@@ -6,6 +6,12 @@
   padding: 1.5rem;
   min-height: calc(100vh - 7rem);
 }
+.kernel-workspace .review-access {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
 .kernel-workspace .sr-only {
   position: absolute;
   width: 1px;
