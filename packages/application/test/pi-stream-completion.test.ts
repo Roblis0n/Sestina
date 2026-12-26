@@ -1,8 +1,13 @@
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { expect, it, vi } from "vitest";
-import { kernelHash, parseAgentScope, type AgentScope, type KernelRuns } from "@sestina/core";
-import { agentFixture } from "../../../tests/agent-cycle/agent-fixture.js";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import {
+  AGENT_DEFAULT_BUDGET, AGENT_TOOL_LIMITS, createKernelProject, kernelHash,
+  openResearchDeliberationKernel, parseAgentScope, type AgentScope,
+} from "@sestina/core";
 import { ToolBroker } from "../src/agent/tool-broker.js";
 import { RequestBroker, type ManagedAgentTransport } from "../src/agent/request-broker.js";
 import { WindowsFetchBroker } from "../src/agent/hosts/windows-fetch-broker.js";
@@ -127,7 +132,42 @@ it("does not let the managed bridge settle an incomplete provider response", asy
   expect(complete.failedActive).toBe(0);
 });
 
-it("records an interrupted managed response as unknown after a single dispatch", async () => {
+it("records an interrupted managed response as unknown after a single dispatch", async ({ onTestFinished }) => {
+  const directory = await mkdtemp(join(tmpdir(), "sestina-pi-stream-"));
+  onTestFinished(() => rm(directory, { recursive: true, force: true }));
+  const cap = Object.freeze({});
+  await createKernelProject({projectPath: directory, title: "Synthetic interrupted request", confirmed: true});
+  const kernel = await openResearchDeliberationKernel(directory, {
+    resolveUser: value => value === cap ? {kind: "user", actorId: "synthetic-user"} : undefined,
+  });
+  onTestFinished(() => { kernel.close(); });
+  const candidate = await kernel.intakeMaterial({
+    requestId: "source-a", name: "test.md", mode: "text",
+    text: "A synthetic survey observed a correlation without random assignment.",
+  }, cap);
+  const review = kernel.createReview("Register synthetic source", cap);
+  const ready = await kernel.skipAssessment(review.id, review.version, cap);
+  const prepared = kernel.prepareEffect(ready.id, ready.version, {
+    kind: "register_material", candidateId: candidate.id, reason: "Synthetic test source",
+  }, cap);
+  const draft = prepared.effectDraft;
+  if (!draft?.authorityCommandId) throw Error("missing_test_review");
+  kernel.commitEffect(prepared.id, prepared.version, draft.previewHash, draft.authorityCommandId, cap);
+  const artifact = kernel.materials(cap).artifacts[0];
+  if (!artifact?.activeRevisionId) throw Error("missing_test_revision");
+  const ref = {artifactId: artifact.id, revisionId: artifact.activeRevisionId};
+  const source = kernel.readMaterialSource(ref, cap);
+  expect(source.fragments.length).toBeGreaterThan(0);
+  const scopeInput: AgentScope = {
+    materials: [{...ref, fragmentIds: source.fragments.map(fragment => fragment.id),
+      contentHash: source.material.parsed.digest, permissionVersion: source.material.privacyVersion, outbound: true}],
+    tools: ["read_source", "source_statistics", "save_candidate", "submit_opinion"],
+    provider: { endpoint: "http://127.0.0.1:8123/v1/chat/completions", model: "synthetic",
+      configGeneration: 1, credentialBinding: "none", locality: "external", maxOutputTokens: 4096, timeoutMs: 30000 },
+    toolLimits: AGENT_TOOL_LIMITS, candidateRootHandle: "candidates",
+    budget: {...AGENT_DEFAULT_BUDGET}, validUntil: new Date(Date.now()+3600000).toISOString(),
+  };
+  const runs = await kernel.agentRuns(cap);
   const server = createServer((request, response) => {
     request.resume();
     request.on("end", () => {
@@ -140,7 +180,6 @@ it("records an interrupted managed response as unknown after a single dispatch",
   const address = server.address();
   if (!address || typeof address === "string") throw Error("fixture_address");
   const origin = `http://127.0.0.1:${address.port}`;
-  const f = await agentFixture() as unknown as { scope: AgentScope; runs: KernelRuns; close: () => Promise<void> };
   let broker: WindowsFetchBroker | undefined;
   try {
     const execution = {
@@ -149,16 +188,16 @@ it("records an interrupted managed response as unknown after a single dispatch",
       network: { origin, maxConnections: 1, maxBytes: 1048576, maxDurationMs: 3000 },
       authentication: { kind: "broker" as const, variable: "OPENAI_API_KEY" as const, credentialId: "synthetic", generation: 1 },
     };
-    const scope = parseAgentScope({ ...f.scope, provider: { ...f.scope.provider, locality: "external" },
+    const scope = parseAgentScope({ ...scopeInput, provider: { ...scopeInput.provider, endpoint: origin + "/v1/chat/completions" },
       managedPi: { schemaVersion: "1.0.0", maxTokens: 200000, maxDurationMs: 300000 },
       host: { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host",
         executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
         credentialScope: "sestina_parent_lease", retention: "host_managed_unknown", execution },
     });
-    const run = f.runs.create({ requestId: "synthetic-pi-stream", projectSessionId: "synthetic", goal: "Check the source", scope });
-    f.runs.approve(run.id, run.revision, "synthetic-user");
-    const fence = f.runs.claim(run.id, "synthetic-coordinator");
-    const tools = new ToolBroker(f.runs, fence);
+    const run = runs.create({ requestId: "synthetic-pi-stream", projectSessionId: "synthetic", goal: "Check the source", scope });
+    runs.approve(run.id, run.revision, "synthetic-user");
+    const fence = runs.claim(run.id, "synthetic-coordinator");
+    const tools = new ToolBroker(runs, fence);
     const transport: ManagedAgentTransport = {
       identity: () => Promise.resolve(scope.provider),
       send: () => Promise.reject(Error("unexpected_embedded_transport")),
@@ -166,7 +205,7 @@ it("records an interrupted managed response as unknown after a single dispatch",
     const requests = new RequestBroker(tools, transport);
     const bridge = new ManagedPiBridge({ goal: run.goal, materials: scope.materials, candidateRootHandle: scope.candidateRootHandle,
       messages: [], tools, requests, emit: () => Promise.resolve(), checkpoint: vi.fn(),
-    }, () => { f.runs.assertFence(fence); }, vi.fn(), vi.fn());
+    }, () => { runs.assertFence(fence); }, vi.fn(), vi.fn());
     let serial = 0;
     const deliver = (operation: string) => new Promise<unknown>(resolve => {
       bridge.receive({ sestinaTransport: "managed-v1", id: ++serial, operation, input: null }, frame => { resolve(frame.result); });
@@ -177,7 +216,7 @@ it("records an interrupted managed response as unknown after a single dispatch",
     const completed = new Promise<string>(resolve => { done = resolve; });
     let sent = 0;
     broker = new WindowsFetchBroker({ execution, prompt: run.goal, root: "C:\\synthetic", credential: () => "synthetic-key", managed: bridge,
-      assertCurrent: () => { f.runs.assertFence(fence); }, beforeSend: () => Promise.resolve(), onSent: () => { sent++; },
+      assertCurrent: () => { runs.assertFence(fence); }, beforeSend: () => Promise.resolve(), onSent: () => { sent++; },
       reply: frame => { if (frame.phase === "end" || frame.phase === "error") done?.(frame.phase); },
     });
     broker.receive({ sestinaTransport: "request-v1", id: 1, method: "POST", url: `${origin}/v1/chat/completions`, body: JSON.stringify(body) });
@@ -185,19 +224,18 @@ it("records an interrupted managed response as unknown after a single dispatch",
     expect(sent).toBe(1);
     expect(broker.unknown).toBe(true);
     expect(bridge.responseComplete).toBe(false);
-    const attempts = f.runs.repository.records(run.id, "attempt");
+    const attempts = runs.repository.records(run.id, "attempt");
     expect(attempts).toHaveLength(1);
     expect(attempts[0]?.payload).toMatchObject({ state: "unknown_after_dispatch", sideEffectObservation: "unknown" });
-    expect(f.runs.budget(run.id).requests).toBe(1);
-    f.runs.stop(run.id, "pause");
-    expect(f.runs.finishStop(run.id).status).toBe("uncertain");
-    expect(() => f.runs.claim(run.id, "synthetic-resume")).toThrow("operation_unknown");
-    expect(f.runs.budget(run.id).requests).toBe(1);
+    expect(runs.budget(run.id).requests).toBe(1);
+    runs.stop(run.id, "pause");
+    expect(runs.finishStop(run.id).status).toBe("uncertain");
+    expect(() => runs.claim(run.id, "synthetic-resume")).toThrow("operation_unknown");
+    expect(runs.budget(run.id).requests).toBe(1);
   } finally {
     await broker?.dispose();
     server.closeAllConnections();
     await new Promise<void>(resolve => { server.close(() => { resolve(); }); });
-    await f.close();
   }
 });
 

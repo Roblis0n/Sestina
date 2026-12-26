@@ -29,11 +29,11 @@ const within = (base, candidate) => { const rel = relative(base, candidate); ret
 const windowsProcessRows = (electronPid) => {
   assert.ok(Number.isSafeInteger(electronPid) && electronPid > 0);
   const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const command = `$ErrorActionPreference='Stop'; $rootPid=${electronPid}; $all=@(Get-CimInstance Win32_Process -Filter "Name='sestina-windows-execution.exe' OR Name='node.exe' OR Name='python.exe'"); $helpers=@($all | Where-Object { $_.Name -eq 'sestina-windows-execution.exe' -and $_.ParentProcessId -eq $rootPid }); $helperIds=@($helpers | ForEach-Object { $_.ProcessId }); $rows=@($helpers | Select-Object ProcessId,ParentProcessId,Name,CommandLine); $rows+=@($all | Where-Object { $helperIds -contains $_.ParentProcessId -and ($_.Name -eq 'node.exe' -or $_.Name -eq 'python.exe') } | Select-Object ProcessId,ParentProcessId,Name,CommandLine); ConvertTo-Json -InputObject $rows -Compress`;
+  const command = `$ErrorActionPreference='Stop'; $rootPid=${electronPid}; $all=@(Get-CimInstance Win32_Process -Filter "Name='sestina-windows-execution.exe' OR Name='node.exe' OR Name='python.exe'"); $helpers=@($all | Where-Object { $_.Name -eq 'sestina-windows-execution.exe' -and $_.ParentProcessId -eq $rootPid }); $helperIds=@($helpers | ForEach-Object { $_.ProcessId }); $rows=@($helpers | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath); $rows+=@($all | Where-Object { $helperIds -contains $_.ParentProcessId -and ($_.Name -eq 'node.exe' -or $_.Name -eq 'python.exe') } | Select-Object ProcessId,ParentProcessId,Name,CommandLine,ExecutablePath); ConvertTo-Json -InputObject $rows -Compress`;
   const output = execFileSync(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', windowsHide: true, timeout: 10000 }).trim();
   const decoded = output ? JSON.parse(output) : [];
   return (Array.isArray(decoded) ? decoded : [decoded]).filter((row) => row && typeof row === 'object').map((row) => ({
-    pid: Number(row.ProcessId), parentPid: Number(row.ParentProcessId), name: String(row.Name), commandLine: String(row.CommandLine ?? ''),
+    pid: Number(row.ProcessId), parentPid: Number(row.ParentProcessId), name: String(row.Name), executable: String(row.ExecutablePath ?? ''), commandLine: String(row.CommandLine ?? ''),
   }));
 };
 const hostProcesses = (electronPid) => {
@@ -51,16 +51,53 @@ const processStillRunning = (owned) => {
   const live = new Set((Array.isArray(decoded) ? decoded : [decoded]).filter((row) => row && typeof row === 'object').map((row) => `${Number(row.Id)}:${String(row.ProcessName).toLowerCase()}`));
   return owned.filter((row) => live.has(`${row.pid}:${row.name.toLowerCase().replace(/\.exe$/u, '')}`));
 };
+// On Windows the Playwright child handle can be the command wrapper.
+// The LPAC launchers are children of the Electron browser process itself.
+const currentElectronPid = async () => {
+  const runtime = await app.evaluate(() => ({
+    pid: process.pid, parentPid: process.ppid, executable: process.execPath, type: process.type,
+  }));
+  const launcher = app.process().pid;
+  assert.equal(runtime.type, 'browser');
+  assert.equal(resolve(runtime.executable), resolve(options.executablePath));
+  assert.ok(runtime.pid === launcher || runtime.parentPid === launcher);
+  return runtime.pid;
+};
 const hostProcessesFor = (electronPid) => hostProcesses(electronPid);
 const waitForOwnedPiProcess = async (electronPid, label) => {
-  let observed = [];
+  // The launcher copies the verified runtime into a per-run LPAC snapshot.
+  // Discovery uses cli.js, while Node executes the sibling cli-runtime.js.
+  const base = piRuntimeRoot ?? join(root, 'apps/desktop/dist/windows-pi');
+  const entry = relative(base, piEntry);
+  const runtime = join(dirname(entry), 'cli-runtime.js');
+  const snapshot = (row) => {
+    if (row.name.toLowerCase() !== 'node.exe' || !row.executable || !within(temporary, row.executable)) return;
+    const folder = dirname(row.executable);
+    if (!/^sestina-host-run-[^\\/]+[\\/]runtime$/u.test(relative(temporary, folder))) return;
+    const args = row.commandLine.replaceAll('\\', '/').toLowerCase();
+    const expected = join(folder, runtime).replaceAll('\\', '/').toLowerCase();
+    if (!args.includes(expected)) return;
+    return folder;
+  };
+  let processes = [];
   await expect.poll(() => {
-    observed = hostProcessesFor(electronPid);
-    const expectedEntry = piEntry.replaceAll('\\', '/').toLowerCase();
-    return observed.some((row) => row.name.toLowerCase() === 'node.exe' && row.commandLine.replaceAll('\\', '/').toLowerCase().includes(expectedEntry));
+    const observed = hostProcessesFor(electronPid);
+    const nodes = observed.filter(row => snapshot(row));
+    const helpers = observed.filter(row => row.name.toLowerCase() === 'sestina-windows-execution.exe'
+      && row.parentPid === electronPid && nodes.some(child => child.parentPid === row.pid));
+    processes = [...helpers, ...nodes];
+    return helpers.length > 0 && nodes.length > 0;
   }, { timeout: 45000, intervals: [100, 250, 500, 1000] }).toBe(true);
-  assert.ok(observed.some((row) => row.name.toLowerCase() === 'sestina-windows-execution.exe'), `${label}: the Pi process must run under this Electron instance's Windows launcher`);
-  return observed.filter((row) => row.name.toLowerCase() === 'sestina-windows-execution.exe' || row.name.toLowerCase() === 'node.exe' && row.commandLine.replaceAll('\\', '/').toLowerCase().includes(piEntry.replaceAll('\\', '/').toLowerCase()));
+  for (const row of processes.filter(row => row.name.toLowerCase() === 'node.exe')) {
+    const folder = snapshot(row);
+    assert.equal(resolve(row.executable), join(folder, 'node.exe'));
+    for (const file of ['node.exe', entry, runtime]) {
+      const staged = join(folder, file);
+      assert.equal((await lstat(staged)).isFile(), true);
+      assert.equal(sha256(await readFile(staged)), sha256(await readFile(join(base, file))), label + ': Pi snapshot changed');
+    }
+  }
+  return processes;
 };
 const waitForAnalysisProcess = async (electronPid, label) => {
   let observed = [];
@@ -509,6 +546,9 @@ try {
     reviewerReadEvidence: reviewerReads.map(({ artifactName, candidateId, digest, bytes }) => ({ artifactName, candidateId, digest, bytes })) };
 
   await openRunDetails();
+  const approvedSummary = analysisPanel.locator('details > summary').filter({ hasText: '已批准' }).last();
+  await expect(approvedSummary).toBeVisible();
+  if (!(await approvedSummary.evaluate(element => element.parentElement.open))) await approvedSummary.click();
   const reviewerDelivered = analysisPanel.getByRole('listitem').filter({ hasText: '复核候选已交付' }).first();
   await expect(reviewerDelivered).toBeVisible();
   await shot('analysis-review-complete', page, { tag: 'li', text: '复核候选已交付' });
@@ -666,7 +706,7 @@ try {
   const cancelRun = await saveTask('合成受限分析执行期间取消'); report.cancelRunId = cancelRun.id; await approveScopeAndStart(cancelRun, 'cancel-active');
   await waitPlan(cancelRun.id); await trusted(() => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click(), ['codeDigest', 'statistics.json'], 'cancel-analysis-plan');
   await expect.poll(() => read('agent_analysis_plans', { runId: cancelRun.id }, 'plan_execution_status'), { timeout: 90000 }).toBe('running');
-  const cancelElectronPid = app.process().pid;
+  const cancelElectronPid = await currentElectronPid();
   const cancelPiProcesses = await waitForOwnedPiProcess(cancelElectronPid, 'cancel-active-pi');
   const cancelAnalysisProcesses = await waitForAnalysisProcess(cancelElectronPid, 'cancel-active-analysis');
   const requestsBeforeCancel = report.requestCount;
@@ -691,7 +731,7 @@ try {
   const closeRun = await saveTask('合成受限分析执行期间关闭窗口'); report.closeRunId = closeRun.id; await approveScopeAndStart(closeRun, 'close-active');
   await waitPlan(closeRun.id); await trusted(() => page.getByRole('button', { name: '确认分析方案并继续', exact: true }).click(), ['codeDigest', 'statistics.json'], 'close-analysis-plan');
   await expect.poll(() => read('agent_analysis_plans', { runId: closeRun.id }, 'plan_execution_status'), { timeout: 90000 }).toBe('running');
-  const closeElectronPid = app.process().pid;
+  const closeElectronPid = await currentElectronPid();
   const closePiProcesses = await waitForOwnedPiProcess(closeElectronPid, 'close-active-pi');
   const closeAnalysisProcesses = await waitForAnalysisProcess(closeElectronPid, 'close-active-analysis');
   const requestsBeforeClose = report.requestCount; report.closeActiveCleanup = await shutdown([...closePiProcesses, ...closeAnalysisProcesses]);
