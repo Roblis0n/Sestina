@@ -250,3 +250,26 @@ describe("S07 workflow renderer contracts", () => {
     expect(withBothConnections).not.toContain(embeddedProvider.endpoint);
   });
 });
+
+it.each([false, true])("identifies each historical source by its original version in the workflow picker (English %s)", en => {
+  const digest = "a".repeat(64);
+  const file = { digest, bytes: 12 };
+  const revisions = ["one", "two", "three", "four"].map((id, index) => ({
+    id, content: { contentHash: digest },
+    ...(index === 1 ? {} : { managedMaterial: {
+      candidateId: id, name: "sample.csv", mode: "copy" as const, original: file, parsed: file, index: file,
+      parser: "csv-parse/6.1.0", availability: "parsed", gaps: [], encoding: "utf8",
+      offsetConvention: "utf16-code-units-end-exclusive", privacyVersion: 1,
+    } }),
+  }));
+  const html = renderToStaticMarkup(createElement(ResearchWorkflowPanel, {
+    en, projectId: "synthetic", provider: null, readOnly: false,
+    materials: { artifacts: [{ id: "source", title: "sample.csv", version: 4, activeRevisionId: "four", revisions }], candidates: [] },
+    onCreated: () => undefined, onReview: () => undefined,
+  }));
+  for (const [id, version] of [["one", 1], ["three", 3], ["four", 4]] as const) {
+    const status = version === 4 ? en ? "Current revision" : "当前版本" : en ? "Historical revision" : "历史版本";
+    expect(html).toContain(`value="${id}">sample.csv · v${version} · ${status}</option>`);
+  }
+  expect(html).not.toContain("sample.csv · v2");
+});

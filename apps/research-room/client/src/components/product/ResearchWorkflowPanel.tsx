@@ -372,15 +372,17 @@ export function ResearchWorkflowPanel({
   const choices = materials.artifacts
     .filter((a) => !a.tombstone)
     .flatMap((a) =>
-      a.revisions
-        .filter((r) => r.managedMaterial)
-        .map((r) => ({
+      a.revisions.flatMap((r, index) => {
+        if (!r.managedMaterial) return [];
+        return [{
           id: r.id,
           artifactId: a.id,
           title: a.title,
+          version: a.revisions.length > 1 ? index + 1 : undefined,
           current: r.id === a.activeRevisionId,
-          tableJoin: Boolean(r.managedMaterial?.tableJoin),
-        })),
+          tableJoin: Boolean(r.managedMaterial.tableJoin),
+        }];
+      }),
     );
   const analysisChoice = choices.find((choice) => choice.id === document);
   const analysisDatasetKey = analysisChoice
@@ -893,7 +895,7 @@ export function ResearchWorkflowPanel({
               </option>
               {choices.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.title} ·{" "}
+                  {c.title}{c.version && ` · v${c.version}`} ·{" "}
                   {c.current
                     ? say("当前版本", "Current revision")
                     : say("历史版本", "Historical revision")}
@@ -929,7 +931,7 @@ export function ResearchWorkflowPanel({
                       setLoaded([]);
                     }}
                   />
-                  {c.title} ·{" "}
+                  {c.title}{c.version && ` · v${c.version}`} ·{" "}
                   {c.current
                     ? say("当前版本", "Current revision")
                     : say("历史版本", "Historical revision")}
