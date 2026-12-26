@@ -34,7 +34,7 @@ async function saveFrozenBytesWithoutOverwrite<T>(target: string, bytes: Uint8Ar
 
 /**
  * Stage verified bytes beside their destination and publish them by rename.
- * If the final read-back check fails, restore the prior destination atomically.
+ * On a failed read-back, restore only into a vacant destination.
  */
 export async function saveFrozenBytes<T>(
   target: string,
@@ -51,7 +51,7 @@ export async function saveFrozenBytes<T>(
     return undefined;
   });
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw Error("permission_denied");
-  let created = false, backupCreated = false, published = false, keepBackup = false;
+  let created = false, backupCreated = false, published = false;
   let staged: { dev: number; ino: number; size: number; mtimeMs: number } | undefined;
   try {
     if (existing) {
@@ -99,36 +99,58 @@ export async function saveFrozenBytes<T>(
     return result;
   } catch (error) {
     if (published) {
-      // A read-back failure can coincide with another program replacing or
-      // editing the published path. Do not knowingly erase that newer file.
-      const isPublishedFile = async () => {
-        if (!staged) return false;
+      const retained = (cause: unknown) => backupCreated
+        ? Object.assign(Error("export_backup_retained", { cause }), { recoveryPath: backup })
+        : Error("export_target_replaced", { cause });
+      const isPublishedFile = async (path: string) => {
+        const expected = staged;
+        if (!expected) return false;
         const matches = (value: Awaited<ReturnType<typeof lstat>>) => value.isFile() && !value.isSymbolicLink()
-          && value.dev === staged?.dev && value.ino === staged.ino && value.size === staged.size && value.mtimeMs === staged.mtimeMs;
+          && value.dev === expected.dev && value.ino === expected.ino && value.size === expected.size && value.mtimeMs === expected.mtimeMs;
         try {
-          if (!matches(await lstat(target))) return false;
-          if (!Buffer.from(await readFile(target)).equals(Buffer.from(frozenBytes))) return false;
-          return matches(await lstat(target));
+          if (!matches(await lstat(path))) return false;
+          if (!(await readFile(path)).equals(frozenBytes)) return false;
+          return matches(await lstat(path));
         } catch { return false; }
       };
-      if (!await isPublishedFile()) {
-        keepBackup = backupCreated;
-        if (keepBackup) throw Object.assign(Error("export_backup_retained", { cause: error }), { recoveryPath: backup });
-        throw Error("export_target_replaced", { cause: error });
+      if (!await isPublishedFile(target)) throw retained(error);
+
+      // Checking the public path before unlink/replace cannot protect a late
+      // writer. Move the entry aside, then verify what was actually moved.
+      // Publish with create-if-absent so any later writer keeps the pathname.
+      const captured = join(dirname(target), `.sestina-handoff-${randomUUID()}.recovery`);
+      try { await rename(target, captured); }
+      catch (cause) { throw retained(cause); }
+      if (!await isPublishedFile(captured)) {
+        try {
+          const info = await lstat(captured);
+          if (!info.isFile() || info.isSymbolicLink()) throw Error("destination_changed", { cause: error });
+          await link(captured, target);
+          await unlink(captured);
+        } catch (cause) {
+          throw Object.assign(Error("export_recovery_retained", { cause }), { recoveryPath: captured });
+        }
+        throw retained(error);
       }
       if (backupCreated) {
-        try { await rename(backup, target); backupCreated = false; }
-        catch (rollbackError) {
-          keepBackup = true;
-          throw Object.assign(Error("export_backup_retained", { cause: rollbackError }), { recoveryPath: backup });
+        try {
+          await link(backup, target);
+          await unlink(backup);
+          backupCreated = false;
+        } catch (cause) {
+          // The original backup remains recoverable even if another program
+          // created the target while it was vacant.
+          await unlink(captured).catch(() => undefined);
+          throw retained(cause);
         }
-      } else { await unlink(target).catch(() => undefined); }
+      }
+      await unlink(captured);
       published = false;
     }
     throw error;
   } finally {
     if (created) await unlink(temporary);
-    if (backupCreated && !published && !keepBackup) await unlink(backup);
+    if (backupCreated && !published) await unlink(backup);
   }
 }
 

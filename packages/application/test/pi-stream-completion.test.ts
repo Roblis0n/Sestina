@@ -200,3 +200,17 @@ it("records an interrupted managed response as unknown after a single dispatch",
     await f.close();
   }
 });
+
+it.each([
+  'data: {"error":{"message":"synthetic provider error"}}\n\n',
+  'data: {"choices":[], "error":{"code":"synthetic"}}\n\n',
+  'data: {"broken":\n\n',
+])("does not settle a failed stream followed by a terminator: %s", async failure => {
+  const result = await runStream([partial, failure, "data: [DONE]\n\n"], true);
+  expect(result.phase).toBe("error");
+  expect(result.unknown).toBe(true);
+  expect(result.sent).toBe(1);
+  expect(result.bridge.responseComplete).toBe(false);
+  expect(result.failedActive).toBe(1);
+  expect(result.frames.filter(frame => frame.phase === "end" || frame.phase === "error")).toHaveLength(1);
+});

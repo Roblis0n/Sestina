@@ -179,6 +179,7 @@ it("preserves only the fixed safe manuscript export codes across the application
 });
 
 it.each([
+  ["export_recovery_retained", ".recovery", ".recovery"],
   ["export_backup_retained", "原件备份", "backed up"],
   ["export_target_replaced", "换名", "another name"],
   ["EPERM", "关闭", "Close"],

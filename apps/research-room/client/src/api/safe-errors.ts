@@ -32,6 +32,7 @@ const manuscriptExportErrors = {
   receipt_missing: ["所选版本没有有效采纳回执，无法交付。", "The selected version has no valid adoption receipt and cannot be delivered."],
   opinion_binding_changed: ["意见范围或内容摘要与所选正式版本不一致，交付已阻止。", "The opinion scope or content digest differs from the selected adopted version. Delivery was blocked."],
   result_unproven: ["所选依据无法核验，交付已阻止。", "The selected evidence could not be verified. Delivery was blocked."],
+  export_recovery_retained: ["保存期间目标再次变化，未能自动恢复。请先核对同一文件夹的 .sestina-handoff-*.recovery 文件和可能保留的 .backup 原件，再决定如何保存。", "The destination changed again. Check .sestina-handoff-*.recovery and any .backup original in the same folder before saving again."],
   export_backup_retained: ["导出未能核实。请先核对目标文件，原件备份保存在同一文件夹的 .sestina-handoff-*.backup 中。", "Export unverified. Check the destination first. The original is backed up in the same folder as .sestina-handoff-*.backup."],
   export_target_replaced: ["保存期间目标文件已变化或无法核实。请先检查现有文件，再换名导出。", "The destination changed or could not be verified. Check the file before saving under another name."],
   export_access_failed: ["无法完成保存。请关闭占用文件的应用，或换用有写入权限的文件夹和新文件名。", "Could not finish saving. Close any app using the file, or choose a new name in a writable folder."],

@@ -59,6 +59,7 @@ const codes = new Set([
   "print_failed",
   "export_content_changed",
   "destination_changed",
+  "export_recovery_retained",
   "export_backup_retained",
   "export_target_replaced",
   "export_access_failed",

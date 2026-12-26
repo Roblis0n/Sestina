@@ -1,8 +1,10 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   lstat,
   mkdir,
   mkdtemp,
+  open,
+  unlink,
   readFile,
   realpath,
   symlink,
@@ -30,6 +32,41 @@ const FILE_SYMLINK_FIXTURE_HELPER = resolve(
   REPOSITORY_ROOT,
   "scripts/mcp-state-symlink-fixture.mjs",
 );
+
+// Opt in only for linked Windows worktrees without file-symlink privileges.
+// The helper has no caller-supplied paths. Verify the primary checkout's
+// helper against this checkout before invoking its fixed test-only operations.
+async function fixtureLocation() {
+  if (process.env.SESTINA_MCP_PRIMARY_FIXTURE !== "1")
+    return { root: REPOSITORY_ROOT, helper: FILE_SYMLINK_FIXTURE_HELPER };
+  const git = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: REPOSITORY_ROOT,
+      encoding: "utf8",
+      windowsHide: true,
+    }).trim();
+  const common = resolve(
+    git("rev-parse", "--path-format=absolute", "--git-common-dir"),
+  );
+  const root = dirname(common);
+  const primary = git("worktree", "list", "--porcelain", "-z").split("\0")[0];
+  if (
+    !primary?.startsWith("worktree ") ||
+    resolve(primary.slice(9)) !== root ||
+    common !== join(root, ".git") ||
+    (await realpath(common)) !== common
+  )
+    throw Error("unexpected_fixture_repository");
+  const helper = join(root, "scripts", "mcp-state-symlink-fixture.mjs");
+  if (
+    (await realpath(helper)) !== helper ||
+    !(await readFile(helper)).equals(
+      await readFile(FILE_SYMLINK_FIXTURE_HELPER),
+    )
+  )
+    throw Error("fixture_helper_mismatch");
+  return { root, helper };
+}
 
 function assertOrdinaryWindowsToken(): void {
   if (process.platform !== "win32") return;
@@ -88,6 +125,11 @@ describe.sequential("@sestina/mcp project path security", () => {
     let outsideDatabasePath: string;
     let outsideProjectRoot: string;
     let usingPreparedFixture = false;
+    let fixture = {
+      root: REPOSITORY_ROOT,
+      helper: FILE_SYMLINK_FIXTURE_HELPER,
+    };
+    let releaseFixture: (() => Promise<void>) | undefined;
     const outside = await createProjectFixture();
     outsideProjectRoot = outside.root;
     const project = await mkdtemp(join(tmpdir(), FIXTURE_PREFIX));
@@ -114,6 +156,7 @@ describe.sequential("@sestina/mcp project path security", () => {
           (code !== "EPERM" && code !== "EACCES")
         )
           throw error;
+        fixture = await fixtureLocation();
         let prepared: {
           readonly projectRelative: string;
           readonly outsideProjectRelative: string;
@@ -122,9 +165,9 @@ describe.sequential("@sestina/mcp project path security", () => {
         try {
           const output = spawnSync(
             process.execPath,
-            [FILE_SYMLINK_FIXTURE_HELPER, "verify"],
+            [fixture.helper, "verify"],
             {
-              cwd: REPOSITORY_ROOT,
+              cwd: fixture.root,
               encoding: "utf8",
               windowsHide: true,
             },
@@ -150,26 +193,56 @@ describe.sequential("@sestina/mcp project path security", () => {
             { cause: error },
           );
         }
-        projectRoot = resolve(REPOSITORY_ROOT, prepared.projectRelative);
+        projectRoot = resolve(fixture.root, prepared.projectRelative);
         outsideProjectRoot = resolve(
-          REPOSITORY_ROOT,
+          fixture.root,
           prepared.outsideProjectRelative,
         );
-        outsideDatabasePath = resolve(REPOSITORY_ROOT, prepared.targetRelative);
-        usingPreparedFixture = true;
+        outsideDatabasePath = resolve(fixture.root, prepared.targetRelative);
+        const lockPath = join(
+          fixture.root,
+          ".tmp",
+          "mcp-state-sqlite-negative-control.lock",
+        );
+        const lock = await open(lockPath, "wx");
+        releaseFixture = async () => {
+          await lock.close();
+          await unlink(lockPath);
+        };
 
         const marker = await lstat(outsideDatabasePath);
         if (!marker.isFile() || marker.isSymbolicLink()) {
           throw new Error("fixture_target_not_plain_file", { cause: error });
         }
+        const manifest = join(dirname(projectRoot), "fixture.json");
+        if (
+          marker.nlink !== 1 ||
+          (await lstat(manifest)).nlink !== 1 ||
+          (await readFile(outsideDatabasePath, "utf8")) !==
+            "Synthetic MCP path-guard fixture; not a database.\n"
+        )
+          throw Error("fixture_target_not_idle", { cause: error });
+        const initialManifest = await readFile(manifest);
+        const release = releaseFixture;
+        releaseFixture = async () => {
+          try {
+            expect(await readFile(manifest)).toEqual(initialManifest);
+            expect(await readFile(outsideDatabasePath, "utf8")).toBe(
+              "Synthetic MCP path-guard fixture; not a database.\n",
+            );
+          } finally {
+            await release();
+          }
+        };
+        usingPreparedFixture = true;
         await writeFile(
           outsideDatabasePath,
           await readFile(outside.databasePath),
         );
         const recorded = spawnSync(
           process.execPath,
-          [FILE_SYMLINK_FIXTURE_HELPER, "record-target"],
-          { cwd: REPOSITORY_ROOT, encoding: "utf8", windowsHide: true },
+          [fixture.helper, "record-target"],
+          { cwd: fixture.root, encoding: "utf8", windowsHide: true },
         );
         if (recorded.error || recorded.status !== 0) {
           throw new Error("fixture_sqlite_target_record_failed", {
@@ -208,11 +281,12 @@ describe.sequential("@sestina/mcp project path security", () => {
       if (usingPreparedFixture) {
         const restored = spawnSync(
           process.execPath,
-          [FILE_SYMLINK_FIXTURE_HELPER, "restore-target"],
-          { cwd: REPOSITORY_ROOT, encoding: "utf8", windowsHide: true },
+          [fixture.helper, "restore-target"],
+          { cwd: fixture.root, encoding: "utf8", windowsHide: true },
         );
         restoreFailed = Boolean(restored.error) || restored.status !== 0;
       }
+      await releaseFixture?.();
     }
     if (usingPreparedFixture) expect(restoreFailed).toBe(false);
   });

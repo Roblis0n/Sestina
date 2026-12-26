@@ -143,7 +143,11 @@ export class WindowsFetchBroker {
                 if (data === "[DONE]") {
                   streamComplete = true;
                 } else {
-                  const value = JSON.parse(data) as { usage?: Record<string, unknown> };
+                  const value = JSON.parse(data) as { error?: unknown; usage?: Record<string, unknown> } | null;
+                  // Some endpoints signal failure inside an otherwise successful
+                  // HTTP stream and still append the normal terminator.
+                  if (!value || typeof value !== "object" || Array.isArray(value) || value.error != null)
+                    throw Error("host_response_rejected");
                   if (value.usage && ["prompt_tokens", "completion_tokens", "total_tokens"].every(key =>
                     Number.isSafeInteger(value.usage?.[key]) && Number(value.usage?.[key]) >= 0)) this.usageKnown = true;
                 }
