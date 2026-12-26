@@ -1538,7 +1538,37 @@ export class KernelRuns {
       : run.status === "cancel_requested"
         ? "cancelled"
         : "paused";
-    for (const item of this.teamTasks(run.id)) {
+    const team = this.teamTasks(run.id);
+    // The parent stays paused. Only a confirmed cancellation observed after
+    // the stop fence ends this round of analysis assignments. A previous
+    // result, an unrelated pause or an unknown dispatch cannot prove that.
+    const interrupted = new Set<string>();
+    if (status === "paused" && run.status === "pause_requested" && team.length) {
+      const attempts = this.repository.records(run.id, "attempt");
+      for (const owner of team) {
+        if (owner.payload.analysisOwner !== true) continue;
+        const cancelled = attempts.some(attempt => {
+          const { input, result, state, stale, type, sideEffectObservation } = attempt.payload;
+          const recorded = result as { outcome?: { status?: string }; manifest?: { status?: string } } | null;
+          return attempt.taskId === owner.id && attempt.goalRevision === run.goalRevision &&
+            attempt.runEpoch + 1 === run.runEpoch && type === "tool" && stale === true &&
+            state === "settled" && sideEffectObservation === "observed" &&
+            (input as { name?: string } | null)?.name === "analysis_job" &&
+            recorded?.outcome?.status === "cancelled" && recorded.manifest?.status === "cancelled";
+        });
+        if (cancelled) interrupted.add(owner.id);
+      }
+      if (interrupted.size) {
+        // A supervisor and any tasks relying on this result cannot finish
+        // this round. Independent work retains its existing pause semantics.
+        for (const item of team) {
+          if (item.agentId === "coordinator" ||
+              (item.payload.dependsOn as string[]).some(id => interrupted.has(id)))
+            interrupted.add(item.id);
+        }
+      }
+    }
+    for (const item of team) {
       if (
         (item.payload.waiting === "paused" && status !== "cancelled") ||
         ["completed", "cancelled", "superseded"].includes(
@@ -1557,7 +1587,7 @@ export class KernelRuns {
         payload: {
           ...item.payload,
           state:
-            status === "cancelled"
+            status === "cancelled" || interrupted.has(item.id)
               ? "cancelled"
               : taskUnknown
                 ? "awaiting_user"

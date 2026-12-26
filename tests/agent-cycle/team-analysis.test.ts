@@ -683,3 +683,55 @@ it("rejects forged analysis references and preserves verified references on an o
     }, [f.source.sourceRef])).toThrow();
   } finally { await f.close(); }
 });
+
+it.each(["cancelled-during-stop", "cancelled-before-stop", "lost-result"] as const)(
+  "recovers an interrupted team job without queuing its cancelled assignments: %s",
+  async scenario => {
+    const { f, scope, run, parent, owner, checker, unrelated } = await teamSetup();
+    try {
+      const fence = f.runs.taskFence(parent, owner.id);
+      f.runs.beginTask(fence);
+      addOpinion(f, fence, f.runs.scopeFor(fence), "owner-initial-opinion");
+      f.runs.completeTask(fence);
+      f.runs.wakeTask(parent, owner.id);
+      f.runs.beginTask(fence);
+      const plan = buildPlan(f, scope, run, owner);
+      f.runs.saveAnalysisPlan(fence, plan, [f.source.sourceRef]);
+      f.runs.approveAnalysis(run.id, plan.planId, kernelHash(plan), "synthetic-user");
+      const { identity, job } = prepareSyntheticAnalysis(f, fence, plan);
+      if (scenario !== "cancelled-before-stop") f.runs.stop(run.id, "pause");
+      if (scenario !== "lost-result") {
+        const manifest = createAnalysisExecutionManifest({
+          identity, status: "cancelled", exitCode: 122, artifacts: [], safeLog: [], unfinishedSteps: ["execution"],
+        });
+        f.runs.observe(fence, job.id, {
+          outcome: { status: "cancelled", reason: "cancelled", exitCode: 122, artifacts: [] },
+          manifest, elapsedMs: 53,
+        });
+        f.runs.settle(run.id, job.id);
+      }
+      if (scenario === "cancelled-before-stop") f.runs.stop(run.id, "pause");
+      const result = f.runs.finishStop(run.id);
+      const state = (id: string) => f.runs.teamTasks(run.id).find(t => t.id === id)?.payload.state;
+      expect(result.status).toBe(scenario === "lost-result" ? "uncertain" : "paused");
+      expect(f.runs.budget(run.id).analysis).toMatchObject({ jobs: 1, unknownJobs: scenario === "lost-result" ? 1 : 0 });
+      expect(state(unrelated!.id)).toBe("queued");
+      if (scenario === "lost-result") {
+        expect(state(owner.id)).toBe("awaiting_user");
+        expect(() => f.runs.claim(run.id, "must-not-replay")).toThrow("operation_unknown");
+      } else if (scenario === "cancelled-before-stop") {
+        expect(state(owner.id)).toBe("queued");
+      } else {
+        expect(state(owner.id)).toBe("cancelled");
+        expect(state(checker.id)).toBe("cancelled");
+        expect(f.runs.teamTasks(run.id).find(t => t.agentId === "coordinator")?.payload.state).toBe("cancelled");
+        const resumed = f.runs.claim(run.id, "explicit-resume");
+        expect(state(owner.id)).toBe("queued");
+        f.runs.stop(resumed.runId, "pause");
+        expect(f.runs.finishStop(run.id).status).toBe("paused");
+        expect(state(owner.id)).toBe("queued");
+        expect(f.runs.budget(run.id).analysis).toMatchObject({ jobs: 1, unknownJobs: 0 });
+      }
+    } finally { await f.close(); }
+  },
+);
