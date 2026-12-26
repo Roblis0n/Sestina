@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain } from "electron";
+import { BrowserWindow, ipcMain, session } from "electron";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -45,6 +45,11 @@ async function showTrustedWindow(
     theme,
   });
   const path = join(__dirname, "trusted-preview.html");
+  // A fresh nonpersistent partition has its own Chromium dictionary service.
+  // Disable it before a WebContents can schedule a background download.
+  const isolated = session.fromPartition(`trusted-${previewId}`);
+  isolated.setSpellCheckerEnabled(false);
+  isolated.setSpellCheckerLanguages([]);
   const window = new BrowserWindow({
     parent,
     modal: true,
@@ -65,7 +70,7 @@ async function showTrustedWindow(
       webSecurity: true,
       devTools: false,
       spellcheck: false,
-      partition: `trusted-${previewId}`,
+      session: isolated,
     },
   });
   window.setMenu(null);

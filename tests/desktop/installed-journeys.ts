@@ -32,6 +32,7 @@ const projectPath = join(area, "中文 research"),
 await mkdir(projectPath);
 const cases: string[] = [],
   requests: string[] = [];
+let trustedConfirmations = 0;
 const nativeAnswers: { message: string; detail: string }[] = [];
 let mode = "valid";
 const handler: import("node:http").RequestListener = async (req, res) => {
@@ -147,7 +148,7 @@ const invoke = async (name: string, input: object = {}) => {
   if (!reply.ok) throw Error(`${name}: ${JSON.stringify(reply.error)}`);
   return reply.value;
 };
-const rawCommand = (action: string, body: object = {}) =>
+const issueCommand = (action: string, body: object) =>
   page.evaluate(
     (input) => (window as any).sestinaDesktop.commands[input.action](input),
     {
@@ -157,6 +158,49 @@ const rawCommand = (action: string, body: object = {}) =>
       ...body,
     },
   );
+// These operations now require a separate trusted window. The test can
+// confirm only its current synthetic project and its own loopback servers.
+const rawCommand = async (action: string, body: object = {}) => {
+  if (!["commit", "start_attempt", "govern_memory"].includes(action))
+    return issueCommand(action, body);
+  const windowEvent = electron.waitForEvent("window", { timeout: 15000 });
+  const pending = issueCommand(action, body);
+  const outcome = await Promise.race([
+    windowEvent.then(modal => ({ modal })),
+    pending.then(reply => ({ reply })),
+  ]);
+  if ("reply" in outcome) {
+    assert.equal(outcome.reply.ok, false, "sensitive action completed without a trusted window");
+    return outcome.reply;
+  }
+  const { modal } = outcome;
+  await modal.waitForURL(/trusted-preview\.html$/u);
+  assert.equal(await modal.evaluate(() => typeof (window as any).sestinaDesktop), "undefined");
+  const dictionary = await electron.evaluate(({ BrowserWindow }, url) => {
+    const trusted = BrowserWindow.getAllWindows().find(item => item.webContents.getURL() === url);
+    const isolated = trusted?.webContents.session;
+    return [isolated?.isSpellCheckerEnabled(), isolated?.getSpellCheckerLanguages()];
+  }, modal.url());
+  assert.deepEqual(dictionary, [false, []]);
+  const detail = await modal.locator("pre").innerText();
+  assert.ok(detail.includes(session.projectId));
+  const title = (await modal.locator("#confirm").innerText()).trim();
+  if (action === "start_attempt") {
+    assert.equal(title, "Send this request");
+    const recipient = detail.split("\n").find(line => line.startsWith("Destination: "));
+    assert.ok([endpoint, ...tlsServers.map(item => item.endpoint)].some(origin =>
+      recipient?.startsWith('Destination: "' + origin + '/') || recipient === 'Destination: "' + origin + '"'
+    ), "outbound request is not addressed to a fixture");
+  } else if (action === "commit") {
+    assert.equal(title, "Save decision");
+  } else {
+    assert.equal(title, (body as { input?: { action?: string } }).input?.action === "forget"
+      ? "Forget this memory" : "Save memory change");
+  }
+  await modal.locator("#confirm").click();
+  trustedConfirmations++;
+  return pending;
+};
 const command = async (action: string, body: object = {}) => {
   const result = await rawCommand(action, body);
   if (!result.ok) throw Error(`${action}: ${JSON.stringify(result.error)}`);
@@ -422,16 +466,24 @@ try {
       manifestIdentityHash: prepared.manifest.identityHash,
     });
     if (scenario === "cancel") {
-      await page.waitForTimeout(100);
+      const deadline = Date.now() + 15000;
+      while (requests.length === before && Date.now() < deadline)
+        await page.waitForTimeout(15);
+      assert.equal(requests.length, before + 1, "cancel after the authorized send");
       const current = await command("read", { reviewId: review.id });
       await rawCommand("cancel_attempt", {
         reviewId: review.id,
         expectedVersion: current.review.version,
       });
     }
-    await send;
+    const sent = await send;
+    if (scenario === "valid" || scenario === "tls-valid")
+      assert.equal(sent.ok, true, JSON.stringify({ scenario, code: sent.error?.code }));
     const expectedRequests = before + (scenario === "tls-untrusted" ? 0 : 1);
-    assert.equal(requests.length, expectedRequests, scenario);
+    assert.equal(requests.length, expectedRequests, JSON.stringify({
+      scenario, code: sent.error?.code, trustedConfirmations,
+      statuses: (await command("read", { reviewId: review.id })).attempts.map((attempt: any) => attempt.status),
+    }));
     if (scenario !== "tls-untrusted")
       assert.equal(requests.at(-1), prepared.manifest.exactRequestBody);
     const read = await command("read", { reviewId: review.id });
@@ -727,6 +779,7 @@ try {
         requests: requests.length,
         exactBodies: requests,
         nativeConfirmationCount: nativeAnswers.length,
+        trustedConfirmations,
         nativeObservation: "not_established_dialog_answers_are_fixtures",
         tlsCredentialSetup:
           "synthetic_OS_encrypted_fixture_not_native_entry_acceptance",

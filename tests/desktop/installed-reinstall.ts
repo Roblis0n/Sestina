@@ -17,6 +17,14 @@ if (
   relative(resolve(".tmp"), area).startsWith("..")
 )
   throw Error("isolated_reinstall_inputs_required");
+const preview = manifest.installationScope === "isolated_preview";
+if (preview) {
+  assert.equal(manifest.profile, "candidate");
+  assert.equal(manifest.appId, "org.sestina.desktop.localpreview");
+  assert.equal(manifest.productName, "Sestina Local Preview");
+  assert.equal(manifest.executableName, "Sestina");
+  assert.equal(manifest.storageName, "Sestina Local Preview");
+}
 const installed = join(area, "installed"),
   profile = join(area, "continuity-profile"),
   project = join(area, "install-project");
@@ -77,7 +85,10 @@ async function useApp(initialize: boolean) {
       },
       initialize,
     );
-    assert.equal(secret.storageName, "Sestina Candidate");
+    assert.equal(
+      secret.storageName,
+      preview && !oldDirectory ? manifest.storageName : "Sestina Candidate",
+    );
     assert.equal(secret.decrypted, "synthetic-local-continuity-not-a-real-key");
     await app.evaluate(({ dialog }, project) => {
       dialog.showOpenDialog = async () => ({
@@ -122,8 +133,11 @@ const preserved = async () => ({
   ),
 });
 const beforeFiles = await preserved();
+// NSIS names the isolated preview uninstaller after the executable even
+// though its display and storage name include "Local Preview".
+const uninstallName = preview ? "Uninstall Sestina.exe" : `Uninstall ${manifest.productName}.exe`;
 const uninstaller = (await readdir(installed)).filter(
-  (name) => name === `Uninstall ${manifest.productName}.exe`,
+  (name) => name === uninstallName,
 );
 assert.equal(uninstaller.length, 1);
 const run = async (file: string, args: string[]) =>

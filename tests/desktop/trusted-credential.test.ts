@@ -2,11 +2,29 @@ import { EventEmitter } from "node:events";
 import { describe, it, expect, vi } from "vitest";
 const fake = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => any>(), windows: [] as any[] }));
 vi.mock("../../apps/desktop/node_modules/electron/index.js", () => ({
+  session: {
+    fromPartition: (partition: string) => ({
+      partition,
+      enabled: true,
+      languages: ["en-US"],
+      setSpellCheckerEnabled(value: boolean) { this.enabled = value; },
+      setSpellCheckerLanguages(value: string[]) { this.languages = value; },
+    }),
+  },
   ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => fake.handlers.set(name, fn), removeHandler: (name: string) => fake.handlers.delete(name) },
   BrowserWindow: class extends EventEmitter {
     destroyed = false;
     webContents = Object.assign(new EventEmitter(), { mainFrame: { url: "" }, setZoomFactor() {}, setWindowOpenHandler() {}, session: { setPermissionRequestHandler() {} } });
-    constructor(readonly options: any) { super(); fake.windows.push(this); }
+    constructor(readonly options: any) {
+      super();
+      this.atCreation = options.webPreferences.session && {
+        partition: options.webPreferences.session.partition,
+        enabled: options.webPreferences.session.enabled,
+        languages: [...options.webPreferences.session.languages],
+      };
+      fake.windows.push(this);
+    }
+    readonly atCreation?: { partition: string; enabled: boolean; languages: string[] };
     setMenu() {} show() {} isDestroyed() { return this.destroyed; }
     destroy() { this.destroyed = true; this.emit("closed"); }
     loadFile(path: string) { this.webContents.mainFrame.url = new URL(`file:///${path.replaceAll("\\", "/")}`).href; return Promise.resolve(); }
@@ -23,6 +41,22 @@ it("projects only an explicit Pi loopback synthetic endpoint; other HTTP origins
   expect(() => decodeDesktopHostExecutionStatus({ ...status, product: "codex-cli" })).toThrow("invalid_payload");
 });
 describe("main-owned credential entry", () => {
+  it("disables dictionary activity before constructing each isolated trusted window", async () => {
+    const parent = Object.assign(new EventEmitter(), { webContents: { getZoomFactor: () => 1 } });
+    const partitions = new Set<string>();
+    for (const language of ["en", "zh-CN"]) {
+      const signal = new AbortController();
+      const result = showTrustedCredential(parent as never, language, "system", signal.signal);
+      const current = fake.windows.at(-1);
+      signal.abort();
+      await expect(result).resolves.toBeUndefined();
+      expect(current.atCreation).toMatchObject({ enabled: false, languages: [] });
+      expect(current.atCreation.partition).toMatch(/^trusted-[a-f0-9-]+$/);
+      expect(current.options.webPreferences.spellcheck).toBe(false);
+      partitions.add(current.atCreation.partition);
+    }
+    expect(partitions.size).toBe(2);
+  });
   it("rejects research-window and malformed replies, returns only the isolated window value, and removes handlers", async () => {
     const parent = Object.assign(new EventEmitter(), { webContents: { getZoomFactor: () => 2 } });
     const result = showTrustedCredential(parent as never, "zh");
