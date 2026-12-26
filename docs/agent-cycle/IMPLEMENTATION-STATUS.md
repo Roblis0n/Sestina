@@ -1,3 +1,28 @@
+# 2026-12-26 Windows x64 本地候选版 RC4
+
+- 从 RC2 的安装器源码提交 `c0027d3d` 单独继续。`16478b04` 修复 Windows Pi 流未完成却可能结算、偏好损坏阻断可信确认、安装准备期间的中断、稿件导出读回失败时覆盖其他写入者的问题，并增加写入失败恢复提示。多次更正后，旧版输入在研究工作流中曾同名。`b5c436d1` 按材料原始修订顺序显示版本号，过滤无托管材料的修订时保留实际序号。
+- 最终安装器 `Sestina-0.3.0-g10.b5c436d1-win32-x64.exe`，182131318 字节，SHA-256 `5e50d25dff2f8b81a0f8b836653245e7e247fafe87c6ffd4216df0b7b66b5ca1`。主项目本地目录 `release/windows-local-preview-20261226-b5c436d1` 中的清单、内核归档、安装器、块映射四项摘要已核对。源码 `b5c436d106f88692060583b291a77d32ee89f056`、Git 树、锁文件和官方 Logo 已对照清单。RC3 测试安装升级到 RC4，安装文件核验 883 项。测试卸载后两份合成项目、偏好样例、ZIP 摘要未变。
+- 独立安装版在损坏的偏好文件下新建合成项目、导入 CSV、完成可信审议。将第二条观测从 3 更正到 7 后，分别按 v1 和 v2 在本机计算，两版均保留两条数据，总和 5 和 9，均值 2.5 和 4.5。合成作者文字明确录入两次运行编号及数值，未将人工录入冒充结构化结果来源。重开后导出三种格式，Word 16 原生打开 5 页并核对两均值，PDF 5 页，ZIP 内 4 项摘要与独立文件核对。另一个已有合成稿 v13 验证 30 → NA、1 表 1 图和 8 项包内摘要。占用文件时提示关闭或换名，原件未变。三版选择器在中英文、三主题、200% 和键盘切换中保留所选修订。系统选择器、设置目录打开和备份确认由测试控制，审议窗口实际操作。
+- 安装版 Pi 0.99.1 自动发现，本机合成协议验证完成、认证失败、取消和中断。独立分析流程六次请求、一次隔离任务、重启无重放。生产外部模型和真实凭证均未测试。格式 25 项目升至 59，备份、恢复、重开成功，损坏库和格式 60 库拒写且保留原字节。
+- 定向检查分别为 50 项桌面与边界回归、24 项稿件导出、80 项 Pi 与更正回归、11 项工作流界面。完整 `verify:public` 在 RC3 的单元阶段为 459/460，隔离树缺预置文件符号链接，普通账户创建时报 EPERM。相同 MCP 源码在原工作树单独补测 4/4，夹具摘要已恢复。未完成公共全门禁、其他平台、签名或发布。回滚前的身份与内容核验不能排除检查和替换之间的极短竞争窗口。下一步在具备正式符号链接夹具的独立环境执行完整公共门禁。
+
+---
+
+
+# 2026-12-25 Windows x64 独立正式候选版（RC2）实装验收
+
+- 在隔离构建工作树分支 `codex/win-rc-20261225` 上保留主工作树 `codex/source-integration-20261003` 原样未动，依次提交基线快照 `a0e60718` 与两处最小修复 `77136eb9`（`verify-desktop-artifact.mjs` 改为动态读取 `AGENT_SCHEMA_VERSION` 上限并放行 `docx-9.7.1-LICENSE`、`apps/desktop/src/main.ts` `about()` 返回真实 `maximumProjectSchema`、`desktop-artifact-closure.test.ts` 同步动态上限）及 `c0027d3d`（`KernelStartCenter.tsx` 补齐 `future_schema` 错误提示映射、`electron-windows-pi.mjs` 外观循环前展开折叠的「运行详情」）。
+- 正式候选安装产物：`Sestina-0.3.0-g10.c0027d3d-win32-x64.exe`（`Sestina Local Preview`，173.69 MB，SHA-256 `3931b1f35ce5477dac7c10477e080925ff97a5e99e63224bcfa3198d91e23f7f`，未签名本地预览），配套 `unsigned-core.tar.gz`、`candidate-manifest.json`、`SHA256SUMS`（4/4 摘要复核通过），官方 Logo SHA-256 `593661e38f3ef0ae664a4cf6e2eeedfba3e43d51b31a19c20e93b62e82570137`。
+- 实装校验与关键链路均在静默安装后的独立 `Sestina.exe` 上完成（`verify-desktop-artifact.mjs` 通过 883/883 文件，内置 CPython `3.12.10`、Node `v24.13.0`、`sestina-windows-execution.exe`、Pi `0.99.1` 140 项文件与 MCP 伴随运行库）：
+  - 新建项目、CSV/MD/PDF 解析 Worker 导入、重启续作、损坏库（`operation_failed`）与未来 schema 60（`future_schema`）拒写原字节未改：RC1 实测通过；RC2 实测界面精确显示「此项目由更新的版本保存，请使用对应版本打开。」。
+  - 升级与回退：RC1 实测 schema 58 → 59 备份/升级/预览/恢复回 58/再重开升回 59（原库未改）、schema 38 → 59 跨 21 版升级、真实旧版 schema 38 安装器（`0.3.0-g10.362778c8`）拒开 schema 59（库未降级未损坏），以及重装与静默卸载保留用户数据目录及项目库。
+  - 格式 59 工作区与交付：RC2 实测复制后的 `观测更正与成对复算工作副本` 正确显示 `观测表.csv · v1 · 记录 3 · 数值 30 → NA` 与 v13 `合成站点分组均值图稿`，经真实 UI 导出 `rc2-v13.docx`（111,127 B，26 项 OpenXML 合法，1 表 1 图与替代文本，`36`/`44`/`144`/`NA`/`甲组` 齐备）、`rc2-v13.pdf`（365,275 B，`%PDF-1.4`）、`rc2-v13.zip`（487,097 B，9 项文件 SHA-256 全部匹配索引且内外字节一致）。
+  - 安装版 `electron-windows-pi.mjs` 在 RC2 全绿通过（本地合成协议，非真实外部付费模型调用）：3/3 批准请求、完成/取消断流/中断未知用量、生成审议、27 张截图、中英文三主题 1440/1100 宽度 200% 字号全部无水平溢出且键盘可达、子进程干净退出。
+- 定向检查：`desktop-artifact-closure.test.ts`（13/13）、`desktop-distribution.test.ts`（7/7）、`apps/desktop` 与 `apps/research-room/client` TypeScript 与变更文件 ESLint、`verify-architecture.mjs`（14/14）均通过。
+- 已知缺口与外部边界：本机无付费外部模型凭证且未授权产生额外费用，真实外部模型 API 路径未执行；Microsoft Word 16 COM 在当前环境报 `TYPE_E_CANTLOADLIBRARY`（已改用 OpenXML 独立核验且已清理任务启动的 `WINWORD.EXE`）；未做代码签名、公开发布、推送或跨平台（macOS/Linux）验收；主工作树尚未合并 `codex/win-rc-20261225` 的 3 个本地提交；历史 `audit-public-history.mjs` 既有 40 条报错与隔离树内 `../../temp/...` 相对文档链接未改写历史。
+
+---
+
 # 2026-12-14 原始观测更正、成对复算与论文返修交付
 
 - [启动 Research Room](../../temp/sestina-observation-correction-and-reanalysis/打开本轮%20Research%20Room.cmd)，打开[观测更正与成对复算工作副本](../../temp/sestina-observation-correction-and-reanalysis/观测更正与成对复算工作副本)。项目 → 研究更正 → 继续已保存的更正，选择观测表 v1 的第 3 条记录。展开关联范围回查两稿及原运行。依次查看材料更正、成对复算、图表与稿件、答复与返修。桌面重开按已采纳的派生表审议恢复原组合，关系不唯一时由作者选择。
