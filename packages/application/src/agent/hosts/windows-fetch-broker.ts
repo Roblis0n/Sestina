@@ -82,6 +82,8 @@ export class WindowsFetchBroker {
     let bytes = Buffer.byteLength(text);
     const decoder = new StringDecoder("utf8");
     let usageLine = "";
+    let eventData: string[] = [];
+    let streamComplete = false;
     if (bytes > network.maxBytes) agentFail("host_egress_rejected");
     this.input.assertCurrent();
     const local = /^http:\/\/127\.0\.0\.1:\d+$/.test(network.origin);
@@ -103,17 +105,27 @@ export class WindowsFetchBroker {
           if (options.all) callback(null, [target.address]); else callback(null, target.address.address, target.address.family);
         },
       }, response => {
+        let responseSettled = false;
+        const rejectResponse = (error: Error) => {
+          if (responseSettled) return;
+          responseSettled = true;
+          response.destroy();
+          reject(error);
+        };
+        response.once("error", rejectResponse);
+        response.once("aborted", () => { rejectResponse(Error("host_response_incomplete")); });
         if (response.statusCode !== 200 || !response.headers["content-type"]?.startsWith("text/event-stream")) {
           // Only a bounded category crosses into the ledger/UI. Provider error
           // bodies and headers may contain account details and remain unread.
           this.failureCode = response.statusCode === 401 || response.statusCode === 403
             ? "host_authentication_rejected" : "host_response_rejected";
-          response.destroy(); reject(Error("host_response_rejected")); return;
+          rejectResponse(Error("host_response_rejected")); return;
         }
         try { this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "headers", status: 200,
           headers: { "content-type": "text/event-stream" } }); }
-        catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_disconnected")); return; }
+        catch (error) { rejectResponse(error instanceof Error ? error : Error("host_disconnected")); return; }
         response.on("data", (chunk: Buffer) => {
+          if (responseSettled) return;
           try {
             this.input.assertCurrent();
             if (this.stopped || (bytes += chunk.length) > network.maxBytes) throw Error("host_egress_rejected");
@@ -122,25 +134,38 @@ export class WindowsFetchBroker {
             if (usageLine.length > 1048576) throw Error("host_response_rejected");
             let lf: number;
             while ((lf = usageLine.indexOf("\n")) >= 0) {
-              const line = usageLine.slice(0, lf); usageLine = usageLine.slice(lf + 1);
-              if (line.startsWith("data: ") && line.slice(6).trim() !== "[DONE]") {
-                const value = JSON.parse(line.slice(6)) as { usage?: Record<string, unknown> };
-                if (value.usage && ["prompt_tokens", "completion_tokens", "total_tokens"].every(key =>
-                  Number.isSafeInteger(value.usage?.[key]) && Number(value.usage?.[key]) >= 0)) this.usageKnown = true;
+              const line = usageLine.slice(0, lf).replace(/\r$/, ""); usageLine = usageLine.slice(lf + 1);
+              if (line === "") {
+                if (eventData.length === 0) continue;
+                if (streamComplete) throw Error("host_response_rejected");
+                const data = eventData.join("\n");
+                eventData = [];
+                if (data === "[DONE]") {
+                  streamComplete = true;
+                } else {
+                  const value = JSON.parse(data) as { usage?: Record<string, unknown> };
+                  if (value.usage && ["prompt_tokens", "completion_tokens", "total_tokens"].every(key =>
+                    Number.isSafeInteger(value.usage?.[key]) && Number(value.usage?.[key]) >= 0)) this.usageKnown = true;
+                }
+              } else if (line === "data" || line.startsWith("data:")) {
+                if (streamComplete) throw Error("host_response_rejected");
+                const value = line === "data" ? "" : line.slice(5);
+                eventData.push(value.startsWith(" ") ? value.slice(1) : value);
               }
             }
             for (let offset = 0; offset < chunk.length; offset += 16384)
               this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "data", base64: chunk.subarray(offset, offset + 16384).toString("base64") });
-          } catch (error) { response.destroy(); reject(error instanceof Error ? error : Error("host_response_rejected")); }
+          } catch (error) { rejectResponse(error instanceof Error ? error : Error("host_response_rejected")); }
         });
-        response.once("error", reject);
-        response.once("aborted", () => { reject(Error("host_response_incomplete")); });
         response.once("end", () => {
+          if (responseSettled) return;
           try {
+            if (!streamComplete || eventData.length || usageLine.trim() || decoder.end()) throw Error("host_response_incomplete");
             if (this.input.managed) { this.input.managed.responseComplete = true; this.input.managed.usageKnown = this.usageKnown; }
             if (!this.stopped) this.input.reply({ sestinaTransport: "response-v1", id: frame.id, phase: "end" });
+            responseSettled = true;
             resolve();
-          } catch (error) { reject(error instanceof Error ? error : Error("host_disconnected")); }
+          } catch (error) { rejectResponse(error instanceof Error ? error : Error("host_disconnected")); }
         });
       });
       this.request = request;

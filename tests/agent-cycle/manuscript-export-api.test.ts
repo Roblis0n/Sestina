@@ -1,3 +1,4 @@
+import { exportWriteFailure } from "../../apps/desktop/src/export-errors.js";
 import { expect, it } from "vitest";
 import { createRequire } from "node:module";
 import { safeApplicationError } from "@sestina/application";
@@ -175,4 +176,23 @@ it("preserves only the fixed safe manuscript export codes across the application
   ];
   for (const code of codes) expect(safeApplicationError(Object.assign(new Error("native detail"), { code })).code).toBe(code);
   expect(safeApplicationError(Object.assign(new Error("native detail"), { code: "private_native_error" })).code).toBe("operation_failed");
+});
+
+it.each([
+  ["export_backup_retained", "原件备份", "backed up"],
+  ["export_target_replaced", "换名", "another name"],
+  ["EPERM", "关闭", "Close"],
+  ["EBUSY", "关闭", "Close"],
+  ["ENOSPC", "空间", "space"],
+  ["ENOENT", "保存位置", "location"],
+  ["UNKNOWN", "导出未完成", "could not be completed"],
+  ["destination_exists", "新的文件名", "new filename"],
+])("shows safe recovery advice for a failed save (%s)", (code, zh, en) => {
+  const failure = Object.assign(new Error("private native path"), { code });
+  const result = Promise.reject(failure).catch(exportWriteFailure).catch(safeApplicationError);
+  return result.then(error => {
+    expect(JSON.stringify(error)).not.toContain("private native path");
+    expect(manuscriptExportErrorMessage(error, false)).toContain(zh);
+    expect(manuscriptExportErrorMessage(error, true)).toContain(en);
+  });
 });

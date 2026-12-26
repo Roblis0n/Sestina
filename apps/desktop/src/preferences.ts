@@ -29,15 +29,18 @@ export function parseDesktopPreferences(value: unknown): DesktopPreferences {
     Object.keys(p).sort().join(",") !==
       "appearance,format,language,recentProjects" ||
     p.format !== "1.0.0" ||
-    !["en", "zh-CN"].includes(String(p.language)) ||
+    typeof p.language !== "string" ||
+    !["en", "zh-CN"].includes(p.language) ||
     !a ||
     typeof a !== "object" ||
     Array.isArray(a) ||
     Object.keys(a).sort().join(",") !==
       "reducedMotion,reducedTransparency,theme,version" ||
     a.version !== 1 ||
-    !["system", "light", "dark", "high_contrast"].includes(String(a.theme)) ||
-    !["system", "on", "off"].includes(String(a.reducedMotion)) ||
+    typeof a.theme !== "string" ||
+    !["system", "light", "dark", "high_contrast"].includes(a.theme) ||
+    typeof a.reducedMotion !== "string" ||
+    !["system", "on", "off"].includes(a.reducedMotion) ||
     typeof a.reducedTransparency !== "boolean" ||
     !Array.isArray(p.recentProjects) ||
     p.recentProjects.length > 8 ||
@@ -80,7 +83,16 @@ export class DesktopPreferenceStore {
       recentProjects: [],
     };
     const path = join(this.directory, "preferences.json");
-    const info = await lstat(path).catch(() => undefined);
+    const info = await lstat(path).catch((error: unknown) => {
+      if (
+        error &&
+        typeof error === "object" &&
+        "code" in error &&
+        error.code === "ENOENT"
+      )
+        return undefined;
+      throw error;
+    });
     if (!info) return fallback;
     if (!info.isFile() || info.isSymbolicLink() || info.size > 65536)
       throw Error("preferences_invalid");
@@ -89,9 +101,8 @@ export class DesktopPreferenceStore {
       value &&
       typeof value === "object" &&
       Object.keys(value).join(",") === "language" &&
-      ["en", "zh-CN"].includes(
-        String((value as { language: unknown }).language),
-      )
+      typeof (value as { language: unknown }).language === "string" &&
+      ["en", "zh-CN"].includes((value as { language: string }).language)
     )
       return {
         ...fallback,
@@ -99,6 +110,20 @@ export class DesktopPreferenceStore {
           .language,
       };
     return parseDesktopPreferences(value);
+  }
+  async confirmationTheme(): Promise<
+    DesktopPreferences["appearance"]["theme"]
+  > {
+    try {
+      return (await this.read()).appearance.theme;
+    } catch (error) {
+      if (
+        error instanceof SyntaxError ||
+        (error instanceof Error && error.message === "preferences_invalid")
+      )
+        return "system";
+      throw error;
+    }
   }
   update(patch: Partial<Omit<DesktopPreferences, "format">>) {
     const action = async () => {

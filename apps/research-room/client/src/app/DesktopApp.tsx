@@ -34,6 +34,7 @@ export function App() {
     message: string;
     tone: "ready" | "warning" | "danger";
   }>();
+  const [preferencesUnreadable, setPreferencesUnreadable] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [appearance, setAppearance] = useState(readAppearancePreferences);
   const [workspaceKey, setWorkspaceKey] = useState(0);
@@ -92,6 +93,7 @@ export function App() {
         }
         const status = await researchRoomApi.status();
         if (!isActive()) return;
+        setPreferencesUnreadable(Boolean(saved && !saved.ok));
         if (status.languagePreference === null) setPhase("language");
         else enterKernel(status.languagePreference);
       } catch (error) {
@@ -118,6 +120,7 @@ export function App() {
         appearance: AppearancePreferences;
         recentProjects: string[];
       };
+      setPreferencesUnreadable(false);
       setLanguage(value.language);
       setAppearance(value.appearance);
       writeAppearancePreferences(value.appearance);
@@ -276,6 +279,7 @@ export function App() {
       {phase === "kernel" ? (
         <KernelProjectWorkspace
           key={workspaceKey}
+          preferencesUnreadable={preferencesUnreadable}
           language={language}
           onSettings={showSettings}
           onBack={() => {

@@ -51,7 +51,8 @@ export async function saveFrozenBytes<T>(
     return undefined;
   });
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw Error("permission_denied");
-  let created = false, backupCreated = false, published = false;
+  let created = false, backupCreated = false, published = false, keepBackup = false;
+  let staged: { dev: number; ino: number; size: number; mtimeMs: number } | undefined;
   try {
     if (existing) {
       const previous = await readFile(target), current = await lstat(target);
@@ -73,6 +74,7 @@ export async function saveFrozenBytes<T>(
     created = true;
     try { await handle.writeFile(frozenBytes); await handle.sync(); }
     finally { await handle.close(); }
+    staged = await lstat(temporary);
     const actual = await readFile(temporary);
     verify(actual);
     const checkDestination = async () => {
@@ -97,14 +99,36 @@ export async function saveFrozenBytes<T>(
     return result;
   } catch (error) {
     if (published) {
-      if (backupCreated) { await rename(backup, target); backupCreated = false; }
-      else { await unlink(target).catch(() => undefined); }
+      // A read-back failure can coincide with another program replacing or
+      // editing the published path. Do not knowingly erase that newer file.
+      const isPublishedFile = async () => {
+        if (!staged) return false;
+        const matches = (value: Awaited<ReturnType<typeof lstat>>) => value.isFile() && !value.isSymbolicLink()
+          && value.dev === staged?.dev && value.ino === staged.ino && value.size === staged.size && value.mtimeMs === staged.mtimeMs;
+        try {
+          if (!matches(await lstat(target))) return false;
+          if (!Buffer.from(await readFile(target)).equals(Buffer.from(frozenBytes))) return false;
+          return matches(await lstat(target));
+        } catch { return false; }
+      };
+      if (!await isPublishedFile()) {
+        keepBackup = backupCreated;
+        if (keepBackup) throw Object.assign(Error("export_backup_retained", { cause: error }), { recoveryPath: backup });
+        throw Error("export_target_replaced", { cause: error });
+      }
+      if (backupCreated) {
+        try { await rename(backup, target); backupCreated = false; }
+        catch (rollbackError) {
+          keepBackup = true;
+          throw Object.assign(Error("export_backup_retained", { cause: rollbackError }), { recoveryPath: backup });
+        }
+      } else { await unlink(target).catch(() => undefined); }
       published = false;
     }
     throw error;
   } finally {
     if (created) await unlink(temporary);
-    if (backupCreated && !published) await unlink(backup);
+    if (backupCreated && !published && !keepBackup) await unlink(backup);
   }
 }
 

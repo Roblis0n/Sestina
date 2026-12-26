@@ -58,10 +58,12 @@ function historyIndex(fallback: number) {
   return fallback;
 }
 export function KernelProjectWorkspace({
+  preferencesUnreadable,
   language,
   onBack,
   onSettings,
 }: {
+  preferencesUnreadable?: boolean;
   language: string;
   onBack: () => void;
   onSettings: (section: string) => void;
@@ -605,6 +607,7 @@ export function KernelProjectWorkspace({
     <main id="main-content" className="kernel-workspace">
       {!projectId ? (
         <KernelStartCenter
+          preferencesUnreadable={preferencesUnreadable}
           en={en}
           onBack={() => {
             guard(onBack);

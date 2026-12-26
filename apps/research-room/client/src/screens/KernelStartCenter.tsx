@@ -19,10 +19,12 @@ function recents(): string[] {
   }
 }
 export function KernelStartCenter({
+  preferencesUnreadable,
   en,
   onOpened,
   onBack,
 }: {
+  preferencesUnreadable?: boolean;
   en: boolean;
   onOpened: (id: string, path: string, readOnly?: boolean, projectTitle?: string) => void;
   onBack: () => void;
@@ -101,6 +103,19 @@ export function KernelStartCenter({
   return (
     <section className="kernel-open">
       <h1>{en ? "Open your research" : "打开研究项目"}</h1>
+      {preferencesUnreadable && (
+        <div role="alert">
+          <p>{en
+            ? "Preferences could not be read. You can keep working. To restore defaults, open the settings folder, quit Sestina and rename preferences.json to an unused backup name. Then reopen Sestina."
+            : "无法读取偏好设置，仍可继续研究。若要恢复默认设置，请打开设置文件夹，退出应用，将 preferences.json 改为未使用的备份文件名，再重新打开应用。"}</p>
+          <Button type="button" disabled={busy} onClick={() => {
+            void run(async () => {
+              const result = await desktop()?.methods.preferences({ action: "show_folder" });
+              if (!result?.ok) throw Error("operation_failed");
+            });
+          }}>{en ? "Open settings folder" : "打开设置文件夹"}</Button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();

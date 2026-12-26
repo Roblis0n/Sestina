@@ -5,11 +5,12 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 // Reuses the existing built Research Room / trusted-window acceptance path.
 // Only folder selection is injected. The model endpoint is explicitly synthetic.
 const root = resolve(import.meta.dirname, '../..');
+await mkdir(join(root, ".tmp/agent-cycle"), { recursive: true });
 const area = await mkdtemp(join(root, '.tmp/agent-cycle/windows-pi-analysis-ui-'));
 const project = join(area, '合成分析研究'); await mkdir(project);
 const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_0.99.1_local_synthetic', requests: [], screenshots: [], errors: [] };
@@ -64,8 +65,18 @@ const server = createServer(async (req,res) => {
 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 const origin = `http://127.0.0.1:${server.address().port}`;
-const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
-const options = { chromiumSandbox: true, executablePath: createRequire(join(root, 'apps/desktop/package.json'))('electron'), args: [join(root, 'apps/desktop'), `--user-data-dir=${join(area, 'profile')}`], env };
+const installed = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE && resolve(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE);
+const env = {
+  HOME: area, USERPROFILE: area, TEMP: area, TMP: area,
+  SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR, COMSPEC: process.env.COMSPEC,
+  PATH: [join(process.env.SystemRoot, 'System32'), join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0')].join(';'),
+};
+const options = {
+  chromiumSandbox: true,
+  executablePath: installed || createRequire(join(root, 'apps/desktop/package.json'))('electron'),
+  args: [...(installed ? [] : [join(root, 'apps/desktop')]), `--user-data-dir=${join(area, 'profile')}`], env,
+};
+if (installed) report.installedExecutable = installed;
 let app, page;
 const shutdown = async () => { app?.process().kill(); await app?.close().catch(() => {}); };
 const launch = async () => { app = await _electron.launch(options); page = await app.firstWindow(); page.setDefaultTimeout(20000); await page.waitForFunction(() => Boolean(window.sestinaDesktop)); page.on('pageerror', e => report.errors.push(e.message)); };
@@ -112,7 +123,15 @@ try {
   await page.getByRole('button', { name: '发现本机入口', exact: true }).click();
   const card = page.getByRole('region', { name: 'Pi CLI', exact: true });
   await card.getByRole('button', { name: '选择用于候选交接', exact: true }).click();
-  await page.getByLabel('可选：指定已安装可执行文件（用于连接探测）', { exact: true }).fill(join(root, 'apps/desktop/dist/windows-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'));
+  if (installed) {
+    const pi = (await read('agent_hosts')).find(host => host.product === 'pi-cli');
+    assert.equal(pi?.installation, 'found');
+    assert.equal(resolve(pi.executable), join(dirname(installed), 'resources/native/windows-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'));
+    await expect(page.getByLabel('可选：指定已安装可执行文件（用于连接探测）', { exact: true })).toHaveValue('');
+    report.bundledPiDiscovered = true;
+  } else {
+    await page.getByLabel('可选：指定已安装可执行文件（用于连接探测）', { exact: true }).fill(join(root, 'apps/desktop/dist/windows-pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'));
+  }
   await trusted(() => card.getByRole('button', { name: '探测可用协议（不调用模型）', exact: true }).click(), ['pi-cli'], 'probe');
   await expect(card).toContainText('运行时可用，认证未配置', { timeout: 45000 });
   await card.getByText('本次会话的网络与 API 凭证', { exact: true }).click(); await card.getByLabel('允许一个明确接收方（或本地合成服务）', { exact: true }).check();

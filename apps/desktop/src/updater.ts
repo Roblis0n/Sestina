@@ -451,7 +451,9 @@ export class DesktopUpdater {
         throw Error("update_not_verified");
       const artifact = await this.#artifact();
       await this.#verifyFile(artifact);
+      if (this.#abort?.signal.aborted) throw Error("update_interrupted");
       await this.#save("preparing_install");
+      if (this.#abort?.signal.aborted) throw Error("update_interrupted");
       const backup = await this.options.beforeInstall();
       await this.#save("preparing_install", backup);
       if (this.#abort?.signal.aborted) throw Error("update_interrupted");
@@ -460,7 +462,9 @@ export class DesktopUpdater {
         throw Error("update_rollback_invalid");
       if (this.#abort?.signal.aborted) throw Error("update_interrupted");
       await this.#verifyFile(artifact);
+      if (this.#abort?.signal.aborted) throw Error("update_interrupted");
       await this.#save("installing", { ...backup, rollbackId });
+      if (this.#abort?.signal.aborted) throw Error("update_interrupted");
       await this.options.launchInstaller(artifact, this.#offer);
     });
   }

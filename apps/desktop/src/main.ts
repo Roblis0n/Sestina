@@ -44,6 +44,7 @@ import { withSessionSecrets } from "./session-secrets.js";
 import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js";
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
+import { exportWriteFailure } from "./export-errors.js";
 import { saveFrozenBytes, saveFrozenManuscriptArchive } from "./manuscript-export.js";
 import { RevisionArchiveFiles } from "./revision-archive.js";
 import { createRevisionDocuments } from "./revision-documents.js";
@@ -161,7 +162,7 @@ async function start(startup: ResearchRoomStartup) {
       if (signal.aborted) cancellation.abort();
       credentialRequests.add(cancellation);
       try { return process.platform === "win32"
-        ? await showTrustedCredential(window, language, (await preferences.read()).appearance.theme, cancellation.signal)
+        ? await showTrustedCredential(window, language, await preferences.confirmationTheme(), cancellation.signal)
         : await requestCredential(language, cancellation.signal); }
       finally { credentialRequests.delete(cancellation); signal.removeEventListener("abort", abort); }
     },
@@ -171,7 +172,7 @@ async function start(startup: ResearchRoomStartup) {
       return showTrustedPreview(window, {
         action: "host_execution_settings", projectId: api.status().projectId ?? "",
         snapshot: structuredClone(detail), bindingHash: createHash("sha256").update(JSON.stringify(detail)).digest("hex"),
-      }, language, (await preferences.read()).appearance.theme, {
+      }, language, await preferences.confirmationTheme(), {
         copy: { ...hostExecutionConfirmationText(detail, en),
           buttons: [en ? "Cancel" : "取消", detail.action === "clear" ? en ? "Clear session configuration" : "清除会话配置" : en ? "Use for this project session" : "仅本次项目会话使用"] },
         signal,
@@ -212,7 +213,7 @@ async function start(startup: ResearchRoomStartup) {
     },
   });
   Menu.setApplicationMenu(null);
-  const trusted = new TrustedKernelCommands(api, async detail => showTrustedPreview(window, detail, language, (await preferences.read()).appearance.theme));
+  const trusted = new TrustedKernelCommands(api, async detail => showTrustedPreview(window, detail, language, await preferences.confirmationTheme()));
   let navigation = 0,
     allowClose = false;
   let activeProjectPath: string | undefined;
@@ -459,8 +460,8 @@ async function start(startup: ResearchRoomStartup) {
         Object.keys(body).length !== 1
       )
         throw new Error("invalid_payload");
+      await preferences.update({ language: body.language });
       language = body.language;
-      await preferences.update({ language });
       return { language };
     },
     pickDirectory: async (body) => {
@@ -595,7 +596,7 @@ async function start(startup: ResearchRoomStartup) {
       });
       if (selected.canceled || !selected.filePath) return { cancelled: true };
       await prepare();
-      const directory = await realpath(dirname(selected.filePath)), dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
+      const directory = await realpath(dirname(selected.filePath)).catch(exportWriteFailure), dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
       const relation = dataRoot ? relative(dataRoot, directory) : "";
       if (!dataRoot || !relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
       const filename = basename(selected.filePath);
@@ -692,13 +693,13 @@ async function start(startup: ResearchRoomStartup) {
       });
       if (selected.canceled || !selected.filePath) return { cancelled: true };
       await revalidate();
-      const directory = await realpath(dirname(selected.filePath)), dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
+      const directory = await realpath(dirname(selected.filePath)).catch(exportWriteFailure), dataRoot = activeProjectPath ? await realpath(join(activeProjectPath, ".sestina")) : undefined;
       const relation = dataRoot ? relative(dataRoot, directory) : "";
       if (!dataRoot || !relation || relation.split(/[\\/]/)[0] !== ".." && !relation.includes(":")) throw Error("permission_denied");
       const target = join(directory, basename(selected.filePath));
       if (dirname(target) !== directory) throw Error("permission_denied");
       if (format === "zip") {
-        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined });
+        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined }).catch(exportWriteFailure);
         if (frozen.input.revisionDelivery !== undefined)
           await revisionArchives.recordSaved(target, result.digest, frozen.input, frozen.projectId, frozen.sessionGeneration);
         return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
@@ -707,7 +708,7 @@ async function start(startup: ResearchRoomStartup) {
       const result = await saveFrozenBytes(target, Buffer.from(file.base64, "base64"), revalidate, bytes => {
         if (bytes.byteLength !== file.bytes || documentByteHash(bytes) !== file.digest) throw Error("export_content_changed");
         return { bytes: bytes.byteLength, digest: file.digest };
-      }, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined });
+      }, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined }).catch(exportWriteFailure);
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     exportManuscriptHandoff: async body => {
@@ -737,7 +738,7 @@ async function start(startup: ResearchRoomStartup) {
       if (!filename || filename === "." || filename === "..") throw Error("invalid_payload");
       const target = join(directory, filename);
       if (dirname(target) !== directory) throw Error("permission_denied");
-      const result = await saveFrozenManuscriptArchive(target, prepared.files, async () => { await prepare(); });
+      const result = await saveFrozenManuscriptArchive(target, prepared.files, async () => { await prepare(); }).catch(exportWriteFailure);
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     exportAgentCandidate: async body => {
@@ -922,6 +923,12 @@ async function start(startup: ResearchRoomStartup) {
     },
     preferences: async (body) => {
       if (body.action === "read") return preferences.read();
+      if (body.action === "show_folder") {
+        if (Object.keys(body).length !== 1) throw Error("invalid_payload");
+        await preferences.root();
+        if (await shell.openPath(data)) throw Error("operation_failed");
+        return { opened: true };
+      }
       if (body.action === "save") {
         const patch = record(body.input);
         if (
