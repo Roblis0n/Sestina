@@ -44,7 +44,7 @@ import { withSessionSecrets } from "./session-secrets.js";
 import { showTrustedPreview, showTrustedCredential } from "./trusted-preview.js";
 import { DesktopHostExecutionSettings, hostExecutionConfirmationText } from "./host-execution-settings.js";
 import { packagedHostPaths } from "./packaged-host-paths.js";
-import { exportWriteFailure } from "./export-errors.js";
+import { exportWriteFailure, saveWithConflictPrompt } from "./export-errors.js";
 import { saveFrozenBytes, saveFrozenManuscriptArchive } from "./manuscript-export.js";
 import { RevisionArchiveFiles } from "./revision-archive.js";
 import { createRevisionDocuments } from "./revision-documents.js";
@@ -1149,6 +1149,26 @@ async function start(startup: ResearchRoomStartup) {
         throw new Error("invalid_payload");
       if (body.readOnly !== undefined && typeof body.readOnly !== "boolean")
         throw new Error("invalid_payload");
+      if (method === "saveManuscriptExport" || method === "exportManuscriptHandoff" ||
+          method === "exportFigureAsset" || method === "exportMaterial" || method === "exportAgentCandidate" ||
+          (method === "revisionArchive" && body.operation === "saveReturn")) {
+        const epoch = navigation, generation = api.status().sessionGeneration;
+        return saveWithConflictPrompt(() => handler(body), async () => {
+          const en = language === "en";
+          const choice = await dialog.showMessageBox(window, {
+            type: "warning",
+            title: "Sestina",
+            message: en ? "This filename is already in use." : "所选位置已有同名文件。",
+            detail: en ? "The existing file was not changed. Choose a new filename to save your copy." :
+              "原文件未改动。请选择新的文件名保存副本。",
+            buttons: en ? ["Cancel", "Save As…"] : ["取消", "另存为…"],
+            defaultId: 1,
+            cancelId: 0,
+            noLink: true,
+          });
+          return choice.response === 1;
+        }, () => !window.isDestroyed() && navigation === epoch && api.status().sessionGeneration === generation);
+      }
       return handler(body);
     });
   }

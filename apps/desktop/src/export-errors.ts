@@ -18,3 +18,22 @@ export function exportWriteFailure(error: unknown): never {
   }
   throw error;
 }
+
+/** Only the user's choice can reopen the picker. Every attempt revalidates the original request. */
+export async function saveWithConflictPrompt<T>(
+  save: () => T | Promise<T>,
+  chooseNewName: () => Promise<boolean>,
+  stillCurrent: () => boolean,
+): Promise<T> {
+  for (;;) {
+    try {
+      return await save();
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== "destination_exists" ||
+        (error.cause as NodeJS.ErrnoException | undefined)?.code !== "EEXIST") throw error;
+      if (!stillCurrent()) throw Error("session_changed", { cause: error });
+      if (!await chooseNewName()) throw error;
+      if (!stillCurrent()) throw Error("session_changed", { cause: error });
+    }
+  }
+}
