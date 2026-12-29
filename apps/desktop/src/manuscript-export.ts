@@ -52,12 +52,14 @@ export async function saveFrozenBytes<T>(
   });
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) throw Error("permission_denied");
   let created = false, backupCreated = false, published = false;
+  let previousDigest: string | undefined;
   let staged: { dev: number; ino: number; size: number; mtimeMs: number } | undefined;
   try {
     if (existing) {
       const previous = await readFile(target), current = await lstat(target);
       if (current.isSymbolicLink() || !current.isFile() || current.ino !== existing.ino || current.size !== existing.size || current.mtimeMs !== existing.mtimeMs)
         throw Error("destination_changed");
+      previousDigest = createHash("sha256").update(previous).digest("hex");
       const handle = await open(backup, "wx", 0o600);
       backupCreated = true;
       try {
@@ -90,6 +92,12 @@ export async function saveFrozenBytes<T>(
     await checkDestination();
     await revalidate();
     await checkDestination();
+    // Another editor can preserve both the length and timestamp of an in-place edit.
+    if (previousDigest !== undefined) {
+      const currentDigest = createHash("sha256").update(await readFile(target)).digest("hex");
+      if (currentDigest !== previousDigest) throw Error("destination_changed");
+      await checkDestination();
+    }
     await rename(temporary, target);
     created = false;
     published = true;

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { unlinkSync, writeFileSync } from "node:fs";
 import { chmod, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
@@ -61,6 +62,29 @@ it("protects a destination changed while the asynchronous source revalidation is
     }, bytes => bytes.length)).rejects.toThrow("destination_changed");
     expect(await readFile(path, "utf8")).toBe("new user content during revalidation");
     expect(await readdir(directory)).toEqual(["稿件.pdf"]);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+it("preserves an equal-length edit with the same modification time during export", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "sestina-same-size-edit-"));
+  const path = join(directory, "合稿.docx");
+  const timestamp = new Date(1_710_000_000_000);
+  try {
+    await writeFile(path, "draft-v1");
+    await utimes(path, timestamp, timestamp);
+    const before = await stat(path);
+    await expect(saveFrozenBytes(path, Buffer.from("exported"), async () => {
+      execFileSync(process.execPath, ["-e", `
+        const fs = require("node:fs");
+        const time = new Date(process.argv[2]);
+        fs.writeFileSync(process.argv[1], "draft-v2");
+        fs.utimesSync(process.argv[1], time, time);
+      `, path, timestamp.toISOString()], { windowsHide: true, timeout: 10000 });
+      const after = await stat(path);
+      expect([after.ino, after.size, after.mtimeMs]).toEqual([before.ino, before.size, before.mtimeMs]);
+    }, bytes => bytes.length)).rejects.toThrow("destination_changed");
+    expect(await readFile(path, "utf8")).toBe("draft-v2");
+    expect(await readdir(directory)).toEqual(["合稿.docx"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
