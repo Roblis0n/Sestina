@@ -258,3 +258,9 @@ Escape, scrolling and actual assistive technology. Observe continuous/reduced
 motion and interrupted/reversed transitions in the running app. Reuse equivalent
 unchanged states. Screenshots, DOM assertions and dialog fixtures cannot replace
 actual visual inspection or native interaction.
+
+## Saving external copies
+
+Choose a new filename for every export. Sestina verifies the staged file and creates the destination only if the name is still free. If the name is taken, choose another name and save again. On a drive that does not support hard links, save in a local folder on a compatible volume such as NTFS first.
+
+导出时请选择新的文件名。若保存期间同名文件已出现，Sestina 会保留该文件。换名后可再次保存。如果移动盘不支持硬链接，请先保存到支持硬链接的本地目录（例如 NTFS 分区）。

@@ -13,9 +13,12 @@ it("saves exact binary figure bytes and preserves the existing asset when revali
     expect(await readFile(path, "utf8")).toBe("original");
     expect(await readdir(root)).toEqual(["figure.png"]);
     await expect(saveFrozenFigureAsset(path, bytes, "0".repeat(64), () => Promise.resolve())).rejects.toThrow("figure_asset_changed");
-    const result = await saveFrozenFigureAsset(path, bytes, digest, () => Promise.resolve());
+    await expect(saveFrozenFigureAsset(path, bytes, digest, () => Promise.resolve())).rejects.toThrow("destination_exists");
+    expect(await readFile(path, "utf8")).toBe("original");
+    const alternate = join(root, "figure-2.png");
+    const result = await saveFrozenFigureAsset(alternate, bytes, digest, () => Promise.resolve());
     expect(result).toEqual({ digest, bytes: bytes.length });
-    expect(await readFile(path)).toEqual(bytes);
-    expect(await readdir(root)).toEqual(["figure.png"]);
+    expect(await readFile(alternate)).toEqual(bytes);
+    expect((await readdir(root)).sort()).toEqual(["figure-2.png", "figure.png"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

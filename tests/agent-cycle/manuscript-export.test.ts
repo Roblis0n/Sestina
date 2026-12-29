@@ -31,7 +31,7 @@ it("saves and verifies the on-disk archive and preserves existing output when fi
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
-it("restores the original destination when final read-back verification fails", async () => {
+it("refuses an existing destination before publication and preserves its metadata", async () => {
   const directory = await mkdtemp(join(tmpdir(), "sestina-frozen-bytes-")), path = join(directory, "figure.png");
   try {
     await writeFile(path, Buffer.from([1, 2, 3, 4]));
@@ -43,7 +43,8 @@ it("restores the original destination when final read-back verification fails", 
       calls += 1;
       if (calls === 2) throw Error("final_readback_failed");
       return bytes.length;
-    })).rejects.toThrow("final_readback_failed");
+    })).rejects.toThrow("destination_exists");
+    expect(calls).toBe(1);
     const restoredMetadata = await stat(path);
     expect(restoredMetadata.mode & 0o7777).toBe(originalMetadata.mode & 0o7777);
     expect(restoredMetadata.atimeMs).toBe(originalMetadata.atimeMs);
@@ -59,7 +60,7 @@ it("protects a destination changed while the asynchronous source revalidation is
     await writeFile(path, "original");
     await expect(saveFrozenBytes(path, Buffer.from("frozen"), async () => {
       await writeFile(path, "new user content during revalidation");
-    }, bytes => bytes.length)).rejects.toThrow("destination_changed");
+    }, bytes => bytes.length)).rejects.toThrow("destination_exists");
     expect(await readFile(path, "utf8")).toBe("new user content during revalidation");
     expect(await readdir(directory)).toEqual(["稿件.pdf"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -82,7 +83,7 @@ it("preserves an equal-length edit with the same modification time during export
       `, path, timestamp.toISOString()], { windowsHide: true, timeout: 10000 });
       const after = await stat(path);
       expect([after.ino, after.size, after.mtimeMs]).toEqual([before.ino, before.size, before.mtimeMs]);
-    }, bytes => bytes.length)).rejects.toThrow("destination_changed");
+    }, bytes => bytes.length)).rejects.toThrow("destination_exists");
     expect(await readFile(path, "utf8")).toBe("draft-v2");
     expect(await readdir(directory)).toEqual(["合稿.docx"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -92,16 +93,15 @@ it("publishes revision deliveries without replacing existing or concurrently cre
   const directory = await mkdtemp(join(tmpdir(), "sestina-no-overwrite-")), path = join(directory, "返修.zip");
   try {
     await writeFile(path, "previous delivery");
-    await expect(saveFrozenManuscriptArchive(path, files, () => undefined, { noOverwrite: true })).rejects.toThrow("destination_exists");
+    await expect(saveFrozenManuscriptArchive(path, files, () => undefined)).rejects.toThrow("destination_exists");
     expect(await readFile(path, "utf8")).toBe("previous delivery");
     const racePath = join(directory, "concurrent.zip");
-    await expect(saveFrozenManuscriptArchive(racePath, files, async () => { await writeFile(racePath, "other writer"); },
-      { noOverwrite: true })).rejects.toThrow("destination_exists");
+    await expect(saveFrozenManuscriptArchive(racePath, files, async () => { await writeFile(racePath, "other writer"); })).rejects.toThrow("destination_exists");
     expect(await readFile(racePath, "utf8")).toBe("other writer");
     const concurrentPath = join(directory, "race.zip");
     const outcomes = await Promise.allSettled([
-      saveFrozenBytes(concurrentPath, Buffer.from("first"), () => undefined, bytes => bytes.length, { noOverwrite: true }),
-      saveFrozenBytes(concurrentPath, Buffer.from("second"), () => undefined, bytes => bytes.length, { noOverwrite: true }),
+      saveFrozenBytes(concurrentPath, Buffer.from("first"), () => undefined, bytes => bytes.length),
+      saveFrozenBytes(concurrentPath, Buffer.from("second"), () => undefined, bytes => bytes.length),
     ]);
     expect(outcomes.filter(outcome => outcome.status === "fulfilled")).toHaveLength(1);
     expect(outcomes.filter(outcome => outcome.status === "rejected")).toHaveLength(1);
@@ -118,7 +118,7 @@ it("never reports success when final verification fails and keeps the complete s
       calls += 1;
       if (calls === 2) throw Error("final_readback_failed");
       return bytes.length;
-    }, { noOverwrite: true })).rejects.toThrow("final_readback_failed");
+    })).rejects.toThrow("final_readback_failed");
     expect(await readdir(directory)).toEqual(["返修.zip"]);
     expect(await readFile(path, "utf8")).toBe("frozen");
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -136,7 +136,7 @@ it("does not remove another writer's replacement if verification fails after pub
         throw Error("final_readback_failed");
       }
       return bytes.length;
-    }, { noOverwrite: true })).rejects.toThrow("final_readback_failed");
+    })).rejects.toThrow("final_readback_failed");
     expect(await readFile(path, "utf8")).toBe("other writer");
     expect(await readdir(directory)).toEqual(["返修.zip"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
@@ -149,7 +149,7 @@ it("rechecks the frozen evidence after publishing before reporting delivery succ
     await expect(saveFrozenBytes(path, Buffer.from("complete bytes"), () => {
       checks += 1;
       if (checks === 2) throw Error("source_changed");
-    }, bytes => bytes.length, { noOverwrite: true })).rejects.toThrow("source_changed");
+    }, bytes => bytes.length)).rejects.toThrow("source_changed");
     expect(checks).toBe(2);
     expect(await readFile(path, "utf8")).toBe("complete bytes");
     expect(await readdir(directory)).toEqual(["返修.zip"]);
@@ -166,7 +166,7 @@ it("detects a target changed during the final evidence recheck", async () => {
     }, bytes => {
       if (Buffer.from(bytes).toString("utf8") !== "complete bytes") throw Error("destination_changed");
       return bytes.length;
-    }, { noOverwrite: true })).rejects.toThrow("destination_changed");
+    })).rejects.toThrow("destination_changed");
     expect(await readFile(path, "utf8")).toBe("other content");
     expect(await readdir(directory)).toEqual(["返修.zip"]);
   } finally { await rm(directory, { recursive: true, force: true }); }

@@ -9,7 +9,7 @@ import {
   shell,
   session,
 } from "electron";
-import { readFile, realpath, lstat, mkdir, chmod, open, writeFile } from "node:fs/promises";
+import { readFile, realpath, lstat, mkdir, chmod, open } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { join, resolve, extname, dirname, basename, relative } from "node:path";
 import { spawn } from "node:child_process";
@@ -511,7 +511,7 @@ async function start(startup: ResearchRoomStartup) {
         }, bytes => {
           if (documentByteHash(bytes) !== original.digest) throw Error("source_changed");
           return { digest: original.digest };
-        }, { noOverwrite: true });
+        }).catch(exportWriteFailure);
         return { cancelled: false, verified: true };
       }
       return revisionArchives.handle(body, async () => {
@@ -562,7 +562,7 @@ async function start(startup: ResearchRoomStartup) {
       if(body.candidateId!==undefined && (body.artifactId!==undefined || body.revisionId!==undefined))throw Error("invalid_payload");
       const input=body.candidateId!==undefined ? {candidateId:body.candidateId,part:body.part} : {artifactId:body.artifactId,revisionId:body.revisionId,part:body.part};
       const prepared=api.exportSelectedMaterial(input,before.sessionGeneration);
-      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Export a material copy — external copies require your care":"导出材料副本——外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
+      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Save a new material file — external copies require your care":"另存材料，请使用新文件名——外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
       if(selected.canceled||!selected.filePath)return {cancelled:true};
       const current=api.exportSelectedMaterial(input,before.sessionGeneration);
       if(current.digest!==prepared.digest)throw Error("source_changed");
@@ -570,10 +570,11 @@ async function start(startup: ResearchRoomStartup) {
       const dataRoot=activeProjectPath?await realpath(join(activeProjectPath,".sestina")):undefined;
       if(!dataRoot||directory===dataRoot||relative(dataRoot,directory).split(/[\\/]/)[0]!==".." && !relative(dataRoot,directory).includes(":"))throw Error("permission_denied");
       const target=join(directory,basename(selected.filePath));
-      const existing=await lstat(target).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;return undefined;});
-      if(existing?.isSymbolicLink()||existing&&!existing.isFile())throw Error("permission_denied");
-      if(api.exportSelectedMaterial(input,before.sessionGeneration).digest!==prepared.digest)throw Error("source_changed");
-      await writeFile(target,current.bytes,{mode:0o600});
+      await saveFrozenBytes(target, current.bytes, () => {
+        if (api.exportSelectedMaterial(input, before.sessionGeneration).digest !== prepared.digest) throw Error("source_changed");
+      }, bytes => {
+        if (!Buffer.from(bytes).equals(current.bytes)) throw Error("export_content_changed");
+      }).catch(exportWriteFailure);
       return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
     },
     exportFigureAsset: async body => {
@@ -591,7 +592,7 @@ async function start(startup: ResearchRoomStartup) {
       };
       const bytes = await prepare();
       const selected = await dialog.showSaveDialog(window, {
-        title: language === "en" ? "Save the selected scientific figure" : "保存所选科研图形",
+        title: language === "en" ? "Save the figure under a new filename" : "另存科研图形，请选择新文件名",
         defaultPath: `科研图形.${String(body.format)}`, filters: [{ name: String(body.format).toUpperCase(), extensions: [String(body.format)] }], properties: ["showOverwriteConfirmation"],
       });
       if (selected.canceled || !selected.filePath) return { cancelled: true };
@@ -603,7 +604,7 @@ async function start(startup: ResearchRoomStartup) {
       if (!filename || filename === "." || filename === "..") throw Error("invalid_payload");
       const target = join(directory, filename);
       if (dirname(target) !== directory) throw Error("permission_denied");
-      const result = await saveFrozenFigureAsset(target, bytes, body.digest, async () => { await prepare(); });
+      const result = await saveFrozenFigureAsset(target, bytes, body.digest, async () => { await prepare(); }).catch(exportWriteFailure);
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     prepareManuscriptExport: async body => {
@@ -687,7 +688,7 @@ async function start(startup: ResearchRoomStartup) {
       };
       await revalidate();
       const selected = await dialog.showSaveDialog(window, {
-        title: language === "en" ? `Save frozen ${exportExtension.toUpperCase()}` : `保存冻结的 ${exportExtension.toUpperCase()}`,
+        title: language === "en" ? `Save ${exportExtension.toUpperCase()} under a new filename` : `另存 ${exportExtension.toUpperCase()}，请选择新文件名`,
         defaultPath: exportName,
         filters: [{ name: exportExtension.toUpperCase(), extensions: [exportExtension] }], properties: ["showOverwriteConfirmation"],
       });
@@ -699,7 +700,7 @@ async function start(startup: ResearchRoomStartup) {
       const target = join(directory, basename(selected.filePath));
       if (dirname(target) !== directory) throw Error("permission_denied");
       if (format === "zip") {
-        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined }).catch(exportWriteFailure);
+        const result = await saveFrozenManuscriptArchive(target, frozen.files, revalidate).catch(exportWriteFailure);
         if (frozen.input.revisionDelivery !== undefined)
           await revisionArchives.recordSaved(target, result.digest, frozen.input, frozen.projectId, frozen.sessionGeneration);
         return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
@@ -708,7 +709,7 @@ async function start(startup: ResearchRoomStartup) {
       const result = await saveFrozenBytes(target, Buffer.from(file.base64, "base64"), revalidate, bytes => {
         if (bytes.byteLength !== file.bytes || documentByteHash(bytes) !== file.digest) throw Error("export_content_changed");
         return { bytes: bytes.byteLength, digest: file.digest };
-      }, { noOverwrite: frozen.input.revisionDelivery !== undefined || frozen.input.tracked !== undefined }).catch(exportWriteFailure);
+      }).catch(exportWriteFailure);
       return { cancelled: false, exported: true, verified: true, externalCopy: true, ...result };
     },
     exportManuscriptHandoff: async body => {
@@ -725,7 +726,7 @@ async function start(startup: ResearchRoomStartup) {
       };
       const prepared = await prepare();
       const selected = await dialog.showSaveDialog(window, {
-        title: language === "en" ? "Save the selected manuscript handoff" : "保存所选研究稿件交接包",
+        title: language === "en" ? "Save the handoff under a new filename" : "另存研究稿件交接包，请选择新文件名",
         defaultPath: "研究稿件交接包.zip", filters: [{ name: "ZIP", extensions: ["zip"] }], properties: ["showOverwriteConfirmation"],
       });
       if (selected.canceled || !selected.filePath) return { cancelled: true };
@@ -746,7 +747,7 @@ async function start(startup: ResearchRoomStartup) {
       if(!before.projectId||body.projectId!==before.projectId||body.sessionGeneration!==before.sessionGeneration)throw Error("session_changed");
       const input={runId:body.runId,candidateId:body.candidateId};
       const prepared=api.exportAgentCandidate(input,before.sessionGeneration);
-      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Export candidate — scripts have not been run; manage external copies":"导出候选——脚本未运行，外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
+      const selected=await dialog.showSaveDialog(window,{title:language==="en"?"Save candidate under a new filename — scripts have not been run; manage external copies":"另存候选，请使用新文件名——脚本未运行，外部副本需自行管理",defaultPath:prepared.name,properties:["showOverwriteConfirmation"]});
       if(selected.canceled||!selected.filePath)return {cancelled:true};
       const current=api.exportAgentCandidate(input,before.sessionGeneration);
       if(current.digest!==prepared.digest)throw Error("source_changed");
@@ -754,10 +755,11 @@ async function start(startup: ResearchRoomStartup) {
       const dataRoot=activeProjectPath?await realpath(join(activeProjectPath,".sestina")):undefined;
       if(!dataRoot||directory===dataRoot||relative(dataRoot,directory).split(/[\\/]/)[0]!==".." && !relative(dataRoot,directory).includes(":"))throw Error("permission_denied");
       const target=join(directory,basename(selected.filePath));
-      const existing=await lstat(target).catch((error:unknown)=>{if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;return undefined;});
-      if(existing?.isSymbolicLink()||existing&&!existing.isFile())throw Error("permission_denied");
-      if(api.exportAgentCandidate(input,before.sessionGeneration).digest!==prepared.digest)throw Error("source_changed");
-      await writeFile(target,current.bytes,{mode:0o600});
+      await saveFrozenBytes(target, current.bytes, () => {
+        if (api.exportAgentCandidate(input, before.sessionGeneration).digest !== prepared.digest) throw Error("source_changed");
+      }, bytes => {
+        if (!Buffer.from(bytes).equals(current.bytes)) throw Error("export_content_changed");
+      }).catch(exportWriteFailure);
       return {cancelled:false,exported:true,digest:current.digest,externalCopy:true};
     },
     open: async (body) => {
