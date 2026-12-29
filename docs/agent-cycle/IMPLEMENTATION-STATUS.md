@@ -25,30 +25,32 @@
 
 # 2026-12-14 原始观测更正、成对复算与论文返修交付
 
-- [启动 Research Room](../../temp/sestina-observation-correction-and-reanalysis/打开本轮%20Research%20Room.cmd)，打开[观测更正与成对复算工作副本](../../temp/sestina-observation-correction-and-reanalysis/观测更正与成对复算工作副本)。项目 → 研究更正 → 继续已保存的更正，选择观测表 v1 的第 3 条记录。展开关联范围回查两稿及原运行。依次查看材料更正、成对复算、图表与稿件、答复与返修。桌面重开按已采纳的派生表审议恢复原组合，关系不唯一时由作者选择。
+> 本节及下方历史记录中，标为“本机留存”的路径指向原开发工作区的合成项目、脚本和验收资料。路径相对于本文件，%20 表示空格。这些资料不随源码检出或安装包分发。对历史版本的启动说明只作记录，当前预览请使用安装器。
+
+- 启动 Research Room（本机留存 `../../temp/sestina-observation-correction-and-reanalysis/打开本轮%20Research%20Room.cmd`），打开观测更正与成对复算工作副本（本机留存 `../../temp/sestina-observation-correction-and-reanalysis/观测更正与成对复算工作副本`）。项目 → 研究更正 → 继续已保存的更正，选择观测表 v1 的第 3 条记录。展开关联范围回查两稿及原运行。依次查看材料更正、成对复算、图表与稿件、答复与返修。桌面重开按已采纳的派生表审议恢复原组合，关系不唯一时由作者选择。
 - 仅在格式 59 的独立合成副本内追加。原始观测 `rart_7VPKZE2EMFT5G5PGAK1XNXQ8VB` 从 `rrev_3YNZHXNN8J8N2DPEY0T68R9DR0` 续为 `rrev_139XXMAWCQ2YX2QFAQFMQGQTT8`，回执 `rrcp_1HY965K1PG7SQVHC0TEJG3CV6V`。站点 B 的数值 30 → NA（含表头第 4 行）。UTF-8 CSV 单字段更正核对原始字节、解析后的字段、记录序号与物理行，禁止将记录增删、重排或多处变化视为已证明的单项更正。
 - 沿用 descriptive-statistics 2.0.0，数值缺失 NA、研究分组缺失“未知”、重复保留。第 2 版对照表 `run_a8ec9278-cbeb-40a4-a48c-5e7389ccca29` → `run_1a5a8bb5-3b6d-489f-b215-a5a1f5f1fdf7`，第 3 版 `run_42dcbb19-1526-46d2-8f11-0c2166d8fd62` → `run_b61a22fe-ee4b-4fae-9c55-31d884bc1c60`。第一侧执行完成后关闭重开，再确认第二侧。两侧分别验证来源与已完成输出，未知状态不可重放。
 - 独立按导出 CSV 和冻结对照表重算。5 条输入保留，有效数 5 → 4，有效站点 4 → 3，总体 174 ÷ 5 = 34.8 → 144 ÷ 4 = 36。B 在第 2 版未匹配，缺失组有记录无有效值。第 3 版 B 匹配甲组但未计入，缺失组未出现。甲组两侧均只有 C 的第 4 条记录计入，均值 50。新站点等权均值 (12 + 50 + 70) ÷ 3 = 44，较记录均值高 8。独立补充材料分别为 `mat_17362f1b7b24bb727a3c36c75a4f45d4` 与 `mat_5997b8b2030df2c466ce93fb078efcbf`。
 - B 保留原 Results、图形和稿件身份，后继 Results `rrev_62KHJF7HM6SY1V2HYNFZ4DHQXZ`（`rrcp_5GW701CJT3TMZEFAD9ATZ2Z901`），双侧换源的图形 `rrev_3DHVWNTWAPAGR6A9TXDYYPRYWM`（`rrcp_38AVSPAB2A9SS3EK2W4C2WAGCE`），正式稿 v13 `rrev_07MR6YNV463BFP30526CMFAXRC`（`rrcp_3WZ0ZX5V30245RGER9EP2B2Z7N`）。从 v12 逐块决定，移除无依据占位与未复算的早期方法，表 1 绑定新第 3 版结果，保留图表交叉引用。作者逐句核对 12 处文字。也可显式标记早期方法为未复算的历史说明，原运行不变。
 - 原意见轮 `opn_round_56e4accdd74be7b6b0b5348c` 三项逐条对应，第二项凭原交付分组 CSV 找回。新矩阵 `rrev_30CWV190BKRDWT15J952M3ANXW`（`rrcp_75QBRAM5AVYGWJ0KK9SYYKBH17`），合并正式答复 `rrev_22BMB3P2HS4GPJG85D0G0BW8MN`（`rrcp_64EZGE7K7ZCM230VF1GQHZ0K29`）。新稿定位及 18 条句级依据与原意见、旧答复分存。作者确认不等于自动证明自由文本的科学有效性。A 仍为 v12，原补充 40.5、双线程 4 + 5 条消息、交付及原矩阵 Review `rrvw_5F84WBFKMHTTCD7Q4Z1MJR2J0Q` 的 `manifest_confirmed` 状态均保留。
-- 以[协作者正式版 ZIP](../../temp/sestina-observation-correction-and-reanalysis/更正与返修正式交付/协作者正式版/原始观测更正与返修.zip)（`rdh_9ea97b138a578d5a86169bd3ec7ac3dc`）及[更正说明](../../temp/sestina-observation-correction-and-reanalysis/更正与返修正式交付/协作者正式版/更正说明.md)为准。包内 31 项，SHA-256 `f1a89130d719e265bb9358c3f12c2871b9a9c7de973a5cd5550f2b23ab49434a`。Word 16 实测 48 处原生修订，全收后正文与清洁稿一致。全拒仅回退带标记的正文，表图、题注和部分生成内容仍为新稿。完整旧版见 [B v12 清洁稿](../../temp/sestina-manuscript-revision-collaboration/图稿合稿与返修/研究稿件（清洁稿）.docx)。稿件与答复 PDF 分别 5、6 页。实机复核中英文、三主题、多宽度、键盘、两倍缩放、长文本与返回上下文。
+- 以协作者正式版 ZIP（本机留存 `../../temp/sestina-observation-correction-and-reanalysis/更正与返修正式交付/协作者正式版/原始观测更正与返修.zip`）（`rdh_9ea97b138a578d5a86169bd3ec7ac3dc`）及更正说明（本机留存 `../../temp/sestina-observation-correction-and-reanalysis/更正与返修正式交付/协作者正式版/更正说明.md`）为准。包内 31 项，SHA-256 `f1a89130d719e265bb9358c3f12c2871b9a9c7de973a5cd5550f2b23ab49434a`。Word 16 实测 48 处原生修订，全收后正文与清洁稿一致。全拒仅回退带标记的正文，表图、题注和部分生成内容仍为新稿。完整旧版见 B v12 清洁稿（本机留存 `../../temp/sestina-manuscript-revision-collaboration/图稿合稿与返修/研究稿件（清洁稿）.docx`）。稿件与答复 PDF 分别 5、6 页。实机复核中英文、三主题、多宽度、键盘、两倍缩放、长文本与返回上下文。
 - 本轮复核 12 个登记 ZIP 的内容摘要及 1.0.0、2.0.0、2.1.0 索引，原库 50 条审议、49 份回执、249 份材料候选、3 次运行在副本中逐项不变，新增 8 条审议与回执、2 次实际运行。已核实不选择明细时不交付原始观测附件，混合新旧运行被拒绝。旧方法保留分支已在原稿预览、内存重建和组件测试中核实，本次正式稿选的是移除。
 - `pnpm verify:public` 最终退出码 1。生产源码 ESLint、14 个项目类型检查、459 项公共测试、独立 14 + 10 项离线用例、235 个文件的 1,084 项 agent-cycle 回归、65 个文件的 401 项基础测试、文档链接、仓库结构及架构检查均成功。另跑全量 agent-cycle TypeScript、客户端 TypeScript、文档路径 2 项、仓库结构 22 项。客户端稿件引用按投影显示，与正式导出做一致性测试。根 temp 的本地二进制先核实 Git 忽略和无跟踪文件，再按类型单列，保留源码、损坏副本与未知文件的拦截，未排除整个目录。
 - 最后 `scripts/audit-public-history.mjs` 扫描现有 HEAD `9d501357ceea` 的 280 个提交，40 条报错均为本状态文档历史内容含本机工作区路径。新增条目未带入该路径，未修改历史或审计规则。以当前工作树及本轮独立桌面构建为准，未做发布或跨平台验证。
 
 # 2026-12-13 研究统计口径复核、Word 双线程与站点等权补充交付
 
-- [启动 Research Room](../../temp/sestina-research-units-and-word-discussions/打开本轮%20Research%20Room.cmd)，选择同目录下的[统计口径与双线程协作工作副本](../../temp/sestina-research-units-and-word-discussions/统计口径与双线程协作工作副本)。继续使用格式 59，未迁移原库。原库及混合回件摘要未变，旧矩阵审议 `rrvw_5F84WBFKMHTTCD7Q4Z1MJR2J0Q` 保持 `manifest_confirmed`。
+- 启动 Research Room（本机留存 `../../temp/sestina-research-units-and-word-discussions/打开本轮%20Research%20Room.cmd`），选择同目录下的统计口径与双线程协作工作副本（本机留存 `../../temp/sestina-research-units-and-word-discussions/统计口径与双线程协作工作副本`）。继续使用格式 59，未迁移原库。原库及混合回件摘要未变，旧矩阵审议 `rrvw_5F84WBFKMHTTCD7Q4Z1MJR2J0Q` 保持 `manifest_confirmed`。
 - A 的 v9 交付历史 → 协作者回件与合稿 → Word 批注和追问可打开已接入的独立根 `2DDA6A8E`。三份回件原有 4 项选择原样保留，补齐至 8 项。正式 v10 合稿、v11 Results、v12 Methods 依次采纳，v12 为 `rrev_36HM2T6NKP60ZDB0RD8PX6Z3YB`，审议 `rrvw_3M83T1E9YQ7TW9JXYYBTVKF49A`，回执 `rrcp_79X0QN6Z5E2KNR1EQSZEWH6M3Y`。统计表原标签由 Methods 说明其有效观测分母。
 - 待跟进事项 → 正式答复 → 选句 → 核对统计口径，可回到冻结运行、主体贡献及明确引用。两次采纳答复 `rrev_2HN9Y19XG0MY16GD9EXPBPB2GD`、`rrev_0F4E93J3R3E2EFWTRRECVMNMF2`。按记录主分析保留 34.8，确定性补充材料 `mat_43cc6abf1d86afcf5bab249f2f20069d` 独立保存。按导出明细与冻结原表复算 5 条记录，4 个站点均值为 12、30、50、70，等权 40.5，差 5.7。B 正式 v12 图形、表 1 和三份答复仍可查，甲组第 2、3 版分别为 1 条 1 站、2 条 2 站。
-- [首次正式交付](../../temp/sestina-research-units-and-word-discussions/第一阶段-统计口径与双线程正式交付/第一阶段返修.zip) `rdh_fa3168a33451ba63b245eabd8f9a498c` 与[最终交付](../../temp/sestina-research-units-and-word-discussions/第二阶段-站点等权补充与双线程返修/第二阶段返修.zip) `rdh_d8a056c1e3a9258e2f8f02dbff879f81` 分别核对 20、26 个文件。索引 2.1.0，旧 1.0.0、2.0.0 均已在桌面核对。Word 16.0.20625 实测两根 5+2 → 5+3 → 5+4，另存的合成追问只接入一次。修订对照 v9，接受与拒绝复核了 Methods、Results 和圈选。早期试包 `rdh_aa21692c47553362f47de722f3413af9` 存在拒绝后仍留方法说明的问题，已修复重发，仅留历史。两阶段 PDF 已检查分页。
+- 首次正式交付（本机留存 `../../temp/sestina-research-units-and-word-discussions/第一阶段-统计口径与双线程正式交付/第一阶段返修.zip`） `rdh_fa3168a33451ba63b245eabd8f9a498c` 与最终交付（本机留存 `../../temp/sestina-research-units-and-word-discussions/第二阶段-站点等权补充与双线程返修/第二阶段返修.zip`） `rdh_d8a056c1e3a9258e2f8f02dbff879f81` 分别核对 20、26 个文件。索引 2.1.0，旧 1.0.0、2.0.0 均已在桌面核对。Word 16.0.20625 实测两根 5+2 → 5+3 → 5+4，另存的合成追问只接入一次。修订对照 v9，接受与拒绝复核了 Methods、Results 和圈选。早期试包 `rdh_aa21692c47553362f47de722f3413af9` 存在拒绝后仍留方法说明的问题，已修复重发，仅留历史。两阶段 PDF 已检查分页。
 - 三路并行实现统计、Word、Research Room，主任务整合共享契约、意见与句级依据、交付、原生修订及实机验证。定向 agent-cycle 分批共 33 文件 95 项，首轮两项矩阵写入失败，修复工作流写入并复测。客户端 16 文件 115 项。桌面和客户端类型检查通过，实测中英文、三主题、1120–1440 宽度、200% 字号和键盘。全量 agent-cycle 类型检查仍有 19 处既有诊断，`pnpm verify:public` 终次停在 production-source ESLint（未改的 11 个文件，29 错误、8 警告）。未做外发、发布或跨平台验收。
 
 ---
 
 # 2026-12-13 稿件实质修订、原生 Word 修订与多协作者合稿
 
-- 五阶段已整合到当前工作区。用[桌面启动脚本](../../temp/sestina-manuscript-revision-collaboration/打开本轮%20Research%20Room.cmd)打开同目录的[稿件实质修订与合稿工作副本](../../temp/sestina-manuscript-revision-collaboration/稿件实质修订与合稿工作副本)。从上一轮副本复制，格式 59。原库摘要未变，旧矩阵 Review `rrvw_5F84WBFKMHTTCD7Q4Z1MJR2J0Q` 仍为 `manifest_confirmed`。两稿均已在实际桌面重开 Review 并按样例授权确认，不重复送审。
+- 五阶段已整合到当前工作区。用桌面启动脚本（本机留存 `../../temp/sestina-manuscript-revision-collaboration/打开本轮%20Research%20Room.cmd`）打开同目录的稿件实质修订与合稿工作副本（本机留存 `../../temp/sestina-manuscript-revision-collaboration/稿件实质修订与合稿工作副本`）。从上一轮副本复制，格式 59。原库摘要未变，旧矩阵 Review `rrvw_5F84WBFKMHTTCD7Q4Z1MJR2J0Q` 仍为 `manifest_confirmed`。两稿均已在实际桌面重开 Review 并按样例授权确认，不重复送审。
 - A《从旧说明更新的研究稿件》从“新版”追问、答复 `rrev_447TTM4HNQ9JAVB0PJ51T3VQRX` 第 1、2、4 句和正式 v7 `rrev_47YDXHBDRX81X5P48ETPCMN4QV` 进入。保留草稿 v8 和原解释决定。只改 Results 一段，第 1、2 版为正文依据，第 2、3 版仅作背景。正式 v9 `rrev_7GH8DN1W340ZDC2V442BQ75R2Q`，审议 `rrvw_4VN78FFEJC92B493G87DPY046J`，回执 `rrcp_6S8VMVQSNKPASBG0MKV0VPQ56Z`。
 - A 新交付 `rdh_8611cc8e94e0fb4d628a7f479ac5e636` 在「措辞澄清与批注迁移」。作者重选“甲组仅包含站点 C 的第 4 条记录”，单独的带批注稿及修订与讨论合并稿均保留原五条消息。桌面 Word 16 实测 10 处修订、全收全拒与混合处理。三份「措辞协作者回件」已登记。混合稿保留 8 处修订、1 条新追问，另列原五条消息的圈选变化。已保存重开 4 处选择，另 4 处待定。临时副本已续选至保存候选，未送审。
 - B《合成站点分组均值图稿》从正式 v10 `rrev_2Z0ND0JH35VM7XVBWATWX7B0G2` 发件 `rdh_c467838a1a473c4b0e1e9c0ddd74192f` 接回「图稿协作者回件」甲乙两稿。保留本地 v11 和共同、独立修改，人工合并冲突。已重开七处裁决，逐句复核 Methods 与 Results。第 2、3 版甲组均值 50、40，两次总体均为 5 条、34.8。正式 v12 `rrev_6DKMBZKZZD6GT7PTZNQR61XYR5`，审议 `rrvw_44Y2HF5FZ59ZNJAJ2FECJRW8CX`，回执 `rrcp_3ZHNCD80F9NQJYB8A32Q4VQ76M`。
@@ -60,7 +62,7 @@
 
 # 2026-12-13 返修交付与持续协作
 
-- 从「事项送审与正式采纳工作副本」独立复制到 [返修交付与持续协作工作副本](../../temp/sestina-revision-collaboration/返修交付与持续协作工作副本)。保留格式 59、两份稿件的各自版本和原待处理矩阵 Review。
+- 从「事项送审与正式采纳工作副本」独立复制到 返修交付与持续协作工作副本（本机留存 `../../temp/sestina-revision-collaboration/返修交付与持续协作工作副本`）。保留格式 59、两份稿件的各自版本和原待处理矩阵 Review。
 - 五个阶段已整合。A（gpt-6.3-astra / xhigh）负责 Kernel 交付、草稿和历史，B（同配置）负责 Word 线程、回件及逐条回复文件，C（gpt-6.2-sol / high）负责稿件面板、返修工作区和 DTO。主任务指定 gpt-6.3-astra / xhigh，负责 API、路由、依据、实际桌面整合。子代理未使用 gpt-6.2-astra。
 - 阶段一至四已在桌面构建中跑通。两份草稿保存、重开并导出到同目录下的「图稿返修」「措辞返修」。2.0.0 的有序 entries 固定每份答复及真实矩阵。措辞稿从 1.0.0 的原包登记历史，追加修订答复后在 Word 中核对三条消息，另存回件并追加第四条协作者追问。回件已在历史中接回一次，再预览可新增 0 条。
 - 阶段五的新增事项 `opn_item_e542c7474624da4559fb3cdb01d7d457` 保持待跟进。已在正式界面完成矩阵（Review `rrvw_0S599T3HTVXJVTSSANZFVS7H31`，修订 `rrev_3GJ5NMY1F3NYZ37J02W07KWDRV`，回执 `rrcp_6M7V8VPW7NFRJCGYG6RHSQGRGT`）和答复（Review `rrvw_7RJHJ6JN3AEMB22MJPZQ046ADS`，修订 `rrev_447TTM4HNQ9JAVB0PJ51T3VQRX`，回执 `rrcp_2E2H5GHV2ZH9F2THCNVTSBM31H`）。四句绑定五处，分别用第 1、2 版原复核和第 2、3 版分组比较，作者复核后单独送审。不得重做。
@@ -73,14 +75,14 @@
 
 - 「项目 → 研究任务 → 待跟进事项」按轮次和事项共同定位。项目列表读取每轮的最新草稿，优先显示最近恢复的事项。选择「已结束」可查回作者的结束理由。
 - 进入事项，点正式答复中带下划线的原句，再选「展开总体有效 n」。从「作者跟进决定历史」选择「查看当时的正式答复」可回看该次决定保存的修订、回执和答复关联。查看依据不会提交跟进决定。
-- [跨轮次跟进与答复依据工作副本](../../temp/sestina-opinion-follow-up/跨轮次跟进与答复依据工作副本) 已保存第五条追问的交接复核和结束决定。重新打开后，3 条待跟进，1 条已结束。原项目保留恢复跟进时的状态。
+- 跨轮次跟进与答复依据工作副本（本机留存 `../../temp/sestina-opinion-follow-up/跨轮次跟进与答复依据工作副本`） 已保存第五条追问的交接复核和结束决定。重新打开后，3 条待跟进，1 条已结束。原项目保留恢复跟进时的状态。
 
 ---
 
 # 2026-12-09 单个意见事项的作者跟进
 
 - 在现有意见轮的「事项跟进」中，作者可从「待跟进」打开事项并结束跟进，从「已结束」打开同一事项并恢复。确认时显示事项原文和 ID，可填写理由。详情保留决定时间、理由、当时可查看的正式答复版本和所属 Word 线程的回件状态。
-- 决定随意见轮快照保存，并按事项 ID 回读。旧快照没有跟进历史时，事项默认归入「待跟进」，无需数据库迁移。合成工作副本可用本轮桌面构建打开，包含第五条追问的结束和恢复两条决定。[第五条追问跟进工作副本](../../temp/sestina-opinion-follow-up/第五条追问跟进工作副本)
+- 决定随意见轮快照保存，并按事项 ID 回读。旧快照没有跟进历史时，事项默认归入「待跟进」，无需数据库迁移。合成工作副本可用本轮桌面构建打开，包含第五条追问的结束和恢复两条决定。第五条追问跟进工作副本（本机留存 `../../temp/sestina-opinion-follow-up/第五条追问跟进工作副本`）
 
 ---
 
@@ -93,9 +95,9 @@
 
 # 2026-11-30 Results 正文引用统计表和图 1
 
-- 从已采纳稿件 v8 建立[合成项目工作副本](../../temp/sestina-object-references/合成站点配对研究)。作者可以填写原统计表的表题，在 Results 作者文字块的光标处选择表或图，并按现有 Review 流程采纳。引用保存内容块 ID。正文和题注按稿件语言分别给表和图编号。目标移除时显示重新选择提示。
+- 从已采纳稿件 v8 建立合成项目工作副本（本机留存 `../../temp/sestina-object-references/合成站点配对研究`）。作者可以填写原统计表的表题，在 Results 作者文字块的光标处选择表或图，并按现有 Review 流程采纳。引用保存内容块 ID。正文和题注按稿件语言分别给表和图编号。目标移除时显示重新选择提示。
 - 样例语言设为 `zh-CN`，稿件 v9 `rrev_610E0VEF1A7ZHPJ6154VCM7NPV` 保留原甲组说明和 Results 依据。Word 16.0 重开后，「表 1」跳到第 3 次运行的统计表，「图 1」跳到第 2、3 次运行的对照图。独立样例在前面加入一张表后，「表 2」仍跳到原统计表，图号仍为 1。
-- 含批注 Word 保留 Methods 原圈选及四条消息。图形沿用 v4 `rrev_3W8WJQKPHXRFPJAPJRD8T2B4VQ`，绘图数据和两份 CSV 与 v8 返修包一致，项目仍是原有三次 Run。[含批注 Word](../../temp/sestina-object-references/返修交付/所选稿件（含原批注）.docx) · [Markdown](../../temp/sestina-object-references/返修交付/研究稿件.md) · [返修包](../../temp/sestina-object-references/返修交付/第二轮返修包（正文图表引用，稿件v9）.zip)
+- 含批注 Word 保留 Methods 原圈选及四条消息。图形沿用 v4 `rrev_3W8WJQKPHXRFPJAPJRD8T2B4VQ`，绘图数据和两份 CSV 与 v8 返修包一致，项目仍是原有三次 Run。含批注 Word（本机留存 `../../temp/sestina-object-references/返修交付/所选稿件（含原批注）.docx`） · Markdown（本机留存 `../../temp/sestina-object-references/返修交付/研究稿件.md`） · 返修包（本机留存 `../../temp/sestina-object-references/返修交付/第二轮返修包（正文图表引用，稿件v9）.zip`）
 
 ---
 
@@ -103,8 +105,8 @@
 
 - 从已采纳的分组均值对照图打开「更换旧侧基准」，按候选旧侧到固定新侧的方向核验。冻结样例的第 2 次 Run 可以与第 3 次 Run 比较，反向会因对照表版本顺序不兼容。`workflow_table_join_result_choices` 的可选 `fixedSide` 指定固定侧，`figures_save` 的可选 `replacementSide` 指定更换侧。现有更换新版结果入口沿用固定旧侧的行为。
 - 预览并列显示四行的原图与拟保存数值、有效 n 和分组状态，以及原图注和替代文本。取消回到原图。样例把第 2、3 次 Run 采纳为同一图形 v4 `rrev_3W8WJQKPHXRFPJAPJRD8T2B4VQ`，固定第 3 次 Run 和确切输出。原图 v3 `rrev_2BPZ4PZ0QQTWDVEQWZN40RH48G` 仍显示甲组 12（n=2）到 40（n=2）。
-- 从 v7 通过「检查直接来源变化」只更新原图块。样例作者选择新图注并填写替代文本，经 Review 采纳稿件 v8 `rrev_2P5NV0JJ82PW2FSPEARVB1H12A`。Word 16.0 重开的第 3 页显示甲组 50（n=1）到 40（n=2），图 1 已确认，其他六个稿件块逐一比对一致。含批注 Word 保留原圈选下的四条消息。[普通 Word](../../temp/sestina-figure-baseline-revision/返修交付/研究稿件.docx) · [含批注 Word](../../temp/sestina-figure-baseline-revision/返修交付/所选稿件（含原批注）.docx)
-- 返修包的两份甲组 CSV 均按计入列复算为 50（n=1）到 40（n=2）。图附件的索引关联 v8 的原图块与图形 v4。正式答复附件关联原第二轮正式答复 `rrev_045F64SQ3CXMB3CTZS4Y3TJQP8` 及追问。[Research Room 导出的返修包](../../temp/sestina-figure-baseline-revision/返修交付/第二轮返修包（图1改用第2和第3次运行，稿件v8）.zip)
+- 从 v7 通过「检查直接来源变化」只更新原图块。样例作者选择新图注并填写替代文本，经 Review 采纳稿件 v8 `rrev_2P5NV0JJ82PW2FSPEARVB1H12A`。Word 16.0 重开的第 3 页显示甲组 50（n=1）到 40（n=2），图 1 已确认，其他六个稿件块逐一比对一致。含批注 Word 保留原圈选下的四条消息。普通 Word（本机留存 `../../temp/sestina-figure-baseline-revision/返修交付/研究稿件.docx`） · 含批注 Word（本机留存 `../../temp/sestina-figure-baseline-revision/返修交付/所选稿件（含原批注）.docx`）
+- 返修包的两份甲组 CSV 均按计入列复算为 50（n=1）到 40（n=2）。图附件的索引关联 v8 的原图块与图形 v4。正式答复附件关联原第二轮正式答复 `rrev_045F64SQ3CXMB3CTZS4Y3TJQP8` 及追问。Research Room 导出的返修包（本机留存 `../../temp/sestina-figure-baseline-revision/返修交付/第二轮返修包（图1改用第2和第3次运行，稿件v8）.zip`）
 
 ---
 
@@ -112,14 +114,14 @@
 
 - 在「研究稿件 → 返修交付」选定稿件修订后，可以选择稿件中的图及图上已有的组。预览沿图块和所引用的采纳图版读取两份冻结 Run，显示有效 n、观测值及逐条纳入标记。图源无法核对时，界面显示原因。
 - 「附上图 1 的分组观测」默认关闭。勾选后，图附件与正式答复附件分别使用「图1」和「正式答复」开头的文件名。`返修来源与版本索引.json` 的 `figureGroupObservations` 关联所选稿件修订、图块、图版、绘图数据与两侧输出，`groupObservations` 保留正式答复及追问的关联。
-- 本地使用稿件 v7 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0` 迁移样例和原有两轮 Word 问答。按包内 CSV 的计入列复算，图 1 的第 1、3 次 Run 分别为 12（n=2）与 40（n=2），第二轮正式答复的第 2、3 次 Run 分别为 50（n=1）与 40（n=2）。[Research Room 导出的返修包](../../temp/sestina-figure-observation-delivery/样例交付/第二轮返修包（图1与正式答复，v7迁移样例）.zip)
+- 本地使用稿件 v7 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0` 迁移样例和原有两轮 Word 问答。按包内 CSV 的计入列复算，图 1 的第 1、3 次 Run 分别为 12（n=2）与 40（n=2），第二轮正式答复的第 2、3 次 Run 分别为 50（n=1）与 40（n=2）。Research Room 导出的返修包（本机留存 `../../temp/sestina-figure-observation-delivery/样例交付/第二轮返修包（图1与正式答复，v7迁移样例）.zip`）
 
 ---
 
 # 2026-11-28 返修交付保留所选稿件的 Word 批注线程
 
 - 「研究稿件 → 返修交付」可选择「将已有批注带到所选稿件」，并选入上次的返修索引及相应已发 Word。预览列出目标采纳修订、稿件块、原圈选和按序显示的消息。对应块内找不到原文或有多处匹配时，预览说明原因，可选择按协作者回件正文导出。
-- Research Room 从同一份普通 Word 生成独立带批注 DOCX。返修索引记录所选修订、已发文件与索引摘要、正文圈选、线程身份和导出文件摘要。Word 16.0 重开 v7 样例 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0`，在 Methods 原圈选下显示原批注、首答、追问及第二答，各一次。正文、图 1、图注和替代文本与同版普通 Word 一致。包内沿用第 2、3 次 Run 的甲组 CSV，文件摘要与上一份返修包一致。[Word 样例](../../temp/sestina-word-thread-transfer/样例交付/所选稿件（含原批注）.docx) · [返修包样例](../../temp/sestina-word-thread-transfer/样例交付/第二轮返修包（v7迁移样例）.zip)
+- Research Room 从同一份普通 Word 生成独立带批注 DOCX。返修索引记录所选修订、已发文件与索引摘要、正文圈选、线程身份和导出文件摘要。Word 16.0 重开 v7 样例 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0`，在 Methods 原圈选下显示原批注、首答、追问及第二答，各一次。正文、图 1、图注和替代文本与同版普通 Word 一致。包内沿用第 2、3 次 Run 的甲组 CSV，文件摘要与上一份返修包一致。Word 样例（本机留存 `../../temp/sestina-word-thread-transfer/样例交付/所选稿件（含原批注）.docx`） · 返修包样例（本机留存 `../../temp/sestina-word-thread-transfer/样例交付/第二轮返修包（v7迁移样例）.zip`）
 - 本地可核对的版本仍为 v7，图 1 随该稿保留待复核提示。图 1 已确认版本的修订和普通 Word 路径暂缺，正式协作新稿尚未导出。
 
 ---
@@ -128,7 +130,7 @@
 
 - 在「研究稿件」的返修交付中选择已采纳的逐条回复版本及对应矩阵。勾选默认关闭的「附上分组观测明细」，选择一条正式答复、两次兼容的已完成描述统计 Run 和一个组。预览和附件沿用同一明细。记录号从观测表第一条数据起算。任一侧属于所选组的记录进入附件，每侧分别列出实际分组、观测值、均值纳入标记和原因。
 - 附件为带 BOM 的 UTF-8 CSV，包含所选组的全部记录。返修索引记录附件路径、SHA-256、所关联的正式答复和追问、组别、两份确切 Run 输出及两侧有效 n。取消勾选后重新预览并保存，ZIP 中没有 CSV，索引中没有这条附件记录。另用两次冻结 Run 的 55 条记录检验，单页读取 50 条，ZIP 内 CSV 包含全部 55 条。
-- 合成工作副本沿用稿件 v7 和第二次正式答复 `rrev_045F64SQ3CXMB3CTZS4Y3TJQP8`。按包内的纳入标记复算，甲组第 2 版只纳入 C 的 50（n=1），第 3 版纳入 B 的 30 和 C 的 50，均值 40（n=2）。两侧与冻结的 `statistics.json` 一致，首答的 B 句级依据仍归首答。[第二轮返修包](../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/分组观测明细返修交付/第二轮返修包（含甲组观测明细）.zip)
+- 合成工作副本沿用稿件 v7 和第二次正式答复 `rrev_045F64SQ3CXMB3CTZS4Y3TJQP8`。按包内的纳入标记复算，甲组第 2 版只纳入 C 的 50（n=1），第 3 版纳入 B 的 30 和 C 的 50，均值 40（n=2）。两侧与冻结的 `statistics.json` 一致，首答的 B 句级依据仍归首答。第二轮返修包（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/分组观测明细返修交付/第二轮返修包（含甲组观测明细）.zip`）
 
 ---
 
@@ -136,7 +138,7 @@
 
 - 在 Word 原意见的处理项展开「接回 Word 线程追问」，选择上次已发 DOCX、它的返修索引与协作者回件。预览核对已发摘要、采纳稿件、原圈选、Word 线程关系及首次正式答复。Word 保存将样例首答的数字 ID 从 116 改为 21，其段落 ID 与持久 ID 保留。已发件作对照新增 0 条，同一回件确认后只加入 1 条独立追问。Word 自报的线程状态与本地处置各自显示。
 - 工作副本沿用稿件 v7 和三次 Run。第 2、3 次 Run 的观测表第 4 条均为站点 C、50、甲组。第 3 次 Run 甲组纳入 B 的 30 与 C 的 50，均值 40。针对追问的手写答复经现有 Review 采纳。首次答复的 B 句级依据可以从追问回读，并在返修索引中随首次答复记录。
-- 第二轮导出从冻结的协作者 DOCX 追加原生同级回复。Word 16.0 重开两次独立导出，均在原圈选下按顺序显示首答、追问和第二次答复，各一次。返修索引对应实际回件摘要并明确关联第二次正式答复和追问。[第二轮 Word 回件](../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/第二轮交付/带批注答复的研究稿件.docx) · [返修索引](../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/第二轮交付/返修来源与版本索引.json)
+- 第二轮导出从冻结的协作者 DOCX 追加原生同级回复。Word 16.0 重开两次独立导出，均在原圈选下按顺序显示首答、追问和第二次答复，各一次。返修索引对应实际回件摘要并明确关联第二次正式答复和追问。第二轮 Word 回件（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/第二轮交付/带批注答复的研究稿件.docx`） · 返修索引（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods第二轮批注返修/第二轮交付/返修来源与版本索引.json`）
 
 ---
 
@@ -144,7 +146,7 @@
 
 - 在已采纳的 Methods 段打开「查看映射与观测依据」。从稿件保存的确切 Results 及两版对照表引用定位。旧版无匹配时显示查找结果，有匹配的版本可打开原始对照记录。独立 B／Z 小样例中两键均为新增映射，B 有实际纳入记录，Z 没有匹配观测。
 - 合成项目从稿件 v7 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0` 的方法块 `mb_7db026d39619b291180ebe1e8442a069` 直接读取。第 2 版查无 B，第 3 版对照表第 4 条为 B→甲。观测表第 3 条数据记录是含表头的 CSV 第 4 行，记录 B、30。该记录计入第 3 次 Run 的 `statistics.json` 甲组均值 40（有效 n=2）。
-- 作者在意见下确认原 Word 圈选，可选用 Methods 的确切观测，手写回复并绑定其中选定范围。返修索引以正式回复句的绑定连到稿件版本、方法块、对照表版本、观测及 Run 输出。样例在工作副本采用两句回复并只绑定首句，通过现有 Review 采纳。Word 16.0 重开回件确认原批注 20 下有一条正式子回复，署名「研究作者」。重开 Research Room 后按索引中的首句绑定打开了原始观测。工作副本保持格式 59，沿用三次原 Run 和稿件 v7。[回件](../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/带批注答复的研究稿件.docx) · [返修包](../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/Methods证据回复返修包.zip) · [返修索引](../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/返修来源与版本索引.json)
+- 作者在意见下确认原 Word 圈选，可选用 Methods 的确切观测，手写回复并绑定其中选定范围。返修索引以正式回复句的绑定连到稿件版本、方法块、对照表版本、观测及 Run 输出。样例在工作副本采用两句回复并只绑定首句，通过现有 Review 采纳。Word 16.0 重开回件确认原批注 20 下有一条正式子回复，署名「研究作者」。重开 Research Room 后按索引中的首句绑定打开了原始观测。工作副本保持格式 59，沿用三次原 Run 和稿件 v7。回件（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/带批注答复的研究稿件.docx`） · 返修包（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/Methods证据回复返修包.zip`） · 返修索引（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods批注返修/返修来源与版本索引.json`）
 
 ---
 
@@ -152,16 +154,16 @@
 
 - 从「连续换表交付」的稿件 v6 和 Results v5 建立工作副本。在统计表旁打开「补入本次分析的方法说明」，通过表块引用核对第三次运行、输入、准备快照和 `statistics.json`。三次运行方法摘要相同，Methods 段落仍按确切执行引用定位。第二、三次分析使用同一份五行观测、同一分组字段和准备规则。第 3 版对照表增加 B → 甲。
 - 样例取消预览后仍为 v6。确认建议正文后，仅追加一段 Methods，经现有 Review 采纳为同一稿件 v7 `rrev_732XGZ8D14RQH2HN7YRZ0Q3PZ0`。重开后可从原表定位已有方法段。v6 仍可读取，项目沿用原有三次 Run。
-- Word 16.0 重开 v6 和 v7。新段的块级索引指向第三次 Run 的输出和第 2、3 版对照表，来源与运行索引可继续回查确切输入和准备快照。两版统计表的甲组均为 40（n=2），稿件作者说明仍比较第 2、3 版，图仍比较第 1、3 版。[v7 Word 稿件](../../temp/sestina-mean-comparison-b880d5f0/Methods补入交付/第3次运行方法补入研究稿件.docx) · [来源与运行索引](../../temp/sestina-mean-comparison-b880d5f0/Methods补入交付/来源与运行索引.json)
+- Word 16.0 重开 v6 和 v7。新段的块级索引指向第三次 Run 的输出和第 2、3 版对照表，来源与运行索引可继续回查确切输入和准备快照。两版统计表的甲组均为 40（n=2），稿件作者说明仍比较第 2、3 版，图仍比较第 1、3 版。v7 Word 稿件（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods补入交付/第3次运行方法补入研究稿件.docx`） · 来源与运行索引（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Methods补入交付/来源与运行索引.json`）
 
 ---
 
 # 2026-11-27 W03 分组均值图更换新版结果与 Word 交接
 
-- 新工作副本位于 `temp/sestina-mean-comparison-b880d5f0/换源交付/合成站点配对研究`。在同一对照表第2版上只追加 B → 甲，采纳第3版 `rrev_3JVA2GFVWSWCY2SCNMA1T34XQH`。沿用同五行观测、原字段和缺失规则执行一次本地固定描述统计。实际 `statistics.json` 确认总体 34.8（n=5）、甲组 40（n=2），新版缺失分组未出现。项目共有三次 Run。[第三次 Run 的实际输出](../../temp/sestina-mean-comparison-b880d5f0/换源交付/statistics.json)
-- 「更换新版结果」通过 Kernel 筛选已完成且兼容的结果，显示具体 Run 和输出摘要。后继图形保存时核对旧侧的确切来源。甲组原型采用两处标注，分别说明图比较第1版与第3版对照表，以及此次编辑将新版甲组由 50（n=1）改为 40（n=2）。取消后恢复原四行图。确认后按总体、甲、丙、缺失分组顺序保存并经 Review 采纳图形 v3 `rrev_2BPZ4PZ0QQTWDVEQWZN40RH48G`。[新图](../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版分组均值对照图.png)
-- 在原稿的来源更新预览中，样例作者核对两版图形和甲组数值，采用第1版对第3版的图注，填写与新图一致的稿件替代文本。只更新所选图块，其余五块的内容和来源逐块保持。稿件 v5 `rrev_4WSNYG3GEP7Q5GSZMFNND5CV3C` 经现有 Review 采纳。[Word 稿件](../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版对照图研究稿件.docx) · [普通交接包](../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版对照图稿件交接包.zip)
-- Word 16.0 重开新旧两稿。新稿第 3 页甲组旧侧 12（n=2）、新侧 40（n=2），新版缺失分组标为「未出现」且无点。图片替代文本与稿件所填文字相同。来源索引把新图两侧分别连到第一次与第三次 Run 及其确切输出摘要。旧四行图和旧稿均重开，仍显示第二次 Run 的 50（n=1）。Word 沿用稿件图块的「待复核」标记。[新稿图形页](../../temp/sestina-mean-comparison-b880d5f0/换源交付/新稿Word图形页.png) · [来源与运行索引](../../temp/sestina-mean-comparison-b880d5f0/换源交付/来源与运行索引.json)
+- 新工作副本位于 `temp/sestina-mean-comparison-b880d5f0/换源交付/合成站点配对研究`。在同一对照表第2版上只追加 B → 甲，采纳第3版 `rrev_3JVA2GFVWSWCY2SCNMA1T34XQH`。沿用同五行观测、原字段和缺失规则执行一次本地固定描述统计。实际 `statistics.json` 确认总体 34.8（n=5）、甲组 40（n=2），新版缺失分组未出现。项目共有三次 Run。第三次 Run 的实际输出（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/statistics.json`）
+- 「更换新版结果」通过 Kernel 筛选已完成且兼容的结果，显示具体 Run 和输出摘要。后继图形保存时核对旧侧的确切来源。甲组原型采用两处标注，分别说明图比较第1版与第3版对照表，以及此次编辑将新版甲组由 50（n=1）改为 40（n=2）。取消后恢复原四行图。确认后按总体、甲、丙、缺失分组顺序保存并经 Review 采纳图形 v3 `rrev_2BPZ4PZ0QQTWDVEQWZN40RH48G`。新图（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版分组均值对照图.png`）
+- 在原稿的来源更新预览中，样例作者核对两版图形和甲组数值，采用第1版对第3版的图注，填写与新图一致的稿件替代文本。只更新所选图块，其余五块的内容和来源逐块保持。稿件 v5 `rrev_4WSNYG3GEP7Q5GSZMFNND5CV3C` 经现有 Review 采纳。Word 稿件（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版对照图研究稿件.docx`） · 普通交接包（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/第1版与第3版对照图稿件交接包.zip`）
+- Word 16.0 重开新旧两稿。新稿第 3 页甲组旧侧 12（n=2）、新侧 40（n=2），新版缺失分组标为「未出现」且无点。图片替代文本与稿件所填文字相同。来源索引把新图两侧分别连到第一次与第三次 Run 及其确切输出摘要。旧四行图和旧稿均重开，仍显示第二次 Run 的 50（n=1）。Word 沿用稿件图块的「待复核」标记。新稿图形页（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/新稿Word图形页.png`） · 来源与运行索引（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/换源交付/来源与运行索引.json`）
 
 ---
 
@@ -169,7 +171,7 @@
 
 - 从「科研结果图形」重开确切采纳版，恢复两份 Results、组序和图形文字。作者可筛选、重排、预览，再保存为同一图形的后继草稿，经 Review 采纳。仅改图注时预览显示文字变化。隐藏乙和丁后，预览标出隐藏组，按同组同侧比较的原始均值和有效 n 保持一致。两份完整统计可从来源详情读取。
 - 同一稿件的「检查直接来源变化」显示两版组序、稿件现有图注和新图建议图注。更新所选双来源图块时，作者明确选择保留当前图注或采用建议，并保留稿件独立解释。样例采用建议，另外五个稿件块逐块一致。图形从 `rrev_33CSTPJ5WR8CX7ZE2B0VFRV6NF` 追加到 `rrev_2ZXD7ZM2MA2KE864G65S0ES709`，稿件从 `rrev_4QE7JDFJGW89P3CRJGTM33EX8T` 追加到 `rrev_2YKD69JVGGMBAB84YA7DG4FQST`。重开项目可读原有六行图和旧稿。格式仍为 59，沿用原有两次 Run。
-- Word 16.0 重开普通交接稿，第 3 页依次显示总体、甲、丙、缺失分组。总体两侧均为 34.8、n=5，甲组旧版为 12、n=2，新版为 50、n=1，丙组旧侧显示「未出现」。稿件图注以「所选组」开头，来源附录可追到两次 Run 及确切输出摘要。[Word 稿件](../../temp/sestina-mean-comparison-b880d5f0/续修交付/甲组对照图研究稿件.docx) · [普通交接包](../../temp/sestina-mean-comparison-b880d5f0/续修交付/甲组对照图稿件交接包.zip) · [Word 图形页](../../temp/sestina-mean-comparison-b880d5f0/续修交付/Word图形页.png)
+- Word 16.0 重开普通交接稿，第 3 页依次显示总体、甲、丙、缺失分组。总体两侧均为 34.8、n=5，甲组旧版为 12、n=2，新版为 50、n=1，丙组旧侧显示「未出现」。稿件图注以「所选组」开头，来源附录可追到两次 Run 及确切输出摘要。Word 稿件（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/续修交付/甲组对照图研究稿件.docx`） · 普通交接包（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/续修交付/甲组对照图稿件交接包.zip`） · Word 图形页（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/续修交付/Word图形页.png`）
 
 ---
 
@@ -177,7 +179,7 @@
 
 - 「比较两次实际结果」旁可生成分组均值对照图，填写图注和解释，预览、保存并经现有 Review 采纳。图形规格、绘图数据和采纳记录分别保存旧版、新版的确切 Results 来源。总体、缺失分组和各具体组分列。「未出现」和「无有效值」各有标示，均不绘制数值点。
 - 用合成项目的冻结输出在稿件版心比较同行和上下错开。选用上下错开后，旧版圆点和新版方块共用同一数轴，同均值的点和各自有效 n 都可辨认。
-- Windows Research Room 采纳图形 `rrev_33CSTPJ5WR8CX7ZE2B0VFRV6NF`，重开后插入以 Results v3 建立的独立稿件，经 Review 采纳并导出普通交接包。Word 16.0 第 3 页可读到甲组旧版均值 12、n=2，新版均值 50、n=1，丁组两版均值 70、n=1，两个标记均可辨认。Word 来源附录、绘图数据和交接索引可分别追溯两次 Run 及输出摘要。项目保持格式 59，沿用原有两次 Run。[普通交接包](../../temp/sestina-mean-comparison-b880d5f0/分组均值对照图交接包.zip) · [Word 图形页](../../temp/sestina-mean-comparison-b880d5f0/Word图形页.png)
+- Windows Research Room 采纳图形 `rrev_33CSTPJ5WR8CX7ZE2B0VFRV6NF`，重开后插入以 Results v3 建立的独立稿件，经 Review 采纳并导出普通交接包。Word 16.0 第 3 页可读到甲组旧版均值 12、n=2，新版均值 50、n=1，丁组两版均值 70、n=1，两个标记均可辨认。Word 来源附录、绘图数据和交接索引可分别追溯两次 Run 及输出摘要。项目保持格式 59，沿用原有两次 Run。普通交接包（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/分组均值对照图交接包.zip`） · Word 图形页（本机留存 `../../temp/sestina-mean-comparison-b880d5f0/Word图形页.png`）
 
 ---
 
@@ -185,7 +187,7 @@
 
 - 从「返修交付 → 读取正式回复与矩阵」选择「附上含批注答复的 Word 副本」。预览并排显示冻结稿正文圈选、批注原话及所选正式答复，另显示回复版本、当前校准状态和回件署名。无法唯一对应的意见项显示具体原因。
 - 确认预览和署名后，按同一冻结源生成「带批注答复的研究稿件.docx」。返修索引记录文件、源摘要、父批注 ID 和正式回复版本。包内「研究稿件.docx」继续用于正式稿件导出。
-- Windows Research Room 从格式 59 的合成项目两次导出。Word 16.0 重开原稿和两份回件，父批注 52 的正文圈选及原作者保持一致，两份回件各有一条署名「研究作者」的子回复，逐字对应 `rrev_6H8QVGP8S5NH595TAPGVAFFNKC`。原稿可重开且该线程仍无回复。项目沿用原有两次 Run。另在已有回复的已解决线程中确认旧答复与解决状态可保留。[返修包](../../temp/sestina-word-comment-replies-b880d5f0/批注答复返修包.zip) · [Word 重开记录](../../temp/sestina-word-comment-replies-b880d5f0/Word重开记录.json)
+- Windows Research Room 从格式 59 的合成项目两次导出。Word 16.0 重开原稿和两份回件，父批注 52 的正文圈选及原作者保持一致，两份回件各有一条署名「研究作者」的子回复，逐字对应 `rrev_6H8QVGP8S5NH595TAPGVAFFNKC`。原稿可重开且该线程仍无回复。项目沿用原有两次 Run。另在已有回复的已解决线程中确认旧答复与解决状态可保留。返修包（本机留存 `../../temp/sestina-word-comment-replies-b880d5f0/批注答复返修包.zip`） · Word 重开记录（本机留存 `../../temp/sestina-word-comment-replies-b880d5f0/Word重开记录.json`）
 
 ---
 
@@ -193,7 +195,7 @@
 
 - 从 Word 批注创建处理项后，在「关联已采纳的作者修改或现有证据」选择「已采纳的稿件措辞复核」。关联保存被复核稿和承载理由的正式稿、各自的采纳回执、稿件块、复核理由、组别与两份确切输出。打开观测和取消预览只读，关联须由作者确认。
 - Word 16.0 在项目副本的交接稿中对「新版甲组仅包含第 4 条观测」添加批注。Windows Research Room 对同一意见分别读取正文相同的两版，`rrev_6SNMRWBM8B2G0Y9CPMCDW56Q7E` 无可选复核，`rrev_47YDXHBDRX81X5P48ETPCMN4QV` 提供甲组复核。旧版甲组第 1、2 条转入新版丙组，第 4 条由旧版缺失分组转入新版甲组。Results v3 原理由随其原句读取。
-- 选中手写回复整句并确认依据，经现有 Review 正式采纳矩阵和逐条回复。包内「逐条回复.md」以句级绑定 ID 对接「返修来源与版本索引.json」，可回查同一批注及两版稿件与输出。重开后可再读甲组观测。改写回复句后草稿待校准，原绑定保留在历史中，原正式回复仍可导出并查到同一依据。项目格式为 59，沿用原有两次 Run。[本地返修包](../../temp/sestina-word-opinion-b880d5f0/稿件措辞复核返修包.zip) · [Windows 与 Word 流程记录](../../temp/sestina-word-opinion-b880d5f0/research-room-opinion-report.json)
+- 选中手写回复整句并确认依据，经现有 Review 正式采纳矩阵和逐条回复。包内「逐条回复.md」以句级绑定 ID 对接「返修来源与版本索引.json」，可回查同一批注及两版稿件与输出。重开后可再读甲组观测。改写回复句后草稿待校准，原绑定保留在历史中，原正式回复仍可导出并查到同一依据。项目格式为 59，沿用原有两次 Run。本地返修包（本机留存 `../../temp/sestina-word-opinion-b880d5f0/稿件措辞复核返修包.zip`） · Windows 与 Word 流程记录（本机留存 `../../temp/sestina-word-opinion-b880d5f0/research-room-opinion-report.json`）
 
 ---
 
@@ -201,7 +203,7 @@
 
 - 在「研究稿件」的作者说明旁打开「复核稿件现句」。并列读取整稿现句和冻结 Results 原句，原理由列在 Results 原句下。可以查看两份确切输出及组内逐条观测。打开、预览和取消均为只读。作者选择组别和两份输出、填写新理由后可保存候选，经 Review 追加同一份正式稿。正文和所选依据变化后须重新预览，同一保存请求复用候选。
 - Windows Research Room 从第二次 Word 采纳的正式稿 `rrev_6SNMRWBM8B2G0Y9CPMCDW56Q7E` 接续。甲组旧版第 1、2 条转入新版丙组，第 4 条从旧版缺失分组转入新版甲组。已有缺失值用例中，丁组两版有效样本数为 0，仍可读取第 5 条。合成样例保留「仅」并采纳新理由，新正式稿为 `rrev_47YDXHBDRX81X5P48ETPCMN4QV`。
-- Word 16.0 实际打开包内「研究稿件.docx」。来源附录与「来源与运行索引.json」在同一稿件块记录作者对现句措辞的判断、甲组和两份输出。统计表来自新版 Run，甲组有效样本数为 1、均值为 50。回看复核前的正式稿仍待复核，后续改句保存的草稿也重新待复核。Results v3 原句和原理由可按原版本回查，Word 两次采纳历史仍可读取。项目保持格式 59，全程沿用原有两次 Run。[交接包](../../temp/sestina-manuscript-word-review-dc07643d/研究稿件交接包.zip) · [Windows 与 Word 流程记录](../../temp/sestina-manuscript-word-review-dc07643d/research-room-manuscript-review-report.json)
+- Word 16.0 实际打开包内「研究稿件.docx」。来源附录与「来源与运行索引.json」在同一稿件块记录作者对现句措辞的判断、甲组和两份输出。统计表来自新版 Run，甲组有效样本数为 1、均值为 50。回看复核前的正式稿仍待复核，后续改句保存的草稿也重新待复核。Results v3 原句和原理由可按原版本回查，Word 两次采纳历史仍可读取。项目保持格式 59，全程沿用原有两次 Run。交接包（本机留存 `../../temp/sestina-manuscript-word-review-dc07643d/研究稿件交接包.zip`） · Windows 与 Word 流程记录（本机留存 `../../temp/sestina-manuscript-word-review-dc07643d/research-room-manuscript-review-report.json`）
 
 ---
 
@@ -209,7 +211,7 @@
 
 - 在「研究稿件 → 外部改稿回流」恢复同一冻结候选。逐项显示待处理、草稿选择、无法确认或曾正式采纳的确切版本。可直接打开该历史稿，三方比较仍读取当前正式稿。打开和取消均为只读。
 - 选中余下的 Word 修订时，按冻结段落和范围核对当前文字与块的来源关系。定位唯一且无重叠时，整段预览以当前正式稿为底并标出增文。重叠或歧义标在具体修订处，交给原有三方合并。保存前重核正式版本和预览，重试复用同一候选，作者通过原有 Review 采纳。项目格式仍为 59。
-- Windows Research Room 在「合成站点配对研究」副本重开原返回件，只选「仅」，预览、保存、Review 采纳后重开。当前正文为「两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。」第一次采纳稿仍显示「不同记录」及未插入「仅」的原段，第二次采纳只关联「仅」。说明待复核，Results v3 理由仍归属原句，甲组为 1 条、均值 50，项目仍是原来的两次 Run。中断保存的草稿也在重试中得到复用。[Windows 流程记录](../../temp/sestina-word-continue-1d2bd68a/research-room-word-revisions-report.json)
+- Windows Research Room 在「合成站点配对研究」副本重开原返回件，只选「仅」，预览、保存、Review 采纳后重开。当前正文为「两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组仅包含第 4 条观测。」第一次采纳稿仍显示「不同记录」及未插入「仅」的原段，第二次采纳只关联「仅」。说明待复核，Results v3 理由仍归属原句，甲组为 1 条、均值 50，项目仍是原来的两次 Run。中断保存的草稿也在重试中得到复用。Windows 流程记录（本机留存 `../../temp/sestina-word-continue-1d2bd68a/research-room-word-revisions-report.json`）
 
 ---
 
@@ -217,7 +219,7 @@
 
 - 从「研究稿件」打开「外部改稿回流」。解析器 1.0.10 从与确切导出版本相符的 DOCX 读取作者段落的文字插入、删除和替换。每项建议可追溯到冻结文件、导出版本、书签、原文范围和删增文字。跨段移动、歧义定位、统计表及生成的来源附录仍显示待处理原因。旧候选按原解析版本读取，项目格式仍为 59。
 - 逐项勾选后可预览整段。本地有同期改写时，沿用原文、当前正式稿和所选外部建议的三方对照。保存生成候选，相同保存请求复用结果，正式采纳经原有 Review 追加稿件版本。重开候选可回查当次所选修订。
-- Word 保存并重开后，首处替换在 XML 中由紧邻的「不同记录」增文和「不同观测」删文组成，「仅」是另一处增文。Windows Research Room 只采纳首处。重开后正文为「两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组包含第 4 条观测。」第二处仍可在外部候选查看。说明待复核，原 Results v3 的作者理由仍附于原句。甲组有效样本数为 1、均值为 50，项目沿用原有两次 Run。[Word 返回件](../../temp/sestina-word-revisions-7ae33262/word-attempt2/word-edited-manuscript.docx) · [桌面流程记录](../../temp/sestina-word-revisions-7ae33262/research-room-word-revisions-report.json)
+- Word 保存并重开后，首处替换在 XML 中由紧邻的「不同记录」增文和「不同观测」删文组成，「仅」是另一处增文。Windows Research Room 只采纳首处。重开后正文为「两版甲组由不同记录构成。旧版甲组包含第 1、2 条观测，新版甲组包含第 4 条观测。」第二处仍可在外部候选查看。说明待复核，原 Results v3 的作者理由仍附于原句。甲组有效样本数为 1、均值为 50，项目沿用原有两次 Run。Word 返回件（本机留存 `../../temp/sestina-word-revisions-7ae33262/word-attempt2/word-edited-manuscript.docx`） · 桌面流程记录（本机留存 `../../temp/sestina-word-revisions-7ae33262/research-room-word-revisions-report.json`）
 
 ---
 
@@ -225,7 +227,7 @@
 
 - 「研究稿件」可选择已采纳的 Results v3 建整稿。作者说明旁按块显示所用 Results 版本、复核针对的版本、作者选择、所选组、理由和确切运行输出。Kernel 从 `resultMaterialRef` 和 `sourceBlockId` 重读原说明及其复核记录，继续使用格式 59。旧稿沿用保存的来源与状态。
 - 「检查直接来源变化」会并列显示旧 Results 原句、整稿现句与新版已复核原句。只选择作者说明时，保留改写会沿用原来源并标为待复核，采用新版会一起更新正文和复核依据。稿件草稿通过原有 Review 正式采纳。
-- 用同一个合成副本在本轮隔离 Windows 构建中建立并重开 v3 稿，随后在 v2 稿中手改、预览并保留，再采用 v3 经 Review 采纳。包内 Word 实际打开，正文、来源附录和索引已对照原 `report.json`。甲组统计表的有效样本数 1、均值 50 只引用新 Run，作者说明引用原有两次 Run。项目仍有这两次 Run。[交接包](../../temp/sestina-w03-manuscript-6GZKHk/研究稿件交接包.zip) · [桌面流程记录](../../temp/sestina-w03-manuscript-6GZKHk/manuscript-report.json)
+- 用同一个合成副本在本轮隔离 Windows 构建中建立并重开 v3 稿，随后在 v2 稿中手改、预览并保留，再采用 v3 经 Review 采纳。包内 Word 实际打开，正文、来源附录和索引已对照原 `report.json`。甲组统计表的有效样本数 1、均值 50 只引用新 Run，作者说明引用原有两次 Run。项目仍有这两次 Run。交接包（本机留存 `../../temp/sestina-w03-manuscript-6GZKHk/研究稿件交接包.zip`） · 桌面流程记录（本机留存 `../../temp/sestina-w03-manuscript-6GZKHk/manuscript-report.json`）
 
 ---
 
@@ -233,7 +235,7 @@
 
 - 「比较两次实际结果」的组别行可分页「查看本组观测」，按同一观测表的逻辑记录号对应两次 Run，显示分组、分析值、均值纳入状态和两版来源记录。
 - 当前已采纳的 Results v2 可从作者说明旁复核原句，选择保留旧版范围、改写后引用新版，或锁定两次实际输出和所选组。确认预览后生成候选，通过原有 Review 追加修订。
-- Windows Research Room 在合成副本上查到甲组旧版为第 1、2 条，新版为第 4 条，并采纳同一 Results 的 v3。重开后 v2 仍可回看原句、旧来源和待复核状态，v3 显示新句、甲组、作者理由和两次输出。统计表继续引用新 Run，项目仍有原来的两次 Run。[桌面流程记录](../../temp/sestina-w03-author-statement-KtstXZ/report.json)
+- Windows Research Room 在合成副本上查到甲组旧版为第 1、2 条，新版为第 4 条，并采纳同一 Results 的 v3。重开后 v2 仍可回看原句、旧来源和待复核状态，v3 显示新句、甲组、作者理由和两次输出。统计表继续引用新 Run，项目仍有原来的两次 Run。桌面流程记录（本机留存 `../../temp/sestina-w03-author-statement-KtstXZ/report.json`）
 
 ---
 
@@ -257,7 +259,7 @@
 
 - 完整的 2026-11-24 W03 补丁已应用到 `codex/source-integration-20261003` 主工作树。54 个文件通过反向检查，项目最高格式为 59，HEAD 仍为 `9d501357`。W06 和项目导航的既有改动保留在当前工作树。
 - 本机第一次 `pnpm start` 被 pnpm 的自动重装要求拦住。用进程内的 `pnpm_config_verify_deps_before_run=warn` 复用已有依赖，并用 `SESTINA_PYTHON_BUILD_SOURCE` 指向已安装的 CPython 3.12.10 后，构建完成。对同一构建的两次启动只改变 Electron 的 `windowsHide`，去掉它后 Research Room 可见。修正后的 `pnpm start` 无调试或 GPU 参数，实际显示「打开研究项目」，并经 Windows 原生目录选择器打开合成项目，进入研究任务列表。
-- 同一构建的可见 Electron 窗口用隔离测试配置完成 `original-analysis` → Results → 本次运行使用的派生表 → 预览第 2 版 `new-reference.csv` → 取消。5 条观测中新匹配 1 条、失去匹配 1 条、补入值改变 2 条、未变 1 条。取消后仍选中旧 Run `run_263e6383-3c00-4573-9d32-ca1a696860eb` 和原派生版本 `rrev_73SD8WVG9BSDR95SCDXH5ZMWZV`。合成项目的 `state.sqlite` 摘要一致。见 [桌面预览截图](../../temp/w03-impact-20261123/evidence/resume-20261124/windows-20261125/Results-impact.png)。
+- 同一构建的可见 Electron 窗口用隔离测试配置完成 `original-analysis` → Results → 本次运行使用的派生表 → 预览第 2 版 `new-reference.csv` → 取消。5 条观测中新匹配 1 条、失去匹配 1 条、补入值改变 2 条、未变 1 条。取消后仍选中旧 Run `run_263e6383-3c00-4573-9d32-ca1a696860eb` 和原派生版本 `rrev_73SD8WVG9BSDR95SCDXH5ZMWZV`。合成项目的 `state.sqlite` 摘要一致。见 桌面预览截图（本机留存 `../../temp/w03-impact-20261123/evidence/resume-20261124/windows-20261125/Results-impact.png`）。
 - 主进程在首屏就绪前区分资源、导航、preload、渲染进程和超时失败。临时移开构建中的 `client/index.html` 后，Windows 实际显示「无法打开研究室」和「读取首页资源失败（ENOENT）」及「退出」按钮。对话框关闭后进程退出码为 1，首页已按原摘要恢复。
 - 主树的 W03 定向测试 3 项、首屏测试 8 项、桌面和客户端 TypeScript 检查通过。
 
