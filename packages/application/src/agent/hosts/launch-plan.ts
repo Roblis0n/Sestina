@@ -24,7 +24,7 @@ export function createHostLaunchPlan(
       "--session-dir",
       `${root}/sessions`,
     ];
-    if (version === "0.99.1") {
+    if (version === "0.99.1" || version === "1.12.0") {
       args.push("--no-context-files", "--no-approve", "--offline");
       executionBoundary = "no_tools";
     }

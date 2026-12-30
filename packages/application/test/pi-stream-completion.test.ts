@@ -190,7 +190,7 @@ it("records an interrupted managed response as unknown after a single dispatch",
     };
     const scope = parseAgentScope({ ...scopeInput, provider: { ...scopeInput.provider, endpoint: origin + "/v1/chat/completions" },
       managedPi: { schemaVersion: "1.0.0", maxTokens: 200000, maxDurationMs: 300000 },
-      host: { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host",
+      host: { schemaVersion: "1.0.0", product: "pi-cli", version: "1.12.0", mode: "supervised_host",
         executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
         credentialScope: "sestina_parent_lease", retention: "host_managed_unknown", execution },
     });

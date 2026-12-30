@@ -204,8 +204,8 @@ if(identity.platform === "win32" && identity.arch === "x64") {
   for(const path of windowsResources) if(!expected.has('/'+path)) throw Error("desktop_windows_runtime_missing");
   const piIdentity=identity.windowsPiRuntime;
   if(!piIdentity||piIdentity.root!=="native/windows-pi"||piIdentity.manifest!=="runtime-manifest.json"||
-    piIdentity.piVersion!=="0.99.1"||piIdentity.nodeVersion!=="24.13.0"||
-    piIdentity.piSourceCommit!=="d86654abb8862e201933517d6f1fce9f88dd117f"||
+    piIdentity.piVersion!=="1.12.0"||piIdentity.nodeVersion!=="24.13.0"||
+    piIdentity.piSourceCommit!=="145f6b3a1f9239e82e587ad60a17290227ae1b55"||
     ![piIdentity.manifestSha256,piIdentity.nodeSha256,piIdentity.dependencyLockSha256,piIdentity.identitySha256].every(value=>/^[a-f0-9]{64}$/.test(value)))
     throw Error("desktop_windows_pi_identity_invalid");
   const piRoot=join(resources,"native/windows-pi"), piManifestPath=join(piRoot,piIdentity.manifest),
@@ -214,11 +214,11 @@ if(identity.platform === "win32" && identity.arch === "x64") {
     piManifest.piVersion!==piIdentity.piVersion||piManifest.nodeVersion!==piIdentity.nodeVersion||
     piManifest.piSourceCommit!==piIdentity.piSourceCommit||piManifest.nodeSha256!==piIdentity.nodeSha256||
     piManifest.dependencyLockSha256!==piIdentity.dependencyLockSha256||piManifest.identitySha256!==piIdentity.identitySha256||
-    piManifest.piArchive!=="https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-0.99.1.tgz"||
-    piManifest.piIntegrity!=="sha512-cWUrTOqA5M73cOYMgsh9PlhDrsBhavd+n5kVY6F7BGbGl1RjqCteVCoeVMVqhngoGACVDyw1tbLjajL8l9jrHg=="||
+    piManifest.piArchive!=="https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.12.0.tgz"||
+    piManifest.piIntegrity!=="sha512-DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ=="||
     piManifest.nodeArchiveSha256!=="ca2742695be8de44027d71b3f53a4bdb36009b95575fe1ae6f7f0b5ce091cb88"||
     piIdentity.nodeSha256!=="d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11"||
-    piIdentity.dependencyLockSha256!=="4fa10fb8203078b595f6280105c26d8a92708f4a613138e48ca86b99f160a1e5"||
+    piIdentity.dependencyLockSha256!=="f83721dd0c776f6cb8c80957940aaac91e43631d53cf64dd8cb596f8ac0e9615"||
     !Array.isArray(piManifest.files)||!piManifest.files.length||piManifest.files.length>8190)
     throw Error("desktop_windows_pi_manifest_invalid");
   const piSeen=new Set();

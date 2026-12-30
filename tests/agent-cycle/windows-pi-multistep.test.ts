@@ -151,7 +151,7 @@ it.each(["completed", "resume", "budget", "unauthorized_tool", "unauthorized_sou
 it("requires explicit managed Pi task scope and retains strict preview requirements", async () => {
   const f = await agentFixture();
   try {
-    const host = { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host",
+    const host = { schemaVersion: "1.0.0", product: "pi-cli", version: "1.12.0", mode: "supervised_host",
       executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
       credentialScope: "sestina_parent_lease", retention: "host_managed_unknown",
       execution: { schemaVersion: "2.0.0", boundary: "windows_lpac_brokered_v1", configurationId: "synthetic",

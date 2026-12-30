@@ -1,5 +1,5 @@
-// Sestina-owned adapter for the pinned Pi coding-agent 0.99.1 public extension
-// API (source d86654abb8862e201933517d6f1fce9f88dd117f). No upstream code copied.
+// Sestina-owned adapter for the pinned Pi coding-agent 1.12.0 public extension
+// API (source 145f6b3a1f9239e82e587ad60a17290227ae1b55). No upstream code copied.
 // Its bytes are included in the consent-bound Windows runtime digest.
 // Explicit --tools allowlist with --no-extensions --no-builtin-tools.
 export default async function (pi) {

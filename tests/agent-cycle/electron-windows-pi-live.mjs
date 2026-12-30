@@ -28,7 +28,7 @@ const MATERIAL_TEXT =
   "A组：2,4,6；B组：6,9,12。均为虚构观察值，未随机分配；数值差异不能证明因果关系。";
 const GOAL =
   "仅计算两组观察值的算术平均数及B−A，并严格保留限制：均为虚构观察值、未随机分配、不能证明因果关系。";
-const PI_VERSION = "0.99.1";
+const PI_VERSION = "1.12.0";
 const NODE_VERSION = "24.13.0";
 const REQUEST_BUDGET = 1;
 const OUTPUT_TOKENS = 512;

@@ -30,7 +30,7 @@ afterAll(() => {
   if (oldTmp === undefined) delete process.env.TMP; else process.env.TMP = oldTmp;
 });
 
-it.skipIf(process.platform !== "win32")("runs actual isolated Welch, adopts a local Results draft and selectively updates it only after another real analysis", async () => {
+it.runIf(process.platform === "win32" || process.platform === "linux")("runs actual isolated Welch, adopts a local Results draft and selectively updates it only after another real analysis", async () => {
   const f = await agentFixture(false, JSON.stringify(firstRows), "data.json"), service = new AnalysisJobService(f.runs);
   let blobPath: string | undefined, savedBlob: Buffer | undefined;
   try {

@@ -387,7 +387,7 @@ function syntheticManagedHost(origin = "http://127.0.0.1:8123") {
   return {
     schemaVersion: "1.0.0" as const,
     product: "pi-cli" as const,
-    version: "0.99.1",
+    version: "1.12.0",
     mode: "supervised_host" as const,
     executableDigest: kernelHash("synthetic-pi-executable"),
     configDigest: kernelHash("synthetic-pi-config"),

@@ -175,7 +175,7 @@ if (target === "win32" && architecture === "x64") {
   const runtimeManifest = JSON.parse(runtimeManifestBytes.toString("utf8"));
   if (
     runtimeManifest.schemaVersion !== "1.0.0" ||
-    runtimeManifest.piVersion !== "0.99.1" ||
+    runtimeManifest.piVersion !== "1.12.0" ||
     runtimeManifest.nodeVersion !== "24.13.0" ||
     !Array.isArray(runtimeManifest.files) ||
     !runtimeManifest.files.some(

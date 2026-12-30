@@ -192,7 +192,7 @@ const verifyInstalledPi = async (resourcesPath) => {
   const identity = JSON.parse(asar.extractFile(join(installedResources, 'app.asar'), 'dist/identity.json').toString('utf8'));
   const expected = identity.windowsPiRuntime;
   assert.ok(expected); assert.equal(expected.root, 'native/windows-pi'); assert.equal(expected.manifestSha256, sha256(manifestBytes));
-  assert.equal(manifest.piVersion, '0.99.1'); assert.equal(manifest.nodeVersion, '24.13.0'); assert.equal(runtime.nodeSha256, sha256(await readFile(join(piRuntimeRoot, 'node.exe'))));
+  assert.equal(manifest.piVersion, '1.12.0'); assert.equal(manifest.nodeVersion, '24.13.0'); assert.equal(runtime.nodeSha256, sha256(await readFile(join(piRuntimeRoot, 'node.exe'))));
   for (const item of manifest.files) {
     assert.match(item.path, /^[A-Za-z0-9@._/-]+$/); assert.ok(!item.path.startsWith('/') && !item.path.split('/').some((part) => !part || ['.', '..'].includes(part)));
     assert.match(item.sha256, /^[a-f0-9]{64}$/); const file = resolve(piRuntimeRoot, item.path); assert.ok(within(piRuntimeRoot, file));

@@ -105,7 +105,7 @@ export const HOST_PROTOCOL_VERSIONS: Partial<
   Record<HostProduct, readonly string[]>
 > = {
   "codex-cli": ["0.155.0-alpha.16.4", "0.159.0-alpha.7"],
-  "pi-cli": ["0.84.4", "0.87.0", "0.99.1"],
+  "pi-cli": ["0.84.4", "0.87.0", "0.99.1", "1.12.0"],
   antigravity: ["1.2.11"],
   "claude-code-cli": ["2.1.285"],
   "grok-build": ["1.0.44"],

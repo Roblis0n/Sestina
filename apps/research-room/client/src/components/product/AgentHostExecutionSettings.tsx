@@ -136,7 +136,7 @@ export function AgentHostExecutionSettings({
         {networkEnabled && (
           <>
             <p>
-              {windowsPi ? say("独立 Pi 0.99.1：当前接受 https://api.openai.com，或明确标记的 http://127.0.0.1:端口 合成工程服务。子进程没有直接网络权限；由主进程核对批准正文后发送一次请求，凭证保留在主进程内存中。订阅登录未接通。", "Standalone Pi 0.99.1 accepts https://api.openai.com or an explicitly labeled http://127.0.0.1:port synthetic engineering service. The child has no direct network access. The main process checks the approved body and sends one request, keeping credentials in memory. Subscription login is unavailable.") : say(
+              {windowsPi ? say("独立 Pi 1.12.0：当前接受 https://api.openai.com，或明确标记的 http://127.0.0.1:端口 合成工程服务。子进程没有直接网络权限；由主进程核对批准正文后发送一次请求，凭证保留在主进程内存中。订阅登录未接通。", "Standalone Pi 1.12.0 accepts https://api.openai.com or an explicitly labeled http://127.0.0.1:port synthetic engineering service. The child has no direct network access. The main process checks the approved body and sends one request, keeping credentials in memory. Subscription login is unavailable.") : say(
                 "当前只接受已核验配方的官方来源：Codex 使用 api.openai.com；Claude 使用 api.anthropic.com；Grok 使用 api.x.ai；Pi 可使用这三者或 generativelanguage.googleapis.com。Antigravity 使用 generativelanguage.googleapis.com，其代理兼容性尚未验证，属于实验性配方。其他来源未启用。",
                 "Current recipes accept exact official origins only: Codex uses api.openai.com; Claude uses api.anthropic.com; Grok uses api.x.ai; Pi supports these or generativelanguage.googleapis.com. Antigravity uses generativelanguage.googleapis.com with experimental, unverified proxy compatibility. Other origins remain unavailable.",
               )}

@@ -9,7 +9,7 @@ async function managedFixture(maxTokens = 200000, outbound = true) {
   const f = await agentFixture(outbound);
   const scope = parseAgentScope({ ...f.scope, provider: { ...f.scope.provider, locality: "external" },
     managedPi: { schemaVersion: "1.0.0", maxTokens, maxDurationMs: 300000 },
-    host: { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host", executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
+    host: { schemaVersion: "1.0.0", product: "pi-cli", version: "1.12.0", mode: "supervised_host", executableDigest: kernelHash("synthetic"), configDigest: kernelHash("synthetic"),
       credentialScope: "sestina_parent_lease", retention: "host_managed_unknown", execution: { schemaVersion: "2.0.0", boundary: "windows_lpac_brokered_v1", configurationId: "synthetic",
         requestedModel: "synthetic", runtimeDigest: kernelHash("synthetic"), network: { origin: "http://127.0.0.1:8123", maxConnections: 1, maxBytes: 1048576, maxDurationMs: 30000 },
         authentication: { kind: "broker", variable: "OPENAI_API_KEY", credentialId: "synthetic", generation: 1 } } } });

@@ -88,7 +88,7 @@ describe("installed Windows Pi discovery", () => {
       stageWindowsPiRuntime(source, join(source, "nested-target")),
     ).rejects.toThrow("windows_pi_runtime_destination_rejected");
     await expect(readFile(join(source, "runtime-identity.json"), "utf8")).resolves.toContain(
-      '"piVersion": "0.99.1"',
+      '"piVersion": "1.12.0"',
     );
   });
 
@@ -216,7 +216,7 @@ describe("installed Windows Pi discovery", () => {
         }
         expect(manifest).toMatchObject({
           schemaVersion: "1.0.0",
-          piVersion: "0.99.1",
+          piVersion: "1.12.0",
           nodeVersion: "24.13.0",
         });
         expect(manifest.files.map((file) => file.path)).toEqual(

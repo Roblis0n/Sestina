@@ -90,14 +90,14 @@ export async function captureWindowsHost(installation: HostInstallation, args: s
 
 /** Real no-model get_state round trip; any fetch during discovery fails closed. */
 export async function probeWindowsPiProtocol(installation: HostInstallation, parent: string) {
-  if (installation.product !== "pi-cli" || installation.version !== "0.99.1") agentFail("host_version_unsupported");
+  if (installation.product !== "pi-cli" || installation.version !== "1.12.0") agentFail("host_version_unsupported");
   const root = await mkdtemp(join(parent, "rpc-")), wire = new WindowsHostWire();
-  const session = new HostLifecycleSession("pi-cli", "0.99.1", wire, 15000);
+  const session = new HostLifecycleSession("pi-cli", "1.12.0", wire, 15000);
   wire.onTransport(() => { throw Error("host_probe_network_forbidden"); });
   try {
     const identity = await windowsHostIsolationIdentity();
     if (!identity.runtimeDigest) agentFail("host_execution_boundary_unavailable");
-    const plan = createHostLaunchPlan("pi-cli", "0.99.1", root);
+    const plan = createHostLaunchPlan("pi-cli", "1.12.0", root);
     await wire.launch({ installation, root, args: [...plan.args, "--provider", "sestina", "--model", "synthetic-probe", "--thinking", "off"],
       model: "synthetic-probe", origin: "http://127.0.0.1:9", runtimeDigest: identity.runtimeDigest,
       assetsDigest: (await windowsHostSnapshot(installation)).digest, timeoutMs: 15000, beforeExecute() { /* No research task or credential in this probe. */ } });

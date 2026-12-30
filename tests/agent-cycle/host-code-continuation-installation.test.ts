@@ -533,6 +533,22 @@ describe("known installed host launchers", () => {
       "host_runtime_paths_rejected",
     );
   });
+  it("pins the new Pi bundle without granting access to removed Chord or esbuild dependencies", async () => {
+    const f = await pi();
+    const file = join(f.pkg, "package.json");
+    const info = JSON.parse(await readFile(file, "utf8"));
+    info.version = "1.12.0";
+    delete info.dependencies["@earendil-works/chord"];
+    Object.assign(info.dependencies, { "cross-spawn": "7.1.2", "brace-expansion": "5.0.12", minimatch: "11.0.13", undici: "8.12.4", semver: "7.8.6" });
+    await put(file, JSON.stringify(info));
+    await put(join(f.pkg, "dist/bundle/chunks/runtime.js"), 'import "jiti";\n');
+    const target = await resolveHostCommandTarget("pi-cli", f.command);
+    expect(target.runtimeReadPaths).toContain(join(f.modules, "jiti/dist/jiti.cjs"));
+    expect(target.runtimeReadPaths?.some(p => /chord|esbuild/.test(p))).toBe(false);
+    info.dependencies["cross-spawn"] = "7.0.6";
+    await put(file, JSON.stringify(info));
+    await expect(resolveHostCommandTarget("pi-cli", f.command)).rejects.toThrow("host_version_unsupported");
+  });
   it("rejects missing required dependencies and unverified dependency additions", async () => {
     const f = await pi(),
       manifest = join(f.modules, "@earendil-works/chord/package.json");

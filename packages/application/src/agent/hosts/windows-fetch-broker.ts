@@ -70,7 +70,7 @@ export class WindowsFetchBroker {
     if (body.model !== execution.requestedModel || body.stream !== true || body.max_tokens !== 4096 || !Array.isArray(body.messages) || body.messages.length !== 2)
       agentFail("host_request_mismatch");
     const [system, user] = body.messages.map(message => kernelRecord(message, ["role", "content"]));
-    const expectedSystem = `${WINDOWS_PI_SYSTEM_PROMPT}\n\n<cwd>\n${root.replaceAll("\\", "/")}\n</cwd>`;
+    const expectedSystem = `${WINDOWS_PI_SYSTEM_PROMPT}\n\n<model>\nYou are powered by the model ${execution.requestedModel} (provider: sestina).\n</model>\n\n<cwd>\n${root.replaceAll("\\", "/")}\n</cwd>`;
     if (system?.role !== "system" || system.content !== expectedSystem || user?.role !== "user") agentFail("host_request_mismatch");
     const part = Array.isArray(user.content) && user.content.length === 1 ? kernelRecord(user.content[0], ["type", "text"]) : null;
     const content = typeof user.content === "string" ? user.content : part?.type === "text" ? part.text : null;

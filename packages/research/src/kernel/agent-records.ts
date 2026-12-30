@@ -294,7 +294,7 @@ export function parseAgentRecord(input: unknown): AgentRecord {
         "contextIsolation",
       ]);
       if (
-        !["pi-embedded-0.87.0", "pi-windows-managed-0.99.1", "external-handoff"].includes(
+        !["pi-embedded-0.87.0", "pi-windows-managed-0.99.1", "pi-windows-managed-1.12.0", "external-handoff"].includes(
           String(instance.adapter),
         ) ||
         instance.contextIsolation !== "per_task"
@@ -303,7 +303,8 @@ export function parseAgentRecord(input: unknown): AgentRecord {
       const scope = parseAgentScope(p.scope);
       if (p.analysisOwner !== undefined && typeof p.analysisOwner !== "boolean")
         agentFail("invalid_record");
-      if (instance.adapter === "pi-windows-managed-0.99.1") {
+      if (instance.adapter === "pi-windows-managed-0.99.1" || instance.adapter === "pi-windows-managed-1.12.0") {
+        if (instance.adapter !== "pi-windows-managed-" + (scope.host?.version ?? agentFail("invalid_record"))) agentFail("invalid_record");
         const identity = kernelRecord(instance.identity, ["kind", "host"]);
         if (!scope.managedPi || identity.kind !== "managed_host" || kernelHash(identity.host) !== kernelHash(scope.host)) agentFail("invalid_record");
       } else if (instance.adapter === "pi-embedded-0.87.0") {

@@ -10,29 +10,35 @@ import {
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-const PI_VERSION = "0.99.1";
+const PI_VERSION = "1.12.0";
 const NODE_VERSION = "24.13.0";
 const NODE_SHA256 =
   "d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11";
 const LOCK_SHA256 =
-  "4fa10fb8203078b595f6280105c26d8a92708f4a613138e48ca86b99f160a1e5";
+  "f83721dd0c776f6cb8c80957940aaac91e43631d53cf64dd8cb596f8ac0e9615";
 const PI_LICENSE_SHA256 =
-  "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48";
+  "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7";
 const NODE_LICENSE_SHA256 =
   "b4c7840e841ab8f14543646bd941d01a459fb0f8ce1249244341b2a63272ca79";
 const PI_LAUNCHER_SHA256 =
   "e79626f2dd6f94aa45d30f3fa63cd84319a6eefcd150b353cfaf274366926774";
-const PI_SOURCE_COMMIT = "d86654abb8862e201933517d6f1fce9f88dd117f";
+const PI_SOURCE_COMMIT = "145f6b3a1f9239e82e587ad60a17290227ae1b55";
 const PI_ARCHIVE =
-  "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-0.99.1.tgz";
+  "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.12.0.tgz";
 const PI_INTEGRITY =
-  "sha512-cWUrTOqA5M73cOYMgsh9PlhDrsBhavd+n5kVY6F7BGbGl1RjqCteVCoeVMVqhngoGACVDyw1tbLjajL8l9jrHg==";
+  "sha512-DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ==";
 const PI_PATCH = {
   id: "sestina-readonly-settings-1",
-  source: "Pi 0.99.1 FileSettingsStorage",
+  source: "Pi 1.12.0 FileSettingsStorage",
   originalSha256:
-    "b858ce2c4ddbfa1594142e39d7b6ebce328010e116c08db9663602cd26171425",
-  sha256: "3d4fc00d57c62b78f9cb5f007beb39b3e6879afff3d3cdb5810c8d035d50fcf1",
+    "b09a8ea00185618da5f1327528d330c9db9a18f73eb6dcbb15d94bf26f8cbbcb",
+  sha256: "1ba22e1812e06a02c65340cd261e059d414b2dbbf8f7d9ee6b2e4985f8bf7b90",
+};
+const TRUST_PATCH = {
+  id: "sestina-absent-trust-1",
+  source: "Pi 1.12.0 ProjectTrustStore",
+  originalSha256: "e10bfdd3dc41b90f5369f088e6d54bf682b7bcf076b1b9046e48be10e343d8fe",
+  sha256: "c921d969019e18b35bbfd10119cc9c3794ebc5cb5493213fbabe1bfb73888502",
 };
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -159,11 +165,12 @@ async function sourceFiles(runtimeRoot) {
     sha(piLicenseBytes) !== PI_LICENSE_SHA256 ||
     sha(nodeLicenseBytes) !== NODE_LICENSE_SHA256 ||
     !Array.isArray(identity.patches) ||
-    identity.patches.length !== 1 ||
-    identity.patches[0]?.id !== PI_PATCH.id ||
-    identity.patches[0]?.source !== PI_PATCH.source ||
-    identity.patches[0]?.originalSha256 !== PI_PATCH.originalSha256 ||
-    identity.patches[0]?.sha256 !== PI_PATCH.sha256
+    identity.patches.length !== 2 ||
+    [PI_PATCH, TRUST_PATCH].some((patch, index) =>
+      identity.patches[index]?.id !== patch.id ||
+      identity.patches[index]?.source !== patch.source ||
+      identity.patches[index]?.originalSha256 !== patch.originalSha256 ||
+      identity.patches[index]?.sha256 !== patch.sha256)
   )
     throw Error("windows_pi_runtime_identity_mismatch");
 
@@ -179,12 +186,21 @@ async function sourceFiles(runtimeRoot) {
     pi.bin?.pi !== "dist/bundle/cli.js" ||
     sha(await readFile(join(root, piRelative, "dist/bundle/cli.js"))) !==
       PI_LAUNCHER_SHA256 ||
-    pi.dependencies?.["@earendil-works/chord"] !== "^0.99.1" ||
+    pi.dependencies?.["@earendil-works/chord"] !== undefined ||
+    pi.dependencies?.["cross-spawn"] !== "7.1.2" ||
+    pi.dependencies?.["brace-expansion"] !== "5.0.12" ||
+    pi.dependencies?.minimatch !== "11.0.13" ||
+    pi.dependencies?.semver !== "7.8.6" ||
+    pi.dependencies?.undici !== "8.12.4" ||
     pi.dependencies?.["@silvia-odwyer/photon-node"] !== "0.3.4" ||
     pi.dependencies?.jiti !== "2.7.0"
   )
     throw Error("windows_pi_package_identity_mismatch");
 
+  for (const [chunk, patch] of [["chunk-I52WLI6L.js", PI_PATCH], ["chunk-CFLQIQSB.js", TRUST_PATCH]]) {
+    if (sha(await readFile(join(root, piRelative, "dist/bundle/chunks", chunk))) !== patch.sha256)
+      throw Error("windows_pi_patch_mismatch");
+  }
   const files = new Set([
     "node.exe",
     "package-lock.json",
@@ -247,14 +263,6 @@ async function sourceFiles(runtimeRoot) {
     return metadata;
   };
 
-  const chordRelative = `${piRelative}/node_modules/@earendil-works/chord`;
-  await addPackage({
-    relativePath: chordRelative,
-    name: "@earendil-works/chord",
-    version: "0.99.1",
-    dependencies: { esbuild: "0.28.2" },
-    trees: ["dist"],
-  });
   const photonRelative = `${piRelative}/node_modules/@silvia-odwyer/photon-node`;
   await addPackage({
     relativePath: photonRelative,
@@ -278,26 +286,6 @@ async function sourceFiles(runtimeRoot) {
     trees: ["lib", "dist"],
     licensePaths: ["LICENSE"],
   });
-  const esbuildRelative = `${piRelative}/node_modules/esbuild`;
-  const esbuild = await addPackage({
-    relativePath: esbuildRelative,
-    name: "esbuild",
-    version: "0.28.2",
-    dependencies: {},
-    packageFiles: ["lib/main.js"],
-    licensePaths: ["LICENSE.md"],
-  });
-  if (esbuild.optionalDependencies?.["@esbuild/win32-x64"] !== "0.28.2")
-    throw Error("windows_pi_dependency_identity_mismatch");
-  await addPackage({
-    relativePath: `${piRelative}/node_modules/@esbuild/win32-x64`,
-    name: "@esbuild/win32-x64",
-    version: "0.28.2",
-    dependencies: {},
-    packageFiles: ["esbuild.exe"],
-  });
-  packages.at(-1).licenseFiles = [`${esbuildRelative}/LICENSE.md`];
-
   const licenses = [
     {
       name: "Node.js",
@@ -383,7 +371,7 @@ export async function stageWindowsPiRuntime(runtimeRoot, destination) {
     nodeSha256: NODE_SHA256,
     dependencyLockSha256: lockSha256,
     identitySha256,
-    patches: [PI_PATCH],
+    patches: [PI_PATCH, TRUST_PATCH],
     packages: inspected.packages,
     files: inspected.files,
   };

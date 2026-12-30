@@ -56,7 +56,7 @@ async function createExecutionCheckpoint(checkpoint: string) {
   } finally { await jobs.quiesce(); await f.close(); }
 }
 
-it.skipIf(process.platform !== "win32")("carries one actual prospective OLS run through adopted target evidence, selected manuscript update and revision ZIP", async () => {
+it.runIf(process.platform === "win32" || process.platform === "linux")("carries one actual prospective OLS run through adopted target evidence, selected manuscript update and revision ZIP", async () => {
   const configuredCheckpoint = process.env.SESTINA_OLS_DELIVERY_CHECKPOINT;
   const checkpoint = configuredCheckpoint ? resolve(configuredCheckpoint) : await mkdtemp(join(tmpdir(), "sestina-ols-delivery-checkpoint-"));
   let root: string | undefined;

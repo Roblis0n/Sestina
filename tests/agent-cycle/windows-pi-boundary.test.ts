@@ -50,7 +50,7 @@ it("final broker recheck rejects changed destination, body, model, extra headers
     network: { origin: "http://127.0.0.1:9", maxConnections: 1, maxBytes: 65536, maxDurationMs: 1000 },
     authentication: { kind: "broker" as const, variable: "OPENAI_API_KEY" as const, credentialId: "synthetic", generation: 1 } };
   const original = { model: "synthetic", stream: true, max_tokens: 4096,
-    messages: [{ role: "system", content: `${WINDOWS_PI_SYSTEM_PROMPT}\n\n<cwd>\nC:/synthetic\n</cwd>` }, { role: "user", content: prompt }] };
+    messages: [{ role: "system", content: `${WINDOWS_PI_SYSTEM_PROMPT}\n\n<model>\nYou are powered by the model synthetic (provider: sestina).\n</model>\n\n<cwd>\nC:/synthetic\n</cwd>` }, { role: "user", content: prompt }] };
   for (const mutation of ["recipient", "body", "model", "headers", "revocation", "pipe_closed"]) {
     const frames: unknown[] = []; let sent = 0;
     const broker = new WindowsFetchBroker({ execution, prompt, root, credential: () => "synthetic",

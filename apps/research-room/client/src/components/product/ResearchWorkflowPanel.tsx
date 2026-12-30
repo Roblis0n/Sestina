@@ -732,7 +732,7 @@ export function ResearchWorkflowPanel({
   const executionIdentity = kind === "analysis"
     ? say("现有离线分析执行路径", "Existing offline analysis path")
     : managedPiWorkflow
-      ? say("Windows 独立 Pi 0.99.1 · 受管多步", "Windows standalone Pi 0.99.1 · managed multi-step")
+      ? say("Windows 独立 Pi 1.12.0 · 受管多步", "Windows standalone Pi 1.12.0 · managed multi-step")
       : executionHost === "pi-cli"
         ? say("已选择 Windows 独立 Pi；需要受管多步授权", "Windows standalone Pi selected; managed multi-step approval is required")
         : executionHost

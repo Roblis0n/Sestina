@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { patchWindowsPi } from "./lib/windows-pi-runtime.mjs";
+import { patchWindowsPi, patchWindowsPiTrust } from "./lib/windows-pi-runtime.mjs";
 import { isWindowsPiPrepared } from "./lib/windows-pi-package.mjs";
 
 const root = resolve(import.meta.dirname, ".."), directory = join(root, "runtimes/pi-windows");
-const nodeVersion = "24.13.0", piVersion = "0.99.1";
+const nodeVersion = "24.13.0", piVersion = "1.12.0";
 const archiveHash = "ca2742695be8de44027d71b3f53a4bdb36009b95575fe1ae6f7f0b5ce091cb88";
 const executableHash = "d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11";
 const archiveUrl = `https://nodejs.org/dist/v${nodeVersion}/node-v${nodeVersion}-win-x64.zip`;
@@ -50,16 +50,16 @@ const metadata = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
 if (metadata.version !== piVersion) throw Error("pi_version_mismatch");
 const identity = {
   schemaVersion: "1.0.0", piVersion, nodeVersion,
-  piSourceCommit: "d86654abb8862e201933517d6f1fce9f88dd117f",
-  piSource: "https://github.com/earendil-works/pi/tree/d86654abb8862e201933517d6f1fce9f88dd117f",
-  piArchive: "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-0.99.1.tgz",
-  piIntegrity: "sha512-cWUrTOqA5M73cOYMgsh9PlhDrsBhavd+n5kVY6F7BGbGl1RjqCteVCoeVMVqhngoGACVDyw1tbLjajL8l9jrHg==",
+  piSourceCommit: "145f6b3a1f9239e82e587ad60a17290227ae1b55",
+  piSource: "https://github.com/earendil-works/pi/tree/145f6b3a1f9239e82e587ad60a17290227ae1b55",
+  piArchive: "https://registry.npmjs.org/@earendil-works/pi-coding-agent/-/pi-coding-agent-1.12.0.tgz",
+  piIntegrity: "sha512-DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ==",
   piLicense: "MIT", nodeArchive: archiveUrl, nodeArchiveSha256: archiveHash,
   nodeSha256: sha(await readFile(join(directory, "node.exe"))),
   dependencyLockSha256: sha(await readFile(join(directory, "package-lock.json"))),
   piLicenseSha256: sha(await readFile(join(directory, "PI-LICENSE"))),
   nodeLicenseSha256: sha(await readFile(join(directory, "NODE-LICENSE"))),
-  patches: [await patchWindowsPi(directory)],
+  patches: [await patchWindowsPi(directory), await patchWindowsPiTrust(directory)],
 };
 await writeFile(join(directory, "runtime-identity.json"), JSON.stringify(identity, null, 2) + "\n");
 console.log(`Prepared Pi ${piVersion} / Node ${nodeVersion}: ${join(pkg, "dist/bundle/cli.js")}`);

@@ -15,7 +15,7 @@ import { join, resolve, dirname, relative, sep, isAbsolute } from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 const area = await mkdtemp(join(root, '.tmp/agent-cycle/windows-pi-team-ui-'));
 let project = join(area, '合成多步研究'); await mkdir(project);
-const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_0.99.1_local_synthetic', requests: [], screenshots: [], errors: [] };
+const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_1.12.0_local_synthetic', requests: [], screenshots: [], errors: [] };
 const installedExecutable = process.env.SESTINA_TEST_INSTALLED_EXECUTABLE && resolve(process.env.SESTINA_TEST_INSTALLED_EXECUTABLE);
 const installedResources = installedExecutable && join(dirname(installedExecutable), 'resources');
 const piRuntimeRoot = installedResources && join(installedResources, 'native', 'windows-pi');
@@ -54,7 +54,7 @@ const verifyInstalledPi = async (resourcesPath) => {
   assert.equal(expected.manifestSha256, sha256(await readFile(join(piRuntimeRoot, "runtime-manifest.json"))));
   assert.equal(expected.identitySha256, sha256(await readFile(join(piRuntimeRoot, "runtime-identity.json"))));
   assert.equal(manifest.schemaVersion, "1.0.0");
-  assert.equal(manifest.piVersion, "0.99.1");
+  assert.equal(manifest.piVersion, "1.12.0");
   assert.equal(manifest.nodeVersion, "24.13.0");
   assert.equal(manifest.piVersion, runtime.piVersion);
   assert.equal(manifest.nodeVersion, runtime.nodeVersion);

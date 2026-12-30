@@ -102,13 +102,13 @@ async function regular(path: string) {
 async function metadata(
   root: string,
   name: string,
-  version: string,
+  version: string | readonly string[],
 ): Promise<Metadata> {
   const path = join(root, "package.json"),
     stat = await regular(path);
   if (stat.size > 65_536) agentFail("host_runtime_assets_too_large");
   const value = object(JSON.parse(await readFile(path, "utf8")) as unknown);
-  if (value.name !== name || value.version !== version)
+  if (value.name !== name || typeof value.version !== "string" || (typeof version === "string" ? value.version !== version : !version.includes(value.version)))
     agentFail("host_version_unsupported");
   return value;
 }
@@ -363,7 +363,11 @@ async function piTarget(
 ): Promise<HostCommandTarget> {
   const deps = object(meta.dependencies);
   if (
-    deps["@earendil-works/chord"] !== "^0.99.1" ||
+    (meta.version === "1.12.0"
+      ? deps["@earendil-works/chord"] !== undefined ||
+        deps["cross-spawn"] !== "7.1.2" || deps["brace-expansion"] !== "5.0.12" ||
+        deps.undici !== "8.12.4" || deps.minimatch !== "11.0.13" || deps.semver !== "7.8.6"
+      : deps["@earendil-works/chord"] !== "^0.99.1") ||
     deps["@silvia-odwyer/photon-node"] !== "0.3.4" ||
     deps.jiti !== "2.7.0"
   )
@@ -380,7 +384,7 @@ async function piTarget(
     ["dist/core/export-html", /[.](?:html|css|js)$/],
   ] as const)
     await assets.optionalTree(root, join(root, path), extension);
-  // These are the external packages in the exact 0.99.1 bundle build. All other
+  // These are the external packages of the pinned bundles. All other
   // Pi dependencies are already bundled; traversing the entire npm tree would
   // expose unrelated packages and installation state unnecessarily.
   const recipes: {
@@ -413,6 +417,8 @@ async function piTarget(
     },
   ];
   for (const recipe of recipes) {
+    // Only the earlier Pi bundle uses Chord and its esbuild accelerator.
+    if (recipe.name === "@earendil-works/chord" && meta.version === "1.12.0") continue;
     const pkg = await dependency(root, recipe.name);
     if (!pkg) agentFail("host_version_unsupported");
     const value = await metadata(pkg, recipe.name, recipe.version);
@@ -534,7 +540,7 @@ export async function resolveHostCommandTarget(
       !root.endsWith(`${sep}${recipe.name.split("/").join(sep)}`)
     )
       agentFail("host_version_unsupported");
-    const meta = await metadata(root, recipe.name, recipe.version);
+    const meta = await metadata(root, recipe.name, recipe === PI ? [PI.version, "1.12.0"] : recipe.version);
     const bin = object(meta.bin);
     if (
       meta.type !== "module" ||

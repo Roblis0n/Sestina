@@ -59,7 +59,7 @@ const managedPi = {
 const host = {
   schemaVersion: "1.0.0",
   product: "pi-cli",
-  version: "0.99.1",
+  version: "1.12.0",
   mode: "supervised_host",
   executableDigest: kernelHash("synthetic pi executable"),
   configDigest: kernelHash("synthetic pi configuration"),

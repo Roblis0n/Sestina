@@ -13,7 +13,7 @@ it("Windows Pi cannot receive a grant without the exact outbound preview hash", 
   const f = await agentFixture();
   try {
     const run = f.runs.create({ requestId: "windows-preview", projectSessionId: "session-1", goal: "Synthetic preview binding",
-      scope: { ...f.scope, provider: { ...f.scope.provider, locality: "external" }, host: { schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host",
+      scope: { ...f.scope, provider: { ...f.scope.provider, locality: "external" }, host: { schemaVersion: "1.0.0", product: "pi-cli", version: "1.12.0", mode: "supervised_host",
         executableDigest: "a".repeat(64), configDigest: "b".repeat(64), credentialScope: "sestina_parent_lease", retention: "host_managed_unknown",
         execution: { schemaVersion: "2.0.0", boundary: "windows_lpac_brokered_v1", runtimeDigest: "c".repeat(64),
           configurationId: "synthetic", requestedModel: "synthetic-model", network: { origin: "http://127.0.0.1:18181", maxConnections: 1, maxBytes: 1048576, maxDurationMs: 1000 },
@@ -56,7 +56,7 @@ it("real pinned Pi RPC and provider SSE produce a public result through the LPAC
   try {
     const probe = await probeHost("pi-cli", resolve("runtimes/pi-windows/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"));
     await releaseHostProbe(probe.root);
-    expect(probe.installation.version).toBe("0.99.1");
+    expect(probe.installation.version).toBe("1.12.0");
     const auth = { kind: "broker" as const, variable: "OPENAI_API_KEY" as const, credentialId: "synthetic-lease", generation: 1 };
     const provider: HostExecutionConfigurationProvider = {
       describe: async () => ({ configurationId: "synthetic-config", requestedModel: "synthetic-model", runtimeReadPaths: [],

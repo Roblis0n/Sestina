@@ -65,6 +65,11 @@ describe("public preview repository contract", () => {
     for (const expected of [
       "windows-2025",
       "target: win32-x64",
+      "SESTINA_PYTHON_BUILD_SOURCE=",
+      "python-version: \"3.12.10\"",
+      "node apps/desktop/node_modules/electron/install.js",
+      "bash scripts/prepare-linux-ci.sh",
+      "GlobalFonts.has('Noto Sans SC')",
       "macos-15",
       "target: darwin-arm64",
       "ubuntu-24.04",
@@ -72,6 +77,10 @@ describe("public preview repository contract", () => {
       "node scripts/run-desktop-workflow.mjs",
     ]) {
       expect(workflow).toContain(expected);
+    }
+    const prerequisites = readFileSync(resolve(root, "scripts/prepare-linux-ci.sh"), "utf8");
+    for (const required of ["bubblewrap", "util-linux", "fonts-noto-cjk", "unshare --user --map-root-user --net", "--size", "sha256sum --check"]) {
+      expect(prerequisites).toContain(required);
     }
     expect(workflow).not.toContain("pnpm verify:platform");
     expect(workflow.match(/run: pnpm verify:public/g)).toHaveLength(1);

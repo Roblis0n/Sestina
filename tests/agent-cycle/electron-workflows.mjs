@@ -489,7 +489,7 @@ const inspectSelection = async (form, kind) => {
       await page.evaluate(() => {
         document.documentElement.style.fontSize = "200%";
       });
-      await expect(form.getByRole("status")).toContainText("Pi 0.99.1");
+      await expect(form.getByRole("status")).toContainText("Pi 1.12.0");
       await expect(form.getByRole("status")).toContainText(
         en ? "single Agent" : "单 Agent",
       );
@@ -1212,7 +1212,7 @@ try {
     errors,
     semanticQuality: "synthetic_only",
     arbitraryCode: "unsupported",
-    host: managedPi ? "independent_pi_0.99.1" : "embedded_pi",
+    host: managedPi ? "independent_pi_1.12.0" : "embedded_pi",
     runs: { claims: claims.id, screening: screening.id },
     partialReviewId: partialReview.id,
     workflowRuns,

@@ -236,7 +236,7 @@ describe("S07 workflow renderer contracts", () => {
       onReview: () => undefined,
     };
     const markup = renderToStaticMarkup(createElement(ResearchWorkflowPanel, props));
-    expect(markup).toContain("Windows standalone Pi 0.99.1");
+    expect(markup).toContain("Windows standalone Pi 1.12.0");
     expect(markup).toContain("single Agent");
     expect(markup).toContain("No embedded Provider is configured");
 

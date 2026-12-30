@@ -38,7 +38,7 @@ it("rejects stale multi-column confirmation and retains the exact prepared plan"
   } finally {await f.close();}
 });
 
-it.skipIf(process.platform !== "win32")("executes and checks the separate OLS artifact in the actual managed Windows Python boundary", async () => {
+it.runIf(process.platform === "win32" || process.platform === "linux")("executes and checks the separate OLS artifact in the actual managed Python boundary", async () => {
   const parsed=parseAnalysisMethod(method), result=await runIsolatedAnalysis({text,format:"json",method:parsed});
   expect(result.status,JSON.stringify({reason:result.reason,log:result.safeLog,evidence:result.isolationEvidence})).toBe("completed");
   expect(result.isolationEvidence).toMatchObject({support:"supported",evidence:"verified_local"});

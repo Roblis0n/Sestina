@@ -16,7 +16,7 @@ export function hostAuthenticationRecipe(
     model = configuration.requestedModel;
   if (!auth || !model) agentFail("host_authentication_required");
   if (auth.kind === "broker") {
-    if (product !== "pi-cli" || version !== "0.99.1" || auth.variable !== "OPENAI_API_KEY" || configuration.network.maxConnections !== 1 ||
+    if (product !== "pi-cli" || version !== "1.12.0" || auth.variable !== "OPENAI_API_KEY" || configuration.network.maxConnections !== 1 ||
       !(configuration.network.origin === "https://api.openai.com" || /^http:\/\/127\.0\.0\.1:\d+$/.test(configuration.network.origin)))
       agentFail("host_authentication_recipient_mismatch");
     args.push("--provider", "sestina", "--model", model, "--thinking", "off", "--api-key", "sestina-broker-placeholder");
@@ -31,7 +31,7 @@ export function hostAuthenticationRecipe(
   if (origins[auth.variable] !== configuration.network.origin)
     agentFail("host_authentication_recipient_mismatch");
   if (product === "pi-cli") {
-    if (version !== "0.99.1") agentFail("host_authentication_unavailable");
+    if (version !== "0.99.1" && version !== "1.12.0") agentFail("host_authentication_unavailable");
     const providers: Record<string, string> = {
       OPENAI_API_KEY: "openai",
       ANTHROPIC_API_KEY: "anthropic",

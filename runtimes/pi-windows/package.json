@@ -4,6 +4,6 @@
   "private": true,
   "description": "Project-local independent Pi CLI; prepared with scripts/prepare-windows-pi.mjs",
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "0.99.1"
+    "@earendil-works/pi-coding-agent": "1.12.0"
   }
 }

@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '../..');
 const area = await mkdtemp(join(root, '.tmp/agent-cycle/windows-pi-managed-ui-'));
 const project = join(area, '合成多步研究'); await mkdir(project);
-const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_0.99.1_local_synthetic', requests: [], screenshots: [], errors: [] };
+const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_1.12.0_local_synthetic', requests: [], screenshots: [], errors: [] };
 let hold = false, held, fixtureError;
 const server = createServer(async (req, res) => {
   try {

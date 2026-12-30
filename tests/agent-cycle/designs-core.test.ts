@@ -47,7 +47,7 @@ function managedHost() {
   return {
     schemaVersion: "1.0.0" as const,
     product: "pi-cli" as const,
-    version: "0.99.1",
+    version: "1.12.0",
     mode: "supervised_host" as const,
     executableDigest: kernelHash("synthetic-design-core-managed-pi"),
     configDigest: kernelHash("synthetic-design-core-pi-config"),

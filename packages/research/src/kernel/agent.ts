@@ -241,7 +241,7 @@ export function parseAgentHost(input: unknown): AgentHostSelection {
   kernelText(h.version, 128); kernelSha(h.executableDigest); kernelSha(h.configDigest);
   if (h.execution !== undefined) parseAgentHostExecution(h.execution);
   if (h.credentialScope !== ((h.execution as AgentHostExecution | undefined)?.boundary === "windows_lpac_brokered_v1" ? "sestina_parent_lease" : "isolated_host_owned")) agentFail("permission_denied");
-  if (h.execution && (h.execution as AgentHostExecution).boundary === "windows_lpac_brokered_v1" && (h.product !== "pi-cli" || h.version !== "0.99.1")) agentFail("permission_denied");
+  if (h.execution && (h.execution as AgentHostExecution).boundary === "windows_lpac_brokered_v1" && (h.product !== "pi-cli" || (h.version !== "0.99.1" && h.version !== "1.12.0"))) agentFail("permission_denied");
   return h as unknown as AgentHostSelection;
 }
 export interface AgentScope {
@@ -597,7 +597,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     );
     if (m.maxTokens < 1 || m.maxDurationMs < 1000 ||
       (v.host as AgentHostSelection | undefined)?.execution?.boundary !== "windows_lpac_brokered_v1" ||
-      (v.host as AgentHostSelection | undefined)?.product !== "pi-cli" || (v.host as AgentHostSelection | undefined)?.version !== "0.99.1" ||
+      (v.host as AgentHostSelection | undefined)?.product !== "pi-cli" || !["0.99.1", "1.12.0"].includes((v.host as AgentHostSelection | undefined)?.version ?? "") ||
       !managedWorkflowAllowed ||
       (v.context as AgentContextScope | undefined)?.compression === "model_summary") agentFail("permission_denied");
     managedPi = m as unknown as NonNullable<AgentScope["managedPi"]>;
@@ -629,7 +629,7 @@ export function parseAgentScope(input: unknown): AgentScope {
     const managedWindowsPi = Boolean(
       managedPi &&
       (v.host as AgentHostSelection | undefined)?.product === "pi-cli" &&
-      (v.host as AgentHostSelection | undefined)?.version === "0.99.1" &&
+      ["0.99.1", "1.12.0"].includes((v.host as AgentHostSelection | undefined)?.version ?? "") &&
       (v.host as AgentHostSelection | undefined)?.execution?.boundary ===
         "windows_lpac_brokered_v1",
     );

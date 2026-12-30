@@ -89,9 +89,9 @@ export async function installationIdentity(
       ),
       runtimeAssets: assets,
     }),
-    credentialScope: isolation.kind === "windows_lpac_brokered_v1" && product === "pi-cli" && installation.version === "0.99.1" ? "sestina_parent_lease" : "isolated_host_owned",
+    credentialScope: isolation.kind === "windows_lpac_brokered_v1" && product === "pi-cli" && installation.version === "1.12.0" ? "sestina_parent_lease" : "isolated_host_owned",
     retention: "host_managed_unknown",
-    ...(isolation.kind !== "unverified" && (isolation.kind !== "windows_lpac_brokered_v1" || (product === "pi-cli" && installation.version === "0.99.1"))
+    ...(isolation.kind !== "unverified" && (isolation.kind !== "windows_lpac_brokered_v1" || (product === "pi-cli" && installation.version === "1.12.0"))
       ? {
           execution: {
             schemaVersion: isolation.kind === "windows_lpac_brokered_v1" ? "2.0.0" as const : "1.0.0" as const,
@@ -302,7 +302,7 @@ export class ProcessHostRunConnection implements HostRunPort {
       const wire = this.windowsWire = new WindowsHostWire();
       const bridge = managed ? new ManagedPiBridge(managed, assertCurrent, value => { this.assertSafeOutput(value); }, () => { this.cancel(); wire.terminate(); }) : undefined;
       if (managed) {
-        // 0.99.1 --no-tools excludes extension tools as well. The explicit
+        // 1.12.0 --no-tools excludes extension tools as well. The explicit
         // allowlist plus --no-builtin-tools admits only our registered tools.
         plan.args[plan.args.indexOf("--no-tools")] = "--no-builtin-tools";
         plan.args.push("--tools", managed.tools.scope().tools.join(","), "--extension", join(this.root, "pi-managed.mjs"));

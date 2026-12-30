@@ -716,12 +716,12 @@ export class KernelApplicationApi implements KernelApplicationPort {
         const host = v.hostProduct === undefined ? undefined : await this.#hosts.selection(v.hostProduct as HostProduct);
         const managedSingleAgentWorkflow = ["claim_check", "screening", "evidence_matrix", "literature_draft", "results_draft", "opinion_decompose", "opinion_reply", "design_draft", "manuscript_draft"].includes(workflow?.kind ?? "");
         if (v.managedPi !== undefined && workflow && (!managedSingleAgentWorkflow || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");
-        if (v.managedPi !== undefined && workflow && (host?.product !== "pi-cli" || host.version !== "0.99.1" || host.execution?.boundary !== "windows_lpac_brokered_v1")) agentFail("host_capability_missing");
-        if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single" && !(v.managedPi && host.product === "pi-cli" && host.version === "0.99.1" && host.execution?.boundary === "windows_lpac_brokered_v1")))) agentFail("host_capability_missing");
+        if (v.managedPi !== undefined && workflow && (host?.product !== "pi-cli" || host.version !== "1.12.0" || host.execution?.boundary !== "windows_lpac_brokered_v1")) agentFail("host_capability_missing");
+        if (host && (local || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single" && !(v.managedPi && host.product === "pi-cli" && host.version === "1.12.0" && host.execution?.boundary === "windows_lpac_brokered_v1")))) agentFail("host_capability_missing");
         if(!local&&!host&&!this.options.agentTransport)agentFail("provider_unavailable");
         if (v.analysis !== undefined && (v.analysis !== true || !v.managedPi || host?.product !== "pi-cli" || (v.collaboration && (v.collaboration as {mode?:string}).mode !== "single"))) agentFail("permission_denied");
         if (v.teamAnalysis !== undefined && typeof v.teamAnalysis !== "boolean") agentFail("permission_denied");
-        if (teamAnalysis && (v.analysis === true || !v.managedPi || host?.product !== "pi-cli" || host.version !== "0.99.1" || host.execution?.boundary !== "windows_lpac_brokered_v1" || !v.collaboration || (v.collaboration as {mode?:string}).mode === "single")) agentFail("permission_denied");
+        if (teamAnalysis && (v.analysis === true || !v.managedPi || host?.product !== "pi-cli" || host.version !== "1.12.0" || host.execution?.boundary !== "windows_lpac_brokered_v1" || !v.collaboration || (v.collaboration as {mode?:string}).mode === "single")) agentFail("permission_denied");
         const workflowTools = workflow?.kind === "design_draft" ? ["read_source", "save_candidate"]
           : workflow?.kind === "results_draft" ? ["save_candidate", ...RESULTS_TOOLS]
           : workflow?.kind === "opinion_decompose" ? ["read_source", "save_candidate"]

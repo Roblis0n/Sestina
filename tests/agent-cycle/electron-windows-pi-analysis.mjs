@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, '../..');
 await mkdir(join(root, ".tmp/agent-cycle"), { recursive: true });
 const area = await mkdtemp(join(root, '.tmp/agent-cycle/windows-pi-analysis-ui-'));
 const project = join(area, '合成分析研究'); await mkdir(project);
-const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_0.99.1_local_synthetic', requests: [], screenshots: [], errors: [] };
+const report = { passed: false, stage: 'launch', evidence: 'built_electron_independent_pi_1.12.0_local_synthetic', requests: [], screenshots: [], errors: [] };
 let fixtureError;
 const method = { schemaVersion: '1.0.0', id: 'descriptive-statistics', version: '1.0.0', variables: { subject: 'subject', group: 'group', value: 'value' }, missing: 'exclude_value_keep_record', duplicates: 'subject_group_value_keep_first', seed: 0 };
 const inputPath = join(area, '合成分析.json');

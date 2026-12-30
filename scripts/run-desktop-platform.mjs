@@ -849,7 +849,7 @@ try {
       piReport.completedRun == null ||
       piReport.reviewId == null ||
       piReport.reviewSnapshot?.status !== "draft" ||
-      piReport.hostCapability?.version !== "0.99.1" ||
+      piReport.hostCapability?.version !== "1.12.0" ||
       piReport.hostCapability?.start?.support !== "supported" ||
       piReport.hostCapability?.start?.evidence !== "probed_synthetic" ||
       piReport.requestEvidence?.cancelledRequestSocketClosed !== true ||

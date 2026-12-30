@@ -104,7 +104,7 @@ describe("S07 workflow text remains within every child material grant", () => {
     expect(parseWorkflowInput(reply).kind).toBe("opinion_reply");
     const managedPi = { schemaVersion: "1.0.0", maxTokens: 10000, maxDurationMs: 60000 };
     const host = {
-      schemaVersion: "1.0.0", product: "pi-cli", version: "0.99.1", mode: "supervised_host",
+      schemaVersion: "1.0.0", product: "pi-cli", version: "1.12.0", mode: "supervised_host",
       executableDigest: kernelHash("synthetic executable"), configDigest: kernelHash("synthetic config"),
       credentialScope: "sestina_parent_lease", retention: "host_managed_unknown",
       execution: {

@@ -744,7 +744,7 @@ export class KernelRuns {
     return { ...f, taskId: key, agentId: String(task.payload.ownerAgentId) };
   }
   private taskInstance(scope: AgentScope) {
-    return scope.managedPi ? { adapter: "pi-windows-managed-0.99.1", identity: { kind: "managed_host", host: scope.host }, contextIsolation: "per_task" } : { adapter: "pi-embedded-0.87.0", identity: { kind: "managed_provider", provider: scope.provider }, contextIsolation: "per_task" };
+    return scope.managedPi ? { adapter: "pi-windows-managed-" + (scope.host?.version ?? agentFail("invalid_record")), identity: { kind: "managed_host", host: scope.host }, contextIsolation: "per_task" } : { adapter: "pi-embedded-0.87.0", identity: { kind: "managed_provider", provider: scope.provider }, contextIsolation: "per_task" };
   }
   initializeTeam(f: AgentFence) {
     const run = this.assertFence(f);

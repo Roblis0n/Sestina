@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { AnalysisJobService, configureWindowsAnalysisRuntime, KernelApplicationApi, LOCAL_ANALYSIS_PROVIDER } from "@sestina/application";
 import { WORKFLOW_TOOL_LIMITS, kernelHash } from "@sestina/core";
+import * as linux from "../../packages/application/src/research-workflows/analysis-isolation-linux.js";
 import * as windows from "../../packages/application/src/research-workflows/analysis-isolation-windows.js";
 import { verifyOlsSourceSnapshot } from "../../packages/core/src/kernel-analysis-source-proof.js";
 import type { AnalysisExecutionIdentityInput } from "@sestina/core";
@@ -147,7 +148,7 @@ it("creates a separately authorized common model through the application adapter
   } finally {await api.quiesce();api.close();await f.close();}
 },60000);
 
-it.skipIf(process.platform!=="win32")("uses the common records in both actual LPAC jobs and resumes only the failed column",async()=>{
+it.runIf(process.platform === "win32" || process.platform === "linux")("uses the common records in both actual isolated Python jobs and resumes only the failed column",async()=>{
   const f=await agentFixture(false,JSON.stringify(rows),"common-real.json"),service=new AnalysisJobService(f.runs);
   try {
     const {source,preview:prepare}=originalPair(f),preview=prepare();
@@ -159,8 +160,12 @@ it.skipIf(process.platform!=="win32")("uses the common records in both actual LP
     const leftResult=(job(leftDone).payload.result as {outcome:{status:string;statistics:Parameters<typeof assertReference>[0] & {excludedRows:number;ols:{n:number}}}}).outcome;
     expect(leftResult,JSON.stringify(leftResult)).toMatchObject({status:"completed",statistics:{excludedRows:2,ols:{n:22}}});
     assertReference(leftResult.statistics,0);
-    const evidence=(await windows.probeWindowsAnalysis()).environment;
-    const failure=vi.spyOn(windows,"runWindowsIsolatedCode").mockResolvedValueOnce({status:"failed",reason:"synthetic_failure",exitCode:1,signal:null,artifacts:[],safeLog:[],evidence:{support:"supported",evidence:"verified_local",reason:null,profileDigest:"0".repeat(64),platform:"win32/x64",backend:"sestina-windows-lpac/1.0.0",environment:evidence}});
+    const evidence = await (process.platform === "win32" ? windows.probeWindowsAnalysis() : linux.probeAnalysisIsolation());
+    expect(evidence).toMatchObject({ support: "supported", evidence: "verified_local" });
+    const injected = { status: "failed" as const, reason: "synthetic_failure", exitCode: 1, signal: null, artifacts: [], safeLog: [], evidence };
+    const failure = process.platform === "win32"
+      ? vi.spyOn(windows, "runWindowsIsolatedCode").mockResolvedValueOnce(injected)
+      : vi.spyOn(linux, "runLinuxIsolatedCode").mockResolvedValueOnce(injected);
     const failed=create(1,"common-right-failed"),failedDone=await execute(failed); failure.mockRestore();
     expect(failedDone.run).toMatchObject({status:"paused",lastError:"synthetic_failure"});
     expect((job(failedDone).payload.result as {outcome:{status:string}}).outcome.status).toBe("failed");

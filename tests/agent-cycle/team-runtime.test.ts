@@ -95,7 +95,7 @@ it("does not wake a completed coordinator for a persisted analysis approval", as
       host: {
         schemaVersion: "1.0.0",
         product: "pi-cli",
-        version: "0.99.1",
+        version: "1.12.0",
         mode: "supervised_host",
         executableDigest: "a".repeat(64),
         configDigest: "b".repeat(64),
@@ -796,7 +796,7 @@ it("reads one current tool scope for each outbound request tool projection", asy
       host: {
         schemaVersion: "1.0.0",
         product: "pi-cli",
-        version: "0.99.1",
+        version: "1.12.0",
         mode: "supervised_host",
         executableDigest: kernelHash("synthetic-host"),
         configDigest: kernelHash("synthetic-config"),

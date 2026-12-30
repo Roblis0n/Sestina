@@ -52,16 +52,13 @@ jobs:
         with:
           node-version: "24.13.0"
           cache: pnpm
-      - name: Install Linux isolation and figure prerequisites
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap util-linux fonts-noto-cjk fontconfig
-          test -x /usr/bin/bwrap
-          test -x /usr/bin/python3
-          test -x /usr/bin/unshare
-          fc-match -f '%{family}\n' 'Noto Sans CJK SC' | grep -F 'Noto Sans CJK SC'
-          unshare --user --map-root-user --net -- /usr/bin/true
+      - name: Install verified Linux isolation and figure prerequisites
+        run: bash scripts/prepare-linux-ci.sh
       - run: pnpm install --frozen-lockfile
+      - name: Check the renderer and required font in Node
+        working-directory: packages/core
+        run: |
+          node -e "const {GlobalFonts}=require('@napi-rs/canvas'); if (!GlobalFonts.has('Noto Sans SC')) throw Error('Noto Sans SC not available to Canvas');"
       - run: pnpm verify:public
         env:
           SESTINA_VERIFICATION_OUTPUT: .tmp/shared-public
@@ -82,7 +79,7 @@ jobs:
           - target: darwin-arm64
             runner: macos-15
           - target: linux-x64
-            runner: ubuntu-24.04
+            runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
     environment: ${{ inputs.profile == 'release' && format('desktop-release-{0}', matrix.target) || 'desktop-candidate' }}
     steps:
@@ -98,7 +95,26 @@ jobs:
         with:
           node-version: "24.13.0"
           cache: pnpm
+      - name: Select the supported Windows Python runtime
+        if: runner.os == 'Windows'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.10"
+          architecture: x64
+      - name: Bind the Windows build to the selected interpreter
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath "$env:pythonLocation\python.exe")) { throw 'Python installation missing' }
+          "SESTINA_PYTHON_BUILD_SOURCE=$env:pythonLocation" >> $env:GITHUB_ENV
+      - name: Install Linux desktop and font prerequisites
+        if: runner.os == 'Linux'
+        run: |
+          bash scripts/prepare-linux-ci.sh
+          sudo apt-get install -y --no-install-recommends xvfb xauth
       - run: pnpm install --frozen-lockfile
+      - name: Prepare the lockfile-pinned Electron binary
+        run: node apps/desktop/node_modules/electron/install.js
       - uses: actions/download-artifact@v8
         with:
           name: desktop-shared-public

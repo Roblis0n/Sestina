@@ -6,7 +6,7 @@ export interface WindowsPiRuntimeFile {
 
 export interface WindowsPiRuntimeManifest {
   schemaVersion: "1.0.0";
-  piVersion: "0.99.1";
+  piVersion: "1.12.0";
   nodeVersion: "24.13.0";
   piSourceCommit: string;
   piArchive: string;

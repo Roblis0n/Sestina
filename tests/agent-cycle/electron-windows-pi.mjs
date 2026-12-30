@@ -54,7 +54,7 @@ const verifyInstalledPi = async (resourcesPath) => {
   assert.equal(expected.manifestSha256, sha256(await readFile(join(piRuntimeRoot, "runtime-manifest.json"))));
   assert.equal(expected.identitySha256, sha256(await readFile(join(piRuntimeRoot, "runtime-identity.json"))));
   assert.equal(manifest.schemaVersion, "1.0.0");
-  assert.equal(manifest.piVersion, "0.99.1");
+  assert.equal(manifest.piVersion, "1.12.0");
   assert.equal(manifest.nodeVersion, "24.13.0");
   assert.equal(manifest.piVersion, runtime.piVersion);
   assert.equal(manifest.nodeVersion, runtime.nodeVersion);
@@ -170,7 +170,7 @@ const assertBundledPiDiscovery = async (hostCard) => {
   assert.equal(typeof host?.executable, "string");
   assert.equal(resolve(host.executable), resolve(piEntry), "Pi discovery must select the entry inside installed resources");
   await expect(hostCard).toContainText("已找到安装入口");
-  await expect(page.getByText("Windows 本地预览版随应用携带固定版本独立 Pi 0.99.1。", { exact: false })).toBeVisible();
+  await expect(page.getByText("Windows 本地预览版随应用携带固定版本独立 Pi 1.12.0。", { exact: false })).toBeVisible();
   await expect(page.getByLabel("可选：指定已安装可执行文件（用于连接探测）", { exact: true })).toHaveValue("");
   report.autoDiscovery = { source: "packaged_host_paths", product: host.product,
     installation: host.installation, executableMatchesBundledEntry: true,
@@ -275,13 +275,13 @@ try {
   report.stage = "probe";
   await trusted(() => card.getByRole("button", { name: "探测可用协议（不调用模型）", exact: true }).click(), ["pi-cli", "不发送模型任务"], "pi-no-model-probe");
   await expect(card).toContainText("运行时可用，认证未配置", { timeout: 45000 });
-  await expect(card).toContainText("0.99.1");
+  await expect(card).toContainText("1.12.0");
   await card.getByText("查看逐项协议能力与证据", { exact: true }).click();
   await expect(card).toContainText("启动模型任务");
   await expect(card).toContainText("协议支持");
   await expect(card).toContainText("合成协议通过");
   const piHost = (await read("agent_hosts")).find(item => item.product === "pi-cli");
-  assert.equal(piHost?.version, "0.99.1");
+  assert.equal(piHost?.version, "1.12.0");
   assert.equal(piHost?.capabilities?.start?.support, "supported");
   assert.equal(piHost?.capabilities?.start?.evidence, "probed_synthetic");
   report.hostCapability = { version: piHost.version, executionState: piHost.executionState,

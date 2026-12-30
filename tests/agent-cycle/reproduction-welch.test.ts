@@ -143,7 +143,7 @@ it("keeps an adopted historical report readable when an unrelated pending candid
   } finally { await f.close(); }
 });
 
-it.skipIf(process.platform !== "win32")("records an isolation refusal or compares an actual isolated output without rerunning a rule revision", async () => {
+it.runIf(process.platform === "win32" || process.platform === "linux")("records an isolation refusal or compares an actual isolated output without rerunning a rule revision", async () => {
   const oldTemp = process.env.TEMP, oldTmp = process.env.TMP;
   process.env.TEMP = resolve(".tmp/windows-execution/tmp"); process.env.TMP = process.env.TEMP;
   configureWindowsAnalysisRuntime(resolve(".tmp/windows-execution"));

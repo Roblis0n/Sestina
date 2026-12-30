@@ -18,7 +18,7 @@ let oldTemp: string | undefined, oldTmp: string | undefined;
 beforeAll(() => { oldTemp = process.env.TEMP; oldTmp = process.env.TMP; process.env.TEMP = resolve(".tmp/windows-execution/tmp"); process.env.TMP = process.env.TEMP; configureWindowsAnalysisRuntime(resolve(".tmp/windows-execution")); });
 afterAll(() => { configureWindowsAnalysisRuntime(undefined); if (oldTemp === undefined) delete process.env.TEMP; else process.env.TEMP = oldTemp; if (oldTmp === undefined) delete process.env.TMP; else process.env.TMP = oldTmp; });
 
-it.skipIf(process.platform !== "win32")("executes real LPAC OLS and binds results, figure, reviewed manuscript and selected updates", async () => {
+it.runIf(process.platform === "win32" || process.platform === "linux")("executes real isolated OLS and binds results, figure, reviewed manuscript and selected updates", async () => {
   const f = await agentFixture(false, JSON.stringify(rows), "ols-synthetic.json"), service = new AnalysisJobService(f.runs);
   try {
     const original = f.scope.materials[0]; if (!original) throw Error("source_missing");

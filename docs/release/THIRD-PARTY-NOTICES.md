@@ -11,6 +11,14 @@ MiniMax, ZCode or Pi CLI binaries. Windows/.NET system components are prerequisi
 not redistributed. The runtime is built from an explicitly selected local
 CPython installation; no global Python install or environment manager is run.
 
+The Windows x64 build also stages the independent Pi coding agent 1.12.0
+(MIT), from npm provenance commit 145f6b3a1f9239e82e587ad60a17290227ae1b55.
+Its verified LPAC adaptations keep settings read-only and preserve the default
+absent-store trust decision without creating a lock. The runtime's Node,
+Photon and jiti license inventory accompanies it in
+`resources/native/windows-pi/THIRD-PARTY-LICENSES.md`. The embedded 0.87.0
+utilities documented below are separate from this standalone agent.
+
 The internal G10 desktop candidate additionally redistributes Electron 44.13.3
 (MIT), including its Node.js, Chromium and SQLite runtime. Electron's own
 `LICENSE.electron.txt` and `LICENSES.chromium.html` accompany the installed

@@ -74,6 +74,6 @@ const brokerFetch = async (url, init = {}) => {
   pending.cleanup = () => init.signal?.removeEventListener('abort', abort);
   return response;
 };
-// Pi 0.99.1 installs its bundled undici globals at startup. Keep this explicit
+// Pi 1.12.0 installs its bundled undici globals at startup. Keep this explicit
 // fetch transport while allowing the other Web API classes to be installed.
 Object.defineProperty(globalThis, 'fetch', { configurable: false, get: () => brokerFetch, set() {} });
