@@ -15,7 +15,7 @@ const NODE_VERSION = "24.13.0";
 const NODE_SHA256 =
   "d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11";
 const LOCK_SHA256 =
-  "f83721dd0c776f6cb8c80957940aaac91e43631d53cf64dd8cb596f8ac0e9615";
+  "6ba5f5da8bcdb34da31d5e4ed9b668a8aa6824320fd386fc77e357cdbca50c18";
 const PI_LICENSE_SHA256 =
   "4780a6e9d4b2213784027092b8f305d49059728495fab1ddb93f3c6fb8b283c7";
 const NODE_LICENSE_SHA256 =
@@ -39,6 +39,12 @@ const TRUST_PATCH = {
   source: "Pi 1.12.0 ProjectTrustStore",
   originalSha256: "e10bfdd3dc41b90f5369f088e6d54bf682b7bcf076b1b9046e48be10e343d8fe",
   sha256: "c921d969019e18b35bbfd10119cc9c3794ebc5cb5493213fbabe1bfb73888502",
+};
+const MATCH_PATCH = {
+  id: "sestina-minimatch-11.0.28",
+  source: "Pi 1.12.0 bundled minimatch",
+  originalSha256: PI_PATCH.sha256,
+  sha256: "c02ffa184c846241b8585f318aa8718d3900613426f8c54b64859891738aa44b",
 };
 const sha = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
@@ -165,8 +171,8 @@ async function sourceFiles(runtimeRoot) {
     sha(piLicenseBytes) !== PI_LICENSE_SHA256 ||
     sha(nodeLicenseBytes) !== NODE_LICENSE_SHA256 ||
     !Array.isArray(identity.patches) ||
-    identity.patches.length !== 2 ||
-    [PI_PATCH, TRUST_PATCH].some((patch, index) =>
+    identity.patches.length !== 3 ||
+    [PI_PATCH, TRUST_PATCH, MATCH_PATCH].some((patch, index) =>
       identity.patches[index]?.id !== patch.id ||
       identity.patches[index]?.source !== patch.source ||
       identity.patches[index]?.originalSha256 !== patch.originalSha256 ||
@@ -197,7 +203,7 @@ async function sourceFiles(runtimeRoot) {
   )
     throw Error("windows_pi_package_identity_mismatch");
 
-  for (const [chunk, patch] of [["chunk-I52WLI6L.js", PI_PATCH], ["chunk-CFLQIQSB.js", TRUST_PATCH]]) {
+  for (const [chunk, patch] of [["chunk-I52WLI6L.js", MATCH_PATCH], ["chunk-CFLQIQSB.js", TRUST_PATCH]]) {
     if (sha(await readFile(join(root, piRelative, "dist/bundle/chunks", chunk))) !== patch.sha256)
       throw Error("windows_pi_patch_mismatch");
   }
@@ -286,6 +292,19 @@ async function sourceFiles(runtimeRoot) {
     trees: ["lib", "dist"],
     licensePaths: ["LICENSE"],
   });
+  // These modules are compiled into the replaced matcher, not live imports.
+  for (const [path, name, version, licenseFile] of [
+    ["minimatch", "minimatch", "11.0.28", "LICENSE.md"],
+    ["minimatch/node_modules/brace-expansion", "brace-expansion", "5.1.6", "LICENSE"],
+    ["balanced-match", "balanced-match", "4.0.4", "LICENSE.md"],
+    ["@isaacs/nonrecursive-glob-match", "@isaacs/nonrecursive-glob-match", "1.1.14", "LICENSE.md"],
+  ]) {
+    const directory = "node_modules/" + path;
+    const meta = await packageMetadata(root, directory, name, version);
+    const licensePath = directory + "/" + licenseFile;
+    await addFile(root, licensePath, files);
+    packages.push({ name, version, license: meta.license, licenseFiles: [licensePath] });
+  }
   const licenses = [
     {
       name: "Node.js",
@@ -371,7 +390,7 @@ export async function stageWindowsPiRuntime(runtimeRoot, destination) {
     nodeSha256: NODE_SHA256,
     dependencyLockSha256: lockSha256,
     identitySha256,
-    patches: [PI_PATCH, TRUST_PATCH],
+    patches: [PI_PATCH, TRUST_PATCH, MATCH_PATCH],
     packages: inspected.packages,
     files: inspected.files,
   };

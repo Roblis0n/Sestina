@@ -14,7 +14,11 @@ CPython installation; no global Python install or environment manager is run.
 The Windows x64 build also stages the independent Pi coding agent 1.12.0
 (MIT), from npm provenance commit 145f6b3a1f9239e82e587ad60a17290227ae1b55.
 Its verified LPAC adaptations keep settings read-only and preserve the default
-absent-store trust decision without creating a lock. The runtime's Node,
+absent-store trust decision without creating a lock. The Windows build replaces
+Pi's prebundled matcher with minimatch 11.0.28 from the pinned runtime lock.
+The corresponding Blue Oak and MIT license files for minimatch, nonrecursive
+glob matching, brace expansion and balanced matching accompany the runtime.
+The runtime's Node,
 Photon and jiti license inventory accompanies it in
 `resources/native/windows-pi/THIRD-PARTY-LICENSES.md`. The embedded 0.87.0
 utilities documented below are separate from this standalone agent.

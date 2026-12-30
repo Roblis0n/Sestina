@@ -192,6 +192,14 @@ describe("installed Windows Pi discovery", () => {
           runtimeRoot,
           destination,
         );
+        expect(manifest.patches.map(patch => patch.id)).toContain("sestina-minimatch-11.0.28");
+        const modulePath = "node_modules/@earendil-works/pi-coding-agent/dist/bundle/chunks/chunk-I52WLI6L.js";
+        const code = await readFile(join(destination, modulePath), "utf8");
+        expect(code).toContain("sestina-minimatch-11.0.28");
+        expect(code).not.toContain("this.#mergeKeys()");
+        const notices = await readFile(join(destination, "THIRD-PARTY-LICENSES.md"), "utf8");
+        expect(notices).toContain("minimatch@11.0.28");
+        expect(notices).toContain("@isaacs/nonrecursive-glob-match@1.1.14");
         const jitiRoot = join(
           root,
           "runtimes/pi-windows/node_modules/@earendil-works/pi-coding-agent/node_modules/jiti",

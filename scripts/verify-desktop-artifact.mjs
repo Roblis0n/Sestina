@@ -218,7 +218,7 @@ if(identity.platform === "win32" && identity.arch === "x64") {
     piManifest.piIntegrity!=="sha512-DI7YaoRnLoudJD1Foj+eN1aqTuXowMkM8Biix+IAstlSNPOMSdcESqQO8/YGLenf/JZOBzt5Cgc4FZs+ZANtXQ=="||
     piManifest.nodeArchiveSha256!=="ca2742695be8de44027d71b3f53a4bdb36009b95575fe1ae6f7f0b5ce091cb88"||
     piIdentity.nodeSha256!=="d14ba95cdce1ef7dc9ad3ac74949ca5db38b27378ee30f30a23cf26f9e875a11"||
-    piIdentity.dependencyLockSha256!=="f83721dd0c776f6cb8c80957940aaac91e43631d53cf64dd8cb596f8ac0e9615"||
+    piIdentity.dependencyLockSha256!=="6ba5f5da8bcdb34da31d5e4ed9b668a8aa6824320fd386fc77e357cdbca50c18"||
     !Array.isArray(piManifest.files)||!piManifest.files.length||piManifest.files.length>8190)
     throw Error("desktop_windows_pi_manifest_invalid");
   const piSeen=new Set();

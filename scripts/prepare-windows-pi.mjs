@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, writeFile, access } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { patchWindowsPi, patchWindowsPiTrust } from "./lib/windows-pi-runtime.mjs";
+import { patchWindowsPi, patchWindowsPiTrust, patchWindowsPiMatcher } from "./lib/windows-pi-runtime.mjs";
 import { isWindowsPiPrepared } from "./lib/windows-pi-package.mjs";
 
 const root = resolve(import.meta.dirname, ".."), directory = join(root, "runtimes/pi-windows");
@@ -59,7 +59,7 @@ const identity = {
   dependencyLockSha256: sha(await readFile(join(directory, "package-lock.json"))),
   piLicenseSha256: sha(await readFile(join(directory, "PI-LICENSE"))),
   nodeLicenseSha256: sha(await readFile(join(directory, "NODE-LICENSE"))),
-  patches: [await patchWindowsPi(directory), await patchWindowsPiTrust(directory)],
+  patches: [await patchWindowsPi(directory), await patchWindowsPiTrust(directory), await patchWindowsPiMatcher(directory)],
 };
 await writeFile(join(directory, "runtime-identity.json"), JSON.stringify(identity, null, 2) + "\n");
 console.log(`Prepared Pi ${piVersion} / Node ${nodeVersion}: ${join(pkg, "dist/bundle/cli.js")}`);

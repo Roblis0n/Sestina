@@ -5,5 +5,8 @@
   "description": "Project-local independent Pi CLI; prepared with scripts/prepare-windows-pi.mjs",
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.12.0"
+  },
+  "overrides": {
+    "minimatch": "11.0.28"
   }
 }
