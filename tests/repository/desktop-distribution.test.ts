@@ -35,13 +35,14 @@ it("signature probing rejects an empty status and isolates Windows PowerShell mo
 
 const source = "a".repeat(40);
 it("local packaging reuses only the version-checked installed Electron distribution",()=>{
+  mkdirSync(resolve(".tmp"), { recursive: true });
   const directory=mkdtempSync(join(resolve(".tmp"),"electron-version-"));
-  const dependency=(name:string)=>name==="electron"?join(directory,"electron.exe"):{version:"44.3.0"};
+  const dependency=(name:string)=>name==="electron"?join(directory,"electron.exe"):{version:"44.13.3"};
   try {
     writeFileSync(join(directory,"version"),"44.2.0");
-    expect(()=>installedWindowsElectronDist(dependency,"44.3.0")).toThrow("installed_electron_version_mismatch");
-    writeFileSync(join(directory,"version"),"44.3.0");
-    expect(installedWindowsElectronDist(dependency,"44.3.0")).toBe(directory);
+    expect(()=>installedWindowsElectronDist(dependency,"44.13.3")).toThrow("installed_electron_version_mismatch");
+    writeFileSync(join(directory,"version"),"44.13.3");
+    expect(installedWindowsElectronDist(dependency,"44.13.3")).toBe(directory);
   }finally{rmSync(directory,{recursive:true,force:true});}
 });
 it("isolated local previews cannot replace the existing installation or settings", () => {

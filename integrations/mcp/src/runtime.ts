@@ -1,3 +1,5 @@
+// Initialize the shared Zod constructors before the bundled SDK creates its schemas.
+import "./security/capability-policy.js";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { appendFile, realpath } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";

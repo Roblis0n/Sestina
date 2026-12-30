@@ -157,7 +157,7 @@ The actual Windows x64 candidate is
 (135,017,148 bytes), from runtime commit
 `6b5dd243641ea7af1a8ef766b8c6565bf0822660`. Its SHA-256 is
 `005d762399d882d14df3224b4d1a533d213e838c363bb3ed32d98cae7c20692a`.
-The colocated manifest identifies Node 24.13.0, Electron 44.3.0, pnpm 11.16.0,
+The colocated manifest identifies Node 24.13.0, Electron 44.13.3, pnpm 11.16.0,
 source tree, lock hash, original Logo, schema 25 and bundled native resources.
 `SHA256SUMS` covers the installer, blockmap, manifest and unsigned core. Actual
 Windows Authenticode status is `NotSigned`; no production trust is installed.

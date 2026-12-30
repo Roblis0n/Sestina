@@ -209,7 +209,7 @@ const identity = {
   sourceCommit,
   sourceTree,
   lockSha256: sha(lockBytes),
-  electron: "44.3.0",
+  electron: "44.13.3",
   buildNode: process.versions.node,
   packageManager: JSON.parse(await readFile(join(root, "package.json"), "utf8"))
     .packageManager,
@@ -344,9 +344,9 @@ const artifacts = await build({
     productName: distribution.productName,
     executableName: distribution.executableName,
     artifactName: `Sestina-${version}-${target}-${architecture}.\${ext}`,
-    electronVersion: "44.3.0",
+    electronVersion: "44.13.3",
     ...(target === "win32" && target === process.platform && architecture === process.arch
-      ? { electronDist: installedWindowsElectronDist(desktopRequire, "44.3.0") }
+      ? { electronDist: installedWindowsElectronDist(desktopRequire, "44.13.3") }
       : {}),
     directories: { app, output },
     files: [

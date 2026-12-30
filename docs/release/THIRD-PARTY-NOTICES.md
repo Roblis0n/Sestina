@@ -11,7 +11,7 @@ MiniMax, ZCode or Pi CLI binaries. Windows/.NET system components are prerequisi
 not redistributed. The runtime is built from an explicitly selected local
 CPython installation; no global Python install or environment manager is run.
 
-The internal G10 desktop candidate additionally redistributes Electron 44.3.0
+The internal G10 desktop candidate additionally redistributes Electron 44.13.3
 (MIT), including its Node.js, Chromium and SQLite runtime. Electron's own
 `LICENSE.electron.txt` and `LICENSES.chromium.html` accompany the installed
 runtime. The candidate ASAR includes this notice and the Sestina license.
@@ -156,7 +156,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 | React | 19.2.8 | MIT | Browser client bundle |
 | React DOM | 19.2.8 | MIT | Browser client bundle |
 | Scheduler | 0.27.0 | MIT | React transitive runtime |
-| Zod | 4.2.0, 4.4.3 | MIT | Runtime validation |
+| Zod | 4.6.7 | MIT | Runtime validation |
 | Model Context Protocol Core | 2.0.0 | Apache-2.0 / MIT transition; documentation CC-BY-4.0 | MCP runtime bundle |
 | Model Context Protocol Server | 2.0.0 | Apache-2.0 / MIT transition; documentation CC-BY-4.0 | MCP runtime bundle |
 | @cfworker/json-schema | 4.1.1 | MIT | Code embedded by the MCP Server package |
@@ -345,13 +345,13 @@ dependency in the workspace lockfile.
 | --- | --- | --- | --- |
 | Pi embedded agent loop and Pi AI utilities | 0.87.0 | MIT | Vendored bounded loop and four utility modules; complete notice at `dist/third-party/pi-0.87.0-LICENSE`, Copyright (c) 2025 Mario Zechner |
 | TypeBox | 1.3.27 | MIT | Runtime tool-schema validation; complete notice at `dist/third-party/typebox-1.3.27-LICENSE`, Copyright (c) 2017-2026 Haydn Paterson |
-| Vite modulepreload polyfill | 8.2.2 | MIT | Small polyfill emitted into the renderer bundle; complete Vite core notice below |
+| Vite modulepreload polyfill | 8.2.6 | MIT | Small polyfill emitted into the renderer bundle; complete Vite core notice below |
 
 The Vite build tool and its development-only dependency graph are not runtime
 components of the desktop application merely because the polyfill is emitted.
 The Pi CLI and its provider runtimes are not redistributed by these entries.
 
-### Vite 8.2.2 core MIT notice
+### Vite 8.2.6 core MIT notice
 
 Vite is released under the MIT license:
 

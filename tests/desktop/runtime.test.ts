@@ -10,7 +10,7 @@ it("starts real Electron main and verifies its SQLite/Core/credential runtime", 
   const report = JSON.parse(result.stdout);
   expect(report.passed).toBe(true);
   expect(report.processType).toBe("browser");
-  expect(report.versions.electron).toBe("44.3.0");
+  expect(report.versions.electron).toBe("44.13.3");
   expect(report.sqliteTransactionReopen).toBe(true);
   expect(report.kernelDraftReopen).toBe(true);
   expect(report.physicalAsarProgramCopy).toBe(true);

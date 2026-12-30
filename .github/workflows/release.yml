@@ -50,6 +50,15 @@ jobs:
         with:
           node-version: "24.13.0"
           cache: pnpm
+      - name: Install Linux isolation and figure prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux fonts-noto-cjk fontconfig
+          test -x /usr/bin/bwrap
+          test -x /usr/bin/python3
+          test -x /usr/bin/unshare
+          fc-match -f '%{family}\n' 'Noto Sans CJK SC' | grep -F 'Noto Sans CJK SC'
+          unshare --user --map-root-user --net -- /usr/bin/true
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify:public
         env:

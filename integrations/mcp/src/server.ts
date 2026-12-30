@@ -1,4 +1,3 @@
-import { McpServer } from "@modelcontextprotocol/server";
 import type { ProjectReader } from "./project-reader.js";
 import { toolFailure } from "./protocol-errors.js";
 import { readCurrentBriefResource } from "./resources/current-brief.js";
@@ -9,6 +8,7 @@ import {
   RESEARCH_CONTEXT_TOOL_POLICY,
   STRICT_EMPTY_INPUT_SCHEMA,
 } from "./security/capability-policy.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { serializeMcpResult } from "./security/output-limits.js";
 import { getResearchContext } from "./tools/get-research-context.js";
 import {

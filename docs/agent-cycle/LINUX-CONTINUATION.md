@@ -13,7 +13,7 @@ pnpm build
 pnpm start
 ```
 
-Electron 安装器来自锁定的官方 electron44.3.0 包，仅下载并核验对应平台运行时；项目不安装外部 Host。esbuild 使用锁定的原生可选包。项目明确拒绝 @google/genai/protobufjs/electron-winstaller 的非必需构建脚本；不通过自动批准未知脚本修复安装。请使用自己的项目级缓存和正常非 root 桌面会话。缺系统依赖时按实际错误补齐，不关闭沙箱。
+Electron 安装器来自锁定的官方 electron44.13.3 包，仅下载并核验对应平台运行时；项目不安装外部 Host。esbuild 使用锁定的原生可选包。项目明确拒绝 @google/genai/protobufjs/electron-winstaller 的非必需构建脚本；不通过自动批准未知脚本修复安装。请使用自己的项目级缓存和正常非 root 桌面会话。缺系统依赖时按实际错误补齐，不关闭沙箱。
 
 本轮运行平台为 Debian13/Linux x64。构建 Node24.13.0 与 Electron 内部 Node24.20.0 不同；Python 后端使用现场 /usr/bin/python3，经版本/解释器/helper digest 和隔离探针核验。核心代码不捆绑 Python、bubblewrap、util-linux 或任何 Host CLI。Node24.x 泛兼容声明不等于任意24.x已通过 companion 构建检查。
 

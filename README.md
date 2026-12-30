@@ -2,12 +2,25 @@
   <img src="apps/research-room/client/public/sestina-logo.png" width="136" height="136" alt="Sestina logo">
   <h1>Sestina</h1>
 
-[![Release](https://img.shields.io/github/v/release/Roblis0n/Sestina?display_name=tag&sort=semver)](https://github.com/Roblis0n/Sestina/releases/latest)
-[![CI](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml/badge.svg)](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml)
+[![Main CI](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml?query=branch%3Amain)
 [![License](https://img.shields.io/badge/license-Apache--2.0-2f6f62.svg)](LICENSE)
 
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md)
 </div>
+
+## [Download for Windows x64 · 下载 Windows 预览版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64.exe)
+
+**[RC10 · v0.3.0-g10.b760eb2c](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c)** · [Offline ZIP](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64-offline.zip) · [Checksums](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/SHA256SUMS-release.txt) · [安装与恢复 / Guide](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Windows-Guide.md)
+
+**Unsigned preview.** Live model calls have not been verified. This build predates the dependency fixes on main. Test with trusted project copies and keep a separate backup. The CI badge tracks main.
+
+**未签名预览版，未验证真实模型。** 此安装包早于主分支的依赖修复。请先备份，仅使用可信的项目副本试用。
+
+Installer SHA-256 · 安装器校验值
+
+```text
+cbe672b3a2108c719fb10ffd0994417376d2c4ac01ef41196f14368b313cdfa0
+```
 
 ---
 
@@ -58,7 +71,7 @@ pnpm start
 Development starts with the [documentation index](docs/README.md), [architecture
 overview](docs/ARCHITECTURE.md), and [accepted design](docs/product/restructure/README.md).
 
-## Published previews
+## Earlier previews
 
 The [Windows desktop preview `v0.3.0-g10.6b5dd243`](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.6b5dd243)
 is an unsigned prerelease with its own source and schema. The older
