@@ -838,3 +838,22 @@ export function targetRuntimeChanged(paths) {
         )),
   );
 }
+
+// A Windows-only distribution is a separate decision from three-platform
+// signing and publication. Every native Windows check is still mandatory.
+export function assertWindowsChecks(result, commit, digest) {
+  if (result?.schema !== 1 || result.phase !== "final" || result.localPassed !== true ||
+      result.environment?.platform !== "win32" || result.environment.arch !== "x64" ||
+      !/^[a-f0-9]{40}$/.test(commit) || !/^[a-f0-9]{64}$/.test(digest) ||
+      result.sourceCommit !== commit || result.verificationCommit !== commit ||
+      result.artifactSource !== commit || result.installerSha256 !== digest)
+    throw Error("windows_result_identity_mismatch");
+  const required = ["public", "native-foundation", "artifact", "desktop", "reproducibility",
+    "journeys", "performance", "resources", "visual", "lifecycle", "cutover", "reinstall"];
+  for (const name of new Set([...required, ...Object.keys(result.checks ?? {})])) {
+    const check = result.checks?.[name];
+    if (check?.status !== "passed" || !Number.isSafeInteger(check.count) || check.count < 1)
+      throw Error("windows_check_missing_or_failed:" + name);
+  }
+  return Object.keys(result.checks).length;
+}

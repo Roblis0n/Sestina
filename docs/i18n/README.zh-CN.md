@@ -11,7 +11,7 @@
 
 [![Main CI](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml?query=branch%3Amain)
 
-此安装包未签名，未验证真实模型，且早于主分支的依赖修复。上方 CI 状态对应主分支。请先备份，仅使用可信项目副本试用。安装器 SHA-256 为 `cbe672b3a2108c719fb10ffd0994417376d2c4ac01ef41196f14368b313cdfa0`。
+目前仅支持 Windows x64。此安装包未签名，未验证真实模型，且早于主分支的依赖修复。上方 CI 状态对应主分支。请先备份，仅使用可信项目副本试用。安装器 SHA-256 为 `cbe672b3a2108c719fb10ffd0994417376d2c4ac01ef41196f14368b313cdfa0`。
 
 Sestina 是一个本地科研应用。研究室把研究问题、材料、决定、尚待解决的问题和修改记录放在同一项目里。模型可以提出建议，研究者决定是否采纳。
 

@@ -8,13 +8,13 @@
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md)
 </div>
 
-## [Download for Windows x64 · 下载 Windows 预览版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64.exe)
+## [Download for Windows x64 · 下载 Windows x64 版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64.exe)
 
 **[RC10 · v0.3.0-g10.b760eb2c](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c)** · [Offline ZIP](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64-offline.zip) · [Checksums](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/SHA256SUMS-release.txt) · [安装与恢复 / Guide](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Windows-Guide.md)
 
-**Unsigned preview.** Live model calls have not been verified. This build predates the dependency fixes on main. Test with trusted project copies and keep a separate backup. The CI badge tracks main.
+**Only Windows x64 is supported. Unsigned preview.** Live model calls have not been verified. This build predates the dependency fixes on main. Test with trusted project copies and keep a separate backup. The CI badge tracks main.
 
-**未签名预览版，未验证真实模型。** 此安装包早于主分支的依赖修复。请先备份，仅使用可信的项目副本试用。
+**仅支持 Windows x64。未签名预览版，未验证真实模型。** 此安装包早于主分支的依赖修复。请先备份，仅使用可信的项目副本试用。
 
 Installer SHA-256 · 安装器校验值
 

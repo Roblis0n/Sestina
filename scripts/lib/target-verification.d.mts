@@ -84,3 +84,4 @@ export function assertPublishedInstallations(
 ): Promise<void>;
 
 export function targetRuntimeChanged(paths: string[]): boolean;
+export function assertWindowsChecks(result: unknown, commit: string, digest: string): number;

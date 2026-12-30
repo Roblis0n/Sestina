@@ -10,3 +10,5 @@ permissions:
 jobs:
   desktop:
     uses: ./.github/workflows/release.yml
+    with:
+      windows_only: true

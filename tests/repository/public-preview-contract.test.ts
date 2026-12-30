@@ -82,6 +82,13 @@ describe("public preview repository contract", () => {
     for (const required of ["bubblewrap", "util-linux", "fonts-noto-cjk", "unshare --user --map-root-user --net", "--size", "sha256sum --check"]) {
       expect(prerequisites).toContain(required);
     }
+    const ci = readFileSync(resolve(root, ".github/workflows/ci.yml"), "utf8");
+    expect(ci).toContain("windows_only: true");
+    expect(workflow).toContain("windows-summary:");
+    expect(workflow).toContain("needs: [shared, windows]");
+    expect(workflow).toContain("run: node scripts/windows-ci.mjs verify");
+    expect(workflow).toContain("run: node scripts/windows-ci.mjs baseline");
+    expect(workflow).toContain("workflow_dispatch:");
     expect(workflow).not.toContain("pnpm verify:platform");
     expect(workflow.match(/run: pnpm verify:public/g)).toHaveLength(1);
     for (const path of [

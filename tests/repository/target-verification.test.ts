@@ -5,6 +5,7 @@ import { resolve, join } from "node:path";
 import {
   assertExecutedTests,
   assertSharedPublicReports,
+  assertWindowsChecks,
   canReuseTargetCheck,
   desktopResources,
   assertDesktopBinary,
@@ -178,4 +179,26 @@ it("requires the reported unit, foundation and agent-cycle suites exactly once",
   }
   expect(() => assertSharedPublicReports([reports[0], reports[1], reports[1]])).toThrow("shared_public_reports_missing");
   expect(() => assertSharedPublicReports([...reports, { path: "other.json" }])).toThrow("shared_public_reports_missing");
+});
+
+it("accepts only a complete Windows x64 execution for the requested revision", () => {
+  const commit = "1".repeat(40), digest = "2".repeat(64);
+  const names = ["public", "native-foundation", "artifact", "desktop", "reproducibility",
+    "journeys", "performance", "resources", "visual", "lifecycle", "cutover", "reinstall"];
+  const checks = Object.fromEntries(names.map(id => [id, { status: "passed", count: 1 }]));
+  const value = { schema: 1, phase: "final", sourceCommit: commit, verificationCommit: commit, artifactSource: commit,
+    localPassed: true, environment: { platform: "win32", arch: "x64" }, installerSha256: digest, checks };
+  expect(assertWindowsChecks(value, commit, digest)).toBe(names.length);
+  for (const id of names) {
+    const changed = { ...checks };
+    delete changed[id];
+    expect(() => assertWindowsChecks({ ...value, checks: changed }, commit, digest)).toThrow();
+    for (const state of [{ status: "passed", count: 0 }, { status: "not_run", count: 1 }]) {
+      expect(() => assertWindowsChecks({ ...value, checks: { ...checks, [id]: state } }, commit, digest)).toThrow();
+    }
+  }
+  for (const change of [{ environment: { platform: "linux", arch: "x64" } }, { localPassed: false },
+    { sourceCommit: "a".repeat(40) }, { installerSha256: "3".repeat(64) }]) {
+    expect(() => assertWindowsChecks({ ...value, ...change }, commit, digest)).toThrow();
+  }
 });

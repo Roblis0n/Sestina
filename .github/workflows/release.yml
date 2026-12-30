@@ -2,6 +2,9 @@ name: Sestina Desktop Distribution
 on:
   workflow_call:
     inputs:
+      windows_only:
+        type: boolean
+        default: false
       profile:
         type: string
         default: candidate
@@ -69,6 +72,7 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
   desktop:
+    if: inputs.windows_only != true
     needs: shared
     strategy:
       fail-fast: false
@@ -82,7 +86,7 @@ jobs:
             runner: ubuntu-22.04
     runs-on: ${{ matrix.runner }}
     environment: ${{ inputs.profile == 'release' && format('desktop-release-{0}', matrix.target) || 'desktop-candidate' }}
-    steps:
+    steps: &native-steps
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -127,6 +131,9 @@ jobs:
           run-id: ${{ inputs.evidence_run_id }}
           github-token: ${{ github.token }}
           path: .tmp/desktop-inputs
+      - name: Verify the released Windows upgrade baseline
+        if: inputs.windows_only
+        run: node scripts/windows-ci.mjs baseline
       - name: Native desktop build, installation and common acceptance
         # Downloaded records are still checked against actual package bytes,
         # source, target and raw evidence by the common entry.
@@ -134,7 +141,7 @@ jobs:
           DESKTOP_PROFILE: ${{ inputs.profile || 'candidate' }}
           DESKTOP_VERSION: ${{ inputs.version || '0.3.0' }}
           DESKTOP_TAG: ${{ inputs.tag }}
-          DESKTOP_INPUT: ${{ inputs.evidence_run_id && '.tmp/desktop-inputs/desktop-input.json' || '' }}
+          DESKTOP_INPUT: ${{ (inputs.windows_only || inputs.evidence_run_id) && '.tmp/desktop-inputs/desktop-input.json' || '' }}
           SESTINA_RELEASE_CONFIG_JSON: ${{ inputs.profile == 'release' && secrets.SESTINA_RELEASE_CONFIG_JSON || '' }}
           SESTINA_SIGNING_PASSWORD: ${{ inputs.profile == 'release' && secrets.SESTINA_SIGNING_PASSWORD || '' }}
           SESTINA_SIGNING_CERTIFICATE_BASE64: ${{ inputs.profile == 'release' && secrets.SESTINA_SIGNING_CERTIFICATE_BASE64 || '' }}
@@ -167,9 +174,37 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
+  windows:
+    if: inputs.windows_only
+    needs: shared
+    runs-on: windows-2025
+    environment: desktop-candidate
+    strategy:
+      matrix:
+        include:
+          - target: win32-x64
+    steps: *native-steps
+  windows-summary:
+    if: always() && inputs.windows_only
+    needs: [shared, windows]
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24.13.0"
+      - uses: actions/download-artifact@v8
+        with:
+          name: sestina-desktop-win32-x64-${{ github.sha }}
+          path: .tmp/desktop-platform
+      - name: Require the complete Windows result for this commit
+        env:
+          SHARED_RESULT: ${{ needs.shared.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: node scripts/windows-ci.mjs verify
   combine:
     needs: [shared, desktop]
-    if: always() && needs.shared.result == 'success'
+    if: always() && inputs.windows_only != true && needs.shared.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
