@@ -47,7 +47,7 @@ to this adapted implementation.
 
 The S01/S02 build additionally bundles PDF.js (`pdfjs-dist` 5.4.296,
 Apache-2.0), fflate 0.8.3 (MIT), saxes 6.0.0 (ISC), xmlchars 2.2.0 (MIT),
-and csv-parse 6.1.0 (MIT). The lockfile fixes PDF.js's Node dependency
+and csv-parse 7.0.2 (MIT). The lockfile fixes PDF.js's Node dependency
 `@napi-rs/canvas` and the matching platform package at 0.1.100 (MIT).
 That public dependency supplies PDF.js's geometry types; Sestina uses only
 text extraction for imported materials. Separately, the desktop renderer uses
@@ -172,7 +172,7 @@ IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 | @napi-rs/keyring | 1.3.0 | MIT | macOS/Linux current-user secret storage |
 | @napi-rs/keyring-darwin-arm64 | 1.3.0 | MIT | macOS arm64 native binary |
 | @napi-rs/keyring-linux-x64-gnu | 1.3.0 | MIT | Ubuntu x64 native binary |
-| smol-toml | 1.8.0 | BSD-3-Clause | Source/CLI runtime; not in the Research Room archive |
+| smol-toml | 1.9.0 | BSD-3-Clause | Source/CLI runtime; not in the Research Room archive |
 
 Build and test tools downloaded during source development are not redistributed
 inside the Research Room archive. Their own package license files apply when
@@ -259,7 +259,7 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-## smol-toml 1.8.0 — BSD-3-Clause
+## smol-toml 1.9.0 — BSD-3-Clause
 
 Copyright (c) Squirrel Chat et al., All rights reserved.
 

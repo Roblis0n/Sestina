@@ -36,7 +36,9 @@ permissions:
   actions: read
 jobs:
   shared:
-    runs-on: ubuntu-24.04
+    # Native unprivileged user + network namespaces are mandatory for this gate.
+    # Keep the runner security policy intact and fail early if the probe fails.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:

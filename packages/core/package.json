@@ -27,7 +27,7 @@
     "@sestina/schema": "workspace:*",
     "@sestina/secrets": "workspace:*",
     "@sestina/storage": "workspace:*",
-    "csv-parse": "6.1.0",
+    "csv-parse": "7.0.2",
     "docx": "9.7.1",
     "fflate": "0.8.3",
     "pdfjs-dist": "5.4.296",
