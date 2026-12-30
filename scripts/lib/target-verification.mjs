@@ -1,3 +1,16 @@
+export const sharedPublicReportNames = Object.freeze([
+  "public-unit.json",
+  "foundation.json",
+  "agent-cycle.json",
+]);
+
+export function assertSharedPublicReports(reports) {
+  if (!Array.isArray(reports) || reports.length !== sharedPublicReportNames.length ||
+      !sharedPublicReportNames.every(name => reports.some(item => item?.path === name))) {
+    throw Error("shared_public_reports_missing");
+  }
+}
+
 export function assertExecutedTests(report) {
   const cases = report?.testResults?.flatMap(
     (file) => file.assertionResults ?? [],

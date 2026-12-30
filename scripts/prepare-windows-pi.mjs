@@ -33,9 +33,14 @@ if (!bytes) {
 if (sha(bytes) !== archiveHash) throw Error("node_archive_integrity_mismatch");
 const extracted = join(cache, `node-v${nodeVersion}-win-x64`);
 try { await access(join(extracted, "node.exe")); } catch {
-  const quote = value => "'" + value.replaceAll("'", "''") + "'";
-  execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command",
-    `Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(cache)}`], { windowsHide: true, stdio: "pipe" });
+  // Use the system archive reader on the hash-verified Node ZIP. PowerShell's
+  // Expand-Archive can return success without providing node.exe on a fresh runner.
+  const windows = process.env.SystemRoot ?? "C:/Windows";
+  execFileSync(join(windows, "System32", "tar.exe"), ["-xf", archive, "-C", cache], {
+    windowsHide: true, stdio: "pipe",
+  });
+  await access(join(extracted, "node.exe"));
+  await access(join(extracted, "node_modules/npm/bin/npm-cli.js"));
 }
 if (sha(await readFile(join(extracted, "node.exe"))) !== executableHash) throw Error("cached_node_integrity_mismatch");
 await copyFile(join(extracted, "node.exe"), join(directory, "node.exe"));

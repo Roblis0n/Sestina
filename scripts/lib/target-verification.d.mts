@@ -1,3 +1,5 @@
+export const sharedPublicReportNames: readonly string[];
+export function assertSharedPublicReports(reports: unknown): void;
 export function assertExecutedTests(report: unknown): number;
 export function canReuseTargetCheck(
   record: unknown,

@@ -11,6 +11,7 @@ import {
 } from "./lib/desktop-readiness.mjs";
 import {
   assertExecutedTests,
+  assertSharedPublicReports,
   canReuseTargetCheck,
   targetCheckAffected,
   targetRuntimeChanged,
@@ -498,17 +499,11 @@ try {
       !shared.passed ||
       shared.sourceCommit !== verificationCommit ||
       shared.node !== process.version ||
-      shared.reports?.length !== 2
+      shared.schema !== 1
     )
       throw Error("shared_public_source_mismatch");
     let count = 0;
-    if (
-      shared.reports
-        .map((item) => item.path)
-        .sort()
-        .join(",") !== "foundation.json,public-unit.json"
-    )
-      throw Error("shared_public_reports_missing");
+    assertSharedPublicReports(shared.reports);
     for (const report of shared.reports) {
       const reportPath = join(dirname(path), report.path);
       if (fileSha256(reportPath) !== report.sha256)
@@ -557,8 +552,12 @@ try {
         const foundation = assertExecutedTests(
           await readJson(join(output, "foundation.json")),
         );
+        const agentCycle = assertExecutedTests(
+          await readJson(join(output, "agent-cycle.json")),
+        );
         return {
-          count: unit + foundation,
+          count: unit + foundation + agentCycle,
+          agentCycle,
           unit,
           foundation,
           foundationEvidenceSource: foundationReuse

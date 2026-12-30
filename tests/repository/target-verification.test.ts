@@ -4,6 +4,7 @@ import { mkdtemp, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import {
   assertExecutedTests,
+  assertSharedPublicReports,
   canReuseTargetCheck,
   desktopResources,
   assertDesktopBinary,
@@ -167,4 +168,14 @@ it("target reuse binds executed evidence to source scope, platform, artifact and
   expect(
     canReuseTargetCheck({ ...record, status: "not_run" }, binding, "c"),
   ).toBe(false);
+});
+
+it("requires the reported unit, foundation and agent-cycle suites exactly once", () => {
+  const reports = ["foundation.json", "agent-cycle.json", "public-unit.json"].map(path => ({ path }));
+  expect(() => assertSharedPublicReports(reports)).not.toThrow();
+  for (const index of [0, 1, 2]) {
+    expect(() => assertSharedPublicReports(reports.filter((_, i) => i !== index))).toThrow("shared_public_reports_missing");
+  }
+  expect(() => assertSharedPublicReports([reports[0], reports[1], reports[1]])).toThrow("shared_public_reports_missing");
+  expect(() => assertSharedPublicReports([...reports, { path: "other.json" }])).toThrow("shared_public_reports_missing");
 });

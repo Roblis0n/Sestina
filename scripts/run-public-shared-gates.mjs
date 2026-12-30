@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import {
   assertExecutedTests,
+  sharedPublicReportNames,
   targetCheckAffected,
 } from "./lib/target-verification.mjs";
 import { fileSha256 } from "./lib/desktop-readiness.mjs";
@@ -237,7 +238,7 @@ process.stdout.write(
 );
 if (process.env.SESTINA_VERIFICATION_OUTPUT) {
   const directory = resolve(process.env.SESTINA_VERIFICATION_OUTPUT);
-  const reports = ["public-unit.json", "foundation.json", "agent-cycle.json"].map((path) => ({
+  const reports = sharedPublicReportNames.map((path) => ({
     path,
     sha256: fileSha256(resolve(directory, path)),
     count: assertExecutedTests(
