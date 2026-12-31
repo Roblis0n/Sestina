@@ -1,6 +1,6 @@
 // Windows manual-download channel. It deliberately has no publishing credentials.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { assertWindowsChecks } from "./lib/target-verification.mjs";
 
@@ -11,7 +11,13 @@ if (process.platform !== "win32" || process.arch !== "x64" ||
     process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted" ||
     !/^[0-9a-f]{40}$/.test(commit ?? "")) throw Error("windows_ci_context_required");
 
-if (process.argv[2] === "baseline") {
+if (process.argv[2] === "temp") {
+  const parent = await realpath(process.env.RUNNER_TEMP);
+  const directory = await mkdtemp(join(parent, "sestina-"));
+  if (/[\r\n]/u.test(directory) || (await lstat(directory)).isSymbolicLink() ||
+      await realpath(directory) !== directory) throw Error("windows_temp_identity_mismatch");
+  await appendFile(process.env.GITHUB_ENV, "TEMP=" + directory + "\nTMP=" + directory + "\n");
+} else if (process.argv[2] === "baseline") {
   // Fetch only the previous, public, isolated Windows installer and its original manifest.
   const directory = ".tmp/desktop-inputs";
   await mkdir(".tmp", { recursive: true });

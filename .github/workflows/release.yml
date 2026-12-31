@@ -99,6 +99,14 @@ jobs:
         with:
           node-version: "24.13.0"
           cache: pnpm
+      # Hosted Windows can supply an 8.3 alias for the profile TEMP folder.
+      # Use a fresh canonical directory. Do not relax the application's path
+      # equality, vault protection or symlink checks to accommodate the alias.
+      - name: Allocate a canonical temporary directory for Windows verification
+        if: inputs.windows_only
+        shell: pwsh
+        run: |
+          node scripts/windows-ci.mjs temp
       - name: Select the supported Windows Python runtime
         if: runner.os == 'Windows'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
