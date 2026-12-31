@@ -1,3 +1,4 @@
+import { confirmInstalledReview } from "./confirm-installed-review.js";
 import { _electron, expect } from "@playwright/test";
 import { strict as assert } from "node:assert";
 import { performance } from "node:perf_hooks";
@@ -179,12 +180,19 @@ try {
       },
     });
     await timed("commitWithConfirmation", () =>
-      request("commit", {
-        reviewId: review.id,
-        expectedVersion: prepared.version,
-        previewHash: prepared.effectDraft.previewHash,
-        authorityCommandId: prepared.effectDraft.authorityCommandId,
-      }),
+      Promise.all([
+        confirmInstalledReview(electron!, session.projectId, [
+          "Review: " + review.id,
+          "Change: Record this outcome only",
+          "Synthetic timing sample",
+        ]),
+        request("commit", {
+          reviewId: review.id,
+          expectedVersion: prepared.version,
+          previewHash: prepared.effectDraft.previewHash,
+          authorityCommandId: prepared.effectDraft.authorityCommandId,
+        }),
+      ]),
     );
     const measured = await electron!.evaluate(() =>
       (globalThis as any).__sestinaCanonicalDurations.splice(0),

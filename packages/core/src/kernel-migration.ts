@@ -33,7 +33,7 @@ import {
 } from "@sestina/research";
 import { openLegacyResearchReader as openSestina } from "./legacy-reader.js";
 import { publishKernelBriefFile } from "./kernel-brief-publisher.js";
-import { migrateAgentProject } from "./agent-migration.js";
+import { acquireAgentProjectLease, migrateAgentProject } from "./agent-migration.js";
 
 const DB = "state.sqlite";
 const BRIEF = "research-brief.yaml";
@@ -831,6 +831,23 @@ export async function repairMissingKernelBrief(projectRoot: string) {
   }
 }
 
+async function checkedOpenPaths(projectRoot: string) {
+  const p = await paths(projectRoot);
+  if (await lstat(join(p.data, ".managed-restore.json")).catch(() => undefined))
+    fail("recovery_required");
+  const j = await readJournal(p.journal);
+  if (j && !["swapped", "rolled_back"].includes(j.stage))
+    fail("recovery_required");
+  return p;
+}
+
+// Fence the entire migration, read-only validation, writable validation and
+// application session. Recheck recovery markers after acquiring the lease.
+export async function acquireKernelWriterLease(projectRoot: string) {
+  const p = await checkedOpenPaths(projectRoot);
+  return acquireAgentProjectLease(p.root);
+}
+
 export async function openKernelProject(
   projectRoot: string,
   readOnly = false,
@@ -839,12 +856,7 @@ export async function openKernelProject(
     readonly readonlyImmutable?: boolean;
   } = {},
 ): Promise<StorageDatabase> {
-  const p = await paths(projectRoot);
-  if (await lstat(join(p.data, ".managed-restore.json")).catch(() => undefined))
-    fail("recovery_required");
-  const j = await readJournal(p.journal);
-  if (j && !["swapped", "rolled_back"].includes(j.stage))
-    fail("recovery_required");
+  const p = await checkedOpenPaths(projectRoot);
   if (readOnly) {
     if (await exists(join(p.data, ".agent-migration.json"))) fail("recovery_required");
   } else await migrateAgentProject({ projectRoot, writerLeaseOwned: options.writerLeaseOwned });

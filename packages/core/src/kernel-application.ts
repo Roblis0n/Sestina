@@ -85,12 +85,10 @@ import {
   readKernelLegacyRecord,
 } from "@sestina/research-store";
 import {
-  acquireProjectWriteLease,
   type StorageDatabase,
 } from "@sestina/storage";
-import { join } from "node:path";
 import { RandomIdFactory, SystemClock } from "./id-factory.js";
-import { openKernelProject } from "./kernel-migration.js";
+import { acquireKernelWriterLease, openKernelProject } from "./kernel-migration.js";
 import {
   projectBrief,
   briefRelationships,
@@ -3259,14 +3257,9 @@ export async function openResearchDeliberationKernel(
   projectRoot: string,
   options: KernelApplicationOptions,
 ) {
-  let lease: ReturnType<typeof acquireProjectWriteLease> | undefined;
-  if (options.exclusiveLease && !options.readOnly) {
-    const inspected = await openKernelProject(projectRoot, false);
-    inspected.close();
-    lease = acquireProjectWriteLease(
-      join(projectRoot, ".sestina", "state.sqlite"),
-    );
-  }
+  const lease = options.exclusiveLease && !options.readOnly
+    ? await acquireKernelWriterLease(projectRoot)
+    : undefined;
   const db = await openKernelProject(
     projectRoot,
     options.readOnly === true,

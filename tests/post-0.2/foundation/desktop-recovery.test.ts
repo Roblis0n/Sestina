@@ -1,4 +1,5 @@
-import { it, expect } from "vitest";
+import { it, expect, vi } from "vitest";
+import * as storage from "@sestina/storage";
 import {
   createProjectStateBackup,
   inspectProjectRecovery,
@@ -407,6 +408,36 @@ it("G10: restore revalidates a schema25 backup and current state, preserving new
     await f.restart();
     expect(f.kernel.brief(session).projectStateRevision).toBe(original);
   } finally {
+    await f.cleanup();
+  }
+});
+
+it("opens an existing desktop project under one continuous writer lease and releases it on failure", async () => {
+  const f = await applicationFixture();
+  const filename = join(f.root, ".sestina", "state.sqlite");
+  const brief = join(f.root, ".sestina", "research-brief.yaml");
+  f.kernel.close();
+  const original = await readFile(brief);
+  const options = { resolveUser: () => undefined, exclusiveLease: true };
+  const acquire = vi.spyOn(storage, "acquireProjectWriteLease");
+  const open = vi.spyOn(storage, "openDatabase");
+  try {
+    const active = await openResearchDeliberationKernel(f.root, options);
+    try {
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(open.mock.calls.filter(([o]) => o.path === filename && !o.readOnly)).toHaveLength(1);
+      expect(() => storage.acquireProjectWriteLease(filename)).toThrow();
+    } finally {
+      active.close();
+    }
+    await writeFile(brief, "corrupted");
+    await expect(openResearchDeliberationKernel(f.root, options)).rejects.toThrow();
+    await writeFile(brief, original);
+    const recovered = await openResearchDeliberationKernel(f.root, options);
+    recovered.close();
+  } finally {
+    acquire.mockRestore();
+    open.mockRestore();
     await f.cleanup();
   }
 });

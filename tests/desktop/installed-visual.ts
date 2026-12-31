@@ -1,3 +1,4 @@
+import { confirmInstalledReview } from "./confirm-installed-review.js";
 import { _electron, expect } from "@playwright/test";
 import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -279,13 +280,24 @@ for (const language of ["en", "zh-CN"])
           .getByRole("textbox", { name: "Reason", exact: true })
           .fill("Synthetic local decision without a Provider.");
         await button("View changes").click();
-        await page
-          .getByRole("checkbox", {
-            name: "I confirm the changes shown above.",
-            exact: true,
-          })
-          .check();
-        await button("Confirm and save").click();
+        await expect(page.getByText(
+          "A separate trusted window will show the exact changes for your confirmation.",
+          { exact: true },
+        )).toBeVisible();
+        await expect(page.getByRole("checkbox", {
+          name: "I confirm the changes shown above.", exact: true,
+        })).toHaveCount(0);
+        const current = await page.evaluate(async () =>
+          (await window.sestinaDesktop!.methods.kernelStatus()).value,
+        );
+        await Promise.all([
+          confirmInstalledReview(electron, current.projectId, [
+            "Change: Save decision",
+            "Synthetic installed saved decision",
+            "Synthetic local decision without a Provider.",
+          ]),
+          button("Confirm and save").click(),
+        ]);
         await expect(
           page.getByRole("heading", { name: "Saved result", exact: true }),
         ).toBeVisible();

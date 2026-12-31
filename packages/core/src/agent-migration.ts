@@ -295,6 +295,31 @@ async function recover(root: string, j: Journal) {
   await cleanup(root, j);
 }
 
+async function acquireAgentWriterLease(database: string) {
+  // Concurrent opens may briefly compete for the no-op schema inspection.
+  // Retry only acquisition (no research writes or dispatch); a
+  // genuinely active writer remains fenced and receives storage_busy.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return acquireProjectWriteLease(database);
+    } catch (error) {
+      if (
+        attempt >= 10 ||
+        !error ||
+        typeof error !== "object" ||
+        !("code" in error) ||
+        error.code !== "storage_busy"
+      )
+        throw error;
+      await waitForLease(100);
+    }
+  }
+}
+
+export async function acquireAgentProjectLease(projectRoot: string) {
+  return acquireAgentWriterLease(join(await rootFor(projectRoot), databaseName));
+}
+
 /** Upgrade only a verified SQLite snapshot; the live store is fenced and is
  * replaced after validation. Existing grants and execution rows remain exact. */
 export async function migrateAgentProject(options: AgentMigrationOptions) {
@@ -306,25 +331,7 @@ export async function migrateAgentProject(options: AgentMigrationOptions) {
   let staged: StorageDatabase | undefined;
   try {
     if (!options.writerLeaseOwned) {
-      // Concurrent opens may briefly compete for the no-op schema inspection.
-      // Retry only acquisition (no research writes or dispatch); a
-      // genuinely active writer remains fenced and receives storage_busy.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          lease = acquireProjectWriteLease(database);
-          break;
-        } catch (error) {
-          if (
-            attempt >= 10 ||
-            !error ||
-            typeof error !== "object" ||
-            !("code" in error) ||
-            error.code !== "storage_busy"
-          )
-            throw error;
-          await waitForLease(100);
-        }
-      }
+      lease = await acquireAgentWriterLease(database);
     }
     guard = await MaintenanceGuard.acquire({
       databasePath: database,
