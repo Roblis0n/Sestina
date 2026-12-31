@@ -57,6 +57,7 @@ export interface UpdaterOptions {
   current: InstalledUpdateIdentity;
   roots: Readonly<Record<string, string>>;
   source?: string;
+  manualWindowsOfferSha256?: string;
   fetch?: (url: string, options: RequestInit) => Promise<Response>;
   beforeInstall: () => Promise<{ backupId?: string; projectPath?: string }>;
   preserveProgram: () => Promise<string>;
@@ -188,6 +189,7 @@ export class DesktopUpdater {
           record.envelope,
           this.options.roots,
           comparison,
+          this.options.manualWindowsOfferSha256,
         );
         this.#offer = offered;
         if (
@@ -335,6 +337,7 @@ export class DesktopUpdater {
         envelope,
         this.options.roots,
         this.options.current,
+        this.options.manualWindowsOfferSha256,
       );
       await this.#save("available", {
         envelope: envelope as UpdateEnvelope,
@@ -356,6 +359,7 @@ export class DesktopUpdater {
       this.#record.envelope,
       this.options.roots,
       this.options.current,
+      this.options.manualWindowsOfferSha256,
     );
     const info = await lstat(path);
     if (!info.isFile() || info.isSymbolicLink() || info.size !== offer.size)

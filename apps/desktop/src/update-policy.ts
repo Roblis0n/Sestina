@@ -102,6 +102,7 @@ export function verifyUpdateOffer(
   envelope: unknown,
   roots: Readonly<Record<string, string>>,
   current: InstalledUpdateIdentity,
+  manualWindowsOfferSha256?: string,
 ): UpdateOffer {
   const bad = (code: string): never => {
     throw Error(code);
@@ -162,7 +163,21 @@ export function verifyUpdateOffer(
     item.migrationSourceSha256 !== current.migrationSourceSha256
   )
     bad("update_target_mismatch");
-  if (item.channel === "stable") {
+  // A manual package has no automatic update channel. An offline caller
+  // can additionally pin the entire signed payload from a local manifest.
+  // Nothing from a network envelope or persisted record can set this pin.
+  if (manualWindowsOfferSha256 !== undefined) {
+    if (
+      current.channel !== "internal_candidate" ||
+      current.platform !== "win32" ||
+      current.arch !== "x64" ||
+      item.signed !== false ||
+      !/^\d+\.\d+\.\d+$/.test(item.version as string) ||
+      createHash("sha256").update(signed.payload as string).digest("hex") !==
+        manualWindowsOfferSha256
+    )
+      bad("update_identity_invalid");
+  } else if (item.channel === "stable") {
     if (!/^\d+\.\d+\.\d+$/.test(item.version as string) || item.signed !== true)
       bad("update_identity_invalid");
     const next = (item.version as string).split(".").map(Number),

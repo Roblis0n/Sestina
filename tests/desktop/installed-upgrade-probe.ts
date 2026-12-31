@@ -81,7 +81,20 @@ void app.whenReady().then(async () => {
     let requests = 0,
       launches = 0,
       restoredProgram = "";
+    const manual = next.profile === "windows-manual";
+    if (manual) {
+      assert.equal(next.installationScope, "windows_manual");
+      assert.equal(next.publicTag, "v" + next.version);
+      assert.equal(next.signed, false);
+      assert.equal(next.signingStatus, "unsigned_windows_manual");
+      assert.equal(next.envelope.files.length, 1);
+      assert.equal(next.envelope.files[0].sha256, sha256);
+      assert.equal(next.envelope.files[0].size, bytes.length);
+    }
     const options: UpdaterOptions = {
+      ...(manual
+        ? { manualWindowsOfferSha256: createHash("sha256").update(payload).digest("hex") }
+        : {}),
       directory,
       current,
       roots: {

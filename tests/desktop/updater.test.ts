@@ -241,3 +241,34 @@ it("download cancellation removes its partial bytes and restart never resumes ne
     await f.cleanup();
   }
 });
+
+it("requires the exact local Windows offer pin as well as a trusted signature for manual upgrades", async () => {
+  const f = await fixture();
+  try {
+    f.offer.version = "0.2.0";
+    const pin = hash(Buffer.from(JSON.stringify(f.offer)));
+    for (const manualWindowsOfferSha256 of [undefined, "0".repeat(64)]) {
+      const updater = new DesktopUpdater({
+        ...f.options,
+        ...(manualWindowsOfferSha256 ? { manualWindowsOfferSha256 } : {}),
+      });
+      expect((await updater.check()).stage).toBe("failed");
+    }
+    const pinned = { ...f.options, manualWindowsOfferSha256: pin };
+    const bad = new DesktopUpdater({
+      ...pinned,
+      fetch: async () => new Response(JSON.stringify({
+        ...f.envelope(f.offer), signature: "invalid",
+      })),
+    });
+    expect((await bad.check()).stage).toBe("failed");
+    const good = new DesktopUpdater(pinned);
+    expect((await good.check()).stage).toBe("available");
+    expect((await good.download()).stage).toBe("verified");
+    f.offer.sourceCommit = "c".repeat(40);
+    expect((await new DesktopUpdater(pinned).check()).stage).toBe("failed");
+    expect(f.counts().installed).toBe(0);
+  } finally {
+    await f.cleanup();
+  }
+});
