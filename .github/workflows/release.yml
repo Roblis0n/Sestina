@@ -151,6 +151,9 @@ jobs:
           SESTINA_UPDATE_PRIVATE_KEY_BASE64: ${{ inputs.profile == 'release' && secrets.SESTINA_UPDATE_PRIVATE_KEY_BASE64 || '' }}
           SESTINA_UPDATE_KEY_ID: ${{ inputs.profile == 'release' && secrets.SESTINA_UPDATE_KEY_ID || '' }}
         run: node scripts/run-desktop-workflow.mjs
+      - name: Verify installed Windows export, external edit, restart and recovery
+        if: inputs.windows_only
+        run: node tests/desktop/installed-windows-delivery.mjs
       - name: Preserve real outputs and incomplete acceptance
         if: always()
         uses: actions/upload-artifact@v7

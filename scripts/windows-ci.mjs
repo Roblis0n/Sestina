@@ -54,6 +54,16 @@ if (process.argv[2] === "baseline") {
       !manifest.envelope?.files?.some(file => file.sha256 === digest) ||
       manifest.unsignedCoreSha256 !== sha(await readFile(join(artifacts, "unsigned-core.tar.gz"))))
     throw Error("windows_artifact_mismatch");
+  const delivery = await read(join(root, "verification/windows-delivery.json"));
+  if (!delivery.passed || !delivery.restored || delivery.source !== commit ||
+      delivery.installerSha256 !== digest || delivery.version !== manifest.version ||
+      delivery.passes.length !== 2 || new Set(delivery.passes).size !== 2 ||
+      delivery.passes.includes(delivery.writer.pid) || delivery.writer.digest === delivery.recovered ||
+      delivery.assets.length !== 6 ||
+      ![1, 2].every(pass => ["pdf", "docx", "zip"].every(ext =>
+        delivery.assets.some(a => a.pass === pass && a.ext === ext &&
+          /^[0-9a-f]{64}$/.test(a.digest) && (ext !== "docx" || a.digest === delivery.recovered)))))
+    throw Error("windows_delivery_evidence_incomplete");
   const count = assertWindowsChecks(result, commit, digest);
   console.log(JSON.stringify({ target: "win32-x64", sourceCommit: commit, count,
     installerSha256: digest, windowsChecksPassed: true, published: false }));
