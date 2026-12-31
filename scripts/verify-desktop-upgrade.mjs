@@ -39,7 +39,7 @@ await build({
   platform: "node",
   format: "cjs",
   target: "node24",
-  external: ["electron", "@primno/dpapi", "@napi-rs/keyring"],
+  external: ["electron", "@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas"],
   alias: { "@sestina/core": join(root, "packages/core/src/index.ts") },
 });
 const env = { ...process.env };

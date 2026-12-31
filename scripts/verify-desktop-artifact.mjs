@@ -84,8 +84,16 @@ if (
   throw Error("desktop_schema_identity_invalid");
 if (JSON.stringify(identity.update) !== JSON.stringify(manifest.update))
   throw Error("desktop_update_identity_mismatch");
+const manual = identity.profile === "windows-manual";
+if (manual && (identity.installationScope !== "windows_manual" ||
+    identity.productName !== "Sestina Windows" || identity.storageName !== "Sestina Local Preview" ||
+    identity.appId !== "org.sestina.desktop.localpreview" || identity.executableName !== "Sestina" ||
+    identity.platform !== "win32" || identity.arch !== "x64" ||
+    identity.version !== identity.baseVersion || identity.publicTag !== "v" + identity.version ||
+    identity.channel !== "internal_candidate" || manifest.signingStatus !== "unsigned_windows_manual"))
+  throw Error("desktop_windows_manual_identity_invalid");
 if (
-  identity.profile &&
+  !manual && identity.profile &&
   (identity.installationScope === "isolated_preview"
     ? identity.profile !== "candidate" || identity.productName !== "Sestina Local Preview" || identity.appId !== "org.sestina.desktop.localpreview" || identity.storageName !== "Sestina Local Preview"
     : identity.productName !== "Sestina" || identity.appId !== "org.sestina.desktop" || identity.storageName !== "Sestina Candidate")
@@ -336,6 +344,8 @@ if (process.argv[5]) {
         binary.signer !== actual.signer)
     )
       throw Error("desktop_release_signature_invalid");
+    if (manual && (actual.status !== "NotSigned" || binary.status !== "NotSigned"))
+      throw Error("desktop_windows_manual_signature_mismatch");
     outerSignature = {
       ...actual,
       binaryStatus: binary.status,
@@ -355,7 +365,7 @@ if (process.argv[5]) {
       status: manifest.signingStatus ?? "not_configured",
       installerSha256,
     };
-} else if (identity.channel === "stable")
+} else if (manual || identity.channel === "stable")
   throw Error("desktop_release_installer_required");
 console.log(
   JSON.stringify({

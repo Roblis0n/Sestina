@@ -46,6 +46,12 @@ export async function verifyDesktopEnvelope({
       size: bytes.length,
     });
   }
+  if (distribution.profile === "windows-manual") {
+    if (target !== "win32" || process.platform !== target || process.arch !== "x64" ||
+        files.length !== 1 || queryWindowsSignature(files[0]).status !== "NotSigned")
+      throw Error("manual_windows_signature_mismatch");
+    return { status: "unsigned_windows_manual", files: records };
+  }
   if (distribution.profile !== "release")
     return { status: "unsigned_candidate", files: records };
   if (target !== process.platform)

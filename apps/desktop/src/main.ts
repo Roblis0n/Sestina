@@ -85,7 +85,8 @@ const installedIdentity = app.isPackaged
       readFileSync(join(__dirname, "identity.json"), "utf8"),
     ) as Record<string, unknown>)
   : undefined;
-const isolatedPreview = installedIdentity?.installationScope === "isolated_preview";
+const manualWindows = installedIdentity?.installationScope === "windows_manual";
+const isolatedPreview = manualWindows || installedIdentity?.installationScope === "isolated_preview";
 app.setName(isolatedPreview ? "Sestina Local Preview" : "Sestina Candidate");
 if (process.platform === "win32") app.setAppUserModelId(isolatedPreview ? "org.sestina.desktop.localpreview" : "org.sestina.desktop");
 // Installation and projects remain separate. Chromium's supported user-data-dir
@@ -191,7 +192,7 @@ async function start(startup: ResearchRoomStartup) {
   });
   const window = new BrowserWindow({
     title:
-      installedIdentity?.channel === "stable"
+      manualWindows || installedIdentity?.channel === "stable"
         ? "Sestina"
         : "Sestina — Internal candidate",
     icon: join(__dirname, "client/sestina-logo.png"),

@@ -42,7 +42,7 @@ try {
     platform: "node",
     format: "esm",
     target: "node24",
-    external: ["electron", "@primno/dpapi", "@napi-rs/keyring"],
+    external: ["electron", "@primno/dpapi", "@napi-rs/keyring", "@napi-rs/canvas"],
     alias: {
       "@sestina/application": join(root, "packages/application/src/index.ts"),
     },

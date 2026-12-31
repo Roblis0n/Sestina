@@ -47,7 +47,9 @@ if (process.argv[2] === "baseline") {
   const digest = sha(await readFile(join(artifacts, names[0])));
   const manifestPath = join(artifacts, "candidate-manifest.json");
   const manifest = await read(manifestPath);
-  if (manifest.sourceCommit !== commit || manifest.platform !== "win32" || manifest.arch !== "x64" ||
+  if (manifest.profile !== "windows-manual" || manifest.publicTag !== "v" + manifest.version ||
+      manifest.signingStatus !== "unsigned_windows_manual" || manifest.signed !== false ||
+      manifest.sourceCommit !== commit || manifest.platform !== "win32" || manifest.arch !== "x64" ||
       manifest.version !== result.version || result.manifestSha256 !== sha(await readFile(manifestPath)) ||
       !manifest.envelope?.files?.some(file => file.sha256 === digest) ||
       manifest.unsignedCoreSha256 !== sha(await readFile(join(artifacts, "unsigned-core.tar.gz"))))

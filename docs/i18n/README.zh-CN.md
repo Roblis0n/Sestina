@@ -5,13 +5,15 @@
 [English](../../README.md) · **简体中文** · [日本語](README.ja.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md)
 </div>
 
-## [下载 Windows x64 预览版 · RC10](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64.exe)
+## [下载 Sestina Windows x64 版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Sestina-0.3.0-win32-x64.exe)
 
-[v0.3.0-g10.b760eb2c](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c) · [完整离线包](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64-offline.zip) · [校验清单](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/SHA256SUMS-release.txt) · [安装与恢复](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Windows-Guide.md)
+[v0.3.0](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0) · [Offline ZIP / 离线包](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Sestina-0.3.0-win32-x64-offline.zip) · [SHA-256](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/SHA256SUMS-release.txt) · [Guide / 安装与恢复](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Windows-Guide.md)
 
 [![Main CI](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Roblis0n/Sestina/actions/workflows/ci.yml?query=branch%3Amain)
 
-目前仅支持 Windows x64。此安装包未签名，未验证真实模型，且早于主分支的依赖修复。上方 CI 状态对应主分支。请先备份，仅使用可信项目副本试用。安装器 SHA-256 为 `cbe672b3a2108c719fb10ffd0994417376d2c4ac01ef41196f14368b313cdfa0`。
+仅支持 Windows x64，安装包未签名，需手动更新，真实模型调用尚未验证。请确认 [Latest](https://github.com/Roblis0n/Sestina/releases/latest) 为 v0.3.0，核对安装器 SHA-256，升级前保留完整项目副本。上方 CI 状态对应主分支。
+
+[历史预览版 RC10](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c) 早于本轮依赖修复。
 
 Sestina 是一个本地科研应用。研究室把研究问题、材料、决定、尚待解决的问题和修改记录放在同一项目里。模型可以提出建议，研究者决定是否采纳。
 

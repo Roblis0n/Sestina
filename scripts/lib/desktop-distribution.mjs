@@ -36,6 +36,18 @@ export function desktopDistribution({
     version.split(".").some((n) => Number(n) > 65535)
   )
     throw Error("desktop_version_invalid");
+  // A manual Windows download has no production update trust. Keep the RC10
+  // installer ID, settings and update policy so upgrades preserve user data.
+  if (profile === "windows-manual") {
+    if (target !== "win32" || isolatedPreview || tag || tagCommit || config)
+      throw Error("invalid_windows_manual_distribution");
+    return {
+      productName: "Sestina Windows", executableName: "Sestina",
+      appId: "org.sestina.desktop.localpreview", storageName: "Sestina Local Preview",
+      installationScope: "windows_manual", baseVersion: version, version, profile,
+      publicTag: "v" + version, channel: "internal_candidate", update: { roots: {} },
+    };
+  }
   if (!["candidate", "release"].includes(profile))
     throw Error("desktop_profile_invalid");
   if (isolatedPreview && profile !== "candidate") throw Error("preview_requires_candidate_profile");

@@ -138,7 +138,7 @@ jobs:
         # Downloaded records are still checked against actual package bytes,
         # source, target and raw evidence by the common entry.
         env:
-          DESKTOP_PROFILE: ${{ inputs.profile || 'candidate' }}
+          DESKTOP_PROFILE: ${{ inputs.windows_only && 'windows-manual' || inputs.profile || 'candidate' }}
           DESKTOP_VERSION: ${{ inputs.version || '0.3.0' }}
           DESKTOP_TAG: ${{ inputs.tag }}
           DESKTOP_INPUT: ${{ (inputs.windows_only || inputs.evidence_run_id) && '.tmp/desktop-inputs/desktop-input.json' || '' }}

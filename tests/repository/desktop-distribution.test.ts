@@ -272,3 +272,18 @@ it("production config rejects unsafe endpoints, private roots, ambiguous signers
     }),
   ).toThrow("release_update_root_invalid");
 });
+
+it("binds the Windows manual distribution to a version without enabling automatic updates", () => {
+  const input = { sourceCommit: source, profile: "windows-manual", target: "win32", version: "0.3.0" };
+  const manual = desktopDistribution(input);
+  expect(manual).toMatchObject({
+    profile: "windows-manual", version: "0.3.0", publicTag: "v0.3.0",
+    appId: "org.sestina.desktop.localpreview", storageName: "Sestina Local Preview",
+    productName: "Sestina Windows", executableName: "Sestina", update: { roots: {} },
+    channel: "internal_candidate",
+  });
+  expect(manual.update.source).toBeUndefined();
+  for (const changed of [{ target: "linux" }, { target: "darwin" }, { config: {} }, { tag: "v0.3.1" }])
+    expect(() => desktopDistribution({ ...input, ...changed })).toThrow();
+  expect(() => desktopDistribution({ ...input, profile: "release" })).toThrow("release_tag_required");
+});

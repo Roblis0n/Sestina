@@ -4,6 +4,7 @@ export interface DesktopDistribution {
   executableName: string;
   storageName: string;
   profile: string;
+  installationScope?: "isolated_preview" | "windows_manual";
   baseVersion: string;
   version: string;
   channel: string;

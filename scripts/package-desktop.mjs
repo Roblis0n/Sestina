@@ -61,6 +61,11 @@ const distribution = desktopDistribution({
   config: releaseConfig,
   isolatedPreview: values["isolated-preview"],
 });
+if (values.profile === "windows-manual") {
+  if (process.platform !== "win32" || process.arch !== "x64" || architecture !== "x64" ||
+      git("status", "--porcelain", "--untracked-files=normal"))
+    throw Error("windows_manual_requires_clean_native_source");
+}
 if (values.profile === "release") {
   if (process.platform !== target || process.arch !== architecture)
     throw Error("release_requires_native_target");

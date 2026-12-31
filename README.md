@@ -8,19 +8,20 @@
 **English** · [简体中文](docs/i18n/README.zh-CN.md) · [日本語](docs/i18n/README.ja.md) · [Español](docs/i18n/README.es.md) · [Français](docs/i18n/README.fr.md) · [Deutsch](docs/i18n/README.de.md)
 </div>
 
-## [Download for Windows x64 · 下载 Windows x64 版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64.exe)
+## [Download Sestina for Windows x64 · 下载 Windows x64 版](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Sestina-0.3.0-win32-x64.exe)
 
-**[RC10 · v0.3.0-g10.b760eb2c](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c)** · [Offline ZIP](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Sestina-0.3.0-g10.b760eb2c-win32-x64-offline.zip) · [Checksums](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/SHA256SUMS-release.txt) · [安装与恢复 / Guide](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0-g10.b760eb2c/Windows-Guide.md)
+[v0.3.0](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0) · [Offline ZIP / 离线包](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Sestina-0.3.0-win32-x64-offline.zip) · [SHA-256](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/SHA256SUMS-release.txt) · [Guide / 安装与恢复](https://github.com/Roblis0n/Sestina/releases/download/v0.3.0/Windows-Guide.md)
 
-**Only Windows x64 is supported. Unsigned preview.** Live model calls have not been verified. This build predates the dependency fixes on main. Test with trusted project copies and keep a separate backup. The CI badge tracks main.
+**Windows x64 only · Unsigned · Manual updates.** Check that [Latest](https://github.com/Roblis0n/Sestina/releases/latest) shows v0.3.0 and compare the installer’s SHA-256 before opening it. Back up the full project before upgrading. Live model calls have not been verified. The CI badge tracks the main branch.
 
-**仅支持 Windows x64。未签名预览版，未验证真实模型。** 此安装包早于主分支的依赖修复。请先备份，仅使用可信的项目副本试用。
+**仅支持 Windows x64，未签名，需手动更新。** 请先确认 Latest 为 v0.3.0，在下载目录用 PowerShell 核对安装器摘要。升级前保存完整项目副本。真实模型调用尚未验证。
 
-Installer SHA-256 · 安装器校验值
-
-```text
-cbe672b3a2108c719fb10ffd0994417376d2c4ac01ef41196f14368b313cdfa0
+```powershell
+(Get-FileHash -LiteralPath '.\Sestina-0.3.0-win32-x64.exe' -Algorithm SHA256).Hash
 ```
+
+[Earlier RC10 preview / 历史预览版](https://github.com/Roblis0n/Sestina/releases/tag/v0.3.0-g10.b760eb2c) predates the dependency fixes.
+
 
 ---
 
