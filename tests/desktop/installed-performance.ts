@@ -104,6 +104,14 @@ const launch = async (profile: string) => {
     .getByRole("button", { name: "Choose folder", exact: true })
     .click();
   await page.getByRole("button", { name: "Open project", exact: true }).click();
+  // Observe the first rendered frame instead of sleeping through a visible
+  // heading during the assertion library's exponential polling backoff.
+  // The same exact role, visibility and session checks remain inside timing.
+  await page.waitForFunction(() =>
+    Array.from(document.querySelectorAll("h1,h2,h3,h4,h5,h6,[role=heading]"))
+      .some(node => node.textContent?.trim() === "Current research" &&
+        node.getBoundingClientRect().width > 0),
+    undefined, { polling: "raf", timeout: 5000 });
   await expect(
     page.getByRole("heading", { name: "Current research", exact: true }),
   ).toBeVisible();

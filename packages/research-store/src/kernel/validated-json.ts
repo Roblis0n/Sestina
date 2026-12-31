@@ -6,6 +6,21 @@ const caches = new WeakMap<
   StorageDatabase,
   { entries: Map<string, Entry>; bytes: number }
 >();
+// One-shot handoff inside a single project open. The writable pass still
+// reads every SQL row, compares its full bytes and verifies all relations.
+// Normal read-only callers never retain a project cache.
+export function beginKernelOpenValidation(inspected: StorageDatabase) {
+  if (!inspected.readOnly || caches.has(inspected)) throw Error("invalid_inspection");
+  const cache = { entries: new Map<string, Entry>(), bytes: 0 };
+  caches.set(inspected, cache);
+  return (writable: StorageDatabase) => {
+    if (writable.readOnly || caches.has(writable) || caches.get(inspected) !== cache)
+      throw Error("invalid_inspection_handoff");
+    caches.delete(inspected);
+    caches.set(writable, cache);
+  };
+}
+
 /** A bounded decoding optimization, never a source of database state. Callers
  * must fetch the current SQL row and recheck its columns/relations on every read. */
 export function readValidatedKernelJson<T>(
@@ -15,8 +30,8 @@ export function readValidatedKernelJson<T>(
   raw: unknown,
   parse: () => T,
 ): T {
-  if (db.readOnly) return freezeKernel(parse());
   let cache = caches.get(db);
+  if (db.readOnly && !cache) return freezeKernel(parse());
   if (!cache) {
     cache = { entries: new Map(), bytes: 0 };
     caches.set(db, cache);

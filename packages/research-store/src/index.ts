@@ -57,6 +57,6 @@ export {
   WORKSPACE_PROJECTION_POLICY,
   type KernelWorkspaceSnapshot,
 } from "./kernel/workspace-snapshot.js";
-export { clearKernelReadCache } from "./kernel/validated-json.js";
+export { beginKernelOpenValidation, clearKernelReadCache } from "./kernel/validated-json.js";
 export { RunRepository } from "./kernel/run-repository.js";
 export { ContinuityRepository, type ContinuityRecord } from "./kernel/continuity-repository.js";

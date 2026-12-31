@@ -78,6 +78,13 @@ protocol.registerSchemesAsPrivileged([
 app.commandLine.appendSwitch("disable-background-networking");
 app.commandLine.appendSwitch("disable-component-update");
 app.commandLine.appendSwitch("disable-domain-reliability");
+// Chromium displays only local, allowlisted application content. Avoid
+// Windows WPAD discovery and its DNS reachability probes in this offline
+// browser. Provider requests are handled by the separate Node transport.
+if (process.platform === "win32") {
+  app.commandLine.appendSwitch("no-proxy-server");
+  app.commandLine.appendSwitch("host-resolver-rules", "MAP * ~NOTFOUND");
+}
 // Keep the established Chromium/secure-storage service name across distribution
 // renaming. Product/window/installer identity comes from the installed manifest.
 const installedIdentity = app.isPackaged

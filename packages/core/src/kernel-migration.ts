@@ -23,6 +23,7 @@ import {
 } from "@sestina/storage";
 import {
   backfillKernelProject,
+  beginKernelOpenValidation,
   validateKernelDatabase,
   kernelBriefDocument,
 } from "@sestina/research-store";
@@ -867,6 +868,7 @@ export async function openKernelProject(
     immutable: readOnly && options.readonlyImmutable === true,
     migrate: false,
   });
+  const handoff = readOnly ? undefined : beginKernelOpenValidation(inspected);
   try {
     const projects = inspected.all<{ project_id: string }>(
       "SELECT project_id FROM research_projects",
@@ -886,6 +888,7 @@ export async function openKernelProject(
   inspected.close();
   const db = await openDatabase({ path: p.database, migrate: false });
   try {
+    handoff?.(db);
     const projects = db.all<{ project_id: string }>(
       "SELECT project_id FROM research_projects",
     );

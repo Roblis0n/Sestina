@@ -141,12 +141,16 @@ for (const language of ["en", "zh-CN"])
         name: en ? "Exported settings" : "导出的设置",
         exact: true,
       });
+      await expect(settings).toHaveValue(/^\s*\{/u);
       const savedSettings = await settings.inputValue();
+      expect(JSON.parse(savedSettings).language).toBe(language);
       await settings.fill("{invalid");
       await button(en ? "Import this settings text" : "导入此设置文本").click();
+      await expect(page.locator(".desktop-settings-migration [role=alert]")).toBeVisible();
       await expect(settings).toHaveValue("{invalid");
       await shot("settings-import-error-1100");
       await settings.fill(savedSettings);
+      await expect(settings).toHaveValue(savedSettings);
       await button(en ? "Import this settings text" : "导入此设置文本").click();
       await page.locator(".desktop-settings-migration summary").click();
       await button(en ? "Open project" : "打开项目").click();

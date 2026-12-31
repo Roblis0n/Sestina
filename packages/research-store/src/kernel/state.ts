@@ -264,13 +264,13 @@ export function readCanonicalState(
     "research_privacy_redactions",
   ]) {
     const rows = db.all(`SELECT * FROM ${table} WHERE project_id=?`, projectId);
-    rows.sort((a, b) =>
-      kernelCanonicalJson(a) < kernelCanonicalJson(b)
-        ? -1
-        : kernelCanonicalJson(a) > kernelCanonicalJson(b)
-          ? 1
-          : 0,
-    );
+    // Canonicalize once per row instead of once per comparison.
+    const sortKeys = new Map(rows.map(row => [row, kernelCanonicalJson(row)]));
+    rows.sort((a, b) => {
+      const left = sortKeys.get(a), right = sortKeys.get(b);
+      if (left === undefined || right === undefined) throw new KernelFault("corrupt_state");
+      return left < right ? -1 : left > right ? 1 : 0;
+    });
     metadata.push({ table, rows: rows as KernelJson[] });
   }
   objects.sort((a, b) =>

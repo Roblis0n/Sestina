@@ -277,30 +277,40 @@ function isCurrentUserOnlyDacl(savedAcl: string, sid: string): boolean {
     const type = ace[0];
     const rights = ace[2];
     const trustee = ace[5];
-    if (trustee !== sid) return false;
-    if (type === "A" && rights === "FA") hasFullAccess = true;
+    if (trustee !== sid || type !== "A" || ace[1] !== "") return false;
+    if (rights === "FA") hasFullAccess = true;
   }
   return hasFullAccess;
 }
 
 function readSavedAcl(path: string, sid: string): boolean {
-  const dump = `${path}.acl-${randomBytes(8).toString("hex")}`;
+  // Compare binary SIDs instead of localized display names or SDDL aliases.
+  // Reject extra grants, inherited entries, links and unprotected DACLs.
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "$file = Get-Item -LiteralPath $env:SESTINA_ACL_FILE -Force",
+    "if ($file.PSIsContainer -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { exit 2 }",
+    "$user = [Security.Principal.WindowsIdentity]::GetCurrent().User",
+    "if ($user.Value -cne $env:SESTINA_ACL_SID) { exit 3 }",
+    "$acl = $file.GetAccessControl([Security.AccessControl.AccessControlSections]::Access)",
+    "$sd = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)",
+    "if (!$acl.AreAccessRulesProtected -or $sd.DiscretionaryAcl.Count -ne 1) { exit 4 }",
+    "$ace = $sd.DiscretionaryAcl[0]",
+    "if ($ace.AceType -ne 'AccessAllowed' -or $ace.AceFlags -ne 'None' -or !$ace.SecurityIdentifier.Equals($user) -or $ace.AccessMask -ne [int][Security.AccessControl.FileSystemRights]::FullControl) { exit 5 }",
+    "Write-Output 'verified'",
+  ].join("\n");
   try {
-    const args = sanitizeArgs([path, "/save", dump, "/L", "/Q"]);
-    execFileSync("icacls", args, {
-      timeout: 5000,
+    const shell = resolve(process.env.SystemRoot ?? "C:\\Windows",
+      "System32/WindowsPowerShell/v1.0/powershell.exe");
+    const status = execFileSync(shell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+      timeout: 10000,
       windowsHide: true,
+      env: { ...process.env, SESTINA_ACL_FILE: path, SESTINA_ACL_SID: sid },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    return isCurrentUserOnlyDacl(readFileSync(dump, "utf16le"), sid);
+    return status.toString("utf8").trim() === "verified";
   } catch {
     return false;
-  } finally {
-    try {
-      unlinkSync(dump);
-    } catch {
-      /* Nothing to clean. */
-    }
   }
 }
 

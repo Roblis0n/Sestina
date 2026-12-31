@@ -500,3 +500,12 @@ describe("real DPAPI and DACL (Windows)", () => {
     }
   });
 });
+
+it("does not accept a denied or inherited vault ACL alongside a full grant", () => {
+  const sid = "S-1-5-21-11-22-33-1001";
+  for (const ace of ["D;;FR", "A;ID;FA"]) {
+    expect(windowsTest.isCurrentUserOnlyDacl(
+      "D:P(A;;FA;;;" + sid + ")(" + ace + ";;;" + sid + ")", sid,
+    )).toBe(false);
+  }
+});
